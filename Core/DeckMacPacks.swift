@@ -76,20 +76,33 @@ enum DeckMacPacks {
     }()
     static let suggestedFree = Int64(6_200_000_000 + estimatedCache + reserve)
 
-    /// Select the whole chunk on any overlap. Keep the search logarithmic
-    /// when resolving the entire 150 GB manifest on the phone.
-    static func preload(_ file: String, offset: UInt64, length: UInt32) -> Bool {
-        guard let size = files[file], length > 0, offset < size, UInt64(length) <= size - offset
-        else { return false }
-        let end = offset + UInt64(length)
-        if offset == 0 || size - end < (indexBytes[file] ?? 0) { return true }
-        guard let spans = startup[file] else { return false }
-        var low = 0, high = spans.count
-        while low < high {
-            let mid = low + (high - low) / 2
-            if spans[mid].upperBound <= offset { low = mid + 1 } else { high = mid }
+    // Resolve the path once per archive, even when its chunks arrive out of order.
+    static let preloadPlans = Dictionary(uniqueKeysWithValues: files.map { file, size in
+        (file, PreloadPlan(size: size, indexLength: indexBytes[file] ?? 0, spans: startup[file] ?? []))
+    })
+
+    struct PreloadPlan: Sendable {
+        let size: UInt64
+        let indexLength: UInt64
+        let spans: [Range<UInt64>]
+
+        /// Select the whole chunk on any overlap. Keep the search logarithmic
+        /// when resolving the entire 150 GB manifest on the phone.
+        func includes(offset: UInt64, length: UInt32) -> Bool {
+            guard length > 0, offset < size, UInt64(length) <= size - offset else { return false }
+            let end = offset + UInt64(length)
+            if offset == 0 || size - end < indexLength { return true }
+            var low = 0, high = spans.count
+            while low < high {
+                let mid = low + (high - low) / 2
+                if spans[mid].upperBound <= offset { low = mid + 1 } else { high = mid }
+            }
+            return low < spans.count && spans[low].lowerBound < end
         }
-        return low < spans.count && spans[low].lowerBound < end
+    }
+
+    static func preload(_ file: String, offset: UInt64, length: UInt32) -> Bool {
+        preloadPlans[file]?.includes(offset: offset, length: length) ?? false
     }
 }
 

@@ -35,9 +35,10 @@ static size_t packFread(void *dst, size_t width, size_t items, FILE *file) {
         return 0;
     }
     flockfile(file);
-    pthread_mutex_lock(&ioLock);
+    pthread_mutex_t *lock = cursorLock(pack);
+    pthread_mutex_lock(lock);
     size_t n = ready(pack, ftello(file), width * items) ? fread(dst, width, items, file) : 0;
-    pthread_mutex_unlock(&ioLock);
+    pthread_mutex_unlock(lock);
     funlockfile(file);
     return n;
 }
@@ -45,9 +46,10 @@ static size_t packFread(void *dst, size_t width, size_t items, FILE *file) {
 static ssize_t packRead(int fd, void *dst, size_t size) {
     Pack *pack = lookup(fd);
     if (!pack) return read(fd, dst, size);
-    pthread_mutex_lock(&ioLock);
+    pthread_mutex_t *lock = cursorLock(pack);
+    pthread_mutex_lock(lock);
     ssize_t n = ready(pack, lseek(fd, 0, SEEK_CUR), size) ? read(fd, dst, size) : -1;
-    pthread_mutex_unlock(&ioLock);
+    pthread_mutex_unlock(lock);
     return n;
 }
 
@@ -79,9 +81,10 @@ static bool vectors(Pack *pack, const struct iovec *vec, int n, off_t offset) {
 static ssize_t packReadv(int fd, const struct iovec *vec, int n) {
     Pack *pack = lookup(fd);
     if (!pack) return readv(fd, vec, n);
-    pthread_mutex_lock(&ioLock);
+    pthread_mutex_t *lock = cursorLock(pack);
+    pthread_mutex_lock(lock);
     ssize_t result = vectors(pack, vec, n, lseek(fd, 0, SEEK_CUR)) ? readv(fd, vec, n) : -1;
-    pthread_mutex_unlock(&ioLock);
+    pthread_mutex_unlock(lock);
     return result;
 }
 

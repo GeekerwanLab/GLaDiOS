@@ -35,9 +35,10 @@ final class DeckMacStream: @unchecked Sendable {
             fd = descriptor
             self.index = index
             chunks = file.chunks
+            let plan = DeckMacPacks.preloadPlans[file.filename]
             initial = file.chunks.indices.filter { part in
                 let chunk = file.chunks[part]
-                return DeckMacPacks.preload(file.filename, offset: chunk.offset, length: chunk.uncompressedSize)
+                return plan?.includes(offset: chunk.offset, length: chunk.uncompressedSize) ?? false
             }
             verified = Array(repeating: false, count: chunks.count)
         }
