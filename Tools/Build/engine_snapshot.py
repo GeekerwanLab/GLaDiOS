@@ -11,6 +11,21 @@ from engine_files import GRAPHICS
 from pack_engine import pack, sanitize, write_entry
 
 
+def sha256_digest(stream) -> bytes:
+    """Read through EOF so zipfile checks the CRC of each requested member."""
+    digest = hashlib.sha256()
+    buffer = memoryview(bytearray(256 * 1024))
+    # Let ZipExtFile return short blocks instead of joining them to fill the buffer.
+    while count := stream.readinto1(buffer):
+        digest.update(buffer[:count])
+    return digest.digest()
+
+
+def file_sha256(path: Path) -> str:
+    with path.open('rb') as stream:
+        return sha256_digest(stream).hex()
+
+
 def graphics_binary(path, workspace):
     if (path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1
             or not 512 <= path.stat().st_size <= 16 * 1024 * 1024):
@@ -47,13 +62,13 @@ def snapshot(native, graphics, workspace, cache, runtime):
         with zipfile.ZipFile(archive, 'a') as z:
             for name in GRAPHICS:
                 write_entry(z, name, graphics_binary(graphics / Path(name).name, workspace))
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        digest = file_sha256(archive)
         lock = Lock(runtime, digest, archive.stat().st_size)
         target = cache / lock.filename
         try:
             os.link(archive, target)
         except FileExistsError:
             if (target.is_symlink() or not target.is_file() or target.stat().st_size != lock.size
-                    or hashlib.sha256(target.read_bytes()).hexdigest() != digest):
+                    or file_sha256(target) != digest):
                 raise ValueError('Incorrect data already in publisher cache')
         return lock
