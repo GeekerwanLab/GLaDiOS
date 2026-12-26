@@ -145,6 +145,20 @@ class USBTests(unittest.TestCase):
             status, payload = s.buffered(name, [ref, 0, 0, 0], body)
             self.assertEqual((status, payload), ((1 << 64) - 1, b""))
         self.assertFalse(s.queries)
+        s.verified = True
+        with patch("steam_usb_host.time.monotonic", return_value=1):
+            for operation in ("SendQueryUGCRequest", "ReleaseQueryUGCRequest"):
+                method = "SteamAPI_ISteamUGC_" + operation
+                refused = s.dispatch(method, [ref, (1 << 64) - 1, 0, 0], b"")
+                self.assertEqual(refused, (0, b""))
+                with self.assertRaises(USBError):
+                    s.dispatch(method, [ref, 50, 0, 0], b"")
+            s.invoke = lambda *_: 11
+            body = struct.pack("<IiiiIII", 23, 6, -1, 0, 0, s.app, 1)
+            self.assertEqual(s.dispatch(name, [ref, 0, 0, 0], body), (11, b""))
+            self.assertIn(11, s.queries)
+            s.close()
+            self.assertFalse(s.queries)
         self.assertNotIn("SteamAPI_ISteamUGC_DownloadItem", api.METHODS)
         self.assertNotIn("SteamAPI_ISteamUGC_SubscribeItem", api.METHODS)
 

@@ -266,6 +266,11 @@ class Session:
         if name.endswith("_GetAchievementName"):
             require(inputs[1] < 100000)
         if name in ("SteamAPI_ISteamUGC_SendQueryUGCRequest", "SteamAPI_ISteamUGC_ReleaseQueryUGCRequest"):
+            # The documented invalid handle can propagate through a game's
+            # startup code after either a policy refusal or a client error.
+            # Neither sending nor releasing it should tear down other APIs.
+            if inputs[1] == UINT64:
+                return 0, b""
             require(self.queries.get(inputs[1]) == inputs[0], "Unknown Workshop query")
         if name == "SteamAPI_ManualDispatch_RunFrame":
             self.check_pipe(args[0])
@@ -384,11 +389,22 @@ class Session:
             account, which, match, order, creator, consumer, page = struct.unpack("<IiiiIII", data)
             # Permit only the signed-in user's subscribed items for this
             # verified game. Downloads, file paths and mutations stay out.
-            if (account != self.steam_id & 0xffffffff or which != 6 or
-                    creator not in (0, self.app) or consumer != self.app or
-                    not 1 <= page <= 32 or not -1 <= match <= 13 or
-                    not 0 <= order <= 6 or len(self.queries) >= 16):
-                self.report("Refused out-of-scope Workshop query")
+            scope = (
+                ("owner", account == self.steam_id & 0xffffffff),
+                ("list", which == 6),
+                ("creator", creator in (0, self.app)),
+                ("consumer", consumer == self.app),
+                ("page", 1 <= page <= 32),
+                ("type", -1 <= match <= 13),
+                ("order", 0 <= order <= 6),
+                ("limit", len(self.queries) < 16),
+            )
+            refusals = [key for key, valid in scope if not valid]
+            if refusals:
+                reason = "Refused Workshop query: " + ", ".join(refusals)
+                if reason not in self.observed:
+                    self.observed.add(reason)
+                    self.report(reason)
                 return UINT64, b""
             handle = self.invoke(name, U64, [PTR, U32, I32, I32, I32, U32, U32, U32],
                                  obj, account, which, match, order, creator, consumer, page)
