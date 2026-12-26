@@ -49,6 +49,8 @@ python3 -B scripts/sync.py --checkout mesa-kosmickrisp,dxmt
 python3 -B scripts/sync.py --verify
 ```
 
+`--verify` checks the HEAD of each local dependency checkout and the third-party notices. Missing optional checkouts are fine. Rerun the sync for any incomplete checkout. Edits under `vendor/` do not automatically enter the default IPA build. [`device.py`](Tools/Build/device.py) uses a verified base archive, the adapters in this repository and the prebuilt components pinned by the [engine lock](Tools/Build/engine.lock.json). Review the [build steps](Docs/构建.md) before changing runtime inputs.
+
 ### Organization Repositories
 
 | Group | Repositories | Scope |

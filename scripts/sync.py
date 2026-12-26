@@ -10,23 +10,60 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_PATH = ROOT / "deps.lock.json"
+GENERATOR = ROOT / "scripts/gen_notices.py"
+SHA = re.compile(r"[0-9a-fA-F]{40}")
 
 
 def load_lock() -> dict:
-    return json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+    lock = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+    if not isinstance(lock, dict) or not isinstance(lock.get("dependencies"), dict):
+        raise ValueError("deps.lock.json: expected a dependencies object")
+    return lock
 
 
-def git_head(path: Path) -> str | None:
+def dependency_error(dep: dict) -> str | None:
+    if not isinstance(dep, dict):
+        return "expected a dependency object"
+    for field in ("repo", "url", "ssh_url", "branch", "commit", "path", "license", "mode"):
+        if not isinstance(dep.get(field), str) or not dep[field].strip():
+            return f"missing or invalid required field '{field}'"
+    if not SHA.fullmatch(dep["commit"]):
+        return "expected a full 40-char hex commit SHA"
+    if not isinstance(dep.get("profiles", []), list):
+        return "expected a list of profiles"
+    return None
+
+
+def git(path: Path, *args: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
+    # Never let a broken .git directory fall back to the enclosing GLaDiOS repository.
+    return subprocess.run(["git", "-C", str(path), "--git-dir=.git", *args],
+                          check=check, capture_output=capture, text=True)
+
+
+def git_commit(path: Path, ref: str = "HEAD") -> str | None:
     if not (path / ".git").exists():
         return None
-    res = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], capture_output=True, text=True)
+    res = git(path, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False, capture=True)
     return res.stdout.strip() if res.returncode == 0 else None
+
+
+def checkout_status(dep: dict) -> tuple[bool, str]:
+    path = ROOT / dep["path"]
+    if not path.exists():
+        return True, "not checked out (uses prebuilt)"
+    head = git_commit(path)
+    if head is None:
+        return False, f"INCOMPLETE checkout at {dep['path']} (no valid Git HEAD)"
+    if head != dep["commit"].lower():
+        return False, f"checked out @ {head[:10]} (DRIFTED != {dep['commit'][:10]})"
+    return True, f"checked out @ {head[:10]} (OK)"
 
 
 def cmd_list(lock: dict) -> int:
@@ -38,60 +75,69 @@ def cmd_list(lock: dict) -> int:
     print(f"  {'NAME':<22} {'VISIBILITY':<10} {'BRANCH':<14} {'LOCKED SHA':<12} {'LOCAL STATUS'}")
     print("  " + "-" * 80)
     for name, dep in lock["dependencies"].items():
-        local_path = ROOT / dep["path"]
-        head = git_head(local_path)
-        if head is None:
-            status = "not checked out (uses prebuilt)"
-        elif head == dep["commit"]:
-            status = f"checked out @ {head[:10]} (OK)"
-        else:
-            status = f"checked out @ {head[:10]} (DRIFTED != {dep['commit'][:10]})"
-        print(f"  {name:<22} {dep['visibility']:<10} {dep['branch']:<14} {dep['commit'][:10]:<12} {status}")
+        if error := dependency_error(dep):
+            print(f"  {name:<22} INVALID: {error}")
+            continue
+        _, status = checkout_status(dep)
+        print(f"  {name:<22} {dep.get('visibility', '-'):<10} {dep['branch']:<14} {dep['commit'][:10]:<12} {status}")
+    if not GENERATOR.is_file():
+        print("Warning: missing scripts/gen_notices.py", file=sys.stderr)
     return 0
 
 
-def sync_repo(name: str, dep: dict, protocol: str, depth: int) -> None:
+def require_clean(name: str, dest: Path) -> None:
+    # A clean git init with no HEAD can be resumed after an interrupted fetch.
+    if git(dest, "status", "--porcelain", "--untracked-files=normal", capture=True).stdout:
+        raise ValueError(f"{name}: commit or stash local changes in {dest.relative_to(ROOT)} before syncing")
+
+
+def needs_sync(name: str, dep: dict) -> bool:
+    dest = ROOT / dep["path"]
+    if not (dest / ".git").exists():
+        if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
+            raise ValueError(f"{name}: refusing to initialize non-empty path {dep['path']}")
+        return True
+    if git_commit(dest) == dep["commit"].lower():
+        print(f"  [OK] {name} already at {dep['commit'][:10]}")
+        return False
+    require_clean(name, dest)
+    return True
+
+
+def fetch_repo(name: str, dep: dict, protocol: str, depth: int) -> None:
     dest = ROOT / dep["path"]
     url = dep["ssh_url"] if protocol == "ssh" else dep["url"]
-    commit = dep["commit"]
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    commit = dep["commit"].lower()
     if not (dest / ".git").exists():
         print(f"==> Cloning {dep['repo']} -> {dep['path']} ({commit[:10]})", flush=True)
+        dest.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "-q", str(dest)], check=True)
-        subprocess.run(["git", "-C", str(dest), "remote", "add", "origin", url], check=True)
-    else:
-        subprocess.run(["git", "-C", str(dest), "remote", "set-url", "origin", url], check=True)
+        git(dest, "remote", "add", "origin", url)
 
-    current = git_head(dest)
-    if current == commit:
-        print(f"  [OK] {name} already at {commit[:10]}")
-        return
-
+    # Fetch from the lock without changing a contributor's origin (which may be a fork).
     print(f"==> Fetching {dep['repo']} @ {commit[:10]} (depth={depth})", flush=True)
-    fetch_cmd = ["git", "-C", str(dest), "fetch", "--depth", str(depth), "origin", commit]
-    res = subprocess.run(fetch_cmd)
-    if res.returncode != 0:
-        # Fallback to fetching branch head if server disallows direct SHA fetch
-        subprocess.run(["git", "-C", str(dest), "fetch", "--depth", str(depth), "origin", dep["branch"]], check=True)
-    subprocess.run(["git", "-C", str(dest), "checkout", "--detach", commit], check=True)
-    print(f"  [OK] {name} synced to {commit[:10]}")
+    fetch = ("fetch", "--depth", str(depth), "--", url)
+    if git(dest, *fetch, commit, check=False).returncode:
+        # Some servers disallow direct SHA fetches. The branch must still contain the pin.
+        git(dest, *fetch, dep["branch"])
+    if git_commit(dest, commit) != commit:
+        raise ValueError(f"{name}: locked commit {commit} unavailable at depth {depth}")
 
 
 def cmd_verify(lock: dict) -> int:
     errors = []
     for name, dep in lock["dependencies"].items():
-        for field in ("repo", "url", "ssh_url", "branch", "commit", "path", "license"):
-            if not dep.get(field):
-                errors.append(f"{name}: missing required field '{field}'")
-        if len(dep.get("commit", "")) != 40:
-            errors.append(f"{name}: commit '{dep.get('commit')}' is not a full 40-char SHA")
-        head = git_head(ROOT / dep["path"])
-        if head is not None and head != dep["commit"]:
-            errors.append(f"{name}: local checkout {head[:10]} != locked {dep['commit'][:10]}")
+        if error := dependency_error(dep):
+            errors.append(f"{name}: {error}")
+            continue
+        ok, status = checkout_status(dep)
+        if not ok:
+            errors.append(f"{name}: {status}")
 
-    gen = ROOT / "scripts/gen_notices.py"
-    if gen.is_file():
-        res = subprocess.run([sys.executable, "-B", str(gen), "--check"])
+    if not GENERATOR.is_file():
+        errors.append("missing scripts/gen_notices.py; cannot verify THIRD-PARTY-NOTICES.md")
+    elif not errors:
+        res = subprocess.run([sys.executable, "-B", str(GENERATOR), "--check"])
         if res.returncode != 0:
             errors.append("THIRD-PARTY-NOTICES.md is out of sync with deps.lock.json (run scripts/gen_notices.py --write)")
 
@@ -108,14 +154,16 @@ def cmd_bump(lock: dict, name: str, new_sha: str) -> int:
     if name not in lock["dependencies"]:
         print(f"Unknown dependency: {name}", file=sys.stderr)
         return 2
-    if len(new_sha) != 40 or not all(c in "0123456789abcdef" for c in new_sha.lower()):
+    if not SHA.fullmatch(new_sha):
         print(f"Expected full 40-char hex commit SHA, got: {new_sha}", file=sys.stderr)
         return 2
+    if not GENERATOR.is_file():
+        raise ValueError("missing scripts/gen_notices.py; cannot regenerate THIRD-PARTY-NOTICES.md")
     old = lock["dependencies"][name]["commit"]
     lock["dependencies"][name]["commit"] = new_sha.lower()
     LOCK_PATH.write_text(json.dumps(lock, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"Bumped {name}: {old[:10]} -> {new_sha[:10]}")
-    subprocess.run([sys.executable, "-B", str(ROOT / "scripts/gen_notices.py"), "--write"], check=True)
+    subprocess.run([sys.executable, "-B", str(GENERATOR), "--write"], check=True)
     return 0
 
 
@@ -140,27 +188,42 @@ def main() -> int:
         return cmd_verify(lock)
     if args.list or (not args.profile and not args.checkout):
         return cmd_list(lock)
+    if args.profile == "app":
+        print("Profile 'app': no dependency source repos required. Use Tools/Build/device.py to fetch verified prebuilt artifacts.")
+        return 0
+    if args.depth < 1:
+        parser.error("--depth must be positive")
 
+    dependencies = lock["dependencies"]
     targets: list[str] = []
-    if args.profile:
-        if args.profile == "app":
-            print("Profile 'app': no dependency source repos required. Use Tools/Build/device.py to fetch verified prebuilt artifacts.")
-            return 0
-        for name, dep in lock["dependencies"].items():
-            if args.profile in dep.get("profiles", []):
-                targets.append(name)
+    for name, dep in dependencies.items():
+        if error := dependency_error(dep):
+            raise ValueError(f"deps.lock.json: {name}: {error}")
+        if args.profile and args.profile in dep.get("profiles", []):
+            targets.append(name)
     if args.checkout:
         for name in [x.strip() for x in args.checkout.split(",") if x.strip()]:
-            if name not in lock["dependencies"]:
+            if name not in dependencies:
                 print(f"Unknown dependency '{name}'. Run --list to see available names.", file=sys.stderr)
                 return 2
             if name not in targets:
                 targets.append(name)
 
-    for name in targets:
-        sync_repo(name, lock["dependencies"][name], args.protocol, args.depth)
+    # Check all worktrees and fetch all pins before switching the first checkout.
+    pending = {name: dependencies[name] for name in targets if needs_sync(name, dependencies[name])}
+    for name, dep in pending.items():
+        fetch_repo(name, dep, args.protocol, args.depth)
+    for name, dep in pending.items():
+        dest = ROOT / dep["path"]
+        require_clean(name, dest)  # A fetch can take long enough for local edits to appear.
+        commit = dep["commit"].lower()
+        git(dest, "checkout", "--detach", "--no-overwrite-ignore", commit)
+        print(f"  [OK] {name} synced to {commit[:10]}")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"sync.py: {exc}")
