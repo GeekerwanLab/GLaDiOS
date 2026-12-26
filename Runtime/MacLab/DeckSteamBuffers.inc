@@ -131,6 +131,19 @@ static int32_t usb_SteamAPI_ISteamInput_GetConnectedControllers(void *input, uin
     return (int32_t)p.result;
 }
 
+// SteamUGC016, 017 and 020 use a count of 64-bit IDs, not a byte count.
+// Do not read past either the caller's vector or a single USB reply.
+static uint32_t usb_SteamAPI_ISteamUGC_GetSubscribedItems(void *ugc, uint64_t *items, uint32_t count) {
+    if (!items && count) return 0;
+    uint32_t limit = DeckUSBMaxData / sizeof *items;
+    if (count > limit) count = limit;
+    DeckUSBPacket p = { .arg = {DeckUSBHandle(ugc), count} };
+    if (!DeckUSBInvoke(op_SteamAPI_ISteamUGC_GetSubscribedItems, &p) ||
+        p.result > count || p.length != p.result * sizeof *items) return 0;
+    if (p.length) memcpy(items, p.data, p.length);
+    return (uint32_t)p.result;
+}
+
 static uint64_t usb_SteamAPI_ISteamUGC_CreateQueryUserUGCRequest(void *ugc, uint32_t account,
         int32_t list, int32_t kind, int32_t order, uint32_t creator, uint32_t consumer, uint32_t page) {
     uint32_t fields[] = {account, (uint32_t)list, (uint32_t)kind, (uint32_t)order, creator, consumer, page};

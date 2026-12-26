@@ -123,6 +123,58 @@ class USBTests(unittest.TestCase):
         self.assertNotIn("SteamAPI_ISteamUGC_DownloadItem", api.METHODS)
         self.assertNotIn("SteamAPI_ISteamUGC_SubscribeItem", api.METHODS)
 
+    def test_scoped_subscriptions(self):
+        s = Session(None, 2868840, 0, lambda _: None)
+        ref = s.remember("steamugc", 510)
+        s.verified = True
+        get = "SteamAPI_ISteamUGC_GetSubscribedItems"
+        state = "SteamAPI_ISteamUGC_GetItemState"
+        s.invoke = lambda *_: self.fail("invalid Workshop request reached the client")
+        for bad in [[ref, MAX_DATA // 8 + 1, 0, 0], [ref, 1, 1, 0], [ref, 1, 0, 1]]:
+            with self.assertRaises(USBError):
+                s.buffered(get, bad, b"")
+
+        def invoke(name, result, types, obj, *args):
+            self.assertEqual(obj, 510)
+            if name == state:
+                self.assertEqual(args, (444,))
+                return 5
+            self.assertEqual(name, get)
+            items, count = args
+            self.assertGreaterEqual(len(items), count)
+            if count == 0:
+                return 0
+            items[0] = 444
+            return 1
+        s.invoke = invoke
+        with patch("steam_usb_host.time.monotonic", return_value=1):
+            self.assertEqual(s.dispatch(get, [ref, 10, 0, 0], b""), (1, struct.pack("<Q", 444)))
+            self.assertEqual(s.dispatch(state, [ref, 444, 0, 0], b""), (5, b""))
+            with self.assertRaises(USBError):
+                s.dispatch(state, [ref, 999, 0, 0], b"")
+            self.assertEqual(s.dispatch(get, [ref, 0, 0, 0], b""), (0, b""))
+            self.assertFalse(s.subscriptions)
+            s.invoke = lambda *_: 17
+            with self.assertRaises(USBError):
+                s.dispatch(get, [ref, 16, 0, 0], b"")
+
+    def test_action_handles(self):
+        s = Session(None, 2868840, 0, lambda _: None)
+        ref = s.remember("steaminput", 520)
+        s.verified = True
+        def invoke(name, result, types, *args):
+            self.assertEqual(args, (520, b"Jump"))
+            return 0x1122_3344_5566_7788
+        s.invoke = invoke
+        with patch("steam_usb_host.time.monotonic", return_value=1):
+            for action in ("ActionSet", "AnalogAction", "DigitalAction"):
+                name = "SteamAPI_ISteamInput_Get" + action + "Handle"
+                self.assertEqual(api.CALLS[name], "qhs")
+                self.assertEqual(s.dispatch(name, [ref, 0, 0, 0], b"Jump\0"), (0x1122_3344_5566_7788, b""))
+                for invalid in (b"\0", b"A" * 256 + b"\0", b"a\0b\0"):
+                    with self.assertRaises(USBError):
+                        s.dispatch(name, [ref, 0, 0, 0], invalid)
+
     def test_invalid_transport(self):
         for packet in (REQUEST.pack(65535, 0, 0, 0, 0, 0), REQUEST.pack(1, MAX_DATA+1, 0, 0, 0, 0),
                        b"short", REQUEST.pack(0, 4, 0, 0, 0, 0) + b"bad\0"):

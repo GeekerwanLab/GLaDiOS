@@ -123,6 +123,7 @@ class Session:
         self.initialized = self.verified = self.manual = self.pending = False
         self.outstanding = None
         self.queries = {}
+        self.subscriptions = set()
         self.warning_sinks = {}
         self.input = None
         self.interfaces = {}
@@ -254,6 +255,10 @@ class Session:
                 require(interface_kind(inputs[-1]) == expected, "Mismatched SDK getter")
         if name.startswith("SteamAPI_ISteamApps_") and sig == ["h", "u"]:
             require(inputs[1] in self.apps, "Unrelated app query refused")
+        if name == "SteamAPI_ISteamUGC_GetItemState":
+            require(inputs[1] in self.subscriptions, "Unknown Workshop item")
+        if name.startswith("SteamAPI_ISteamInput_Get") and name.endswith("Handle"):
+            require(0 < len(inputs[1]) <= 255, "Invalid action name")
         if name.endswith("_RequestUserStats"):
             require(inputs[1] == self.steam_id)
         if name.endswith("_GetAchievementName"):
@@ -363,6 +368,15 @@ class Session:
             count = self.invoke(name, I32, [PTR, PTR], obj, handles)
             require(0 <= count <= 16)
             return count, bytes(handles)[:8 * count]
+        if name == "SteamAPI_ISteamUGC_GetSubscribedItems":
+            require(not (size or data) and 0 <= index <= MAX_DATA // 8)
+            # The game can pass a zero-length array. Keep a non-null
+            # scratch slot on the Mac even when the requested size is 0.
+            items = (U64 * max(index, 1))()
+            count = self.invoke(name, U32, [PTR, PTR, U32], obj, items, index)
+            require(0 <= count <= index)
+            self.subscriptions = set(items[:count])
+            return count, bytes(items)[:8 * count]
         if name == "SteamAPI_ISteamUGC_CreateQueryUserUGCRequest":
             require(not (index or size) and len(data) == 28)
             account, which, match, order, creator, consumer, page = struct.unpack("<IiiiIII", data)
@@ -432,6 +446,7 @@ class Session:
         for handle, obj in self.queries.items():
             self.invoke("SteamAPI_ISteamUGC_ReleaseQueryUGCRequest", BOOL, [PTR, U64], obj, handle)
         self.queries.clear()
+        self.subscriptions.clear()
         if self.input:
             self.invoke("SteamAPI_ISteamInput_Shutdown", BOOL, [PTR], self.input)
             self.input = None

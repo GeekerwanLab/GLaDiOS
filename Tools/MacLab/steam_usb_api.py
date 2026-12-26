@@ -39,6 +39,9 @@ CALLS = {
     "SteamAPI_ISteamInput_Init": "bhb",
     "SteamAPI_ISteamInput_Shutdown": "bh",
     "SteamAPI_ISteamInput_RunFrame": "vhb",
+    "SteamAPI_ISteamInput_GetActionSetHandle": "qhs",
+    "SteamAPI_ISteamInput_GetAnalogActionHandle": "qhs",
+    "SteamAPI_ISteamInput_GetDigitalActionHandle": "qhs",
     "SteamAPI_ISteamUGC_SendQueryUGCRequest": "qhq",
     "SteamAPI_ISteamUGC_ReleaseQueryUGCRequest": "bhq",
     "SteamInternal_FindOrCreateUserInterface": "his",
@@ -97,6 +100,7 @@ for interface, functions in {
 SPECIAL = (
     "SteamInternal_SteamAPI_Init", "SteamAPI_InitFlat",
     "SteamAPI_ISteamClient_SetWarningMessageHook", "SteamAPI_ISteamUtils_SetWarningMessageHook",
+    "SteamAPI_ISteamUGC_GetSubscribedItems",
     "SteamAPI_ISteamInput_GetConnectedControllers", "SteamAPI_ISteamUGC_CreateQueryUserUGCRequest",
     "SteamAPI_ManualDispatch_GetNextCallback", "SteamAPI_ManualDispatch_GetAPICallResult",
     "SteamAPI_ISteamApps_BGetDLCDataByIndex", "SteamAPI_ISteamApps_GetCurrentBetaName",
