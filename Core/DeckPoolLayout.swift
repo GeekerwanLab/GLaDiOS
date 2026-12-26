@@ -85,10 +85,6 @@ enum DeckPoolLayout {
         return result
     }
 
-    private static func keys(_ text: String) -> Set<String> {
-        Set(assignments(text).keys)
-    }
-
     private static func controlsPool(_ key: String) -> Bool {
         // Retry changes the attempt count only. Auto-tune may add it after
         // a failed placement. It must not displace the main or FEX pools.
@@ -97,29 +93,32 @@ enum DeckPoolLayout {
             || key == "env.BCD_WK_EARLY_MIB" || key == "env.MADEIRA_NO_EXE_WINDOW"
     }
 
-    private static func fileKeys(_ url: URL?) -> Set<String>? {
-        guard let url, FileManager.default.fileExists(atPath: url.path) else { return [] }
-        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? file.close() }
+    private static func fileSettings(_ url: URL?) -> (values: [String: Substring], mergedBytes: Int)? {
+        guard let url, FileManager.default.fileExists(atPath: url.path) else { return ([:], 0) }
         do {
-            // FileHandle returns nil at EOF for an empty profile. No keys are
-            // specified in that case. Read errors still suppress defaults.
-            let data = try file.read(upToCount: 65537) ?? Data()
-            guard data.count <= 65536, let text = String(data: data, encoding: .utf8) else { return nil }
-            return keys(text)
+            let info = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard info[.type] as? FileAttributeType == .typeRegular,
+                  let size = info[.size] as? NSNumber, size.uint64Value <= 65_536 else { return nil }
+            // Use the writer's URL decoder. BOM handling can differ across Foundation versions.
+            let text = try String(contentsOf: url, encoding: .utf8)
+            guard text.utf8.count <= 65_536 else { return nil }
+            // MadeiraConfig.applyGame appends the profile after this separator.
+            let header = "# BCD: the game's own file (\(url.lastPathComponent)), after the lines above so it wins\n"
+            let suffix = header.utf8.count + text.utf8.count + (text.isEmpty || text.hasSuffix("\n") ? 0 : 1)
+            return (assignments(text), suffix)
         } catch { return nil }
     }
 
     static func permitsDefaults(_ url: URL) -> Bool {
-        fileKeys(url)?.contains(where: controlsPool) == false
+        fileSettings(url)?.values.keys.contains(where: controlsPool) == false
     }
 
     static func settings(_ text: String?, steamID: Int?, active: URL?, global: URL?,
                          dockGame: Int? = nil) -> String? {
         if steamID == phantomID, dockGame == phantomID {
-            guard let profile = fileKeys(active), let general = fileKeys(global) else { return text }
+            guard let profile = fileSettings(active), let general = fileSettings(global) else { return text }
             let launch = assignments(text ?? "")
-            let specified = Set(launch.keys).union(profile).union(general)
+            let specified = Set(launch.keys).union(profile.values.keys).union(general.values.keys)
             // Stock auto-tune and per-game options may already set individual
             // switches. Do not append a second value, even for an empty key.
             // PBZ's voxelization shaders require the specialized vertex entry
@@ -135,34 +134,64 @@ enum DeckPoolLayout {
             // A zero GPU duration makes the startup benchmark increase its
             // workload until the GameThread can no longer finish within its budget.
             if !specified.contains("query-timestamps") { lines.append("query-timestamps = 2") }
-            // PFV-1A causes a yellow cast and missing shadows in PBZ's bamboo grove.
-            // Keep the base render-target compression policy and respect explicit overrides.
-            if !specified.contains("d3d12-pfv-1a"), !specified.contains("env.MADEIRA_D3D12_PFV_1A") {
-                lines.append("d3d12-pfv-1a = 0")
-            }
             if !specified.contains(where: controlsPool) {
                 lines.append(poolConfig(phantomMain))
                 if !specified.contains("pool-split-retry") { lines.append("pool-split-retry = 1") }
                 for key in ["env.MADEIRA_POOL_LOW_IMAGES", "env.MADEIRA_POOL_RECYCLE_IMAGES"]
                     where !specified.contains(key) { lines.append(key + " = 1") }
             }
-            // Match the resolved session, since a saved XeSS preference may be inactive.
-            // The profile is applied last and can replace either part of the plan.
-            if !specified.contains("xess-psv"),
-               !profile.contains("bcd-fx-backend"), !profile.contains("bcd-fx-plan"),
+            // The native reader reserves one byte of its 64 KiB buffer for NUL.
+            // Count UTF-8 bytes after all original defaults, including each LF.
+            let prefix = text.map { $0.utf8.count + 1 } ?? 0
+            var used = lines.reduce(prefix + profile.mergedBytes) { $0 + $1.utf8.count + 1 }
+            func appendIfRoom(_ option: String) {
+                let bytes = option.utf8.count + 1
+                guard used + bytes <= 65_535 else { return }
+                lines.append(option)
+                used += bytes
+            }
+            // PFV-1A causes a yellow cast and missing shadows in PBZ's bamboo grove.
+            // Keep the base render-target compression policy and respect explicit overrides.
+            if !specified.contains("d3d12-pfv-1a"), !specified.contains("env.MADEIRA_D3D12_PFV_1A") {
+                appendIfRoom("d3d12-pfv-1a = 0")
+            }
+            // Only a resolved XeSS session may opt in. The active game profile
+            // can override either field, and stale plans may survive turning FX off.
+            let mode = profile.values["bcd-fx-mode"] ?? launch["bcd-fx-mode"] ?? general.values["bcd-fx-mode"]
+            if !specified.contains("xess-psv"), mode?.trimmingCharacters(in: .whitespaces) != "off",
+               profile.values["bcd-fx-backend"] == nil, profile.values["bcd-fx-plan"] == nil,
                launch["bcd-fx-backend"]?.trimmingCharacters(in: .whitespaces) == "xess",
-               launch["bcd-fx-plan"]?.trimmingCharacters(in: .whitespaces).isEmpty == false {
-                lines.append("xess-psv = 1")
+               validXeSSPlan(launch["bcd-fx-plan"]) {
+                appendIfRoom("xess-psv = 1")
             }
             guard !lines.isEmpty else { return text }
             return (text.map { $0 + "\n" } ?? "") + lines.joined(separator: "\n")
         }
-        guard steamID == 2358720, !keys(text ?? "").contains(where: controlsPool) else { return text }
+        guard steamID == 2358720, !assignments(text ?? "").keys.contains(where: controlsPool) else { return text }
         let reply = NSMutableDictionary(dictionary: ["query": true])
         NotificationCenter.default.post(name: handoff, object: reply)
         guard reply["default"] as? Bool == true,
               active.map(permitsDefaults) ?? true, global.map(permitsDefaults) ?? true else { return text }
         return (text.map { $0 + "\n" } ?? "") + baseConfig
+    }
+
+    // This policy also builds in the early launcher without the FX module.
+    // Match the six dimensions and per-stage bounds of bcd_fx_plan_locked.
+    private static func validXeSSPlan(_ raw: Substring?) -> Bool {
+        guard let text = raw?.trimmingCharacters(in: .whitespaces), text.utf8.count <= 29 else { return false }
+        let fields = text.split(separator: ",", omittingEmptySubsequences: false)
+        guard fields.count == 6 else { return false }
+        var sizes: [Int] = []
+        for field in fields {
+            guard (1...4).contains(field.utf8.count),
+                  field.utf8.allSatisfy({ (48...57).contains($0) }), let size = Int(field) else { return false }
+            sizes.append(size)
+        }
+        guard sizes[0] >= 256, sizes[1] >= 160, sizes[4] <= 8192, sizes[5] <= 8192 else { return false }
+        for i in 0..<4 where sizes[i + 2] < sizes[i] || sizes[i + 2] > 2 * sizes[i] {
+            return false
+        }
+        return true
     }
 
     // The constructor reserves the 128 MiB executable window and a 16 MiB
