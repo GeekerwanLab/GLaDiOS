@@ -95,14 +95,15 @@ enum DeckPoolLayout {
 
     private static func fileSettings(_ url: URL?) -> (values: [String: Substring], mergedBytes: Int)? {
         guard let url, FileManager.default.fileExists(atPath: url.path) else { return ([:], 0) }
-        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? file.close() }
         do {
-            let data = try file.read(upToCount: 65537) ?? Data()
-            guard data.count <= 65536, let text = String(data: data, encoding: .utf8) else { return nil }
+            let info = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard info[.type] as? FileAttributeType == .typeRegular,
+                  let size = info[.size] as? NSNumber, size.uint64Value <= 65_536 else { return nil }
+            // Use the writer's URL decoder. BOM handling can differ across Foundation versions.
+            let text = try String(contentsOf: url, encoding: .utf8)
+            guard text.utf8.count <= 65_536 else { return nil }
             // MadeiraConfig.applyGame appends the profile after this separator.
             let header = "# BCD: the game's own file (\(url.lastPathComponent)), after the lines above so it wins\n"
-            // Count the decoded UTF-8 text, since a leading BOM can be consumed on read.
             let suffix = header.utf8.count + text.utf8.count + (text.isEmpty || text.hasSuffix("\n") ? 0 : 1)
             return (assignments(text), suffix)
         } catch { return nil }
