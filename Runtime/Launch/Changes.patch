@@ -1,0 +1,1841 @@
+diff --git a/app/Madeira/BCDAchievements/BCDAchievementLive.swift b/app/Madeira/BCDAchievements/BCDAchievementLive.swift
+index f6e4a7a..112afc5 100644
+--- a/app/Madeira/BCDAchievements/BCDAchievementLive.swift
++++ b/app/Madeira/BCDAchievements/BCDAchievementLive.swift
+@@ -33,7 +33,7 @@ import Foundation
+         return .ready
+     }
+     func fetch(appID: UInt32) async throws -> [BCDAchievementRow] {
+-        let result = try await steam.achievementRows(appID: appID, language: "english")
++        let result = try await steam.achievementRows(appID: appID, language: "schinese")
+         return result.map { row in
+             let status: BCDAchievementRow.Status
+             switch row.unlock {
+diff --git a/app/Madeira/BCDDockLive.swift b/app/Madeira/BCDDockLive.swift
+index b206110..de8b3e4 100644
+--- a/app/Madeira/BCDDockLive.swift
++++ b/app/Madeira/BCDDockLive.swift
+@@ -96,13 +96,16 @@ struct BCDDockLiveSection: View {
+         next.components = components
+ 
+         next.installsChoice = DockInstallers.choiceEnabled
++        func displayTitle(_ id:Int,_ raw:String) -> String {
++            SteamOwnedLibrary.shared.game(id)?.catalogName ?? BCDSteamNames.title(id,raw,nil)
++        }
+         next.installGames = dock.games.compactMap { game in
+             guard let programs = dock.installPrograms[game.id] else { return nil }
+-            return BCDDockInstallGame(id: game.id, name: game.name, programs: programs,
++            return BCDDockInstallGame(id: game.id, name: displayTitle(game.id,game.name), programs: programs,
+                                       runNext: dock.installRunNext[game.id] ?? true,
+                                       pending: dock.installRequest[game.id].map(Self.request))
+         }
+-        next.games = dock.games.map { BCDDockGame(id: $0.id, name: $0.name, installed: $0.installed) }
++        next.games = dock.games.map { BCDDockGame(id: $0.id, name: displayTitle($0.id,$0.name), installed: $0.installed) }
+         next.compactPool = dock.compactPool
+         next.lastResult = dock.status
+         if next != state { state = next }
+diff --git a/app/Madeira/BCDGamePage.swift b/app/Madeira/BCDGamePage.swift
+index 2e14f27..4d21f90 100644
+--- a/app/Madeira/BCDGamePage.swift
++++ b/app/Madeira/BCDGamePage.swift
+@@ -570,6 +570,7 @@ struct BCDGameDetails: Equatable {
+     func configText(for game: BCDGame) -> String?
+     func saveConfig(_ text: String, for game: BCDGame)
+     /// Find on Steam: the store's games whose name matches.
++    func knownStoreGames(_ text: String) -> [BCDStoreMatch]
+     func searchStore(_ text: String) async throws -> [BCDStoreMatch]
+     /// The game takes the match's name and the store's pictures (its own cover picture goes).
+     func useStoreMatch(_ match: BCDStoreMatch, for game: BCDGame)
+@@ -586,6 +587,7 @@ struct BCDGameDetails: Equatable {
+ }
+ 
+ extension BCDGameDetailBackend {
++    func knownStoreGames(_ text: String) -> [BCDStoreMatch] { [] }
+     func approveTuning(_ game: BCDGame) {}
+     func setWallpaper(from file: URL, for game: BCDGame) async throws { throw BCDGameError("A wallpaper cannot be set here.") }
+     func toggleDesktopShortcut(_ game: BCDGame) throws -> Bool { false }
+@@ -2779,7 +2781,7 @@ private struct BCDGameOptionsList: View {
+         case .recommended: return "Recommended settings"
+         case .tuning: return "Auto-tune"
+         case .config: return "Game config"
+-        case .storeSearch: return "Find on Steam"
++        case .storeSearch: return "在 Steam 中查找"
+         }
+     }
+ 
+@@ -3626,10 +3628,10 @@ private struct BCDGameStoreSearchPage: View {
+ 
+     var body: some View {
+         VStack(alignment: .leading, spacing: 10) {
+-            Text("Look this game up in Steam's store. The one you choose gives it its name and the store's pictures.")
++            Text("用中英文名称或已拥有游戏的 AppID 搜索。选择后会使用对应的游戏名和商店图片。")
+                 .font(BCDStyle.body(14)).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+             HStack(spacing: 10) {
+-                TextField("Name", text: $query)
++                TextField("游戏名或 AppID", text: $query)
+                     .font(BCDStyle.body(16))
+                     .submitLabel(.search)
+                     .onSubmit(search)
+@@ -3637,7 +3639,7 @@ private struct BCDGameStoreSearchPage: View {
+                     .padding(.horizontal, 14).frame(height: 46)
+                     .background(BCDStyle.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(BCDStyle.stroke, lineWidth: 1))
+-                Button(action: search) { Label("Search", systemImage: "magnifyingglass") }
++                Button(action: search) { Label("搜索", systemImage: "magnifyingglass") }
+                     .buttonStyle(BCDGameChipStyle(height: 46))
+                     .bcdFocusable("game.panel.search", cornerRadius: 23, action: search)
+                     .id("game.panel.search")
+@@ -3652,8 +3654,8 @@ private struct BCDGameStoreSearchPage: View {
+     @ViewBuilder private var status: some View {
+         switch phase {
+         case .idle, .found: EmptyView()
+-        case .searching: line("Looking in Steam's store…", warning: false)
+-        case .nothing: line("Nothing found. Try another name.", warning: false)
++        case .searching: line("正在搜索 Steam 商店…", warning: false)
++        case .nothing: line("未找到匹配的游戏，请换个名称试试。", warning: false)
+         case .failed(let why): line(why, warning: true)
+         }
+     }
+@@ -3672,17 +3674,25 @@ private struct BCDGameStoreSearchPage: View {
+ 
+     private func look(_ name: String) async {
+         guard !name.isEmpty, let backend = model.backend else { return }
++        results = backend.knownStoreGames(name)
+         phase = .searching
+         do {
+             let found = try await backend.searchStore(name)
+             try Task.checkCancellation()
+-            results = found
+-            phase = found.isEmpty ? .nothing : .found
++            let local = backend.knownStoreGames(name)
++            let cached = Set(local.map(\.id))
++            let pictures = Dictionary(found.compactMap { item in item.picture.map { (item.id,$0) } },
++                                      uniquingKeysWith: { first,_ in first })
++            results = local.map { item in
++                BCDStoreMatch(id:item.id,name:item.name,picture:pictures[item.id] ?? item.picture)
++            } + found.filter { !cached.contains($0.id) }
++            phase = results.isEmpty ? .nothing : .found
+         } catch is CancellationError {
+             return
+         } catch {
+-            results = []
+-            phase = .failed("Steam's store didn't answer. Try again in a moment, or set the name and the cover picture yourself.")
++            guard !Task.isCancelled else {return}
++            results = backend.knownStoreGames(name)
++            phase = .failed(results.isEmpty ? "Steam 商店暂时无法连接，可稍后重试或手动设置名称和封面。" : "商店连接失败，以下为本机已缓存的游戏。")
+         }
+     }
+ 
+diff --git a/app/Madeira/BCDGamePageLive.swift b/app/Madeira/BCDGamePageLive.swift
+index fa99dc8..f204f9a 100644
+--- a/app/Madeira/BCDGamePageLive.swift
++++ b/app/Madeira/BCDGamePageLive.swift
+@@ -367,6 +367,14 @@ import UniformTypeIdentifiers
+             // madeira-bcd (Porthole port, item 3): Apple frame interpolation, an experiment; the game's own line `vt-interpolation` (BCDVTInterp.swift).
+             settings.append(Self.line(BCDVTInterp.key, BCDVTInterp.title, profile, BCDVTInterp.choices, note: BCDVTInterp.note))
+         }
++        let fx = BCDLocalFXLive.controls(entry, profile)
++        if !fx.isEmpty {
++            let index = settings.firstIndex(where: { $0.id == "metalfx-upscale" }) ?? settings.count
++            if (profile.get(BCDLocalFX.key) ?? "") != "" {
++                settings.removeAll { $0.id == "metalfx-upscale" }
++            }
++            settings.insert(contentsOf:fx, at:min(index,settings.count))
++        }
+         return BCDGameSettingGroup(id: "display", title: "Display", symbol: "display", settings: settings,
+                                    headline: entry.resolution.replacingOccurrences(of: "x", with: " × ") + " · " + fps)
+     }
+@@ -691,25 +699,25 @@ import UniformTypeIdentifiers
+     private func languageSetting(_ appID: Int, _ owned: SteamOwnedGame?) -> BCDGameSetting {
+         let current = SteamLanguage.gameChoice(UInt32(appID)) ?? ""
+         let supported = Set((owned?.languages ?? []) + (owned?.depotLanguages ?? []))
+-        var list = [BCDGameChoice(value: "", label: "Follow Settings (\(SteamLanguage.name(SteamLanguage.download)))")]
++        var list = [BCDGameChoice(value: "", label: "跟随全局（\(SteamLanguage.name(SteamLanguage.download))）")]
+         for item in SteamLanguage.all where supported.isEmpty || supported.contains(item.code) || item.code == current {
+             list.append(BCDGameChoice(value: item.code, label: item.name))
+         }
+-        return BCDGameSetting(id: "language", title: "Game language", kind: .choice(list), value: current, defaultValue: "",
+-                              note: "The language Steam installs for this game, and the one it is told to start in. Follow Settings is Settings › All settings › Steam game language, English unless you changed it. A game without the language gets English. It applies to the next download, update or repair.")
++        return BCDGameSetting(id: "language", title: "游戏语言", kind: .choice(list), value: current, defaultValue: "",
++                              note: "默认优先简体中文。游戏缺少所选语言时按 Steam 提供的语言回退。下次下载、更新或修复时应用，不会自动替换已安装文件。")
+     }
+ 
+     /// Before the install of a Steam game: the language, and what the download takes.
+     private func downloadGroup(_ appID: Int, _ owned: SteamOwnedGame) -> BCDGameSettingGroup {
+         var settings = [languageSetting(appID, owned)]
+         if let bytes = owned.downloadBytes {
+-            settings.append(BCDGameSetting(id: "downloadsize", title: "Download size", kind: .info, value: "About " + BCDFormat.bytes(Int64(clamping: bytes)),
+-                                           note: "Steam's figure for the depots this install takes. Depots shared from another game count nothing here."))
++            settings.append(BCDGameSetting(id: "downloadsize", title: "下载大小", kind: .info, value: "约 " + BCDFormat.bytes(Int64(clamping: bytes)),
++                                           note: "按 Steam 列出的安装内容估算，已与其他游戏共享的数据不重复计算。"))
+         }
+         if let bytes = owned.installBytes {
+-            settings.append(BCDGameSetting(id: "installsize", title: "Size on this device", kind: .info, value: "About " + BCDFormat.bytes(Int64(clamping: bytes))))
++            settings.append(BCDGameSetting(id: "installsize", title: "预计占用空间", kind: .info, value: "约 " + BCDFormat.bytes(Int64(clamping: bytes))))
+         }
+-        return BCDGameSettingGroup(id: "download", title: "Download", symbol: "arrow.down.circle", settings: settings,
++        return BCDGameSettingGroup(id: "download", title: "下载", symbol: "arrow.down.circle", settings: settings,
+                                    headline: SteamLanguage.name(SteamLanguage.download(for: UInt32(appID))))
+     }
+ 
+@@ -807,12 +815,12 @@ import UniformTypeIdentifiers
+             settings.append(languageSetting(appID, owned))
+             let recorded = SteamGamesModel.shared.languages[appID]
+             if let recorded {
+-                settings.append(BCDGameSetting(id: "langinstalled", title: "Installed language", kind: .info, value: SteamLanguage.name(recorded)))
++                settings.append(BCDGameSetting(id: "langinstalled", title: "已安装语言", kind: .info, value: SteamLanguage.name(recorded)))
+             }
+             if steam.downloads[appID] == nil, steam.signedIn,
+                let wanted = owned?.languageToDownload(recorded: recorded, installedDepots: SteamGamesModel.shared.depots[appID] ?? []) {
+-                settings.append(BCDGameSetting(id: "langdownload", title: "Download in \(SteamLanguage.name(wanted))", kind: .action,
+-                                               note: "Adds the game's \(SteamLanguage.name(wanted)) content and tells Steam to start it in that language. The files of the current language stay."))
++                settings.append(BCDGameSetting(id: "langdownload", title: "下载并使用\(SteamLanguage.name(wanted))", kind: .action,
++                                               note: "补充\(SteamLanguage.name(wanted))内容并通知 Steam 使用该语言启动，保留现有语言文件。"))
+             }
+         }
+         // Steam Workshop (BCDWorkshopView.swift, BCDSteamWorkshop/): a row for an installed game Steam has not said has no Workshop. It opens the
+@@ -858,9 +866,9 @@ import UniformTypeIdentifiers
+         }
+         // Find on Steam, for a game added by hand: a Steam game is its store page already.
+         if !steamGame && !gog {
+-            settings.append(BCDGameSetting(id: "findstore", title: "Find on Steam", kind: .opens(.storeSearch),
+-                                           value: entry.steamID == nil ? "" : "Found",
+-                                           note: "Looks the game up in Steam's store, for its name and the store's pictures."))
++            settings.append(BCDGameSetting(id: "findstore", title: "在 Steam 中查找", kind: .opens(.storeSearch),
++                                           value: entry.steamID == nil ? "" : "已关联",
++                                           note: "从游戏库或 Steam 商店获取游戏名和图片。"))
+         }
+         settings.append(BCDGameSetting(id: "cover", title: entry.coverFile == nil ? "Choose a cover picture" : "Choose another cover picture",
+                                        kind: .opens(.coverPicture), note: "A picture from Files, shown in place of the store's."))
+@@ -1171,6 +1179,10 @@ import UniformTypeIdentifiers
+     }
+ 
+     func set(_ setting: String, to value: String, for game: BCDGame) {
++        if BCDLocalFX.settings.contains(setting) {
++            if let safe = BCDLocalFXLive.clean(setting, value) { setLine(game, setting, safe) }
++            return
++        }
+         if setting == BCDCloudPendingList.checkAction {   // madeira-bcd: the cloud page's Check again: Steam's comparison, which moves nothing
+             if !storeCloudOwns(game), let id = appID(game) { Task { await SteamOwnedLibrary.shared.checkCloud(id) } }
+             return
+@@ -1552,6 +1564,13 @@ import UniformTypeIdentifiers
+         if !LibraryModel.shared.entries.contains(where: { $0.id == entry.id }) { LibraryModel.shared.save(entry) }
+     }
+ 
++    func knownStoreGames(_ text:String) -> [BCDStoreMatch] {
++        guard SteamOwnedLibrary.enabled, SteamOwnedLibrary.shared.signedIn else { return [] }
++        return SteamCatalog.local(text,games:SteamOwnedLibrary.shared.owned).map {
++            BCDStoreMatch(id:$0.id,name:$0.name,picture:SteamCatalog.cover($0.id))
++        }
++    }
++
+     /// Steam's public store search (SteamCatalog): no account involved.
+     func searchStore(_ text: String) async throws -> [BCDStoreMatch] {
+         try await SteamCatalog.search(text).map { BCDStoreMatch(id: $0.id, name: $0.name, picture: $0.tiny_image.flatMap { URL(string: $0) }) }
+diff --git a/app/Madeira/BCDHUDLive.swift b/app/Madeira/BCDHUDLive.swift
+index ac4f49f..fce6273 100644
+--- a/app/Madeira/BCDHUDLive.swift
++++ b/app/Madeira/BCDHUDLive.swift
+@@ -156,6 +156,48 @@ final class BCDHUDState: ObservableObject {
+     private var lows: (low1: Double?, low01: Double?, worst: Double?, stutters: Int?) = (nil, nil, nil, nil)
+     private var lastClear: [Int] = []
+     private var pipeline = Pipeline()
++    // The launcher's saved geometry is intentionally different from the session.
++    // Read the two tiny receipts only at start or when a GPU size actually changes.
++    private var fxObserver: AnyCancellable?
++    private var fxChange = 0
++
++    private func watchFX(_ entry:LibraryEntry?) {
++        fxObserver=nil
++        fxChange &+= 1
++        guard let entry, entry.bits==64, entry.desktop != true else {return}
++        let values = GameProfile(windowsPath:entry.windowsPath).values
++        guard case .success(let plan?) = BCDLocalFX.plan(values,resolution:entry.resolution,screen:BCDLocalFXLive.pixels) else {return}
++        let id=String(format:"%016llx",CoverStore.stableHash(entry.windowsPath.lowercased()))
++        let path=values[BCDLocalFX.source] ?? "ngx"
++        guard (path == "native" || BCDLocalFXLive.capability.temporal),
++              (plan.middle == plan.output || BCDLocalFXLive.capability.spatial) else {return}
++        pipeline.renderSize = "目标 \(plan.middle)"
++        pipeline.outputSize = nil
++        pipeline.upscale = nil
++        if path == "ngx" { pipeline.gpuName = BCDLocalFXAdapter.card.name }
++        fxObserver=NotificationCenter.default.publisher(for:.init("BCDLocalFXCompleted"))
++            .receive(on:DispatchQueue.main)
++            .sink { [weak self] _ in self?.refreshFX(id) }
++        refreshFX(id)
++    }
++
++    private func refreshFX(_ id:String) {
++        guard let key=getenv("BCD_FX_RECEIPT"),String(cString:key)==id,
++              let token=getenv("BCD_FX_LAUNCH") else {return}
++        let nonce=String(cString:token)
++        fxChange &+= 1
++        let serial=fxChange
++        Task { [weak self] in
++            let sample=await Task.detached(priority:.utility) {
++                BCDLocalFXReceipt.read(id, matching:nonce)
++            }.value
++            guard let self, serial==self.fxChange, self.fxObserver != nil, let result=sample?.hud else{return}
++            self.pipeline.renderSize=result.0
++            self.pipeline.outputSize=result.1
++            self.pipeline.upscale=result.2
++        }
++    }
++
+ 
+     private struct Pipeline {
+         var api: String?, renderSize: String?, outputSize: String?, upscale: String?, frameGen: String?, gpuName: String?
+@@ -181,12 +223,14 @@ final class BCDHUDState: ObservableObject {
+         made.removeAll()
+         lastMade = nil
+         pipeline = Self.pipeline(for: model.activeEntry)
++        watchFX(model.activeEntry)
+         configure()
+         sample()
+         schedule()
+     }
+ 
+     func stop() {
++        fxObserver=nil; fxChange &+= 1
+         timer?.invalidate()
+         timer = nil
+         if gpuOn { madeira_gpu_meter_enable(0); gpuOn = false }
+diff --git a/app/Madeira/BCDLibraryView.swift b/app/Madeira/BCDLibraryView.swift
+index 2320865..d92a511 100644
+--- a/app/Madeira/BCDLibraryView.swift
++++ b/app/Madeira/BCDLibraryView.swift
+@@ -368,7 +368,10 @@ struct BCDLibraryView: View {
+             }
+         }
+         let words = query.trimmingCharacters(in: .whitespaces)
+-        if !words.isEmpty { list = list.filter { $0.title.localizedCaseInsensitiveContains(words) } }
++        if !words.isEmpty {
++            let search=BCDTitleMatch(words)
++            list=list.filter { $0.store == .steam ? search.matches($0.title,aliases:$0.searchAliases) : $0.title.localizedCaseInsensitiveContains(words) }
++        }
+         return sort.sorted(list)
+     }
+ 
+@@ -787,7 +790,10 @@ struct BCDDuoLibraryView: View {
+             }
+         }
+         let words = query.trimmingCharacters(in: .whitespaces)
+-        if !words.isEmpty { list = list.filter { $0.title.localizedCaseInsensitiveContains(words) } }
++        if !words.isEmpty {
++            let search=BCDTitleMatch(words)
++            list=list.filter { $0.store == .steam ? search.matches($0.title,aliases:$0.searchAliases) : $0.title.localizedCaseInsensitiveContains(words) }
++        }
+         return sort.sorted(list)
+     }
+ 
+diff --git a/app/Madeira/BCDLiveFrontEnd.swift b/app/Madeira/BCDLiveFrontEnd.swift
+index 060066e..1e26aa3 100644
+--- a/app/Madeira/BCDLiveFrontEnd.swift
++++ b/app/Madeira/BCDLiveFrontEnd.swift
+@@ -252,13 +252,13 @@ struct BCDLiveFrontEnd: View {
+     /// nothing in BCD's interface animates on its own.
+     @ViewBuilder private var cloudWaitNote: some View {
+         if let appID = steam.cloudWaitingFor {
+-            let name = SteamGamesModel.shared.games.first { $0.id == appID }?.name
+-                ?? steam.game(appID)?.name ?? "the game"
++            let name = steam.game(appID)?.catalogName ??
++                BCDSteamNames.title(appID, SteamGamesModel.shared.games.first { $0.id == appID }?.name ?? "本游戏",nil)
+             HStack(spacing: 10) {
+                 Image(systemName: "icloud.and.arrow.down").font(.system(size: 16, weight: .semibold))
+                     .foregroundStyle(BCDStyle.lavender)
+                     .accessibilityHidden(true)
+-                Text("Bringing \(name)'s saves up to date with Steam Cloud before it starts…")
++                Text("正在同步《\(name)》的 Steam 云存档，完成后将启动游戏…")
+                     .font(BCDStyle.label(14)).foregroundStyle(BCDStyle.text)
+                     .fixedSize(horizontal: false, vertical: true)
+             }
+diff --git a/app/Madeira/BCDLiveStore.swift b/app/Madeira/BCDLiveStore.swift
+index 561fefd..61b4ad2 100644
+--- a/app/Madeira/BCDLiveStore.swift
++++ b/app/Madeira/BCDLiveStore.swift
+@@ -424,6 +424,7 @@ import os
+             state = .notInstalled
+         }
+         var game = BCDGame(id: BCDLiveID.steam(item.id), title: item.name, store: .steam, state: state, size: size)
++        game.searchAliases = BCDSteamNames.aliases(item.id,raw:item.owned?.name,installed:installed?.name,alternate:entry?.title)
+         // Installed in a Steam library on an external drive (ExternalDrives.steamLibraries).
+         if let installed, ExternalDrives.driveName(library: installed.library) != nil { game.place = .externalDrive }
+         let playtime = account.playtime[item.id]
+@@ -489,7 +490,7 @@ import os
+     private func downloadList(names: [Int: String]) -> [BCDDownload] {
+         let rows = SteamOwnedLibrary.shared.downloads.map { appID, download -> (rank: Int, item: BCDDownload) in
+             let progress = download.progress
+-            var item = BCDDownload(id: BCDLiveID.steam(appID), title: names[appID] ?? "Steam game", store: .steam,
++            var item = BCDDownload(id: BCDLiveID.steam(appID), title: names[appID] ?? "Steam 游戏", store: .steam,
+                                    doneBytes: Int64(clamping: progress.doneBytes), totalBytes: Int64(clamping: progress.totalBytes),
+                                    bytesPerSecond: download.state == .active ? progress.bytesPerSecond : 0)
+             // A repair, an update or a moved game first reads the files already there (DepotDownloader.checkExisting, from Madeira #464).
+@@ -527,8 +528,8 @@ import os
+         var added = false
+         for (appID, before) in seenDownloads where now[appID] == nil {
+             guard before.state == .active, before.progress.phase == .finishing else { continue }
+-            let title = SteamOwnedLibrary.shared.game(appID)?.name
+-                ?? SteamGamesModel.shared.games.first { $0.id == appID }?.name ?? "Steam game"
++            let title = SteamOwnedLibrary.shared.game(appID)?.catalogName
++                ?? SteamGamesModel.shared.games.first { $0.id == appID }?.name ?? "Steam 游戏"
+             finished.insert(BCDFinishedDownload(id: BCDLiveID.steam(appID), title: title,
+                                                 bytes: Int64(clamping: before.progress.totalBytes), finished: Date()), at: 0)
+             added = true
+@@ -569,7 +570,7 @@ import os
+         metadata = Task { [weak self] in
+             for id in added where !Task.isCancelled { await library.refreshMetadata(id) }
+             for game in steam where !Task.isCancelled {
+-                await library.refreshSteamMetadata(game, title: account.game(game.id)?.name ?? game.name)
++                await library.refreshSteamMetadata(game, title: account.game(game.id)?.catalogName ?? BCDSteamNames.title(game.id,game.name,nil))
+             }
+             if self?.metadataRun == run { self?.metadata = nil }
+         }
+@@ -745,7 +746,7 @@ import os
+                 library.error = "Steam no longer lists this game as installed. BCD is reading Steam's installs again; try once more in a moment."
+                 return
+             }
+-            let title = SteamOwnedLibrary.enabled ? SteamOwnedLibrary.shared.game(appID)?.name ?? installed.name : installed.name
++            let title = SteamOwnedLibrary.enabled ? SteamOwnedLibrary.shared.game(appID)?.catalogName ?? BCDSteamNames.title(appID,installed.name,nil) : BCDSteamNames.title(appID,installed.name,nil)
+             let entry = library.steamEntry(installed, title: title)
+             if let blocker = SteamPlayCheck.blocker(entry) {
+                 library.error = blocker
+diff --git a/app/Madeira/BCDPresentFXLive.swift b/app/Madeira/BCDPresentFXLive.swift
+index 9fd6b18..ba09503 100644
+--- a/app/Madeira/BCDPresentFXLive.swift
++++ b/app/Madeira/BCDPresentFXLive.swift
+@@ -79,3 +79,423 @@ import os
+         LogStore.shared.log("[feel] MetalFX upscaling \(value.isEmpty ? "off" : value) now, while the game runs")
+     }
+ }
++
++// Per-title, session-only geometry. No UIKit and no dependency on a device model.
++import Foundation
++
++enum BCDLocalFX {
++    static let key = "bcd-fx-mode", source = "bcd-fx-source"
++    static let input = "bcd-fx-input", temporal = "bcd-fx-temporal", spatial = "bcd-fx-spatial"
++    static let settings: Set<String> = [key, source, input, temporal, spatial]
++    static let presets: [(String, String, Double, Double)] = [
++        ("cool", "省电", 2, 2),
++        ("speed", "性能", 1.5, 2),
++        ("balanced", "均衡", 1.5, 1.6),
++        ("quality", "画质", 1.5, 1.25),
++        ("temporal", "仅时域", 1.5, 1)
++    ]
++    struct Size: Equatable, CustomStringConvertible {
++        let w: Int, h: Int
++        init(_ w: Int,_ h: Int) { self.w = w; self.h = h }
++        var description: String { "\(w)×\(h)" }
++        var dimensions: String { "\(w)x\(h)" }
++        var ratio: Double { Double(w) / Double(h) }
++        func scale(_ n: Double) -> Size { Size(even(Double(w)*n), even(Double(h)*n)) }
++        static func parse(_ raw: String) -> Size? {
++            let s = clean(raw).lowercased().replacingOccurrences(of: "×", with: "x")
++            let a = s.split(separator:"x",omittingEmptySubsequences:false)
++            guard a.count == 2, let x = Int(a[0]), let y = Int(a[1]), (2...8192).contains(x), (2...8192).contains(y) else { return nil }
++            return Size(x,y)
++        }
++    }
++    enum Issue: Error, Equatable {
++        case dimensions, ratio, scale, fit, limits, mode
++        var message: String {
++            switch self {
++            case .dimensions: return "请输入偶数宽高，例如 960×626。留空可按屏幕自动计算。"
++            case .ratio: return "渲染宽高比与游戏不符。请按原比例输入，或留空自动计算。"
++            case .scale: return "倍率范围为 1.00 到 2.00。留空代表自动。"
++            case .fit: return "三项数值无法匹配屏幕。清空一项倍率后会自动计算。"
++            case .limits: return "目标尺寸超出范围。请调整渲染分辨率或倍率。"
++            case .mode: return "未知的超分模式。请重新选择档位。"
++            }
++        }
++    }
++    struct Plan: Equatable {
++        let render: Size, middle: Size, output: Size
++        var t: Double { Double(middle.w) / Double(render.w) }
++        var s: Double { Double(output.w) / Double(middle.w) }
++        var percent: Int { Int((100 / t).rounded()) }
++        var gameScale: String { "\(percent)%" }
++        func gameNote(path: String, wukong: Bool) -> String {
++            if path == "native" {return "在游戏内选择时域超分，把渲染比例设为 \(gameScale) 左右。"}
++            let title = wukong ? "超采样清晰度" : "渲染比例"
++            if percent == 100 {
++                return "选择 DLSS。等比例模式下部分游戏会停用时域重建。"
++            }
++            let note = wukong ? "清晰度 100 会进入 DLAA。" : ""
++            return "在游戏内选择 DLSS，\(title)设为 \(gameScale) 左右。\(note)实际尺寸由游戏决定。"
++        }
++        var labels: String { "\(render) → \(middle) → \(output)" }
++        var factors: String { "时域 \(BCDLocalFX.factor(t))× · 空域 \(BCDLocalFX.factor(s))×" }
++        var encoded: String { "\(render.w),\(render.h),\(middle.w),\(middle.h),\(output.w),\(output.h)" }
++    }
++    static func clean(_ raw: String) -> String {
++        raw.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:" ",with:"")
++    }
++    static func factor(_ f: Double) -> String { String(format:"%.2f",locale:Locale(identifier:"en_US_POSIX"),f) }
++    static func even(_ n: Double) -> Int { 2 * Int((n/2).rounded()) }
++    static func number(_ raw: String) -> Double? {
++        let value = clean(raw).replacingOccurrences(of:",",with:".").replacingOccurrences(of:"，",with:".")
++        guard value.utf8.count <= 12, value.utf8.allSatisfy({$0 == 46 || (48...57).contains($0)}),
++              let n = Double(value), n.isFinite, (1.0...2.0).contains(n) else { return nil }
++        return n
++    }
++    static func fit(_ original: Size?, in screen: Size) -> Size {
++        let display = Size(max(screen.w,screen.h) & ~1, min(screen.w,screen.h) & ~1)
++        guard let original, original.w >= original.h, abs(original.ratio/display.ratio - 1) > 0.005 else { return display }
++        if original.ratio > display.ratio { return Size(display.w,even(Double(display.w)/original.ratio)) }
++        return Size(even(Double(display.h)*original.ratio),display.h)
++    }
++    static func plan(_ values:[String:String], resolution: String, screen: Size) -> Result<Plan?,Issue> {
++        let mode = values[key] ?? ""
++        guard !mode.isEmpty, mode != "off" else {return .success(nil)}
++        guard screen.w > 0, screen.h > 0, max(screen.w,screen.h) <= 8192 else {return .failure(.limits)}
++        let output = fit(Size.parse(resolution),in:screen)
++        guard output.w >= 640, output.h >= 360 else {return .failure(.limits)}
++        var render: Size?
++        var t: Double?, s: Double?
++        if let p = presets.first(where:{$0.0 == mode}) { t = p.2; s = p.3 }
++        else if mode == "custom" {
++            let text = clean(values[input] ?? "")
++            if !text.isEmpty {
++                guard let size = Size.parse(text), size.w.isMultiple(of:2), size.h.isMultiple(of:2) else {return .failure(.dimensions)}
++                guard abs(size.ratio/output.ratio - 1) <= 0.005 else {return .failure(.ratio)}
++                render = size
++            }
++            for k in [temporal,spatial] {
++                let raw = clean(values[k] ?? "")
++                guard !raw.isEmpty else {continue}
++                guard let n = number(raw) else {return .failure(.scale)}
++                if k == temporal {t = n} else {s = n}
++            }
++        } else {return .failure(.mode)}
++        // Two free choices determine the third. When all three are specified,
++        // allow only integer pixel rounding, never quietly change a factor.
++        let middle: Size, first: Size
++        if let r = render {
++            first = r
++            if let temporal = t {
++                let q = r.scale(temporal)
++                if let spatial = s {
++                    let byScreen = output.scale(1/spatial)
++                    guard abs(q.w-byScreen.w) <= 2, abs(q.h-byScreen.h) <= 2 else {return .failure(.fit)}
++                }
++                middle = Size(abs(q.w-output.w)<=1 ? output.w : q.w, abs(q.h-output.h)<=1 ? output.h : q.h)
++            } else if let spatial = s {middle = output.scale(1/spatial)}
++            else {
++                let chosen = max(1,min(1.5,Double(output.w)/Double(r.w)))
++                middle = Size(max(output.w/2 + (output.w/2)%2,min(output.w,r.scale(chosen).w)),
++                              max(output.h/2 + (output.h/2)%2,min(output.h,r.scale(chosen).h)))
++            }
++        } else {
++            let spatial = s ?? 1.6
++            let temporal = t ?? 1.5
++            var w = even(Double(output.w)/spatial), h = even(Double(output.h)/spatial)
++            if w*2 < output.w {w += 2}
++            if h*2 < output.h {h += 2}
++            middle = Size(w,h)
++            let p = middle.scale(1/temporal)
++            first = Size(p.w*2 < w ? p.w+2 : p.w, p.h*2 < h ? p.h+2 : p.h)
++        }
++        guard first.w >= 256, first.h >= 160, middle.w >= 640, middle.h >= 360,
++              first.w <= middle.w, first.h <= middle.h, middle.w <= output.w, middle.h <= output.h,
++              middle.w <= first.w*2, middle.h <= first.h*2,
++              output.w <= middle.w*2, output.h <= middle.h*2 else {return .failure(.limits)}
++        return .success(Plan(render:first,middle:middle,output:output))
++    }
++}
++
++
++import Foundation
++/// These files contain sizes and a launch nonce only. A process that never
++/// submits a successful command buffer must not inherit the previous result.
++enum BCDLocalFXReceipt {
++    struct Pass: Equatable {
++        let w, h, destW, destH: Int
++        // Games often composite a 16:9 render viewport into a taller swapchain.
++        // We know both receipts completed in this launch, but never claim that
++        // unrelated texture pairs belong to one frame.
++        func fitsViewport(in surface: Pass) -> Bool {
++            guard destW <= surface.w, destH <= surface.h,
++                  (destW == surface.w) != (destH == surface.h),
++                  (surface.w - destW) + (surface.h - destH) >= 8,
++                  destW >= surface.w/2, destH >= surface.h/2,
++                  destW >= w, destH >= h else { return false }
++            let expected = Double(h) * Double(destW) / Double(destH)
++            return abs(Double(w) - expected) <= max(4, expected*0.012)
++        }
++        var value: String { "\(w)×\(h) → \(destW)×\(destH)" }
++    }
++    struct Summary {
++        var status: String
++        var temporal: Pass?
++        var spatial: Pass?
++        var note: String
++        var hud:(String,String,String)? {
++            func inSize(_ value:Pass) -> String { "\(value.w)×\(value.h)" }
++            func outSize(_ value:Pass) -> String { "\(value.destW)×\(value.destH)" }
++            if let t=temporal,let s=spatial,outSize(t)==inSize(s) {
++                return (inSize(t),outSize(s),"时域 \(outSize(t)) › 空域 \(outSize(s))")
++            }
++            if let t=temporal,let s=spatial,t.fitsViewport(in:s) {
++                return (inSize(t),outSize(s),"时域 \(outSize(t)) · 空域 \(inSize(s))›\(outSize(s))")
++            }
++            if let s=spatial {return (inSize(s),outSize(s),"空域 \(outSize(s))")}
++            if let t=temporal {return (inSize(t),outSize(t),"时域 \(outSize(t))")}
++            return nil
++        }
++    }
++    static func base(_ id:String) -> URL? {
++        guard id.count==16, id.utf8.allSatisfy({(48...57).contains($0) || (97...102).contains($0)}) else {return nil}
++        return FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first?
++            .appendingPathComponent("BCD-MetalFX-"+id)
++    }
++    static func mark(_ id:String, _ route:String, _ plan:String) {
++        guard let url=base(id) else{return}
++        let nonce=String(format:"%016llx",UInt64.random(in:1...UInt64.max))
++        do {
++            try "\(nonce) \(route) \(plan)".write(to:url.appendingPathExtension("request"),atomically:true,encoding:.utf8)
++            setenv("BCD_FX_RECEIPT",id,1)
++            setenv("BCD_FX_LAUNCH",nonce,1)
++        } catch {
++            try? FileManager.default.removeItem(at:url.appendingPathExtension("request"))
++        }
++    }
++    static func read(_ id:String, matching token:String?=nil) -> Summary? {
++        guard let file=base(id) else{return nil}
++        func text(_ url:URL) -> String? {
++            guard let n=try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize, n<=128 else{return nil}
++            return try? String(contentsOf:url,encoding:.utf8)
++        }
++        guard let request=text(file.appendingPathExtension("request")) else{return nil}
++        if let token,!request.hasPrefix(token+" "){return nil}
++        let parent=file.deletingLastPathComponent()
++        func receipt(_ i:Int) -> String? {
++            text(parent.appendingPathComponent(file.lastPathComponent+"-\(i).txt"))
++        }
++        return parse(request,receipt(0),receipt(1))
++    }
++    static func parse(_ request:String,_ t:String?,_ s:String?)->Summary? {
++        let req=request.split(separator:" ")
++        guard req.count==3, req[0].count==16, UInt64(req[0],radix:16) != nil, ["ngx","native"].contains(String(req[1])) else{return nil}
++        let size=req[2].split(separator:",").map {Int($0) ?? 0}
++        guard size.count==6, size.allSatisfy({(1...8192).contains($0)}) else{return nil}
++        var failed=false
++        func pass(_ raw:String?)->Pass? {
++            guard let row=raw?.split(separator:" "), row.count==6, row[0]==req[0] else{return nil}
++            let a=row.dropFirst(2).map {Int($0) ?? 0}
++            guard a.allSatisfy({(1...16384).contains($0)}) else{return nil}
++            guard row[1]=="1" else {failed=true;return nil}
++            return Pass(w:a[0],h:a[1],destW:a[2],destH:a[3])
++        }
++        let input=pass(t), output=pass(s)
++        let expectsSpatial=size[2] != size[4] || size[3] != size[5]
++        let native=req[1]=="native"
++        let temporal=input == Pass(w:size[0],h:size[1],destW:size[2],destH:size[3])
++        let spatial=output == Pass(w:size[2],h:size[3],destW:size[4],destH:size[5])
++        let status:String, note:String
++        if failed {
++            status="GPU 执行失败"; note="有一段未完成。可切回游戏自带超分，或关闭分级超分。"
++        } else if native {
++            status=output == nil ? (expectsSpatial ? "未检测到空域" : "由游戏处理") : (spatial ? "空域已生效" : "空域尺寸有变化")
++            note="游戏自行处理第一段。实际渲染比例请在游戏内确认。"
++        } else if input == nil {
++            status=output == nil ? "未收到超分帧" : "仅检测到空域"
++            note="请在游戏内选择对应的超分选项，按建议调整渲染比例。原分辨率抗锯齿模式可能不提交时域超分帧。"
++        } else if let scene=input,let surface=output,spatial,scene.fitsViewport(in:surface) {
++            let relative = Double(scene.w)*Double(size[2]) / (Double(scene.destW)*Double(size[0]))
++            status=abs(relative-1) <= 0.013 ? "两段均已生效" : "实际尺寸有变化"
++            note="检测到不同尺寸。时域输出为 \(scene.destW)×\(scene.destH)，空域输入为 \(surface.w)×\(surface.h)。游戏可能在中间合成了界面或黑边。"
++        } else if output == nil && expectsSpatial {
++            status="仅检测到时域";note="交换链未完成第二段。检查游戏内的显示分辨率。"
++        } else {
++            let exact=temporal && (expectsSpatial ? spatial : output==nil)
++            // The engine may quantise its percentage and round to an even/tile
++            // boundary. Never accept a mismatched intermediate or final size.
++            let aligned = input.map { pass in
++                pass.destW == size[2] && pass.destH == size[3] &&
++                abs(pass.w-size[0]) <= min(8, max(2, size[0]/100)) &&
++                abs(pass.h-size[1]) <= min(8, max(2, size[1]/100)) &&
++                (expectsSpatial ? spatial : output==nil)
++            } ?? false
++            if exact || aligned {
++                status=expectsSpatial ? "两段均已生效" : "时域已生效"
++                note=exact ? "来自上次运行中 GPU 已完成的帧。" :
++                    "游戏调整了输入尺寸。目标为 \(size[0])×\(size[1])，实际为 \(input?.w ?? 0)×\(input?.h ?? 0)。中间与最终尺寸符合设置。"
++            } else {
++                status="实际尺寸有变化"
++                note="请核对游戏的渲染比例和显示分辨率。下方是分别观察到的实际尺寸。"
++            }
++        }
++        return Summary(status:status,temporal:input,spatial:output,note:note)
++    }
++}
++
++import Metal
++import MetalFX
++
++@MainActor enum BCDLocalFXLive {
++    typealias FX = BCDLocalFX
++    static var pixels: FX.Size {
++        let p = ResolutionChoices.screen.pixels
++        return FX.Size(Int(p.width),Int(p.height))
++    }
++    static let capability: (temporal: Bool, spatial: Bool) = {
++        guard let d = MTLCreateSystemDefaultDevice() else {return (false,false)}
++        return (MTLFXTemporalScalerDescriptor.supportsDevice(d), MTLFXSpatialScalerDescriptor.supportsDevice(d))
++    }()
++    static func clean(_ key: String, _ value: String) -> String? {
++        let raw = FX.clean(value)
++        if raw.isEmpty { return "" }
++        if key == FX.key {return (FX.presets.contains(where: {$0.0 == raw}) || raw == "custom") ? raw : nil}
++        if key == FX.source {return ["ngx","native"].contains(raw) ? raw : nil}
++        guard raw.utf8.count <= 24, raw.unicodeScalars.allSatisfy({ "0123456789xX×.,，".unicodeScalars.contains($0) }) else {return nil}
++        return raw.replacingOccurrences(of:"×",with:"x").replacingOccurrences(of:",",with:".").replacingOccurrences(of:"，",with:".")
++    }
++    static func controls(_ entry: LibraryEntry, _ file: GameProfile) -> [BCDGameSetting] {
++        guard entry.desktop != true && entry.bits == 64 else { return [] }
++        let values = file.values
++        let mode = values[FX.key] ?? ""
++        let path = values[FX.source] ?? "ngx"
++        let plan = FX.plan(values, resolution:entry.resolution, screen:pixels)
++        let screen = pixels
++        let list: [BCDGameChoice] = [BCDGameChoice(value:"",label:"关闭")] + FX.presets.map { p in
++            var label = p.1
++            if case .success(let test?) = FX.plan([FX.key:p.0],resolution:entry.resolution,screen:screen) {
++                label += " · \(test.render)"
++            }
++            return BCDGameChoice(value:p.0,label:label)
++        } + [BCDGameChoice(value:"custom",label:"自定义")]
++        var rows = [BCDGameSetting(id:FX.key,title:"MetalFX 分级超分",kind:.choice(list),value:mode,defaultValue:"",
++                                  note:"64 位 DX12 游戏专用。先做时域重建，再按屏幕比例做空域放大。关闭后恢复原分辨率和超分选项，重开游戏后生效。")]
++        var completed = [BCDGameSetting]()
++        let id = String(format:"%016llx",CoverStore.stableHash(entry.windowsPath.lowercased()))
++        if let last = BCDLocalFXReceipt.read(id) {
++            completed.append(BCDGameSetting(id:"bcd-fx-actual",title:"上次实测",kind:.info,value:last.status,note:last.note))
++            if let pass = last.temporal {
++                completed.append(BCDGameSetting(id:"bcd-fx-actual-temporal",title:"上次时域",kind:.info,value:pass.value))
++            }
++            if let pass = last.spatial {
++                completed.append(BCDGameSetting(id:"bcd-fx-actual-spatial",title:"上次空域",kind:.info,value:pass.value))
++            }
++        }
++        if mode.isEmpty {return rows + completed}
++        let own = path == "native"
++        rows.append(BCDGameSetting(id:FX.source,title:"时域输入", kind:.choice([
++            BCDGameChoice(value:"ngx",label:"DLSS 接口 → MetalFX"),
++            BCDGameChoice(value:"native",label:"游戏自带时域超分")
++        ]),value:path,defaultValue:"ngx",note:own ?
++        "在游戏内选择它支持的时域超分。启动器设置中间分辨率和最终空域放大，渲染比例由游戏决定。" :
++        "仅本次启动向游戏报告 NVIDIA RTX 4090，显存按实际额度。进入游戏选择 DLSS 超分辨率，关闭帧生成。只有游戏实际提交深度和运动矢量后才会启用 MetalFX 时域重建。若游戏不支持 DLSS，可改用游戏自带时域超分。"))
++        if mode == "custom" {
++            rows += [
++                BCDGameSetting(id:FX.input,title:"渲染分辨率",kind:.text(prompt:"宽×高"),value:values[FX.input] ?? "",
++                    note:"输入偶数宽高，例如 960×626。留空会根据两段倍率计算。",blank:"自动"),
++                BCDGameSetting(id:FX.temporal,title:"时域倍率",kind:.text(prompt:"1.00 – 2.00"),value:values[FX.temporal] ?? "",
++                    note:"第一段。输入 1 到 2 之间的倍率，例如 1.5。留空可由另两项计算。",blank:"自动"),
++                BCDGameSetting(id:FX.spatial,title:"空域倍率",kind:.text(prompt:"1.00 – 2.00"),value:values[FX.spatial] ?? "",
++                    note:"第二段。1 表示直接输出时域结果。留空会根据屏幕与中间分辨率计算。",blank:"自动")
++            ]
++        }
++        switch plan {
++        case .success(let p?):
++            let supported = (capability.temporal || own) && (capability.spatial || p.middle == p.output)
++            let state = supported ? p.gameNote(path:path,wukong:entry.steamAppID == 2358720) : "设备不支持，沿用原配置。"
++            if supported {
++                rows.append(BCDGameSetting(id:"bcd-fx-game-scale",title:"游戏内建议比例",kind:.info,value:p.gameScale,note:state))
++            }
++            rows.append(BCDGameSetting(id:"bcd-fx-summary", title:"预计输出",kind:.info,value:p.labels,
++                note:"\(p.factors) · \(state)"))
++            rows.append(BCDGameSetting(id:"bcd-fx-factors", title:"两段倍率",kind:.info,value:p.factors,note:"维持原画幅。游戏合成的界面和字幕也会随最后一段放大。若文字模糊，可降低空域倍率。"))
++        case .failure(let issue):
++            rows.append(BCDGameSetting(id:"bcd-fx-error",title:"未应用超分",kind:.info,value:"检查输入",note:issue.message))
++        case .success(nil): break
++        }
++        return rows + completed
++    }
++    /// Work on a copy passed to the session only. Never change the stored
++    /// resolution, launch arguments, NVIDIA setting or the user's .ini files.
++    static func session(_ original: LibraryEntry) -> LibraryEntry {
++        guard original.desktop != true, original.bits == 64 else {return original}
++        let values = GameProfile(windowsPath:original.windowsPath).values
++        guard let raw = values[FX.key], !raw.isEmpty else {return original}
++        guard case .success(let p?) = FX.plan(values,resolution:original.resolution,screen:pixels) else {return original}
++        let path = values[FX.source] ?? "ngx"
++        guard (capability.temporal || path == "native"), (capability.spatial || p.middle == p.output),
++              path == "ngx" || path == "native" else {return original}
++        var entry = original
++        entry.resolution = p.middle.dimensions
++        entry.metalFXUpscale = nil
++        if path == "ngx" {entry.reportNVIDIA = true}
++        // UE ignores the Windows desktop size when a user saved a smaller
++        // window. For this title only, request this start's size via UE flags.
++        if original.steamAppID == 2358720, !original.arguments.lowercased().contains("-resx"),
++           !original.arguments.lowercased().contains("-resy") {
++            entry.arguments += " -ResX=\(p.middle.w) -ResY=\(p.middle.h) -ForceRes"
++        }
++        let lines = ["bcd-fx-plan = \(p.encoded)", "bcd-fx-backend = \(path)"]
++        entry.config = ([original.config ?? ""] + lines).joined(separator:"\n")
++        return entry
++    }
++    nonisolated static func apply(_ profile:LibraryEntry?) -> Bool {
++        unsetenv("BCD_FX_RECEIPT")
++        unsetenv("BCD_FX_LAUNCH")
++        unsetenv("BCD_FX_PATH")
++        guard let path = MadeiraConfig.gameValue("bcd-fx-backend"), ["ngx","native"].contains(path),
++              let encoded = MadeiraConfig.gameValue("bcd-fx-plan"),
++              encoded.split(separator:",").count == 6, encoded.utf8.count < 36 else {return false}
++        if let profile {
++            let id = String(format:"%016llx",CoverStore.stableHash(profile.windowsPath.lowercased()))
++            BCDLocalFXReceipt.mark(id,path,encoded)
++        }
++        setenv("BCD_FX_PATH",path,1)
++        unsetenv("DXMT_METALFX_SPATIAL_SWAPCHAIN")
++        setenv("MADEIRA_PFX_UPSCALE","off",1)
++        if path == "ngx" { setenv("DXMT_ENABLE_NVEXT","1",1) }
++        LogStore.shared.log("[fx-plan] backend=\(path) sizes=\(encoded) requested; waiting for the game's first frame")
++        return true
++    }
++}
++
++
++
++// BCD's NVAPI advertises an AD102 4090. Match that one virtual identity
++// across DXGI, GDI and the registry. Do not override VRAM, feature levels,
++// ray tracing capabilities or any on-disk game / driver's configuration.
++enum BCDLocalFXAdapter {
++    static let card = BCDGPUCard(id:"fx-ngx",title:"NVIDIA GeForce RTX 4090",
++                          vendor:BCDGPUCards.nvidia,device:0x2684,name:"NVIDIA GeForce RTX 4090")
++    static func options(_ original:[String]) -> [String]? {
++        let kept = original.filter { !BCDGPUCards.isIdentityOption($0) }
++        // This path is D3D12. No need to spend 100 of DXMT's 259
++        // characters on a D3D9 identity that will never be queried.
++        let ids = BCDGPUCards.dxmtOptions(card).filter { $0.hasPrefix("dxgi.") }
++        let all = kept + ids
++        guard all.joined(separator:";").utf16.count <= BCDGPUCards.dxmtConfigLimit else {return nil}
++        return all
++    }
++    static func apply(_ options:inout [String]) {
++        guard let path=getenv("BCD_FX_PATH"), String(cString:path)=="ngx" else {return}
++        guard let adjusted = Self.options(options) else {
++            LogStore.shared.log("[fx-adapter] DXMT options too long, retaining existing GPU")
++            return
++        }
++        options = adjusted
++        for (name,value) in BCDGPUCards.environment(card).set {setenv(name,value,1)}
++        setenv("MADEIRA_NVAPI_DEVICE_ID",card.deviceHex,1)
++        setenv("MADEIRA_KMT_ADAPTER","1",1)
++        setenv("MADEIRA_DXGI_SRC","1",1)
++        LogStore.shared.log("[fx-adapter] \(card.name) \(card.vendorHex):\(card.deviceHex) DXGI/GDI/NVAPI requested; VRAM unchanged")
++    }
++}
+diff --git a/app/Madeira/BCDStore.swift b/app/Madeira/BCDStore.swift
+index f809de6..d491db8 100644
+--- a/app/Madeira/BCDStore.swift
++++ b/app/Madeira/BCDStore.swift
+@@ -59,6 +59,7 @@ struct BCDGame: Identifiable, Hashable {
+     var isWindowsDesktop = false
+     var id: String
+     var title: String
++    var searchAliases: [String] = []
+     var store: BCDStoreFront
+     var state: BCDGameState
+     /// Bytes on disk when installed, else the download size when known.
+@@ -84,7 +85,7 @@ struct BCDGame: Identifiable, Hashable {
+     var added: Int? = nil
+ 
+     static func == (a: BCDGame, b: BCDGame) -> Bool {
+-        a.id == b.id && a.title == b.title && a.store == b.store && a.state == b.state && a.size == b.size
++        a.id == b.id && a.title == b.title && a.searchAliases == b.searchAliases && a.store == b.store && a.state == b.state && a.size == b.size
+             && a.place == b.place && a.lastPlayed == b.lastPlayed && a.minutesPlayed == b.minutesPlayed
+             && a.coverArt == b.coverArt && a.headerArt == b.headerArt && a.heroArt == b.heroArt
+             && a.logoArt == b.logoArt && a.autoTuned == b.autoTuned
+@@ -361,3 +362,29 @@ enum BCDFormat {
+         return minutes < 60 ? "\(minutes) min left" : "\(minutes / 60) h \(minutes % 60) min left"
+     }
+ }
++
++
++/// Fold punctuation, spaces, full-width Latin and separators once per query.
++/// Keep the original fields for display. A blank query never modifies order.
++struct BCDTitleMatch {
++    let original:String
++    let pieces:[String]
++    init(_ query:String) {
++        original=query.trimmingCharacters(in:.whitespacesAndNewlines)
++        pieces=original.split(whereSeparator:\.isWhitespace).compactMap { part in
++            let compact=Self.compact(String(part))
++            return compact.isEmpty ? nil : compact
++        }
++    }
++    private static func compact(_ value:String)->String {
++        let base=value.folding(options:[.caseInsensitive,.diacriticInsensitive,.widthInsensitive],
++                               locale:Locale(identifier:"zh_Hans_CN"))
++        return String(base.unicodeScalars.filter {CharacterSet.alphanumerics.contains($0)})
++    }
++    func matches(_ name:String, aliases:[String]) -> Bool {
++        if original.isEmpty || name.localizedCaseInsensitiveContains(original) {return true}
++        if pieces.isEmpty {return aliases.contains { $0.localizedCaseInsensitiveContains(original) }}
++        let key=([name]+aliases).map(Self.compact)
++        return pieces.allSatisfy { word in key.contains { $0.contains(word) } }
++    }
++}
+diff --git a/app/Madeira/BCDStoreCatalogView.swift b/app/Madeira/BCDStoreCatalogView.swift
+index a4767b0..1a2ab58 100644
+--- a/app/Madeira/BCDStoreCatalogView.swift
++++ b/app/Madeira/BCDStoreCatalogView.swift
+@@ -29,9 +29,11 @@ struct BCDStoreCatalogView: View {
+ 
+     private var groups: [(BCDStoreFront, [BCDGame])] {
+         let words = query.split(whereSeparator: \.isWhitespace)
++        let search=BCDTitleMatch(query)
+         let matches = store.games.filter { game in
+             game.store != .local && !game.isWindowsDesktop && (provider == nil || provider == game.store)
+-                && words.allSatisfy { game.title.localizedCaseInsensitiveContains($0) }
++                && (game.store == .steam ? search.matches(game.title,aliases:game.searchAliases) :
++                      words.allSatisfy { game.title.localizedCaseInsensitiveContains($0) })
+         }
+         let byStore = Dictionary(grouping: matches, by: \.store)
+         return availableProviders.compactMap { provider in
+diff --git a/app/Madeira/ConfigCatalog.generated.swift b/app/Madeira/ConfigCatalog.generated.swift
+index b932958..97752c7 100644
+--- a/app/Madeira/ConfigCatalog.generated.swift
++++ b/app/Madeira/ConfigCatalog.generated.swift
+@@ -786,7 +786,7 @@ extension ConfigCatalog {
+         ConfigOption(key: "env.MADEIRA_STEAM_CLOUD_REMOTECACHE", title: "Steam Cloud: Valve's client's file list", kind: .choice, defaultValue: "", category: "Steam & Dock", note: "In a Dock session a game that keeps its saves through Steam Cloud (Isaac, Don't Starve, Slay the Spire 2) sees only the files Valve's client lists in remotecache.vdf. Unset (from build 718; before it this was 0): after a comparison, while no game runs, BCD rewrites that list from the device only when a save that is the same on the device and in the cloud is missing from it, which is when the game would start a new profile. 1: after every comparison. 0: the list stays as Valve's client wrote it. Logged as [steam-cloud] ... remotecache.", choices: [("", "When a save is missing from it (default)"), ("1", "After every comparison"), ("0", "Never")], sources: ["app/Madeira/SteamOwnedLibrary.swift"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_DLC", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "Off with `env.MADEIRA_STEAM_DLC = 0` (the library then downloads games as it did before DLC support).", choices: [], sources: ["app/Madeira/BCDSteamDLC/BCDSteamDLCService.swift"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_IDENTITY", title: "No Steam game identity for this game", kind: .choice, defaultValue: "", category: "Steam & Dock", note: "none: the session publishes no SteamAppId, SteamGameId or SteamAppPath. Outside a Dock session BCD otherwise publishes one fixed Steam identity to every program, which made Rockstar's launcher of the Epic GTA V and RDR2 believe it was the Steam version and stop with \"Steam failed to initialize\" (LAUNCHER_ERR_STEAM_FAILED, 113). Unset (default): exactly as before. Set it in the game's own file; auto-tune adds it after that error in an Epic session.", choices: [("", "As before (Dock: none; a direct Steam start: the game's own; else a fixed one)"), ("none", "None")], sources: ["app/Madeira/WineProcessBridge.m"]),
+-        ConfigOption(key: "env.MADEIRA_STEAM_LANGUAGE", title: "Steam game language", kind: .choice, defaultValue: "", category: "Steam & Dock", note: "The language BCD downloads Steam games in, and the one it tells the game to start in. Unset: English, as BCD always did. Device language follows this device's language. A game without the chosen language gets English. A game's page can pick its own (Options, Steam). It applies to downloads, updates and repairs made from now on; an installed game keeps its language.", choices: [("", "English (default)"), ("device", "Device language"), ("arabic", "العربية"), ("bulgarian", "Български"), ("schinese", "简体中文"), ("tchinese", "繁體中文"), ("czech", "Čeština"), ("danish", "Dansk"), ("dutch", "Nederlands"), ("finnish", "Suomi"), ("french", "Français"), ("german", "Deutsch"), ("greek", "Ελληνικά"), ("hungarian", "Magyar"), ("indonesian", "Bahasa Indonesia"), ("italian", "Italiano"), ("japanese", "日本語"), ("koreana", "한국어"), ("norwegian", "Norsk"), ("polish", "Polski"), ("portuguese", "Português"), ("brazilian", "Português (Brasil)"), ("romanian", "Română"), ("russian", "Русский"), ("spanish", "Español (España)"), ("latam", "Español (Latinoamérica)"), ("swedish", "Svenska"), ("thai", "ไทย"), ("turkish", "Türkçe"), ("ukrainian", "Українська"), ("vietnamese", "Tiếng Việt")], sources: ["app/Madeira/SwiftSteam/Library/SteamAppInfo.swift"]),
++        ConfigOption(key: "env.MADEIRA_STEAM_LANGUAGE", title: "Steam 游戏语言", kind: .choice, defaultValue: "", category: "Steam & Dock", note: "新安装、更新和修复优先简体中文。若游戏不支持则回退到英语。单个游戏可以在「选项」中另行选择。不会自动更改现有安装。", choices: [("", "简体中文（默认）"), ("device", "跟随设备"), ("arabic", "阿拉伯语"), ("bulgarian", "保加利亚语"), ("schinese", "简体中文"), ("tchinese", "繁体中文"), ("czech", "捷克语"), ("danish", "丹麦语"), ("dutch", "荷兰语"), ("english", "英语"), ("finnish", "芬兰语"), ("french", "法语"), ("german", "德语"), ("greek", "希腊语"), ("hungarian", "匈牙利语"), ("indonesian", "印尼语"), ("italian", "意大利语"), ("japanese", "日语"), ("koreana", "韩语"), ("norwegian", "挪威语"), ("polish", "波兰语"), ("portuguese", "葡萄牙语"), ("brazilian", "葡萄牙语（巴西）"), ("romanian", "罗马尼亚语"), ("russian", "俄语"), ("spanish", "西班牙语（西班牙）"), ("latam", "西班牙语（拉丁美洲）"), ("swedish", "瑞典语"), ("thai", "泰语"), ("turkish", "土耳其语"), ("ukrainian", "乌克兰语"), ("vietnamese", "越南语")], sources: ["app/Madeira/SwiftSteam/Library/SteamAppInfo.swift"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_LIBRARY", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "Off with `env.MADEIRA_STEAM_LIBRARY = 0`, or without BCD Dock (a downloaded game starts through it).", choices: [], sources: ["app/Madeira/SteamOwnedLibrary.swift"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_RESTORE_PAUSED", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "The download list lives in memory, so a first-time install paused (or running) when the app was closed looked never started, although its chunks and journals were on disk. It comes back paused at its last percentage; Resume continues fro...", choices: [], sources: ["app/Madeira/SteamOwnedLibrary.swift"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_SIGNIN", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "`env.MADEIRA_STEAM_SIGNIN = 0` hides the sign-in button.", choices: [], sources: ["app/Madeira/SwiftSteam/SteamSignIn.swift"]),
+diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
+index 10ac160..b82bc23 100644
+--- a/app/Madeira/ContentView.swift
++++ b/app/Madeira/ContentView.swift
+@@ -1704,6 +1704,10 @@ struct ContentView: View {
+         // connection to log off (it stays off until the session has ended) and writes the registry values, then comes back here once. Last
+         // before the launch is set up, so nothing after it can stop the start and leave the account held. Any other entry goes straight on.
+         guard BCDSteamDesktopLive.preLaunch(&entry, retry: { startLibraryEntry($0) }) else { return }
++        let savedEntry = entry
++        entry = BCDLocalFXLive.session(savedEntry)
++        do { try entry.validate() }
++        catch { library.error = error.localizedDescription; return }
+         entry.configureLaunch()
+         // madeira-bcd: the game's own options (LibraryBCD.swift); this run's
+         // log is named below, by upstream's rule (the program a launch starts).
+@@ -1727,7 +1731,9 @@ struct ContentView: View {
+         let program = entry.desktop == true ? "explorer.exe"
+             : entry.launchWindowsPath.split(separator: "\\").last.map(String.init) ?? entry.launchWindowsPath
+         LogStore.shared.startSessionLog(program: program)
+-        library.begin(entry, remember: !BCDLaunchersLive.isSetup(entry))   // madeira-bcd: a launcher's installer run (BCDLaunchersLive) is not added to the library
++        // begin() records Last Played by persisting the entire entry.
++        // Leave the temporary display, launch flags and FX plan out of the library.
++        library.begin(savedEntry, remember: !BCDLaunchersLive.isSetup(savedEntry))   // madeira-bcd: a launcher's installer run (BCDLaunchersLive) is not added to the library
+         runWineFullSequence(profile: entry)
+     }
+ 
+@@ -2159,7 +2165,10 @@ struct ContentView: View {
+             BCDPadAutoLive.launch()
+             // madeira-bcd present-fx: with env.MADEIRA_PRESENT_FX = 1 the presenter enlarges the picture, and "to the screen" without it
+             // becomes a factor here (BCDPresentFXLive.launch); nil for every other choice, which is handled as before.
+-            if let fx = BCDPresentFXLive.launch() {
++            if BCDLocalFXLive.apply(profile) {
++                // The D3D12 command and presentation stages own scaling.
++                // Do not also enable DXMT's D3D11 or the presenter's scaler.
++            } else if let fx = BCDPresentFXLive.launch() {
+                 if let option = fx.option { dxmtOptions.append(option) }
+                 logStore.log(fx.log)
+             } else
+@@ -2203,6 +2212,7 @@ struct ContentView: View {
+             BCDGPUCardsLive.syncGamePrefs(appID: profile?.steamAppID, program: profile?.relativePath)   // build 623: Fallout 3 / New Vegas keep the card's name in their prefs
+             BCDGPUCardsLive.apply(to: &dxmtOptions)   // madeira-bcd (2026-10-25, round 603): the game's "Look like this GPU" choice (gpu-card); nothing without one
+             // Unset otherwise, so a previous session's options in this app process do not apply.
++            BCDLocalFXAdapter.apply(&dxmtOptions)
+             if !dxmtOptions.isEmpty { setenv("DXMT_CONFIG", dxmtOptions.joined(separator: ";"), 1) } else { unsetenv("DXMT_CONFIG") }
+             // ml1255: DXMT reads the variable into a MAX_PATH buffer (util_env.cpp
+             // getEnvVar); from a longer value it gets nothing, and every option is lost.
+@@ -2726,7 +2736,7 @@ struct ContentView: View {
+     /// show in the library, and the session gets the full-screen game view.
+     /// `profile` is a Steam game's library entry (its Game details page): the
+     /// session then takes that entry's display, performance and on-screen settings.
+-    private func startDock(_ game: DockGame, compactPool: Bool, profile: LibraryEntry? = nil) {
++    private func startDock(_ game: DockGame, compactPool: Bool, profile originalProfile: LibraryEntry? = nil) {
+         // A second Play while a Dock start is on its way (a double tap) is ignored: its failure
+         // would clean up the first start's sign-in transfer and give the account back while the
+         // host signs in (Panzer Paladin 9BAP3Q: Dock code 30). DockLaunchGate.
+@@ -2734,9 +2744,11 @@ struct ContentView: View {
+             logStore.log("[madeira-dock] a start is already on its way: this Play is ignored app=\(game.id)")
+             return
+         }
+-        guard jitReadyForLaunch(entry: profile?.id,
+-                                then: { startDock(game, compactPool: compactPool, profile: profile) }) else { return }
+-        guard cloudClear(game.id, name: game.name, retry: { startDock(game, compactPool: compactPool, profile: profile) }) else { return }
++        // All deferred starts must be based on the original saved settings.
++        guard jitReadyForLaunch(entry: originalProfile?.id,
++                                then: { startDock(game, compactPool: compactPool, profile: originalProfile) }) else { return }
++        let dockTitle = SteamOwnedLibrary.shared.game(game.id)?.catalogName ?? BCDSteamNames.title(game.id,game.name,nil)
++        guard cloudClear(game.id, name: dockTitle, retry: { startDock(game, compactPool: compactPool, profile: originalProfile) }) else { return }
+         guard wine_process_is_running() == 0, wineserver_is_running() == 0, library.current == nil else {
+             logStore.log("[madeira-dock] a session already ran in this app run; restart BCD first", level: .error)
+             library.error = "Another session is still running."
+@@ -2747,6 +2759,7 @@ struct ContentView: View {
+             library.restartNotice = LibraryModel.restartMessage
+             return
+         }
++        let profile = originalProfile.map { BCDLocalFXLive.session($0) }
+         // This start is the one on its way until its session begins or it fails (below).
+         DockStartScreen.launchGate.begin(now: ProcessInfo.processInfo.systemUptime)
+         func fail(_ error: Error) {
+@@ -2899,8 +2912,12 @@ struct ContentView: View {
+                 logStore.log("[madeira-dock] starting the host for app \(game.id); Valve's client authenticates and authorizes the launch")
+             }
+             MadeiraDockModel.shared.watchReport()
+-            if let profile { library.begin(profile, dock: game) }
+-            else { library.begin(.dockSession(title: game.name, width: width, height: height), remember: false, dock: game) }
++            // Recording a play persists the profile. The display plan is ephemeral.
++            @MainActor func beginRecordedSession(_ profile: LibraryEntry?) {
++                if let profile { library.begin(profile, dock: game) }
++                else { library.begin(.dockSession(title: dockTitle, width: width, height: height), remember: false, dock: game) }
++            }
++            beginRecordedSession(originalProfile)
+             DockStartScreen.launchGate.end()   // the library session exists now: its own guards answer a later Play
+             runWineFullSequence(profile: profile)
+         }
+diff --git a/app/Madeira/Library.swift b/app/Madeira/Library.swift
+index e1ea725..56583ef 100644
+--- a/app/Madeira/Library.swift
++++ b/app/Madeira/Library.swift
+@@ -2637,16 +2637,50 @@ struct SteamMatch: Decodable, Identifiable {
+ /// The public Steam store: title search and store artwork for an app ID. No
+ /// account, credentials, or private library access.
+ enum SteamCatalog {
++    static func local(_ query:String, games:[SteamOwnedGame]) -> [SteamMatch] {
++        let pattern = BCDTitleMatch(query)
++        guard !pattern.original.isEmpty, pattern.original.utf8.count <= 512 else {return []}
++        var hits = [SteamMatch](), exact = [SteamMatch](), ids=Set<Int>()
++        for g in games where g.id>0 && g.id<=Int(UInt32.max) {
++            let aliases=BCDSteamNames.aliases(g.id,raw:g.name,installed:nil)
++            let name=g.catalogName
++            guard pattern.matches(name,aliases:aliases), ids.insert(g.id).inserted else {continue}
++            let row=SteamMatch(id:g.id,name:name,tiny_image:nil)
++            if ([name]+aliases).contains(where: { $0.localizedCaseInsensitiveCompare(pattern.original) == .orderedSame }) {
++                exact.append(row)
++            } else if hits.count<30 { hits.append(row) }
++        }
++        return Array((exact+hits).prefix(30))
++    }
++
+     static func search(_ text: String) async throws -> [SteamMatch] {
++        let query=text.trimmingCharacters(in:.whitespacesAndNewlines)
++        guard !query.isEmpty, query.utf8.count<=512 else {return []}
++        let region=Locale.current.region?.identifier.uppercased() ?? ""
++        let country=region.utf8.count==2 && region.utf8.allSatisfy({(65...90).contains($0)}) ? region : "US"
++        let chinese=try await search(query,language:"schinese",country:country)
++        if !chinese.isEmpty || BCDSteamNames.hasHan(query) {return chinese}
++        try Task.checkCancellation()
++        return try await search(query,language:"english",country:country)
++    }
++    static func search(_ text:String,language:String,country:String) async throws -> [SteamMatch] {
+         var url = URLComponents(string: "https://store.steampowered.com/api/storesearch/")!
+-        url.queryItems = [URLQueryItem(name: "term", value: text), URLQueryItem(name: "l", value: "english"), URLQueryItem(name: "cc", value: "US")]
+-        var request = URLRequest(url: url.url!); request.timeoutInterval = 15
+-        let (data, response) = try await URLSession.shared.data(for: request)
+-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count < 2_000_000 else {
+-            throw LibraryError.message("Steam search is not available right now. You can still set the title and artwork yourself.")
+-        }
+-        struct Results: Decodable { var items: [SteamMatch] }
+-        return Array(try JSONDecoder().decode(Results.self, from: data).items.prefix(30))
++        url.queryItems = [URLQueryItem(name:"term",value:text),URLQueryItem(name:"l",value:language),URLQueryItem(name:"cc",value:country)]
++        var request=URLRequest(url:url.url!)
++        request.httpShouldHandleCookies=false
++        request.timeoutInterval=8
++        request.setValue("zh-CN,zh;q=0.9,en;q=0.5",forHTTPHeaderField:"Accept-Language")
++        let (data,response)=try await URLSession.shared.data(for:request)
++        guard let http=response as? HTTPURLResponse,http.statusCode==200,http.url?.scheme=="https",
++              http.url?.host=="store.steampowered.com",data.count<2_000_000 else {
++            throw LibraryError.message("暂时无法搜索 Steam 商店，仍可自行设置游戏名和封面。")
++        }
++        struct Results: Decodable {var items:[SteamMatch]}
++        var seen=Set<Int>()
++        return try JSONDecoder().decode(Results.self,from:data).items.prefix(30).compactMap { row in
++            guard row.id>0, row.id<=Int(UInt32.max), let name=BCDSteamNames.clean(row.name), seen.insert(row.id).inserted else {return nil}
++            return SteamMatch(id:row.id,name:BCDSteamNames.title(row.id,name,BCDSteamNames.chinese(name)),tiny_image:row.tiny_image)
++        }
+     }
+     static func cover(_ id: Int) -> URL? { URL(string: "https://cdn.cloudflare.steamstatic.com/steam/apps/\(id)/library_600x900.jpg") }
+     static func hero(_ id: Int) -> URL? { URL(string: "https://cdn.cloudflare.steamstatic.com/steam/apps/\(id)/library_hero.jpg") }
+diff --git a/app/Madeira/SteamDesktop.swift b/app/Madeira/SteamDesktop.swift
+index 7cc5146..ceeeed1 100644
+--- a/app/Madeira/SteamDesktop.swift
++++ b/app/Madeira/SteamDesktop.swift
+@@ -59,10 +59,11 @@ enum SteamDesktop {
+     /// Steam's own options for the session (plan §4.3; each is in the current client's option table): no friends list at start, no
+     /// file check after an unclean exit, web views drawn without the GPU, no crash uploader, no hang timeouts under emulation, no shader
+     /// work, no VR. The entry's Launch arguments hold them; a player who changes that text keeps his own.
+-    static let defaultArguments = "-nofriendsui -noverifyfiles -cef-disable-gpu -cef-disable-gpu-compositing -cef-disable-breakpad "
++    private static let originalArguments = "-nofriendsui -noverifyfiles -cef-disable-gpu -cef-disable-gpu-compositing -cef-disable-breakpad "
+         + "-cef-disable-hang-timeouts -noshaders -vrdisable"
+     /// Arguments BCD wrote as its default in an earlier build: an entry that still has one of them takes the current default.
+-    static let earlierArguments: [String] = []
++    static let earlierArguments: [String] = [originalArguments]
++    static let defaultArguments = originalArguments + " -language schinese"
+ 
+     /// The arguments a start uses: BCD's when the entry has none or an earlier default of BCD's, else the player's own text.
+     static func arguments(entry current: String) -> String {
+diff --git a/app/Madeira/SteamGames.swift b/app/Madeira/SteamGames.swift
+index 766d760..71a0195 100644
+--- a/app/Madeira/SteamGames.swift
++++ b/app/Madeira/SteamGames.swift
+@@ -80,13 +80,17 @@ enum SteamGamesRules {
+     /// loaded) keeps the name of its install record.
+     static func items(installed: [DockGame], owned: [SteamOwnedGame], search: String) -> [Item] {
+         var byID: [Int: Item] = [:]
+-        for game in owned { byID[game.id] = Item(id: game.id, name: game.name, installed: nil, owned: game) }
++        for game in owned { byID[game.id] = Item(id: game.id, name: game.catalogName, installed: nil, owned: game) }
+         for game in installed {
+             if var item = byID[game.id] { item.installed = game; byID[game.id] = item }
+-            else { byID[game.id] = Item(id: game.id, name: game.name, installed: game, owned: nil) }
++            else { byID[game.id] = Item(id: game.id, name: BCDSteamNames.title(game.id,game.name,nil), installed: game, owned: nil) }
+         }
+         let text = search.trimmingCharacters(in: .whitespaces)
+-        let all = byID.values.filter { text.isEmpty || $0.name.localizedCaseInsensitiveContains(text) }
++        let all = byID.values.filter { item in
++            text.isEmpty || item.name.localizedCaseInsensitiveContains(text) ||
++                BCDSteamNames.aliases(item.id,raw:item.owned?.name,installed:item.installed?.name)
++                .contains { $0.localizedCaseInsensitiveContains(text) }
++        }
+         return all.sorted {
+             let a = $0.installed != nil, b = $1.installed != nil
+             if a != b { return a }
+diff --git a/app/Madeira/SteamOwnedLibrary.swift b/app/Madeira/SteamOwnedLibrary.swift
+index 0b00230..30914cc 100644
+--- a/app/Madeira/SteamOwnedLibrary.swift
++++ b/app/Madeira/SteamOwnedLibrary.swift
+@@ -46,6 +46,19 @@ import UIKit
+ struct SteamOwnedGame: Codable, Identifiable, Hashable, Sendable {
+     var id: Int
+     var name: String
++    var simplifiedName: String?
++    var checkedNameAt: Date?
++    var unavailableNameAt: Date?
++    var catalogName: String { BCDSteamNames.title(id,name,simplifiedName) }
++    func needsTitle(at now:Date) -> Bool {
++        if let unavailableNameAt {
++            let age=now.timeIntervalSince(unavailableNameAt)
++            if age>=0 && age<86400 {return false}
++        }
++        guard let checkedNameAt else { return true }
++        let age=now.timeIntervalSince(checkedNameAt)
++        return age<0 || age>=14*86400
++    }
+     var installDir: String
+     var buildID: Int
+     /// Store artwork names from PICS (see SteamArtwork); nil in older caches.
+@@ -76,6 +89,7 @@ struct SteamOwnedGame: Codable, Identifiable, Hashable, Sendable {
+     init(_ info: SteamAppInfo) {
+         id = Int(info.appID)
+         name = info.name
++        simplifiedName = info.simplifiedName
+         installDir = info.installDir
+         buildID = Int(info.buildID)
+         libraryCapsule = info.libraryCapsule; libraryHero = info.libraryHero; headerImage = info.headerImage
+@@ -474,8 +488,16 @@ final class SteamOwnedLibrary: ObservableObject {
+         defer { refreshing = false }
+         do {
+             let apps = try await fetcher.fetchOwnedApps()
+-            let games = apps.filter(\.installableOnWindows).map(SteamOwnedGame.init)
+-                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
++            let cached = Dictionary(owned.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
++            let games = apps.filter(\.installableOnWindows).map { info -> SteamOwnedGame in
++                var game = SteamOwnedGame(info)
++                if let prior=cached[game.id], prior.name==game.name {
++                    if game.simplifiedName == nil {game.simplifiedName=prior.simplifiedName}
++                    game.checkedNameAt=prior.checkedNameAt
++                    game.unavailableNameAt=prior.unavailableNameAt
++                }
++                return game
++            }.sorted { $0.catalogName.localizedStandardCompare($1.catalogName) == .orderedAscending }
+             owned = games
+             libraryUpdated = Date()
+             cachedAccount = Self.accountKey(SteamSignIn.accountName)
+@@ -527,21 +549,125 @@ final class SteamOwnedLibrary: ObservableObject {
+ 
+     // MARK: Playtime
+ 
++    /// The account's existing cache is also the offline name index. A title
++    /// response must never add games or be applied to a subsequent account.
++    private var localizing = false
++    private func sameLibrary(_ account:String) -> Bool {
++        Self.enabled && signedIn && !inSession && gate.open && !gate.heldForDock &&
++        !Task.isCancelled && cachedAccount==account && Self.accountKey(SteamSignIn.accountName)==account
++    }
++
++    private func acceptTitles(_ candidates:[Int:String], checked:Set<Int>, account:String) {
++        guard sameLibrary(account), !candidates.isEmpty || !checked.isEmpty else {return}
++        var changed=false, next=owned
++        let now=Date()
++        for i in next.indices {
++            let id=next[i].id
++            if let value=BCDSteamNames.chinese(candidates[id]), value != next[i].simplifiedName {
++                next[i].simplifiedName=value
++                changed=true
++            }
++            if checked.contains(id) {
++                if candidates[id] != nil {
++                    // A player-service refresh can repeat on each foreground.
++                    // Avoid rewriting the library cache just to bump its date.
++                    if next[i].needsTitle(at:now) || next[i].unavailableNameAt != nil {
++                        next[i].checkedNameAt=now
++                        next[i].unavailableNameAt=nil
++                        changed=true
++                    }
++                } else {
++                    // Unlisted/test/family app in a valid StoreBrowse reply.
++                    // Retry in a day. Transport failures never enter this path.
++                    next[i].unavailableNameAt=now
++                    changed=true
++                }
++            }
++        }
++        if changed {
++            owned=next
++            writeCache()
++        }
++    }
++    /// An optional enrichment, not part of sign-in or game launch. Cancel on a
++    /// Dock handoff and never hold up Steam Cloud or the start of a download.
++    private func fillCatalogTitles(_ account:String) async {
++        guard sameLibrary(account), !localizing, active==nil, queue.isEmpty else {return}
++        localizing=true
++        defer {localizing=false}
++        let now=Date()
++        let need=owned.filter { $0.needsTitle(at:now) }.map(\.id)
++        guard !need.isEmpty else {return}
++        var found=[Int:String](), checked=Set<Int>(), chunks=0
++        for i in stride(from:0,to:need.count,by:BCDSteamTitleWire.batch) {
++            guard sameLibrary(account), active==nil, queue.isEmpty else {break}
++            let ids=Array(need[i..<min(i+BCDSteamTitleWire.batch,need.count)])
++            guard let body=BCDSteamTitleWire.request(ids) else {continue}
++            do {
++                let result=try await session.callServiceMethodWithResult(method:.localizedStoreItems,body:body,timeout:5)
++                guard sameLibrary(account) else {break}
++                guard result.eresult==1 else {
++                    SteamLog.event("[steam-zh] store-result=\(result.eresult)")
++                    break
++                }
++                let names=try BCDSteamTitleWire.parse(result.body,owned:Set(ids),catalog:true)
++                chunks+=1
++                found.merge(names) { _, new in new }
++                checked.formUnion(ids)
++                if chunks%4==0 {
++                    acceptTitles(found,checked:checked,account:account)
++                    found.removeAll(keepingCapacity:true)
++                    checked.removeAll(keepingCapacity:true)
++                }
++                await Task.yield()
++            } catch {
++                if sameLibrary(account) {
++                    SteamLog.event("[steam-zh] store-error=\(Self.reason(error))")
++                }
++                break
++            }
++        }
++        guard sameLibrary(account) else {return}
++        acceptTitles(found,checked:checked,account:account)
++        SteamLog.event("[steam-zh] store-batches=\(chunks) titles=\(owned.filter { $0.simplifiedName != nil }.count) library=\(owned.count)")
++    }
++
++
+     /// The account's own Player.GetOwnedGames over the existing connection.
+-    private func requestOwnedGamesPlaytime() async throws -> Data {
++    private func requestOwnedGamesPlaytime(localized:Bool) async throws -> Data {
+         try await session.ensureConnected()
+         var request = ProtobufEncoder()
+         request.writeUInt64(fieldNumber: 1, value: session.steamID)   // steamid
+-        request.writeBool(fieldNumber: 2, value: false)                // include_appinfo
++        request.writeBool(fieldNumber: 2, value: localized)            // include_appinfo
+         request.writeBool(fieldNumber: 3, value: true)                 // include_played_free_games
+         request.writeBool(fieldNumber: 5, value: true)                 // include_free_sub
++        if localized {
++            request.writeBool(fieldNumber:6,value:false)      // do not exclude unvetted apps in the owned set
++            request.writeString(fieldNumber:7,value:BCDSteamNames.language)
++            request.writeBool(fieldNumber:9,value:true)       // include licensed family titles
++        }
+         return try await session.callServiceMethod(method: .getOwnedGames, body: request.data, timeout: 20)
+     }
+ 
+     func refreshPlaytime() async {
+         guard Self.enabled, signedIn, !inSession else { return }
+         do {
+-            let parsed = try SteamPlaytime.parse(try await requestOwnedGamesPlaytime())
++            guard let account=cachedAccount, sameLibrary(account) else {return}
++            let now=Date()
++            let localized=owned.contains { $0.needsTitle(at:now) }
++            let raw:Data
++            do {raw=try await requestOwnedGamesPlaytime(localized:localized)}
++            catch {
++                guard localized, sameLibrary(account), !(error is CancellationError) else {throw error}
++                raw=try await requestOwnedGamesPlaytime(localized:false)
++            }
++            guard sameLibrary(account) else {return}
++            let parsed = try SteamPlaytime.parse(raw)
++            if localized,let entries=try? BCDSteamTitleWire.parse(raw,owned:Set(owned.map(\.id)),catalog:false) {
++                acceptTitles(entries,checked:Set(entries.keys),account:account)
++                SteamLog.event("[steam-zh] player-names=\(entries.count) localized=\(owned.filter { $0.simplifiedName != nil }.count)")
++            }
++            Task { [weak self] in await self?.fillCatalogTitles(account) }
+             playtime = parsed
+             try? FileManager.default.createDirectory(at: Self.supportFolder, withIntermediateDirectories: true)
+             try? JSONEncoder().encode(parsed).write(to: Self.playtimeURL, options: .atomic)
+@@ -1695,7 +1821,7 @@ final class SteamOwnedLibrary: ObservableObject {
+         guard active == nil, !inSession, !queue.isEmpty else { return }
+         let appID = queue.removeFirst()
+         downloads[appID]?.state = .active
+-        SteamDownloadBackground.shared.downloadStarted(appID: appID, name: game(appID)?.name ?? "Steam game")
++        SteamDownloadBackground.shared.downloadStarted(appID: appID, name: game(appID)?.catalogName ?? "Steam 游戏")
+         let task = Task { @MainActor [weak self] in
+             guard let self else { return }
+             await self.run(appID)
+@@ -1751,7 +1877,7 @@ final class SteamOwnedLibrary: ObservableObject {
+             // gets its library entry (its Game details page and settings; an existing one is kept).
+             LibraryModel.shared.upsertSteam(DockGame(id: appID, name: info.name, installDir: folder.lastPathComponent,
+                                                      library: library, installed: true,
+-                                                     customExecutables: false), title: info.name)
++                                                     customExecutables: false), title: game(appID)?.catalogName ?? BCDSteamNames.title(appID,info.name,info.simplifiedName))
+             SteamLog.event("[steam-depot] library entry app=\(appID)")
+             SteamGamesModel.shared.refresh()
+             outcome = .completed
+@@ -1778,7 +1904,7 @@ final class SteamOwnedLibrary: ObservableObject {
+             }
+         }
+         active = nil
+-        SteamDownloadBackground.shared.downloadEnded(appID: appID, name: game(appID)?.name ?? "Steam game",
++        SteamDownloadBackground.shared.downloadEnded(appID: appID, name: game(appID)?.catalogName ?? "Steam 游戏",
+                                                      outcome: outcome, queueEmpty: queue.isEmpty)
+         pump()
+     }
+@@ -1855,3 +1981,63 @@ final class SteamOwnedLibrary: ObservableObject {
+ 
+ /// The external drive Steam downloads go to is not connected.
+ struct SteamDriveMissing: Error { let name: String }
++
++
++/// Read only AppIDs and display names, independent of ownership, playtime,
++/// purchase eligibility and launch choices. Unrequested IDs are discarded.
++enum BCDSteamTitleWire {
++    static let batch=48
++    static func request(_ ids:[Int]) -> Data? {
++        guard !ids.isEmpty, ids.count<=batch else {return nil}
++        var data=ProtobufEncoder()
++        for id in ids {
++            guard let value=UInt32(exactly:id), value>0 else {return nil}
++            var item=ProtobufEncoder()
++            item.writeUInt32(fieldNumber:1,value:value)
++            data.writeBytes(fieldNumber:1,value:item.data)
++        }
++        var context=ProtobufEncoder()
++        context.writeString(fieldNumber:1,value:BCDSteamNames.language)
++        if let cc=Locale.current.region?.identifier.uppercased(), cc.utf8.count==2,
++           cc.utf8.allSatisfy({ (65...90).contains($0) }) {
++            context.writeString(fieldNumber:3,value:cc)
++        }
++        data.writeBytes(fieldNumber:2,value:context.data)
++        // No pricing, images, review data or package details requested.
++        data.writeTag(fieldNumber:3,wireType:.lengthDelimited)
++        data.writeVarint(0)
++        return data.data
++    }
++    static func parse(_ body:Data, owned:Set<Int>, catalog:Bool) throws -> [Int:String] {
++        guard body.count <= (catalog ? 8 : 32) << 20 else {throw SteamError.invalidMessage}
++        var decoder=ProtobufDecoder(body), pairs=[Int:String](), count=0
++        while let tag=try decoder.readTag() {
++            guard tag.fieldNumber==(catalog ? 1 : 2), tag.wireType == .lengthDelimited else {
++                try decoder.skip(wireType:tag.wireType)
++                continue
++            }
++            count+=1
++            guard count<=(catalog ? batch*2 : 100_000) else {throw SteamError.invalidMessage}
++            var fields=ProtobufDecoder(try decoder.readBytes())
++            var rawID:UInt64=0, appID:UInt64=0, type:UInt64=0, result:UInt64=1
++            var title:String?
++            while let field=try fields.readTag() {
++                switch (catalog,field.fieldNumber,field.wireType) {
++                case (true,1,.varint):type=try fields.readVarint()
++                case (true,2,.varint),(false,1,.varint):rawID=try fields.readVarint()
++                case (true,3,.varint):result=try fields.readVarint()
++                case (true,9,.varint):appID=try fields.readVarint()
++                case (true,6,.lengthDelimited),(false,2,.lengthDelimited):
++                    let data=try fields.readBytes()
++                    if data.count<=768 {title=BCDSteamNames.clean(String(data:data,encoding:.utf8))}
++                default:try fields.skip(wireType:field.wireType)
++                }
++            }
++            if rawID==0 && catalog {rawID=appID}
++            guard type==0, result==1, appID==0 || appID==rawID, rawID>0, rawID<=UInt32.max,
++                  let id=Int(exactly:rawID), owned.contains(id), let title else {continue}
++            pairs[id]=title
++        }
++        return pairs
++    }
++}
+diff --git a/app/Madeira/WineProcessBridge.m b/app/Madeira/WineProcessBridge.m
+index 3874b97..1879f89 100644
+--- a/app/Madeira/WineProcessBridge.m
++++ b/app/Madeira/WineProcessBridge.m
+@@ -3499,6 +3499,34 @@ static void madeira_engine_observers_install(void)
+                 }
+             }
+ 
++            /* Steam starts Wine's native explorer.exe and launches the x64
++             * game as a child. Classify the profile rather than just that
++             * first process. BCD_FX_PATH is emitted for 64-bit games only. */
++            const char *fxDock=getenv("MADEIRA_DOCK_SESSION");
++            const BOOL fx64Session=use_arm64ec || (fxDock && !strcmp(fxDock,"1"));
++            /* The guest sees the adapter only for the current opted-in session.
++             * Only links pointing at our own signed bundle are ever retired.
++             * Keep user-supplied DLLs and all game directories untouched. */
++            {
++                extern void ideck_fx_prepare_receipts(void) __attribute__((visibility("hidden")));
++                ideck_fx_prepare_receipts();
++                const char *route = getenv("BCD_FX_PATH");
++                BOOL want = route && strcmp(route, "ngx") == 0 && fx64Session;
++                NSString *bridge = [bundlePath stringByAppendingPathComponent:@"BCDMetalFX/nvngx.dll"];
++                for (NSString *leaf in @[@"nvngx.dll", @"_nvngx.dll"]) {
++                    NSString *dst = [sys32Dir stringByAppendingPathComponent:leaf];
++                    NSString *link = [fm destinationOfSymbolicLinkAtPath:dst error:nil];
++                    if (link && [link hasSuffix:@"/Madeira.app/BCDMetalFX/nvngx.dll"]) {
++                        if (want && [link isEqualToString:bridge]) continue;
++                        if (unlink(dst.fileSystemRepresentation) != 0) continue;
++                    }
++                    if (!want || ![fm isReadableFileAtPath:bridge]) continue;
++                    // symlink fails with EEXIST in case of an existing user file.
++                    int made = symlink(bridge.fileSystemRepresentation, dst.fileSystemRepresentation);
++                    dprintf(STDERR_FILENO, "[fx-bridge] %s %s\n", leaf.UTF8String, made ? "unavailable" : "ready");
++                }
++            }
++
+             /* madeira-bcd: env.MADEIRA_OPTIN_DLLS = dxva2,evr (comma or semicolon separated) runs each
+              * listed <name>-optin.dll that this build ships (tools/build-wine-extra-dlls.sh, OPTIN_WANT)
+              * as <name>.dll, as MADEIRA_WER and MADEIRA_WINTYPES above. Fort Solis and DRAGON BALL
+@@ -4230,6 +4258,11 @@ static void wine_session_end(void)
+     unsetenv("MADEIRA_DINPUT_PAD");        /* ml1240 */
+     unsetenv("MADEIRA_FEX_AVX"); unsetenv("MADEIRA_FRAMEGEN");   /* ml1184 */
+     unsetenv("DXMT_ENABLE_NVEXT"); unsetenv("DXMT_WSI_MONITOR_IDENTITY"); unsetenv("DXMT_WSI_MODE_TABLE");
++    if (getenv("BCD_FX_PATH") && !strcmp(getenv("BCD_FX_PATH"), "ngx")) {
++        unsetenv("MADEIRA_GPU_VENDOR"); unsetenv("MADEIRA_GPU_DEVICE"); unsetenv("MADEIRA_GPU_NAME");
++        unsetenv("MADEIRA_NVAPI_DEVICE_ID"); unsetenv("MADEIRA_KMT_ADAPTER"); unsetenv("MADEIRA_DXGI_SRC");
++    }
++    unsetenv("BCD_FX_PATH"); unsetenv("BCD_FX_RECEIPT"); unsetenv("BCD_FX_LAUNCH");
+     unsetenv("BCD_SERVICES_DIR"); unsetenv("BCD_SERVICES_TARGET");   /* round 620 */
+     unsetenv("BCD_SESSION_HZ");   /* round 626 (agent H S2): the next launch publishes its own */
+     unsetenv("BCD_GAME_FOLDER");  /* madeira-bcd pool-fg: the next launch publishes its own game's folder, or none */
+diff --git a/build/ntdll-unix/signal_arm64_ios.c b/build/ntdll-unix/signal_arm64_ios.c
+--- a/build/ntdll-unix/signal_arm64_ios.c
++++ b/build/ntdll-unix/signal_arm64_ios.c
+@@ -15625,4 +15625,7 @@
+      * for blocks that live in the window, vs backpatching arbitrary sites), so
+      * attribute each hit to the page of the guest RIP in the FEX frame. */
++    /* iDeck: attributing caller pages is diagnostic only. Leave the
++     * access, writeback and service counter unchanged on both paths. */
++    if (__atomic_load_n( &madeira_diag_enabled, __ATOMIC_RELAXED ))
+     {
+         static struct { uint64_t page; unsigned long long n; } hist[48];
+diff --git a/build/ntdll-unix/virtual_ios.c b/build/ntdll-unix/virtual_ios.c
+--- a/build/ntdll-unix/virtual_ios.c
++++ b/build/ntdll-unix/virtual_ios.c
+@@ -27968,8 +27968,21 @@
+     extern size_t ios_jit_pool_size_global;
+     size_t size = ios_jit_pool_size_global, head = jit_pool_offset, tail = ios_jit_tail_reserved;
+-
+-    *total = size;
+-    *used = head + tail <= size ? head + tail : size;
++
++    /* iDeck: head and tail are span cursors. Jumps over unmapped ranges
++     * do not consume JIT bytes. The optional image slot, unlike the holes,
++     * contributes to capacity and is reserved only when in use. */
++    size_t holes = ios_pool_holes_between( size, 0, 0, ios_jit_hole_off, ios_jit_hole_end,
++                                          ios_jit_hole2_off, ios_jit_hole2_end );
++    size_t skipped = ios_pool_holes_between( size, head, tail, ios_jit_hole_off_eff, ios_jit_hole_end_eff,
++                                             ios_jit_hole2_off, ios_jit_hole2_end );
++    size_t remaining = 0;
++    if (head <= size && tail <= size - head && skipped <= size - head - tail)
++        remaining = size - head - tail - skipped;
++    if (ios_pool_big_size && !ios_pool_big_taken && ios_pool_big_size <= size - remaining)
++        remaining += ios_pool_big_size;
++
++    *total = holes <= size ? size - holes : 0;
++    *used = remaining < *total ? *total - remaining : 0;
+ }
+ unsigned long long madeira_hud_swap_bytes( void )
+ {
+@@ -32353,6 +32366,8 @@
+     return 0;
+ }
+
++static int ios_ea_v8_owner(void);
++
+ static void ios_user_va_cap_report( SYSTEM_BASIC_INFORMATION *info )
+ {
+     static void *said[4];
+@@ -32577,6 +32592,22 @@
+
+     /* madeira-bcd (build 591): env.MADEIRA_USER_VA_GB -- see ios_user_va_cap_bytes */
+     if (!wow64) ios_user_va_cap_report( info );
++
++    /* EA's Chromium 128 also asks GetSystemInfo before its V8
++     * reservation. Share layout 2's browser limit without changing
++     * placement or the real limit used for cross-process requests. */
++    if (!wow64 && ios_sc_layout_mode == 2 && !ios_user_va_cap_bytes() && ios_ea_v8_owner())
++    {
++        ULONG_PTR real = (ULONG_PTR)info->HighestUserAddress;
++        ULONG_PTR told = ios_sc2_reported_highest( real, wow64, ios_sc_layout_mode, 1 );
++        if (told != real)
++        {
++            static unsigned noted;
++            info->HighestUserAddress = (void *)told;
++            if (!__atomic_exchange_n( &noted, 1, __ATOMIC_RELAXED ))
++                dprintf( 2, "[ea-cef] layout 2: V8 address limit for the paired browser\n" );
++        }
++    }
+
+     /* madeira-bcd: Social Club layout 2 -- see ios_sc2_reported_highest */
+     if (!wow64 && ios_sc_layout_mode == 2 && ios_sc_cef_enabled())
+@@ -38402,7 +38433,7 @@
+ #define IOS_EA_GUARD_ASK  0x400010000ULL       /* 16 GB + the forbidden zone, a BackupRefPtr pool */
+ #define IOS_EA_POOL_MASK  0x3ffffffffULL       /* offset in a 16 GB slot */
+
+-enum { IOS_EA_R1, IOS_EA_R2, IOS_EA_B1, IOS_EA_B2, IOS_EA_N };
++enum { IOS_EA_R1, IOS_EA_R2, IOS_EA_B1, IOS_EA_B2, IOS_EA_GLUED1, IOS_EA_GLUED2, IOS_EA_OILPAN, IOS_EA_BRP, IOS_EA_N };
+ #define IOS_EA_NONE   (-1)
+ #define IOS_EA_REFUSE (-2)
+
+@@ -38414,16 +38445,30 @@
+ /* The last ios_ea_route on this thread refused its ask: the soft grant loop, which runs on after a decided request, gives it nothing either. */
+ static _Thread_local int ios_ea_refused_now;
+
+-/* env.MADEIRA_EA_CEF = 1 (the EA app's launcher entry sets it; off for everything else). */
++/* The normal EA launcher selects both the browser allocator and
++ * process_ios.c's single-process policy. A browser using its own render
++ * helper can request just this allocator: MADEIRA_EA_CEF=0 together with
++ * MADEIRA_EA_BROWSER_POOLS=1. Both are explicit. Keep the helper's own
++ * command line and its exclusion from the browser's occupied pools. */
+ static int ios_ea_cef_enabled(void)
+ {
+-    static int on = -1;
+-    if (on < 0)
++    static int mode = -1;
++    int current = __atomic_load_n( &mode, __ATOMIC_ACQUIRE );
++
++    if (current < 0)
+     {
+         const char *e = getenv( "MADEIRA_EA_CEF" );
+-        on = e && e[0] == '1' && !e[1];
+-    }
+-    return on;
++        current = e && e[0] == '1' && !e[1];
++        if (e && e[0] == '0' && !e[1])
++        {
++            const char *pools = getenv( "MADEIRA_EA_BROWSER_POOLS" );
++            if (pools && pools[0] == '1' && !pools[1]) current = 2;
++        }
++        __atomic_store_n( &mode, current, __ATOMIC_RELEASE );
++    }
++    /* A browser with separate renderers opts in only under layout 2. */
++    if (current == 2 && (ios_sc_layout_mode != 2 || ios_sc2_rdr2)) return 0;
++    return current;
+ }
+
+ /* 1 when the last component of `path` (after '\' or '/') is `want` (lower case ASCII), any case. */
+@@ -38479,7 +38524,7 @@
+     return ios_cef_listed_kind( list, pp->ImagePathName.Buffer, pp->ImagePathName.Length / sizeof(WCHAR) );
+ }
+
+-/* 0: not a CEF process of this block, or neither env.MADEIRA_EA_CEF is 1 nor env.MADEIRA_CEF_POOL_IMAGES is a list (nothing else is looked at then);
++/* 0: not a CEF process of this block, or both EA allocation modes and the optional image list are off;
+  * 1: the browser (EADesktop.exe, or the list's first program); 2: a helper (EACefSubProcess.exe, or another program of the list). */
+ static int ios_ea_cef_app(void)
+ {
+@@ -38516,6 +38561,7 @@
+
+     if (!hint) return IOS_EA_NONE;   /* PartitionAlloc's unhinted over-reserve retry (32 GB - 64 KB) is not a pool ask */
+     if (!plain && !guard) return IOS_EA_NONE;
++    if (mine & ((1u << IOS_EA_GLUED1) | (1u << IOS_EA_GLUED2))) return IOS_EA_REFUSE;
+     /* A browser starts only when all four slots are free: another browser's pools, or a half-reaped layout, leave it none
+      * (it would take two slots and fail on the third, and the first browser could not be restarted). */
+     if (!mine && (held & all) != all) return IOS_EA_REFUSE;
+@@ -38530,16 +38576,49 @@
+     return IOS_EA_REFUSE;
+ }
+
++/* iDeck: newer EA browsers request a single 32 GiB-aligned range for
++ * both halves of each PartitionAlloc pool. Use layout 2's two regular
++ * views, just as for Chromium's paired pools. The second view belongs
++ * only to the same browser. Do not fall back to an overlapping soft view. */
++static int ios_ea_glued( unsigned held, unsigned mine )
++{
++    const unsigned first = 1u << IOS_SC2_E;
++    const unsigned all = first | (1u << IOS_SC2_L) | (1u << IOS_SC2_J2)
++                         | (1u << IOS_SC2_J2L) | (1u << IOS_SC2_OILPAN);
++    const unsigned pair = (1u << IOS_EA_GLUED1) | (1u << IOS_EA_GLUED2);
++    /* The third aligned reserve in the same EADesktop process follows
++     * the two paired pools. As in ios_sc2_route, only the upper half
++     * of this reservation is used by the Oilpan heap. */
++    if (mine == (pair | (1u << IOS_EA_BRP)) &&
++        (held & all) == ((1u << IOS_SC2_J2L) | (1u << IOS_SC2_OILPAN)))
++        return IOS_EA_OILPAN;
++    if (!mine && (held & all) == all) return IOS_EA_GLUED1;
++    if (mine == (1u << IOS_EA_GLUED1) && (held & all) == (all & ~first)) return IOS_EA_GLUED2;
++    return IOS_EA_REFUSE;
++}
++
+ /* The real view of piece p and the layout 2 slots it takes over. */
+ static void ios_ea_piece( int p, uint64_t *view, uint64_t *real, unsigned *slots )
+ {
+     switch (p)
+     {
++    case IOS_EA_GLUED1:
+     case IOS_EA_R1:
+         *view = ios_sc2_slots[IOS_SC2_E].base; *real = ios_sc2_slots[IOS_SC2_E].size; *slots = 1u << IOS_SC2_E;
+         break;
++    case IOS_EA_GLUED2:
+     case IOS_EA_R2:
+         *view = ios_sc2_slots[IOS_SC2_L].base; *real = ios_sc2_slots[IOS_SC2_L].size; *slots = 1u << IOS_SC2_L;
++        break;
++    case IOS_EA_BRP:
++        *view = ios_sc2_slots[IOS_SC2_J2].base;
++        *real = ios_sc2_slots[IOS_SC2_J2].size;
++        *slots = 1u << IOS_SC2_J2;
++        break;
++    case IOS_EA_OILPAN:
++        *view = ios_sc2_slots[IOS_SC2_OILPAN].base;
++        *real = ios_sc2_slots[IOS_SC2_OILPAN].size;
++        *slots = 1u << IOS_SC2_OILPAN;
+         break;
+     case IOS_EA_B1:
+         *view = ios_sc2_slots[IOS_SC2_J2].base - IOS_EA_GUARD;
+@@ -38556,6 +38635,10 @@
+
+ static const char *ios_ea_piece_what( int p )
+ {
++    if (p == IOS_EA_BRP) return "paired BackupRefPtr pool";
++    if (p == IOS_EA_OILPAN) return "Oilpan cage";
++    if (p == IOS_EA_GLUED1) return "first paired pool";
++    if (p == IOS_EA_GLUED2) return "second paired pool";
+     return p == IOS_EA_R1 ? "first regular pool" : p == IOS_EA_R2 ? "second regular pool"
+          : p == IOS_EA_B1 ? "first BackupRefPtr pool" : "second BackupRefPtr pool";
+ }
+@@ -38570,6 +38653,18 @@
+         if (ios_ea_grants[i].peb == peb && !ios_ea_grants[i].dead) m |= 1u << ios_ea_grants[i].piece;
+     pthread_mutex_unlock( &ios_ea_lock );
+     return m;
++}
++
++/* Only the current 64-bit EA browser holding both paired pools uses
++ * the V8 layout. Legacy, listed and child processes keep their own VA. */
++static int ios_ea_v8_owner(void)
++{
++    const unsigned pair = (1u << IOS_EA_GLUED1) | (1u << IOS_EA_GLUED2);
++    void *peb;
++
++    if (ios_sc_layout_mode != 2 || ios_sc2_rdr2 || !ios_ea_grant_n || !ios_ea_cef_enabled()) return 0;
++    peb = ios_jit_current_peb();
++    return peb && (ios_ea_mine( peb ) & pair) == pair && ios_ea_current_image_is( "eadesktop.exe" );
+ }
+
+ static void ios_ea_hold_slots( unsigned slots )
+@@ -38645,8 +38740,9 @@
+ static int ios_ea_route( void *hint, SIZE_T size, ULONG type, ULONG protect, void **pick, SIZE_T *sz, NTSTATUS *st )
+ {
+     void *peb = ios_jit_current_peb();
+-    uint64_t view, real;
+-    unsigned slots, mine;
++    uint64_t view[2], real[2];
++    unsigned slots[2], mine;
++    int pieces[2], count, i;
+     int k, keyed = !(ios_ea_cef_enabled() && ios_ea_current_image_is( "eadesktop.exe" ));   /* 1: a program of env.MADEIRA_CEF_POOL_IMAGES */
+     char name[IOS_CEF_NAME_MAX + 1];
+     void *p;
+@@ -38665,7 +38761,11 @@
+     pthread_mutex_lock( &ios_ea_route_lock );
+     if (ios_ea_grant_dead_n) ios_ea_reap_dead();
+     mine = ios_ea_mine( peb );
+-    k = ios_ea_classify( size, (uint64_t)(ULONG_PTR)hint, ios_sc2_held, mine );
++    if (!keyed && hint && size == IOS_SC_GLUED_SIZE && !((ULONG_PTR)hint & (IOS_SC_GLUED_SIZE - 1))
++        && type == MEM_RESERVE && protect == PAGE_NOACCESS)
++        k = ios_ea_glued( ios_sc2_held, mine );
++    else
++        k = ios_ea_classify( size, (uint64_t)(ULONG_PTR)hint, ios_sc2_held, mine );
+     if (k == IOS_EA_NONE)
+     {
+         pthread_mutex_unlock( &ios_ea_route_lock );
+@@ -38683,39 +38783,100 @@
+         pthread_mutex_unlock( &ios_ea_route_lock );
+         return 1;
+     }
+-    ios_ea_piece( k, &view, &real, &slots );
+-    {
+-        int sl;
+-        for (sl = 0; sl < 32; sl++) if (slots & (1u << sl)) ios_sc2_unhold( sl );
+-    }
+-    p = (void *)(ULONG_PTR)view;
+-    s = real;
+-    *st = allocate_virtual_memory( &p, &s, type, protect, 0, 0, 0, 0 );
+-    if (*st || (uint64_t)(ULONG_PTR)p != view)
+-    {
+-        if (!*st) { SIZE_T fs = 0; NtFreeVirtualMemory( NtCurrentProcess(), &p, &fs, MEM_RELEASE ); }
+-        ios_ea_hold_slots( slots );
+-        dprintf( 2, "%s %s: [0x%llx,0x%llx) could not be reserved (st=0x%x)\n", ios_ea_tag( keyed ), ios_ea_piece_what( k ),
+-                 (unsigned long long)view, (unsigned long long)(view + real), (unsigned)*st );
+-        if (!*st) *st = STATUS_NO_MEMORY;
++    /* In either EA render mode, libcef can commit the first metadata
++     * page at L + 16 GiB + 4 KiB. A native hold is not a Wine reservation.
++     * Give its BRP half a separate, initially inaccessible view, keeping the
++     * intervening mappings intact. Publish both views or neither. */
++    pieces[0] = k;
++    pieces[1] = IOS_EA_BRP;
++    count = k == IOS_EA_GLUED2 ? 2 : 1;
++    if (ios_ea_grant_n > IOS_EA_GRANT_MAX - count)
++    {
++        *st = STATUS_NO_MEMORY;
++        ios_ea_refused_now = 1;
+         pthread_mutex_unlock( &ios_ea_route_lock );
+         return 1;
+     }
++    for (i = 0; i < count; i++)
++    {
++        int sl;
++        ios_ea_piece( pieces[i], &view[i], &real[i], &slots[i] );
++        for (sl = 0; sl < 32; sl++) if (slots[i] & (1u << sl)) ios_sc2_unhold( sl );
++        p = (void *)(ULONG_PTR)view[i];
++        s = real[i];
++        *st = allocate_virtual_memory( &p, &s, type, protect, 0, 0, 0, 0 );
++        if (!*st && (uint64_t)(ULONG_PTR)p == view[i]) continue;
++        if (!*st)
++        {
++            SIZE_T fs = 0;
++            NtFreeVirtualMemory( NtCurrentProcess(), &p, &fs, MEM_RELEASE );
++            *st = STATUS_NO_MEMORY;
++        }
++        dprintf( 2, "%s %s: [0x%llx,0x%llx) could not be reserved (st=0x%x)\n", ios_ea_tag( keyed ),
++                 ios_ea_piece_what( pieces[i] ), (unsigned long long)view[i], (unsigned long long)(view[i] + real[i]), (unsigned)*st );
++        ios_ea_hold_slots( slots[i] );
++        while (i)
++        {
++            SIZE_T fs = 0;
++            p = (void *)(ULONG_PTR)view[--i];
++            if (!NtFreeVirtualMemory( NtCurrentProcess(), &p, &fs, MEM_RELEASE )) ios_ea_hold_slots( slots[i] );
++        }
++        ios_ea_refused_now = 1;
++        pthread_mutex_unlock( &ios_ea_route_lock );
++        return 1;
++    }
+     pthread_mutex_lock( &ios_ea_lock );
+-    if (ios_ea_grant_n < IOS_EA_GRANT_MAX)
+-    {
+-        ios_ea_grants[ios_ea_grant_n].view = view;
++    for (i = 0; i < count; i++)
++    {
++        ios_ea_grants[ios_ea_grant_n].view = view[i];
+         ios_ea_grants[ios_ea_grant_n].peb = peb;
+-        ios_ea_grants[ios_ea_grant_n].piece = k;
++        ios_ea_grants[ios_ea_grant_n].piece = pieces[i];
+         ios_ea_grants[ios_ea_grant_n].dead = 0;
+         ios_ea_grants[ios_ea_grant_n].keyed = keyed;
+         ios_ea_grant_n++;
+     }
+     pthread_mutex_unlock( &ios_ea_lock );
+-    *pick = (void *)(ULONG_PTR)view;
++    if (count == 2) dprintf( 2, "[ea-cef] second paired pool backed for BackupRefPtr\n" );
++    /* The visible base must be aligned to 32 GiB. The actual cage
++     * view starts 16 GiB later, separate from both paired pool views. */
++    *pick = (void *)(ULONG_PTR)(k == IOS_EA_OILPAN ? IOS_SC2_E_BASE : view[0]);
+     *sz = size;
+     dprintf( 2, "%s %s for %s: 0x%llx (0x%lx asked), [0x%llx,0x%llx) reserved\n", ios_ea_tag( keyed ), ios_ea_piece_what( k ),
+-             ios_ea_who( keyed, name ), (unsigned long long)view, (unsigned long)size, (unsigned long long)view, (unsigned long long)(view + real) );
++             ios_ea_who( keyed, name ), (unsigned long long)(ULONG_PTR)*pick, (unsigned long)size, (unsigned long long)view[0], (unsigned long long)(view[0] + real[0]) );
++    pthread_mutex_unlock( &ios_ea_route_lock );
++    return 1;
++}
++
++/* Like ios_sc_grant_release, release the cage before the regular pool
++ * with the same reported base. Only act for the live owner. Reaping a
++ * dead owner already uses the real view and does not take this path. */
++static int ios_ea_release_cage( void *base, NTSTATUS *st )
++{
++    const unsigned cage = 1u << IOS_EA_OILPAN;
++    void *peb, *view = (void *)(ULONG_PTR)IOS_SC2_OILPAN_BASE;
++    SIZE_T size = 0;
++    int i;
++
++    if ((ULONG_PTR)base != IOS_SC2_E_BASE || !ios_ea_grant_n) return 0;
++    peb = ios_jit_current_peb();
++    if (!peb || !(ios_ea_mine( peb ) & cage)) return 0;
++    pthread_mutex_lock( &ios_ea_route_lock );
++    *st = STATUS_MEMORY_NOT_ALLOCATED;
++    if (ios_ea_mine( peb ) & cage)
++        *st = NtFreeVirtualMemory( NtCurrentProcess(), &view, &size, MEM_RELEASE );
++    if (!*st)
++    {
++        pthread_mutex_lock( &ios_ea_lock );
++        for (i = 0; i < ios_ea_grant_n; i++)
++        {
++            if (ios_ea_grants[i].peb != peb || ios_ea_grants[i].piece != IOS_EA_OILPAN) continue;
++            if (ios_ea_grants[i].dead) ios_ea_grant_dead_n--;
++            ios_ea_grants[i] = ios_ea_grants[--ios_ea_grant_n];
++            break;
++        }
++        pthread_mutex_unlock( &ios_ea_lock );
++        ios_sc2_hold( IOS_SC2_OILPAN );
++    }
+     pthread_mutex_unlock( &ios_ea_route_lock );
+     return 1;
+ }
+@@ -41048,7 +41209,7 @@
+                 int sc_helper = ios_sc_cef_enabled() && ios_sc_current_is_helper();
+                 int sc2 = sc_helper && ios_sc_layout_mode == 2;
+                 /* madeira-bcd (EA app, 2026-10-24): 0 for every process but EADesktop.exe (1) and EACefSubProcess.exe (2)
+-                 * with env.MADEIRA_EA_CEF = 1, and nothing but that environment switch is read to find out. */
++                 * when the EA address policy is enabled. The helper never receives a browser grant. */
+                 int ea = ios_ea_cef_app();
+                 if (sc2 && ios_sc2_route( hint, *size_ptr, type, protect, &pick, &sz, &st2 ))
+                     goto sc_decided;
+@@ -42928,8 +43089,14 @@
+          * V8 sandbox's 8 GB step given the cage (ios_sc2_ex_cage) and its large
+          * grants remembered for ios_sc_reap_dead (ios_sc_grant_note). */
+         {
++            /* EA only joins layout 2 for V8's unconstrained 8 GiB
++             * VirtualAlloc2 step. Reap a previous owner's grant before
++             * testing the live holdback, then record the new owner's view. */
++            int ea_v8 = is_jumbo && ios_sc_layout_mode == 2 && ios_sc2_ex_cage( *size_ptr, type, protect,
++                        limit_low, limit_high, align, attributes, 1 ) && ios_ea_v8_owner();
+             int sc2 = is_jumbo && ios_sc_layout_mode == 2 && ios_sc_cef_enabled() && ios_sc_current_is_helper();
+             int caged = 0;
++            if (ea_v8) sc2 = 1;
+
+             if ((type & MEM_COMMIT) && *ret && ios_sc_layout_mode == 2 && (ULONG_PTR)*ret < ios_sc2_arena_lo)
+                 ios_sc2_note_commit( *ret, *size_ptr );
+@@ -42945,7 +43112,10 @@
+                 SIZE_T sz = 0;
+
+                 st = ios_cage_grant( type, protect, *size_ptr, &pick, &sz, "sc2-ex" );
+-                dprintf( 2, "[sc-cef] layout 2: V8 sandbox's 8 GB step (VirtualAlloc2, hint %p) for SocialClubHelper.exe: "
++                if (ea_v8)
++                    dprintf( 2, "[ea-cef] layout 2: V8 8 GB reservation st=0x%x\n", (unsigned)st );
++                else
++                    dprintf( 2, "[sc-cef] layout 2: V8 sandbox's 8 GB step (VirtualAlloc2, hint %p) for SocialClubHelper.exe: "
+                             "the cage -> %p (st=0x%x)\n", hint, st ? NULL : pick, (unsigned)st );
+                 if (!st)
+                 {
+@@ -43725,6 +43895,12 @@
+     if (type == MEM_RELEASE && !size)
+     {
+         SIZE_T served = 0;
++        NTSTATUS ea_status;
++        if (base == addr && ios_ea_release_cage( base, &ea_status ))
++        {
++            if (!ea_status) *size_ptr = IOS_SC_GLUED_SIZE;
++            return ea_status;
++        }
+         if (ios_sc_grant_release( base, &served, &sc_rehold ))
+         {
+             *addr_ptr = base;

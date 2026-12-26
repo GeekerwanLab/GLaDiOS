@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>GLaDiOS · Windows Signing Assistant</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#edf3fb;--panel:#fff;--ink:#142340;--muted:#54637c;--soft:#f3f7fc;--line:#d6e1ef;--brand:#1457dd;--blue:#e8f0ff;--ok:#067858;--error:#b13328;--shine:#daebff}
+#tile stop:first-child{stop-color:#1b3349}
+#tile stop:last-child{stop-color:#091321}
+@media(prefers-color-scheme:dark){
+ :root{--bg:#0b1220;--panel:#141f32;--ink:#f0f6ff;--muted:#aabbd4;--soft:#1b2a42;--line:#334762;--brand:#90baff;--blue:#203964;--ok:#67dfc8;--error:#ffab9d;--shine:#182d51}
+ #tile stop:first-child{stop-color:#132639}
+ #tile stop:last-child{stop-color:#070d18}
+}
+body{margin:0;font:16px/1.65 "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;background:radial-gradient(90% 78% at 15% 0,var(--shine),transparent),var(--bg);background-attachment:fixed;color:var(--ink)}
+main{width:min(980px,94%);margin:0 auto;padding:clamp(20px,5vh,62px) 0}
+header,.row,.actions,.brand,.label,.head-right{display:flex;align-items:center;gap:12px}
+header,.actions,.label{justify-content:space-between}
+header{margin-bottom:24px;padding:0 5px}
+.brand{font-weight:700;font-size:23px;letter-spacing:-.5px}
+.brand span{border-left:1px solid var(--line);padding-left:13px;font-weight:500;letter-spacing:0}
+.brand span,.quiet,.hint,aside p,footer{color:var(--muted);font-size:14px}
+.quiet{display:flex;align-items:center;gap:7px}
+#langToggle{min-height:34px;padding:6px 12px;font-size:13px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.frame{display:grid;grid-template-columns:252px minmax(0,1fr);overflow:hidden;border-radius:26px;background:var(--panel);border:1px solid var(--line);box-shadow:0 20px 60px #1734620f}
+aside{display:flex;flex-direction:column;justify-content:space-between;background:var(--soft);padding:40px 24px;border-right:1px solid var(--line)}
+nav{display:grid;gap:10px}
+.step{display:flex;align-items:center;gap:12px;padding:12px 13px;border-radius:14px;font-weight:600;color:var(--muted)}
+.step b{border:1px solid var(--line);background:var(--panel);width:29px;height:29px;border-radius:50%;display:grid;place-content:center;font-size:14px;flex:none}
+.step[aria-current]{background:var(--blue);color:var(--brand)}
+.step[aria-current] b,.primary{color:white;background:#1559df;border-color:#1559df}
+.step.done b{background:var(--ok);color:var(--panel);border-color:var(--ok)}
+aside p{margin:34px 9px 0}
+aside strong{display:block;color:var(--ink);margin-bottom:6px}
+#copy{width:100%;margin-top:14px;font-size:14px;color:var(--brand);background:var(--blue)}
+article{padding:38px clamp(20px,4.7vw,54px) 33px}
+h1{margin:0 0 5px;font-size:clamp(25px,3vw,32px);line-height:1.4;letter-spacing:-.7px}
+h1:focus{outline:none}
+p{margin:0 0 18px;color:var(--muted)}
+a,summary{color:var(--brand);font-weight:600}
+a{text-underline-offset:3px}
+button,.primary{display:inline-flex;justify-content:center;align-items:center;border-radius:12px;padding:11px 20px;border:0;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;min-height:46px}
+button{color:var(--ink);background:var(--soft)}
+button:disabled,.primary[aria-disabled]{opacity:.56;cursor:default}
+button:not(:disabled):hover,.primary[href]:hover{filter:brightness(.94)}
+:focus-visible{outline:3px solid var(--brand);outline-offset:4px}
+.drop{width:100%;border:1.5px dashed #80a8ed;background:var(--soft);border-radius:17px;padding:22px 10px;display:flex;flex-direction:column;gap:5px;font-weight:600;color:var(--brand);margin:20px 0}
+.drop.drag{background:var(--blue);border-style:solid}
+#filename{max-width:100%;overflow-wrap:anywhere}
+.drop .hint{font-weight:400}
+.label{margin-top:9px;font-size:15px;font-weight:600}
+input{margin-top:8px;font:15px/1.5 Consolas,monospace;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:13px;color:var(--ink);width:100%;min-width:0}
+input::placeholder{color:var(--muted)}
+input:read-only{background:var(--soft);font-size:13px}
+.hint{margin:7px 0 0}
+.actions{margin-top:23px;flex-wrap:wrap}
+#status{color:var(--error);margin:10px 0 0;overflow-wrap:anywhere;font-size:15px}
+#status.busy{color:var(--brand)}
+#result{padding:16px 18px;border-radius:15px;background:var(--soft);margin:19px 0}
+#result b{color:var(--ok)}
+#result p{margin:2px 0 11px}
+ol{padding-left:23px;margin-top:18px}
+li{padding-left:4px;margin-top:12px}
+li::marker{font-weight:bold;color:var(--brand)}
+strong{font-weight:600}
+.note{padding:12px 16px;border-left:3px solid var(--brand);background:var(--soft);font-size:14px;border-radius:0 10px 10px 0}
+details{margin:17px 0 0}
+summary{cursor:pointer;font-size:15px}
+details p{font-size:14px;margin:10px 0}
+footer{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px 24px;padding:12px 6px}
+footer details{max-width:680px;margin:4px 0}
+footer p{user-select:text}
+[hidden]{display:none!important}
+@media(max-width:760px){
+ .frame{display:block;border-radius:20px}aside{padding:12px 10px;border:none;border-bottom:1px solid var(--line)}
+ nav{grid-template-columns:repeat(3,1fr);gap:4px}.step{font-size:14px;gap:6px;padding:9px 3px;justify-content:center}
+ .step b{width:23px;height:23px;font-size:12px}aside p,.quiet{display:none}
+ article{padding:23px 20px}header{margin-bottom:16px}.actions{margin-top:16px}
+}
+@media(max-width:420px){.step b{display:none}.step{font-size:13px}.actions button{padding:11px 13px}.brand{gap:8px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand">
+<svg xmlns="http://www.w3.org/2000/svg" width="42" height="42" aria-hidden="true" viewBox="0 0 1024 1024"><defs>
+<linearGradient id="tile" x1=".15" y1="0" x2=".65" y2="1">
+<stop stop-color="#1b3349"/><stop offset=".54" stop-color="#101f31"/><stop offset="1" stop-color="#091321"/></linearGradient>
+<linearGradient id="ember" x1=".32" y1="0" x2=".58" y2="1">
+<stop stop-color="#ffdf73"/><stop offset=".46" stop-color="#ffad24"/><stop offset="1" stop-color="#ff631b"/></linearGradient></defs><rect rx="230" width="42" height="42" aria-hidden="true" fill="url(#tile)"/><g fill="#f7faff"><path fill-rule="evenodd" d="M146 515 Q143 443 220 385 L536 148 Q618 86 700 148 L822 240 Q870 276 817 302 L712 354 Q697 361 679 345 A206 206 0 0 0 403 395 L268 575 Q256 591 238 582 L164 545 Q147 537 146 515 Z"/><path fill-rule="evenodd" d="M762 388 L849 345 Q896 322 896 376 L896 584 Q896 693 798 742 L565 858 Q489 896 451 820 L432 782 Q422 762 441 748 L471 725 Q486 708 504 714 A206 206 0 0 0 753 427 Q741 398 762 388Z"/><path fill-rule="evenodd" d="M130 692 A40 40 0 0 1 166 620 L219 647 Q230 653 241 644 A96 96 0 0 1 340 627 Q351 632 361 624 L377 612 Q396 598 410 617 L434 649 Q448 668 429 682 L410 696 Q400 703 400 716 A96 96 0 0 1 212 744 Q209 731 197 725 Z M260 716 A44 44 0 1 0 348 716 A44 44 0 1 0 260 716Z"/></g><circle cx="568" cy="518" r="136" fill="url(#ember)"/></svg>GLaDiOS <span data-i18n="subtitle">Windows Signing Assistant</span>
+</div>
+<div class="head-right">
+<div class="quiet"><svg width="16" height="18" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="7" width="12" height="10" rx="2"/><path d="M4 7V5a4 4 0 0 1 8 0v2M8 11v2"/></svg><span data-i18n="localOnly">Processed locally, files never leave your PC</span></div>
+<button type="button" id="langToggle" aria-label="Switch language">中文</button>
+</div>
+</header>
+<div class="frame">
+<aside>
+<nav aria-label="Installation steps">
+<div class="step" aria-current="step"><b>1</b><span data-i18n="step1">Verify File</span></div>
+<div class="step"><b>2</b><span data-i18n="step2">Sign on PC</span></div>
+<div class="step"><b>3</b><span data-i18n="step3">Device Setup</span></div>
+</nav>
+<div>
+<p><strong data-i18n="agentTitle">Sign with a Coding Agent</strong><span data-i18n="agentDesc">Open this extracted folder in your Coding Agent and paste the prompt. You handle Apple sign-in and approvals; or follow the manual steps on the right.</span></p>
+<button type="button" id="copy" aria-live="polite" data-i18n="copyAgent">Copy Agent Prompt</button>
+</div>
+</aside>
+<article>
+<section id="check">
+<h1 tabindex="-1" data-i18n="h1Check">Verify Your GLaDiOS Package</h1>
+<p id="intro">Select the universal IPA and provide the trusted SHA-256 checksum. Once verified, you can save a signing-ready copy for Windows sideloading tools.</p>
+<input id="picker" type="file" accept=".ipa" hidden>
+<button id="drop" class="drop" type="button">
+<svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M5 14 19 7a2 2 0 0 1 2 0l14 7v14l-15 7-15-7Zm0 0 15 7 15-7M20 21v14M12.5 10.5l15 7V24"/></svg>
+<span id="filename">Select Universal IPA</span><span class="hint" id="size">Or drag and drop a .ipa file here</span>
+</button>
+<label class="label" for="sha" data-i18n="shaLabel">SHA-256 Checksum</label>
+<input id="sha" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Paste the 64-character SHA-256 digest or matching SHA256SUMS line" maxlength="512" aria-describedby="digestTip">
+<p id="digestTip" class="hint">Copy the matching line from trusted release notes or SHA256SUMS. Never substitute a hash computed from an unverified file.</p>
+<div id="status" role="status" aria-live="polite"></div>
+<div class="actions"><span class="hint" data-i18n="keepOriginal">Original IPA stays untouched; device is not modified</span><button type="button" class="primary" id="next" data-i18n="nextBtn">Verify &amp; Continue →</button></div>
+<noscript>Please enable JavaScript in local Microsoft Edge, or use the bundled gladios-deploy skill.</noscript>
+</section>
+<section id="sign" hidden>
+<h1 tabindex="-1" data-i18n="h1Sign">Sign on Windows</h1>
+<div id="result"><b data-i18n="verifiedBadge">✓ Verification Passed</b><p class="hint" id="summary"></p>
+<a id="download" class="primary" download="GLaDiOS-for-signing.ipa" data-i18n="saveIpa">Save Signing-Ready IPA</a></div>
+<p class="note" data-i18n-html="existingNote"><strong>Already have GLaDiOS installed?</strong> Back up saves and exit any running game first. Keep your existing signing tool, Apple account, and bundle identifier. If you use the built-in VPN or are unsure about preserving entitlements, use the developer flow below.</p>
+<ol>
+<li data-i18n-html="signStep1">Request and preserve the <strong>Increased Memory Limit</strong> entitlement on first signing (supported on Personal Apple IDs too). Use <a href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows" target="_blank" rel="noopener noreferrer">AltStore Classic 2.2 or newer ↗</a> to install the signing-ready IPA from My Apps.</li>
+<li data-i18n-html="signStep2">If you previously used <a href="https://sideloadly.io/" target="_blank" rel="noopener noreferrer">Sideloadly ↗</a>, keep using the same tool and Apple ID. Only enter credentials and 2FA codes in tools you trust. Free personal teams typically use 3 App IDs and require 7-day renewal.</li>
+<li data-i18n-html="signStep3">Keep both <strong>MadeiraJITHelper</strong> and <strong>MadeiraMemoryHost</strong>. Do not remove PlugIns, change minimum OS version, or inject tweaks. Cancel if prompted to revoke certificates or delete the existing app.</li>
+</ol>
+<div class="actions"><button data-to="0" data-i18n="reselect">Choose Another File</button><button class="primary" data-to="2" data-i18n="installedNext">Installed, Continue →</button></div>
+</section>
+<section id="device" hidden>
+<h1 tabindex="-1" data-i18n="h1Device">Finish Setup on Device</h1>
+<p data-i18n="deviceIntro">Complete these steps directly on your iPhone or iPad. This offline page never reads device state.</p>
+<ol>
+<li data-i18n-html="devStep1"><strong>Trust the App.</strong> Keep your device online. Under <em>Settings › General › VPN &amp; Device Management</em>, trust only your own signing identity. Enable Developer Mode in <em>Privacy &amp; Security</em> if prompted.</li>
+<li data-i18n-html="devStep2"><strong>Run Installation Check.</strong> Open <em>Settings › About GLaDiOS › Installation Check</em> and verify both the JIT helper and Memory helper are installed. Under <em>Settings › JIT &amp; VPN</em>, select the Built-in helper and verify pairing. Without the built-in VPN extension, use <strong>AmneziaWG</strong> or <strong>WireGuard</strong> (existing LocalDevVPN setups continue to work).</li>
+<li data-i18n-html="devStep3"><strong>Using AmneziaWG or WireGuard:</strong> Open <em>WireGuard Loopback</em> under Local Connection, tap <em>Share Loopback Profile</em>, and import it only on this device. Connect the tunnel, return to GLaDiOS, tap <em>Test</em>, then enable JIT. Never share pairing files, tunnel configs, or unredacted logs.</li>
+<li data-i18n-html="devStep4"><strong>Confirm Increased Memory Limit.</strong> Check that Increased Memory Limit shows granted in Installation Check. Extended Virtual Addressing may show unavailable on Personal Teams. If memory limit is not granted, tap that row for repair steps while keeping your existing install.</li>
+</ol>
+<details><summary data-i18n="troubleSummary">Unable to verify the app or enable JIT?</summary><p data-i18n="troubleBody">Check network access, Developer Mode, trust status, and certificate expiration. Temporarily disconnect your local VPN only if safe while iOS verifies the app, then reconnect inside GLaDiOS. If a helper is missing, re-sign with the same Apple ID while preserving both extensions and existing app data.</p></details>
+<div class="actions"><button data-to="1" data-i18n="backSign">Back to Signing</button><button class="primary" id="reset" data-i18n="clearPage">Clear Page State</button></div>
+</section>
+</article>
+</div>
+<footer>
+<details id="agent"><summary data-i18n="footerSummary">View Coding Agent prompt &amp; Developer certificate notes</summary>
+<p data-i18n="footerDevNote">If you have an Apple Development certificate and matching provisioning profiles in your Windows Current User store, the deploy skill can sign directly. Built-in VPN requires both app and network extension entitlements. Otherwise use the Personal Apple ID flow above.</p>
+<p><strong data-i18n="footerCopyLabel">Copy this prompt to your Coding Agent</strong></p>
+<p id="prompt">Follow AGENTS.md in this extracted Windows kit to verify GLaDiOS.ipa and run scripts/deploy.py auto to sign and install or update GLaDiOS. Request and preserve the Increased Memory Limit entitlement on first signing, keep existing games, saves, settings, and pairing, let me handle Apple login and approvals, and verify both helpers plus memoryLimit=true after launch without downgrading entitlements.</p>
+</details>
+<a href="https://developer.apple.com/help/account/basics/about-your-developer-account/" target="_blank" rel="noopener noreferrer" data-i18n="appleLimits">Apple Personal Signing Limits ↗</a>
+</footer>
+</main>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const release = null;
+const I18N = {
+  en: {
+    title: "GLaDiOS · Windows Signing Assistant",
+    toggle: "中文",
+    subtitle: "Windows Signing Assistant",
+    localOnly: "Processed locally, files never leave your PC",
+    step1: "Verify File", step2: "Sign on PC", step3: "Device Setup",
+    agentTitle: "Sign with a Coding Agent",
+    agentDesc: "Open this extracted folder in your Coding Agent and paste the prompt. You handle Apple sign-in and approvals; or follow the manual steps on the right.",
+    copyAgent: "Copy Agent Prompt", copied: "Copied", selected: "Selected — Press Ctrl+C",
+    h1Check: "Verify Your GLaDiOS Package",
+    introDefault: "Select the universal IPA and provide the trusted SHA-256 checksum. Once verified, you can save a signing-ready copy for Windows sideloading tools.",
+    introPinned: b => "Select the universal IPA for GLaDiOS " + b + ". This assistant verifies the checksum locally and prepares a signing-ready copy.",
+    pickDefault: "Select Universal IPA", sizeDefault: "Or drag and drop a .ipa file here", sizePicked: m => m + " MiB · Click to replace",
+    shaLabel: "SHA-256 Checksum",
+    shaPlaceholder: "Paste the 64-character SHA-256 digest or matching SHA256SUMS line",
+    digestDefault: "Copy the matching line from trusted release notes or SHA256SUMS. Never substitute a hash computed from an unverified file.",
+    digestPinned: "Checksum pinned to this release. Only use this assistant with an IPA from a trusted source.",
+    keepOriginal: "Original IPA stays untouched; device is not modified",
+    nextBtn: "Verify & Continue →",
+    h1Sign: "Sign on Windows", verifiedBadge: "✓ Verification Passed", saveIpa: "Save Signing-Ready IPA",
+    existingNote: "<strong>Already have GLaDiOS installed?</strong> Back up saves and exit any running game first. Keep your existing signing tool, Apple account, and bundle identifier. If you use the built-in VPN or are unsure about preserving entitlements, use the developer flow below.",
+    signStep1: 'Request and preserve the <strong>Increased Memory Limit</strong> entitlement on first signing (supported on Personal Apple IDs too). Use <a href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows" target="_blank" rel="noopener noreferrer">AltStore Classic 2.2 or newer ↗</a> to install the signing-ready IPA from My Apps.',
+    signStep2: 'If you previously used <a href="https://sideloadly.io/" target="_blank" rel="noopener noreferrer">Sideloadly ↗</a>, keep using the same tool and Apple ID. Only enter credentials and 2FA codes in tools you trust. Free personal teams typically use 3 App IDs and require 7-day renewal.',
+    signStep3: "Keep both <strong>MadeiraJITHelper</strong> and <strong>MadeiraMemoryHost</strong>. Do not remove PlugIns, change minimum OS version, or inject tweaks. Cancel if prompted to revoke certificates or delete the existing app.",
+    reselect: "Choose Another File", installedNext: "Installed, Continue →",
+    h1Device: "Finish Setup on Device",
+    deviceIntro: "Complete these steps directly on your iPhone or iPad. This offline page never reads device state.",
+    devStep1: "<strong>Trust the App.</strong> Keep your device online. Under <em>Settings › General › VPN &amp; Device Management</em>, trust only your own signing identity. Enable Developer Mode in <em>Privacy &amp; Security</em> if prompted.",
+    devStep2: "<strong>Run Installation Check.</strong> Open <em>Settings › About GLaDiOS › Installation Check</em> and verify both the JIT helper and Memory helper are installed. Under <em>Settings › JIT &amp; VPN</em>, select the Built-in helper and verify pairing. Without the built-in VPN extension, use <strong>AmneziaWG</strong> or <strong>WireGuard</strong> (existing LocalDevVPN setups continue to work).",
+    devStep3: "<strong>Using AmneziaWG or WireGuard:</strong> Open <em>WireGuard Loopback</em> under Local Connection, tap <em>Share Loopback Profile</em>, and import it only on this device. Connect the tunnel, return to GLaDiOS, tap <em>Test</em>, then enable JIT. Never share pairing files, tunnel configs, or unredacted logs.",
+    devStep4: "<strong>Confirm Increased Memory Limit.</strong> Check that Increased Memory Limit shows granted in Installation Check. Extended Virtual Addressing may show unavailable on Personal Teams. If memory limit is not granted, tap that row for repair steps while keeping your existing install.",
+    troubleSummary: "Unable to verify the app or enable JIT?",
+    troubleBody: "Check network access, Developer Mode, trust status, and certificate expiration. Temporarily disconnect your local VPN only if safe while iOS verifies the app, then reconnect inside GLaDiOS. If a helper is missing, re-sign with the same Apple ID while preserving both extensions and existing app data.",
+    backSign: "Back to Signing", clearPage: "Clear Page State",
+    footerSummary: "View Coding Agent prompt & Developer certificate notes",
+    footerDevNote: "If you have an Apple Development certificate and matching provisioning profiles in your Windows Current User store, the deploy skill can sign directly. Built-in VPN requires both app and network extension entitlements. Otherwise use the Personal Apple ID flow above.",
+    footerCopyLabel: "Copy this prompt to your Coding Agent",
+    prompt: "Follow AGENTS.md in this extracted Windows kit to verify GLaDiOS.ipa and run scripts/deploy.py auto to sign and install or update GLaDiOS. Request and preserve the Increased Memory Limit entitlement on first signing, keep existing games, saves, settings, and pairing, let me handle Apple login and approvals, and verify both helpers plus memoryLimit=true after launch without downgrading entitlements.",
+    appleLimits: "Apple Personal Signing Limits ↗",
+    errUniversal: "Please use a complete GLaDiOS universal IPA, or inspect it with the deploy skill.",
+    errHelpers: "Required JIT or Memory helper is missing. Please re-download the universal IPA.",
+    errSelect: "Please select a universal .ipa file first.",
+    errShaFmt: "Please enter a valid 64-character SHA-256 hex digest.",
+    errSize: "File exceeds the 512 MiB browser assistant limit. Please use the deploy skill instead.",
+    errCrypto: "Open this file locally in a modern Microsoft Edge browser, or use the deploy skill.",
+    busyVerify: "Verifying file checksum and both helpers locally…",
+    errMismatch: "SHA-256 mismatch. Verify your version and source before signing.",
+    errRead: "Unable to read the file. Verify it is intact and try again.",
+    errSingle: "Only one IPA file can be verified at a time.",
+    summary: (mib, r) => "App and both helpers preserved · ~" + mib + " MiB unpacked. " +
+      (r ? "Minimum iOS " + r.appOS + " (helpers " + r.helpersOS + "). " : "Verify minimum iOS versions separately. ") +
+      (r?.memoryRequested ? "Increased Memory Limit is declared; retain it during signing and confirm after launch." : "Confirm Increased Memory Limit in Installation Check after launch."),
+  },
+  zh: {
+    title: "GLaDiOS · Windows 自签助手",
+    toggle: "EN",
+    subtitle: "Windows 自签助手",
+    localOnly: "本机处理，文件不会上传",
+    step1: "检查文件", step2: "电脑自签", step3: "设备设置",
+    agentTitle: "用 Coding Agent 自签",
+    agentDesc: "让 Agent 打开整个解压目录，把提示词发给它。登录和授权由你完成。手动安装可按右侧步骤操作。",
+    copyAgent: "复制给 Agent", copied: "已复制", selected: "已选中，请按 Ctrl+C 复制",
+    h1Check: "检查你的 GLaDiOS 安装包",
+    introDefault: "准备通用 IPA 和发布方提供的校验值。检查通过后，可保存一份供 Windows 签名工具使用的临时文件。",
+    introPinned: b => "选择 GLaDiOS " + b + " 的通用 IPA，助手会自动核对版本并准备待签文件。",
+    pickDefault: "选择通用 IPA", sizeDefault: "也可以将 .ipa 文件拖到这里", sizePicked: m => m + " MiB · 点击更换",
+    shaLabel: "SHA-256 校验值",
+    shaPlaceholder: "粘贴 64 位校验值或对应的整行",
+    digestDefault: "从可信的发布说明或 SHA256SUMS 中复制对应 IPA 的一行。请勿用待检文件自己算出的值替代。",
+    digestPinned: "已内置该版本的校验值。请只使用来自可信发布方的助手和 IPA。",
+    keepOriginal: "保留原包，不修改设备",
+    nextBtn: "检查并继续 →",
+    h1Sign: "在 Windows 上自签", verifiedBadge: "✓ 校验通过", saveIpa: "保存待签名 IPA",
+    existingNote: "<strong>设备已安装 GLaDiOS？</strong> 先备份并退出运行中的游戏，沿用原工具、账号和应用标识。原来使用内置 VPN，或不确定能否保留存档、内存权限时，请停在这里，用下方开发者流程核对。",
+    signStep1: '首次签名就为主程序申请并保留「提高内存上限」，普通账号也可以申请。可用 <a href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows" target="_blank" rel="noopener noreferrer">AltStore Classic 2.2 或更新版本 ↗</a>，按官方说明在设备的 My Apps 中导入待签副本。',
+    signStep2: '原来用 <a href="https://sideloadly.io/" target="_blank" rel="noopener noreferrer">Sideloadly ↗</a> 时请沿用原工具和原账号。只在信任的工具中登录和确认验证码。免费团队通常需 3 个 App ID，7 天内续签。',
+    signStep3: "保留 <strong>MadeiraJITHelper</strong> 和 <strong>MadeiraMemoryHost</strong>。不要移除 PlugIns、改最低系统版本或注入插件。如要求撤销证书或删除原应用，先取消。",
+    reselect: "重新选择", installedNext: "已安装，继续 →",
+    h1Device: "在设备上完成设置",
+    deviceIntro: "这些确认由你在 iPhone 或 iPad 上完成。这个页面不会读取设备状态。",
+    devStep1: "<strong>验证应用。</strong> 保持设备联网。如系统提示，在「设置 › 通用 › VPN 与设备管理」中仅信任你自己的开发者身份。在「隐私与安全性」中按提示开启开发者模式。",
+    devStep2: "<strong>先做安装自检。</strong> 在 GLaDiOS「设置 › 关于 GLaDiOS」点「安装自检」，确认 JIT 助手和内存助手都已安装。在「设置 › JIT 与 VPN」选择「内置」助手并确认配对。无内置 VPN 时，国区可用 <strong>AmneziaWG</strong>，也可选 <strong>WireGuard</strong>，已有 LocalDevVPN 可继续用。",
+    devStep3: "<strong>使用 AmneziaWG 或 WireGuard 时，</strong>在「本地连接」打开「WireGuard 环回连接」，点「共享环回配置」，仅导入这台设备的客户端。由本人允许并连接，返回 GLaDiOS 点「测试」，成功后再点「开启 JIT」。排障时请勿分享配置、配对文件或原始日志。",
+    devStep4: "<strong>核对提高内存上限。</strong> 在「安装自检」中确认该项已授权。普通团队的「扩展虚拟地址」可显示未授权。若内存上限未获授权，请点该行查看修复步骤，保留原安装。",
+    troubleSummary: "无法验证应用或连接 JIT？",
+    troubleBody: "先核对联网、设备信任、开发者模式和签名有效期。仅在你确定安全时暂时断开自己的本地 VPN 完成系统验证，进应用后再按需连接。缺少助手时保留数据，用原账号重新签名并保留两项扩展。",
+    backSign: "返回签名说明", clearPage: "清空本页文件",
+    footerSummary: "查看 Agent 提示词和开发签名条件",
+    footerDevNote: "有适用的 Apple Development 证书及描述文件时，可由部署技能调用 Windows 当前用户的证书库。内置 VPN 需要主程序和网络扩展都获授权。没有证书可先用上面的普通自签流程。",
+    footerCopyLabel: "复制这段给你的 Agent",
+    prompt: "请按整合包根目录的 AGENTS.md 校验同目录的 GLaDiOS.ipa，用 auto 帮我自签并安装或更新 GLaDiOS。首次签名就为主程序申请并保留「提高内存上限」。保留游戏、存档、设置、配对与已有权限。登录和授权由我完成。请核对两个助手和启动回执 memoryLimit=true，未获授权请协助修复，不要默认降权安装。",
+    appleLimits: "Apple 个人签名限制 ↗",
+    errUniversal: "请使用完整的 GLaDiOS 通用 IPA，或交给部署 Skill 检查。",
+    errHelpers: "缺少必要的 JIT 助手或内存助手，请重新获取通用 IPA。",
+    errSelect: "请先选择通用 .ipa 文件。",
+    errShaFmt: "请输入正确的 64 位 SHA-256 校验值。",
+    errSize: "此文件超过浏览器助手的 512 MiB 上限，请改用部署 Skill。",
+    errCrypto: "请用最新版 Edge 在本机打开此文件，或使用部署 Skill。",
+    busyVerify: "正在本机核对文件和两个助手…",
+    errMismatch: "校验值不一致。请核对版本及文件来源，暂时不要签名。",
+    errRead: "文件无法读取。请确认文件完整，再重新选择。",
+    errSingle: "一次只能检查一个 IPA。",
+    summary: (mib, r) => "主程序和两个助手已保留 · 解压约 " + mib + " MiB。" +
+      (r ? "主程序最低系统版本 " + r.appOS + "，助手最低要求 " + r.helpersOS + "。" : "请另外核实主程序和助手各自的最低系统版本。") +
+      (r?.memoryRequested ? "待签包已声明提高内存上限。请在签名时保留，安装后自检确认授权。" : "请在安装后自检内存授权，旧版本可能缺少内存申请。"),
+  }
+};
+let lang = "en", lastReadyMib = 0;
+function applyLang(next) {
+  lang = next === "zh" ? "zh" : "en";
+  const t = I18N[lang];
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.title = t.title;
+  el("langToggle").textContent = t.toggle;
+  document.querySelectorAll("[data-i18n]").forEach(n => { const k = n.dataset.i18n; if (t[k]) n.textContent = t[k]; });
+  document.querySelectorAll("[data-i18n-html]").forEach(n => { const k = n.dataset.i18nHtml; if (t[k]) n.innerHTML = t[k]; });
+  el("sha").placeholder = t.shaPlaceholder;
+  el("prompt").textContent = t.prompt;
+  el("intro").textContent = release ? t.introPinned(release.build) : t.introDefault;
+  el("digestTip").textContent = release ? t.digestPinned : t.digestDefault;
+  el("filename").textContent = input ? input.name : t.pickDefault;
+  el("size").textContent = input ? t.sizePicked((input.size / 1048576).toFixed(1)) : t.sizeDefault;
+  if (lastReadyMib) el("summary").textContent = t.summary(lastReadyMib, release);
+}
+if (release) {
+  el("sha").readOnly = true;
+  el("sha").value = release.sha256;
+}
+const sections = [el("check"), el("sign"), el("device")];
+const steps = [...document.querySelectorAll(".step")];
+let input, output, run = 0;
+function page(i) {
+  sections.forEach((node, n) => {
+    node.hidden = n !== i;
+    steps[n].classList.toggle("done", n < i);
+    steps[n].firstElementChild.textContent = n < i ? "✓" : n + 1;
+    if (n === i) steps[n].setAttribute("aria-current", "step");
+    else steps[n].removeAttribute("aria-current");
+  });
+  sections[i].querySelector("h1").focus();
+}
+function message(text, busy = false) {
+  el("status").classList.toggle("busy", busy);
+  el("status").textContent = text;
+  el("next").disabled = busy;
+}
+function discard() {
+  run++;
+  if (output) URL.revokeObjectURL(output);
+  output = undefined;
+  lastReadyMib = 0;
+  el("download").removeAttribute("href");
+  message("");
+}
+function pick(file) {
+  discard();
+  input = file;
+  const t = I18N[lang];
+  el("filename").textContent = input ? input.name : t.pickDefault;
+  el("size").textContent = input ? t.sizePicked((input.size / 1048576).toFixed(1)) : t.sizeDefault;
+}
+function ensure(condition, reason) {
+  if (!condition) throw new Error(reason || I18N[lang].errUniversal);
+}
+function companion(file, buffer) {
+  const z = new DataView(buffer);
+  const u16 = p => z.getUint16(p, true), u32 = p => z.getUint32(p, true);
+  const end = z.byteLength - 22;
+  ensure(end > 0 && u32(end) === 0x06054b50 && u32(end+4) === 0 && u16(end+20) === 0);
+  const count = u16(end+10), cd = u32(end+16);
+  ensure(count < 16000 && count === u16(end+8) && cd + u32(end+12) === end);
+  const text = new TextDecoder("utf-8", {fatal:true}), files = new Set();
+  const host = "Payload/Madeira.app/", plugins = host + "PlugIns/";
+  const required = ["MadeiraJITHelper", "MadeiraMemoryHost"];
+  let pos = cd, last = -1, split = 0, start = 0, entries = 0, size = 0;
+  for (let i = 0; i < count; i++) {
+    ensure(pos + 46 <= end && u32(pos) === 0x02014b50 && !(u16(pos+8) & 1));
+    const len = u16(pos+28), off = u32(pos+42);
+    ensure(off > last && off < cd && u32(off) === 0x04034b50 && len > 0 && u16(off+26) === len);
+    const name = text.decode(new Uint8Array(buffer, pos+46, len));
+    ensure(name === text.decode(new Uint8Array(buffer, off+30, len)));
+    ensure(!files.has(name) && !name.includes("\\") && !name.split("/").includes("..") && !name.endsWith(".mobileprovision"));
+    files.add(name);
+    if (name.startsWith("GLaDiOSKit/")) {
+      if (!split) { split = pos; start = off; entries = i; }
+    } else {
+      ensure(!split && (name === "Payload/" || name.startsWith(host)));
+      if (name.startsWith(plugins) && name !== plugins) {
+        ensure(required.some(n => name.startsWith(plugins + n + ".appex/")));
+      }
+      size += u32(pos+24);
+    }
+    last = off;
+    pos += 46 + len + u16(pos+30) + u16(pos+32);
+  }
+  ensure(pos === end && entries && size < 3 * 1024 ** 3 && files.has(host + "Madeira") && files.has(host + "Info.plist"));
+  for (const name of required) {
+    const dir = plugins + name + ".appex/";
+    ensure(files.has(dir + "Info.plist") && files.has(dir + name), I18N[lang].errHelpers);
+  }
+  const tail = new DataView(buffer.slice(end));
+  tail.setUint16(8, entries, true); tail.setUint16(10, entries, true);
+  tail.setUint32(12, split-cd, true); tail.setUint32(16, start, true);
+  return {blob:new Blob([file.slice(0,start), file.slice(cd,split), tail], {type:"application/octet-stream"}), size};
+}
+el("next").onclick = async () => {
+  discard();
+  const id = run, file = input, t = I18N[lang];
+  const sha = el("sha").value.trim().split(/\s+/)[0].toLowerCase();
+  try {
+    ensure(file && /\.ipa$/i.test(file.name) && file.size > 22, t.errSelect);
+    ensure(/^[a-f0-9]{64}$/.test(sha), t.errShaFmt);
+    ensure(file.size <= 512 * 1024 ** 2, t.errSize);
+    ensure(window.crypto && crypto.subtle, t.errCrypto);
+    message(t.busyVerify, true);
+    const bytes = await file.arrayBuffer();
+    if (id !== run) return;
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    if (id !== run) return;
+    ensure(Array.from(hash, b=>b.toString(16).padStart(2,"0")).join("") === sha, t.errMismatch);
+    const ready = companion(file, bytes);
+    output = URL.createObjectURL(ready.blob);
+    lastReadyMib = Math.ceil(ready.size / 1048576);
+    el("download").href = output;
+    el("summary").textContent = t.summary(lastReadyMib, release);
+    message(""); page(1);
+  } catch (error) {
+    if (id === run) message(error.constructor === Error ? error.message : t.errRead);
+  }
+};
+el("picker").onchange = e => { if (e.target.files.length) pick(e.target.files[0]); };
+el("drop").onclick = () => { el("picker").value = ""; el("picker").click(); };
+el("drop").ondragover = e => { e.preventDefault(); el("drop").classList.add("drag"); };
+el("drop").ondragleave = () => el("drop").classList.remove("drag");
+el("drop").ondrop = e => {
+  e.preventDefault(); el("drop").classList.remove("drag");
+  if (e.dataTransfer.files.length === 1) pick(e.dataTransfer.files[0]);
+  else { pick(null); message(I18N[lang].errSingle); }
+};
+el("sha").oninput = discard;
+el("sha").onkeydown = e => { if (e.key === "Enter" && !el("next").disabled) el("next").click(); };
+document.querySelectorAll("[data-to]").forEach(b => b.onclick = () => page(Number(b.dataset.to)));
+el("reset").onclick = () => { pick(null); el("picker").value = ""; el("sha").value = release?.sha256 ?? ""; page(0); };
+el("langToggle").onclick = () => applyLang(lang === "en" ? "zh" : "en");
+el("copy").onclick = async () => {
+  const t = I18N[lang];
+  try { await navigator.clipboard.writeText(el("prompt").textContent); el("copy").textContent = t.copied; }
+  catch {
+    el("agent").open = true;
+    const range = document.createRange();
+    range.selectNodeContents(el("prompt"));
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    el("prompt").scrollIntoView({block: "center"});
+    el("copy").textContent = t.selected;
+  }
+};
+applyLang("en");
+</script>
+</body>
+</html>

@@ -1,0 +1,653 @@
+--- a/app/Madeira/MemoryPool.m
++++ b/app/Madeira/MemoryPool.m
+@@ -10,6 +10,7 @@
+ // critical level.
+ 
+ #import <Foundation/Foundation.h>
++#import <malloc/malloc.h>
+ #import "MemoryHostProtocol.h"
+ 
+ int madeira_pool_add(unsigned int entry, unsigned long long size);
+@@ -61,38 +62,88 @@
+ // of BCD's 6.7 GB, and the pool took nothing more until iOS closed BCD. Asking for
+ // the process-limit events too makes the kernel send those under their own bits;
+ // they are logged and never close the guard, which is there for the SYSTEM's RAM.
++/* Wave 8 cross-package memory pressure contract (no new Madeira exports):
++ *   Notification: @"MadeiraMemoryPressureDidChange" (NSNotificationCenter.defaultCenter)
++ *   userInfo:     @{@"level": @(int)} (0=normal, 1=warn, 2=critical, 3=proc_limit_critical) */
++static NSString *const kMadeiraMemoryPressureDidChange = @"MadeiraMemoryPressureDidChange";
++
++static void MPBroadcastAndRelieve(int lvl) {
++    static uint64_t last_relief_ns;
++    static int last_level;
++    struct timespec ts;
++    uint64_t now_ns;
++    int prev_lvl;
++    uint64_t prev_ns;
++
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    now_ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
++    prev_lvl = __atomic_load_n(&last_level, __ATOMIC_RELAXED);
++    prev_ns = __atomic_load_n(&last_relief_ns, __ATOMIC_RELAXED);
++
++    if (lvl >= 1 && (lvl > prev_lvl || now_ns - prev_ns >= 1000000000ull)) {
++        __atomic_store_n(&last_relief_ns, now_ns, __ATOMIC_RELAXED);
++        [[NSURLCache sharedURLCache] removeAllCachedResponses];
++        malloc_zone_pressure_relief(NULL, 0);
++    }
++    __atomic_store_n(&last_level, lvl, __ATOMIC_RELAXED);
++    [[NSNotificationCenter defaultCenter] postNotificationName:kMadeiraMemoryPressureDidChange
++                                                        object:nil
++                                                      userInfo:@{@"level": @(lvl)}];
++}
++
+ static void MPStartPressureSource(void) {
++    static dispatch_once_t once;
+     static dispatch_source_t source;
+     static BOOL split;
+-    const unsigned long system = DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL;
+-    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+-    if (!MadeiraMemoryPoolMore) {   /* as before round 625: the system's levels, and any of them closes the guard */
+-        source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0, system, queue);
++    static id warningObserver;
++    dispatch_once(&once, ^{
++        const unsigned long system = DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL;
++        dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
++        warningObserver = [[NSNotificationCenter defaultCenter]
++            addObserverForName:@"UIApplicationDidReceiveMemoryWarningNotification"
++                        object:nil
++                         queue:nil
++                    usingBlock:^(NSNotification *note) {
++                        (void)note;
++                        /* Do not latch pool guard off on app warning; relieve caches and notify DXMT. */
++                        MPBroadcastAndRelieve(2);
++                    }];
++        if (!MadeiraMemoryPoolMore) {   /* as before round 625: the system's levels, and any of them closes the guard */
++            source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0, system, queue);
++            if (source) {
++                dispatch_source_set_event_handler(source, ^{
++                    unsigned long level = dispatch_source_get_data(source);
++                    int lvl = level & DISPATCH_MEMORYPRESSURE_CRITICAL ? 2 : level & DISPATCH_MEMORYPRESSURE_WARN ? 1 : 0;
++                    madeira_pool_set_pressure(lvl);
++                    MPBroadcastAndRelieve(lvl);
++                });
++                dispatch_resume(source);
++            }
++            return;
++        }
++        source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
++                                        system | MP_MEMORYPRESSURE_PROC_LIMIT_WARN | MP_MEMORYPRESSURE_PROC_LIMIT_CRITICAL, queue);
++        split = source != nil;
++        if (!source) source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0, system, queue);
++        if (!source) { fprintf(stderr, "[swap] ml1150 pool: no memory-pressure source; the guard measures free memory only\n"); return; }
++        fprintf(stderr, "[swap] ml1150 pool: memory-pressure source %s\n",
++                split ? "with BCD's own limit events apart" : "for the system's levels only (a CRITICAL may be BCD's own limit: logged as a warning)");
+         dispatch_source_set_event_handler(source, ^{
+             unsigned long level = dispatch_source_get_data(source);
+-            madeira_pool_set_pressure(level & DISPATCH_MEMORYPRESSURE_CRITICAL ? 2 : level & DISPATCH_MEMORYPRESSURE_WARN ? 1 : 0);
++            if (level & (MP_MEMORYPRESSURE_PROC_LIMIT_WARN | MP_MEMORYPRESSURE_PROC_LIMIT_CRITICAL)) {
++                BOOL is_crit = (level & MP_MEMORYPRESSURE_PROC_LIMIT_CRITICAL) != 0;
++                fprintf(stderr, "[swap] ml1150 pool: BCD is at its own limit's %s mark; the pool goes on taking\n",
++                        is_crit ? "critical" : "warning");
++                /* Keep pool guard open for PROC_LIMIT_*, but still trigger cache/DXMT relief. */
++                MPBroadcastAndRelieve(is_crit ? 3 : 1);
++                return;
++            }
++            int system_level = level & DISPATCH_MEMORYPRESSURE_CRITICAL ? 2 : level & DISPATCH_MEMORYPRESSURE_WARN ? 1 : 0;
++            madeira_pool_set_pressure(!split && system_level == 2 ? 1 : system_level);
++            MPBroadcastAndRelieve(system_level);
+         });
+         dispatch_resume(source);
+-        return;
+-    }
+-    source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
+-                                    system | MP_MEMORYPRESSURE_PROC_LIMIT_WARN | MP_MEMORYPRESSURE_PROC_LIMIT_CRITICAL, queue);
+-    split = source != nil;
+-    if (!source) source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0, system, queue);
+-    if (!source) { fprintf(stderr, "[swap] ml1150 pool: no memory-pressure source; the guard measures free memory only\n"); return; }
+-    fprintf(stderr, "[swap] ml1150 pool: memory-pressure source %s\n",
+-            split ? "with BCD's own limit events apart" : "for the system's levels only (a CRITICAL may be BCD's own limit: logged as a warning)");
+-    dispatch_source_set_event_handler(source, ^{
+-        unsigned long level = dispatch_source_get_data(source);
+-        if (level & (MP_MEMORYPRESSURE_PROC_LIMIT_WARN | MP_MEMORYPRESSURE_PROC_LIMIT_CRITICAL)) {
+-            fprintf(stderr, "[swap] ml1150 pool: BCD is at its own limit's %s mark; the pool goes on taking\n",
+-                    level & MP_MEMORYPRESSURE_PROC_LIMIT_CRITICAL ? "critical" : "warning");
+-            return;
+-        }
+-        int system_level = level & DISPATCH_MEMORYPRESSURE_CRITICAL ? 2 : level & DISPATCH_MEMORYPRESSURE_WARN ? 1 : 0;
+-        madeira_pool_set_pressure(!split && system_level == 2 ? 1 : system_level);
+     });
+-    dispatch_resume(source);
+ }
+ 
+ /* Follow-up of the night round 2026-11-11 (owner's go): the memory host's bundle id. Outside LiveContainer as always,
+@@ -112,6 +163,8 @@
+     const uint64_t region = 512ull << 20;
+     const int64_t timeout = 10 * NSEC_PER_SEC;
+     long regions = megabytes / 512, added = 0;
++    /* Wave 8: always arm the process-wide memory pressure observer regardless of pool state. */
++    MPStartPressureSource();
+     if (regions <= 0) return 0;
+     NSString *identifier = MadeiraMemoryHostIdentifier();
+     Class<MPExtensionClass> cls = (Class<MPExtensionClass>)NSClassFromString(@"NSExtension");
+@@ -157,6 +210,5 @@
+     BOOL gone = dispatch_semaphore_wait(exited, dispatch_time(DISPATCH_TIME_NOW, timeout)) == 0;
+     [connection invalidate];
+     fprintf(stderr, "[swap] ml1150 pool: %ld x 512 MB registered, extension %s\n", added, gone ? "exited" : "did NOT report exiting");
+-    if (added) MPStartPressureSource();
+     return added * 512;
+ }
+--- a/app/Madeira/BCDPostFXEngine.m
++++ b/app/Madeira/BCDPostFXEngine.m
+@@ -765,7 +765,17 @@
+     int ok = 1;
+     for (int i = 0; i < 3; i++) {
+         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:w height:h mipmapped:NO];
+-        d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsagePixelFormatView;
++        /* Wave 8: BCDPostFXEngine only reads made->_tex[i] via ShaderRead and never calls
++         * newTextureViewWithPixelFormat:, so PixelFormatView is removed by default
++         * (MADEIRA_POSTFX_PFV=1 restores it). ShaderWrite is kept because proxy->_texture
++         * is returned directly to MoltenVK callers which may bind it as a storage image. */
++        static int want_pfv = -1;
++        if (want_pfv < 0) {
++            const char *e = getenv("MADEIRA_POSTFX_PFV");
++            want_pfv = e && *e && strcmp(e, "0") != 0;
++        }
++        d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite
++                  | (want_pfv ? MTLTextureUsagePixelFormatView : 0);
+         d.storageMode = MTLStorageModePrivate;
+         made->_tex[i] = [dev newTextureWithDescriptor:d];
+         if (!made->_tex[i]) { ok = 0; break; }
+--- a/app/Madeira/LogPattern.swift
++++ b/app/Madeira/LogPattern.swift
+@@ -10,64 +10,61 @@
+ ///   `[mach_exc] UNHANDLED #1234 pc=0x123abc addr=0x10 ...`  → `[mach_exc] UNHANDLED #_ pc=0x? addr=0x? ...`
+ ///   `[CALLRET_OOB #5] UNDERFLOW callret_sp=0x...` → `[CALLRET_OOB #_] UNDERFLOW callret_sp=0x?`
+ struct LogPattern {
++    // Wave 8: precompiled static regexes (avoid recompiling 8 ICU patterns per log line).
++    private static let reTimestamp   = try! NSRegularExpression(pattern: #"^\[\d{2}:\d{2}:\d{2}\.\d{3}\]\s*"#)
++    private static let reLevelTag    = try! NSRegularExpression(pattern: #"^\[(INFO|OK|ERR|DBG|WARN|FATAL)\]\s*"#)
++    private static let reWinePrefix  = try! NSRegularExpression(pattern: #"^[IEDW]\s+[0-9a-fA-F]+\s+"#)
++    private static let reThreadID    = try! NSRegularExpression(pattern: #"^[0-9a-fA-F]{4}:"#)
++    private static let reHex         = try! NSRegularExpression(pattern: #"0x[0-9a-fA-F]+"#)
++    private static let reHashCount   = try! NSRegularExpression(pattern: #"#\d+"#)
++    private static let reLargeInt    = try! NSRegularExpression(pattern: #"\b\d{3,}\b"#)
++    private static let reWhitespace  = try! NSRegularExpression(pattern: #"\s+"#)
++
++    private static func stripLeading(_ s: inout String, _ regex: NSRegularExpression) {
++        let range = NSRange(location: 0, length: s.utf16.count)
++        if let m = regex.firstMatch(in: s, options: [], range: range),
++           let sr = Range(m.range, in: s) {
++            s.removeSubrange(sr)
++        }
++    }
++
++    private static func replaceAll(_ s: String, _ regex: NSRegularExpression, with template: String) -> String {
++        let range = NSRange(location: 0, length: s.utf16.count)
++        return regex.stringByReplacingMatches(in: s, options: [], range: range, withTemplate: template)
++    }
++
+     /// Returns (signature, displayLevel) for a raw log line.
+     static func canonicalize(_ raw: String) -> (signature: String, level: LogStore.LogEntry.Level) {
+         var s = raw
+ 
+         // Strip leading `[HH:MM:SS.mmm]` timestamp prefix from wine_log_write
+-        if let r = s.range(of: #"^\[\d{2}:\d{2}:\d{2}\.\d{3}\]\s*"#, options: .regularExpression) {
+-            s.removeSubrange(r)
+-        }
++        stripLeading(&s, reTimestamp)
+ 
+         // Detect level marker right after timestamp, like `[INFO]` `[ERR]` etc.
+-        var level = inferLevel(from: s)
++        let level = inferLevel(from: s)
+ 
+         // Strip top-level `[LEVEL]` if present
+-        if let r = s.range(of: #"^\[(INFO|OK|ERR|DBG|WARN|FATAL)\]\s*"#, options: .regularExpression) {
+-            s.removeSubrange(r)
+-        }
++        stripLeading(&s, reLevelTag)
+ 
+         // Strip the `I 24 ` / `E 24 ` / `D 24 ` Wine fixme/err/trace prefix
+         // (level letter + thread hex id from wine_log_write/dprintf)
+-        if let r = s.range(of: #"^[IEDW]\s+[0-9a-fA-F]+\s+"#, options: .regularExpression) {
+-            s.removeSubrange(r)
+-        }
++        stripLeading(&s, reWinePrefix)
+ 
+         // Strip wine thread-id prefix `0024:` (4 hex digits + colon)
+-        s = s.replacingOccurrences(
+-            of: #"^[0-9a-fA-F]{4}:"#,
+-            with: "T:",
+-            options: .regularExpression
+-        )
++        s = replaceAll(s, reThreadID, with: "T:")
+ 
+         // Replace hex literals with placeholder
+-        s = s.replacingOccurrences(
+-            of: #"0x[0-9a-fA-F]+"#,
+-            with: "0x?",
+-            options: .regularExpression
+-        )
++        s = replaceAll(s, reHex, with: "0x?")
+ 
+         // Replace #NNNN count suffixes (e.g. "UNHANDLED #1234", "CALLRET_OOB #5")
+-        s = s.replacingOccurrences(
+-            of: #"#\d+"#,
+-            with: "#_",
+-            options: .regularExpression
+-        )
++        s = replaceAll(s, reHashCount, with: "#_")
+ 
+         // Replace decimal integers > 2 digits with `#` (preserves small values
+         // like "MaxInst=0" but collapses size/byte/count fields)
+-        s = s.replacingOccurrences(
+-            of: #"\b\d{3,}\b"#,
+-            with: "#",
+-            options: .regularExpression
+-        )
++        s = replaceAll(s, reLargeInt, with: "#")
+ 
+         // Collapse repeated whitespace
+-        s = s.replacingOccurrences(
+-            of: #"\s+"#,
+-            with: " ",
+-            options: .regularExpression
+-        ).trimmingCharacters(in: .whitespacesAndNewlines)
++        s = replaceAll(s, reWhitespace, with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+ 
+         // Cap signature length for display
+         if s.count > 200 {
+--- a/app/Madeira/LogTail.swift
++++ b/app/Madeira/LogTail.swift
+@@ -9,8 +9,12 @@
+     private var fd: Int32 = -1
+     private var source: DispatchSourceFileSystemObject?
+     private var pollTimer: DispatchSourceTimer?
++    private var sourceSuspended = false
++    private var timerSuspended = false
+     private let queue = DispatchQueue(label: "com.madeira.logtail", qos: .utility)
+-    private var lineBuffer = Data()
++    private var readBuffer = [UInt8](repeating: 0, count: 64 * 1024)
++    private var lineBuffer: [UInt8] = []
++    private var lineCursor = 0
+     private var lastSize: off_t = 0
+     private var displayPaused = false
+ 
+@@ -18,12 +22,16 @@
+         queue.async { [weak self] in
+             guard let self, self.displayPaused != paused else { return }
+             self.displayPaused = paused
+-            if paused { self.source?.suspend() }
+-            else {
++            if paused {
++                if let s = self.source, !self.sourceSuspended { s.suspend(); self.sourceSuspended = true }
++                if let t = self.pollTimer, !self.timerSuspended { t.suspend(); self.timerSuspended = true }
++            } else {
+                 // Hidden lines remain in the file, but need not be parsed later.
+                 if self.fd >= 0 { lseek(self.fd, 0, SEEK_END) }
+                 self.lineBuffer.removeAll(keepingCapacity: true)
+-                self.source?.resume()
++                self.lineCursor = 0
++                if let s = self.source, self.sourceSuspended { s.resume(); self.sourceSuspended = false }
++                if let t = self.pollTimer, self.timerSuspended { t.resume(); self.timerSuspended = false }
+             }
+         }
+     }
+@@ -33,6 +41,13 @@
+         self.onLine = onLine
+     }
+ 
++    deinit {
++        if let s = source, sourceSuspended { s.resume() }
++        if let t = pollTimer, timerSuspended { t.resume() }
++        source?.cancel()
++        pollTimer?.cancel()
++    }
++
+     func start() {
+         queue.async { [weak self] in
+             self?.openAndWatch()
+@@ -41,15 +56,22 @@
+ 
+     func stop() {
+         queue.async { [weak self] in
+-            if self?.displayPaused == true { self?.source?.resume(); self?.displayPaused = false }
+-            self?.source?.cancel()
+-            self?.source = nil
+-            self?.pollTimer?.cancel()
+-            self?.pollTimer = nil
+-            if let fd = self?.fd, fd >= 0 {
+-                close(fd)
+-                self?.fd = -1
++            guard let self else { return }
++            self.displayPaused = false
++            if let s = self.source {
++                if self.sourceSuspended { s.resume(); self.sourceSuspended = false }
++                s.cancel()
++                self.source = nil
+             }
++            if let t = self.pollTimer {
++                if self.timerSuspended { t.resume(); self.timerSuspended = false }
++                t.cancel()
++                self.pollTimer = nil
++            }
++            if self.fd >= 0 {
++                close(self.fd)
++                self.fd = -1
++            }
+         }
+     }
+ 
+@@ -85,7 +107,8 @@
+         }
+         s.resume()
+         source = s
+-        if displayPaused { s.suspend() }
++        sourceSuspended = false
++        if displayPaused { s.suspend(); sourceSuspended = true }
+ 
+         // Initial drain
+         readAvailable()
+@@ -99,33 +122,45 @@
+         }
+         t.resume()
+         pollTimer = t
++        timerSuspended = false
++        if displayPaused { t.suspend(); timerSuspended = true }
+     }
+ 
+     private func readAvailable() {
+         guard fd >= 0, !displayPaused else { return }
+-        var buf = [UInt8](repeating: 0, count: 64 * 1024)
+         while true {
+-            let n = buf.withUnsafeMutableBytes { ptr in
++            let n = readBuffer.withUnsafeMutableBytes { ptr in
+                 read(fd, ptr.baseAddress, ptr.count)
+             }
+             if n <= 0 { break }
+-            lineBuffer.append(contentsOf: buf[0..<n])
++            lineBuffer.append(contentsOf: readBuffer[0..<n])
+             flushLines()
+         }
+     }
+ 
++    // Wave 8: cursor-based line slicing eliminates O(N^2) removeSubrange shifting.
+     private func flushLines() {
+-        while let nlIdx = lineBuffer.firstIndex(of: 0x0A) {
+-            let lineData = lineBuffer.prefix(nlIdx)
+-            lineBuffer.removeSubrange(0...nlIdx)
+-            if let line = String(data: Data(lineData), encoding: .utf8),
++        let count = lineBuffer.count
++        while lineCursor < count, let nlIdx = lineBuffer[lineCursor..<count].firstIndex(of: 0x0A) {
++            if nlIdx > lineCursor,
++               let line = String(bytes: lineBuffer[lineCursor..<nlIdx], encoding: .utf8),
+                !line.isEmpty {
+                 onLine(line)
+             }
++            lineCursor = nlIdx + 1
+         }
+-        // Don't let the buffer grow unbounded if a single "line" is huge
+-        if lineBuffer.count > 1024 * 1024 {
++        if lineCursor >= count {
+             lineBuffer.removeAll(keepingCapacity: true)
++            lineCursor = 0
++        } else if count - lineCursor > 1024 * 1024 {
++            // Don't let the buffer grow unbounded if a single "line" is huge
++            lineBuffer.removeAll(keepingCapacity: true)
++            lineCursor = 0
++        } else if lineCursor >= 64 * 1024 || lineCursor * 2 >= count {
++            let tailCount = count - lineCursor
++            lineBuffer.replaceSubrange(0..<tailCount, with: lineBuffer[lineCursor..<count])
++            lineBuffer.removeLast(lineCursor)
++            lineCursor = 0
+         }
+     }
+ }
+--- a/app/Madeira/LogStore.swift
++++ b/app/Madeira/LogStore.swift
+@@ -33,6 +33,7 @@
+     private var tail: LogTail?
+     // madeira-bcd: thermal transitions, logged whether or not the HUD is shown
+     private var thermalObserver: NSObjectProtocol?
++    private var pressureObserver: NSObjectProtocol?
+     // Signature → index into `entries` so we can update in O(1)
+     private var sigToIndex: [String: Int] = [:]
+     // Lock for sigToIndex + pending mutations
+@@ -48,6 +49,7 @@
+         let suppress = !active && !disabled
+         stateLock.lock(); displaySuppressed = suppress; stateLock.unlock()
+         tail?.setDisplayPaused(suppress)
++        rescheduleFlush()
+         fputs("[ui-log-idle] display parsing suspended=\(suppress ? 1 : 0); file capture unchanged\n", stderr)
+     }
+ 
+@@ -145,6 +147,15 @@
+             let process = ProcessInfo.processInfo
+             LogStore.shared.log("[thermal] now \(DeviceLoadDiagnostics.thermalName(process.thermalState)) "
+                                 + "(low-power=\(process.isLowPowerModeEnabled ? 1 : 0))")
++        }
++        // Wave 8: react to process-wide memory pressure notifications from MemoryPool.m.
++        pressureObserver = NotificationCenter.default.addObserver(
++            forName: Notification.Name("MadeiraMemoryPressureDidChange"), object: nil, queue: .main
++        ) { note in
++            let lvl = (note.userInfo?["level"] as? NSNumber)?.intValue ?? 0
++            if lvl >= 1 {
++                BCDArt.shared.purge()
++            }
+         }
+     }
+ 
+@@ -264,6 +275,11 @@
+         DispatchQueue.main.async { [weak self] in
+             guard let self = self else { return }
+             self.flushTimer?.invalidate()
++            self.flushTimer = nil
++            self.stateLock.lock()
++            let suppressed = self.displaySuppressed
++            self.stateLock.unlock()
++            if suppressed { return }
+             let interval = self.uiPaused ? self.slowFlushInterval : self.fastFlushInterval
+             self.flushTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+                 self?.flushPending()
+--- a/app/Madeira/BCDHUDCore.swift
++++ b/app/Madeira/BCDHUDCore.swift
+@@ -547,16 +547,83 @@
+         guard recent.count >= 2 else { return nil }
+         let sum = recent.reduce(0.0) { $0 + $1.dt }
+         return sum / Double(recent.count) * 1000
++    }
++
++    // Wave 8: iterative O(n) quickselect avoids full O(n log n) sorting on every HUD poll.
++    private static func nthSmallest(_ values: inout [Double], _ k: Int) -> Double {
++        var lo = 0
++        var hi = values.count - 1
++        while lo < hi {
++            let mid = lo + (hi - lo) / 2
++            if values[mid] < values[lo] { values.swapAt(lo, mid) }
++            if values[hi] < values[lo] { values.swapAt(lo, hi) }
++            if values[mid] < values[hi] { values.swapAt(mid, hi) }
++            let pivot = values[hi]
++            var i = lo
++            for j in lo..<hi where values[j] <= pivot {
++                values.swapAt(i, j)
++                i += 1
++            }
++            values.swapAt(i, hi)
++            if i == k { return values[i] }
++            if i < k { lo = i + 1 } else { hi = i - 1 }
++        }
++        return values[lo]
+     }
+ 
++    private static func nearestRankIndex(count: Int, _ p: Double) -> Int {
++        let rank = Int((min(max(p, 0), 1) * Double(count)).rounded(.up))
++        return min(max(rank, 1), count) - 1
++    }
++
+     /// The value that `p` (0 ... 1) of the values are at or below (nearest rank). nil for no values.
+     static func percentile(_ values: [Double], _ p: Double) -> Double? {
+         guard !values.isEmpty, p.isFinite else { return nil }
+-        let sorted = values.sorted()
+-        let rank = Int((min(max(p, 0), 1) * Double(sorted.count)).rounded(.up))
+-        return sorted[min(max(rank, 1), sorted.count) - 1]
++        var copy = values
++        return nthSmallest(&copy, nearestRankIndex(count: copy.count, p))
+     }
+ 
++    /// Compute 1% low (30s), 0.1% low (60s), worst frame (10s), and stutter count (60s)
++    /// from one sorted 60s buffer plus at most one 30s selection.
++    static func lowsSummary(_ frames: [BCDFrameSample], now: Double)
++        -> (low1: Double?, low01: Double?, worst: Double?, stutters: Int?)
++    {
++        let start60 = now - 60
++        let start30 = now - 30
++        let start10 = now - 10
++        var dt60: [Double] = []
++        var dt30: [Double] = []
++        var worst10: Double? = nil
++        for frame in frames.trailing(while: { $0.t >= start60 }) {
++            let dt = frame.dt
++            dt60.append(dt)
++            if frame.t >= start30 { dt30.append(dt) }
++            if frame.t >= start10 { worst10 = max(worst10 ?? dt, dt) }
++        }
++        var low1: Double? = nil
++        if dt30.count >= 100 {
++            let slow = nthSmallest(&dt30, nearestRankIndex(count: dt30.count, 0.99))
++            if slow > 0 { low1 = 1 / slow }
++        }
++        var low01: Double? = nil
++        var stutterCount: Int? = nil
++        if dt60.count >= 30 {
++            dt60.sort()
++            let median = dt60[nearestRankIndex(count: dt60.count, 0.5)]
++            let line = max(median * 2, 0.033)
++            var count = 0
++            for v in dt60.reversed() {
++                if v >= line { count += 1 } else { break }
++            }
++            stutterCount = count
++            if dt60.count >= 1000 {
++                let slow = dt60[nearestRankIndex(count: dt60.count, 0.999)]
++                if slow > 0 { low01 = 1 / slow }
++            }
++        }
++        return (low1, low01, worst10.map { $0 * 1000 }, stutterCount)
++    }
++
+     /// The frame rate of the slowest `percent` of frames (1 or 0.1): 1000 / the frame time that (100 - percent)% of the frames beat.
+     /// nil when there are too few frames to say (100 for 1%, 1000 for 0.1%).
+     static func low(_ frames: [BCDFrameSample], now: Double, window: Double, percent: Double) -> Double? {
+--- a/app/Madeira/BCDHUDView.swift
++++ b/app/Madeira/BCDHUDView.swift
+@@ -310,7 +310,7 @@
+     let on: Bool
+     func body(content: Content) -> some View {
+         if on {
+-            content.shadow(color: .black.opacity(0.95), radius: 0.8).shadow(color: .black.opacity(0.7), radius: 1.6)
++            content.shadow(color: .black.opacity(0.9), radius: 1.0)
+         } else {
+             content
+         }
+--- a/app/Madeira/ConfigCatalog.generated.swift
++++ b/app/Madeira/ConfigCatalog.generated.swift
+@@ -139,7 +139,7 @@
+         ConfigOption(key: "env.MADEIRA_EC_HOOK_TRACE", title: "Log code patches the emulated copy misses", kind: .bool, defaultValue: "1", category: "Debugging / logs", note: "Default on, logging only. Compare executable PE sections and their pool copies before sync, including x64 entry thunks. Separate budgets preserve later graphics-jump records after native startup rewrites. A difference alone does not prove an inline hook. 0 disables it.", choices: [], sources: ["build/ntdll-unix/virtual_ios.c"]),
+         ConfigOption(key: "env.MADEIRA_FIBER_TRACE", title: "Log the fiber calls (kernelbase)", kind: .bool, defaultValue: "0", category: "Debugging / logs", note: "1: the game runs kernelbase-fibertrace.dll as kernelbase.dll, Wine's kernelbase that logs [fiber-trace] lines: each fiber created, converted or deleted, a summary every 2 s (fibers running, parked, never run; switches; overlapped reads and completion-port entries), each fiber parked for 3 s or more with the x64 calls on its stack, wrong switches, and every fiber at an unhandled exception. For games that stop with a fiber error (Microsoft Flight Simulator 2024: \"FiberError\"). Also, fibers or not, an unhandled C++ exception's thrown types, what() for a std::exception, the object's vftable and the x64 calls that threw it (a game whose own crash handler says \"Unknown exception\"). A diagnostic; off (default): the shipped kernelbase.dll. Set it in the game's own file; read at session start.", choices: [], sources: ["app/Madeira/WineProcessBridge.m", "tools/patch-wine-kernelbase-fibertrace.py"]),
+         ConfigOption(key: "env.MADEIRA_IMAGE_PATCH_TRACE", title: "DLL code patch trace", kind: .bool, defaultValue: "0", category: "Debugging / logs", note: "1 logs up to 64 successful 1–16 byte executable-image protection requests and their PE/pool bytes. Read-only, owner-aware diagnostics; does not alter hooks or code.", choices: [], sources: ["build/ntdll-unix/virtual_ios.c"]),
+-        ConfigOption(key: "env.MADEIRA_LEAN_DIAG", title: "Lean diagnostics (no thread-suspending samplers)", kind: .bool, defaultValue: "0", category: "Debugging / logs", note: "1: the samplers that suspend threads stop ([thread-sample] bursts every 20 s, the guest RIP profile behind [rip-profile] and [cpu-split], [wprof]); the warmer's address-space walks ([phys-map], slot and window inventory) run every ~10 min instead of every minute, its zone check and allocation probe every minute instead of every 2 s; mprotect_exec's per-call ERR line is kept for the first 200 calls, then every 1000th. [xp], [xp-t], [xp-api] and [sync-census] keep their rates. Off (default): every diagnostic as before. Read at session start.", choices: [], sources: ["build/ntdll-unix/server_ios.c", "build/ntdll-unix/virtual_ios.c"]),
++        ConfigOption(key: "env.MADEIRA_LEAN_DIAG", title: "Lean diagnostics (no thread-suspending samplers)", kind: .bool, defaultValue: "1", category: "Debugging / logs", note: "1 (default): the samplers that suspend threads stop ([thread-sample] bursts every 20 s, the guest RIP profile behind [rip-profile] and [cpu-split], [wprof]); the warmer's address-space walks ([phys-map], slot and window inventory) run every ~10 min instead of every minute, its zone check and allocation probe every minute instead of every 2 s; mprotect_exec's per-call ERR line is kept for the first 200 calls, then every 1000th. [xp], [xp-t], [xp-api] and [sync-census] keep their rates. Set to 0 to restore full diagnostics. Read at session start.", choices: [], sources: ["build/ntdll-unix/server_ios.c", "build/ntdll-unix/virtual_ios.c"]),
+         ConfigOption(key: "env.MADEIRA_POWER_PROBE", title: "Log GPU and device power every 5 s", kind: .bool, defaultValue: "0", category: "Debugging / logs", note: "1: every 5 s a [power] line next to [xp]'s CPU energy: the GPU energy and time the driver charged to the app's coalition, the SoC's Energy Model counters (IOReport) and the battery's voltage and current (the whole device while unplugged), each source named unavailable once when the system gives nothing; and [power-t], the threads that used the most energy. Off (default): nothing is read. Needs the [xp] sampler. Read at session start.", choices: [], sources: ["build/ntdll-unix/server_ios.c"]),
+         ConfigOption(key: "env.MADEIRA_RECOVERY_LOG_SAMPLE", title: "Sample routine instruction recovery logs", kind: .bool, defaultValue: "0", category: "Debugging / logs", note: "Default off: recovery diagnostics are unchanged. 1 keeps the first 16 and every 1024th of FEX's five debug records about each recovered invalid instruction (exception C000001D, \"Reconstructing context\", \"pc:\", \"Rethrowing onto guest stack\", \"Passing through exception\"), and the first 8 and every 1024th ILL report at its shared trap. Other exceptions, access violations and unknown records stay. Only log output changes, nothing is delivered differently; for a game that recovers thousands of them a second (Minecraft Dungeons II). Read before guest threads start. Restart GLaDiOS after changing it.", choices: [], sources: ["build/ntdll-unix/loader_ios.c", "build/ntdll-unix/signal_arm64_ios.c"]),
+         ConfigOption(key: "addr-scan", title: "Quicker GPU-address lookups", kind: .bool, defaultValue: "1", category: "Direct3D 12", note: "Default on. Finding the buffer behind a GPU address (every vertex buffer, index buffer and root descriptor a game records) walks back only over entries that can still reach the address, instead of over every buffer within the largest buffer's size of it (124 MB in Horizon Zero Dawn). The same buffer is found. 0: the old walk. Read once per game start.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+--- a/app/Madeira/Winios/Winios.m
++++ b/app/Madeira/Winios/Winios.m
+@@ -1095,23 +1095,37 @@
+  * Coordinates are in iOS view-local pixels; we scale to a fixed
+  * 1024×768 logical surface inside winios_pProcessEvents to match
+  * what DXMT swapchains use. */
++static int winios_touch_log_enabled(void) {
++    static int v = -1;
++    if (v < 0) {
++        const char *touch = getenv("MADEIRA_TOUCH_LOG");
++        if (touch && *touch) v = strcmp(touch, "0") != 0;
++        else {
++            const char *q = getenv("MADEIRA_QUIET");
++            v = !(q && *q && strcmp(q, "0") != 0);
++        }
++    }
++    return v;
++}
++
+ void winios_post_touch_down(int x, int y) {
+-    fprintf(stderr, "[winios] post_touch_down x=%d y=%d\n", x, y); fflush(stderr);
++    if (winios_touch_log_enabled())
++        fprintf(stderr, "[winios] post_touch_down x=%d y=%d\n", x, y);
+     winios_q_push_ev(WINIOS_EV_MOUSE, x, y, MOUSEEVENTF_MOVE | MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_ABSOLUTE, 0);
+     winios_game_cursor_touch(x, y);
+ }
+ 
+ void winios_post_touch_move(int x, int y) {
+     static unsigned cnt;
+-    if ((cnt++ % 30) == 0) {
+-        fprintf(stderr, "[winios] post_touch_move x=%d y=%d (n=%u)\n", x, y, cnt); fflush(stderr);
+-    }
++    if (winios_touch_log_enabled() && (cnt++ % 30) == 0)
++        fprintf(stderr, "[winios] post_touch_move x=%d y=%d (n=%u)\n", x, y, cnt);
+     winios_q_push_ev(WINIOS_EV_MOUSE, x, y, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, 0);
+     winios_game_cursor_touch(x, y);
+ }
+ 
+ void winios_post_touch_up(int x, int y) {
+-    fprintf(stderr, "[winios] post_touch_up x=%d y=%d\n", x, y); fflush(stderr);
++    if (winios_touch_log_enabled())
++        fprintf(stderr, "[winios] post_touch_up x=%d y=%d\n", x, y);
+     winios_q_push_ev(WINIOS_EV_MOUSE, x, y, MOUSEEVENTF_LEFTUP | MOUSEEVENTF_ABSOLUTE, 0);
+     winios_game_cursor_touch(x, y);
+ }
+--- a/app/Madeira/WineProcessBridge.m
++++ b/app/Madeira/WineProcessBridge.m
+@@ -2068,6 +2068,9 @@
+          * HEAT — thermals are what cap ProMotion at 60. COMMENT THIS OUT
+          * for diagnostic/profiling sessions. */
+         setenv("MADEIRA_QUIET", "1", 1);
++        /* Wave 8: default to lean diagnostics (no thread-suspending samplers or
++         * verbose warmer probes); overwrite=0 lets bcd.cfg/game config set 0. */
++        setenv("MADEIRA_LEAN_DIAG", "1", 0);
+ 
+         /* task #34 share/purge-probe experiments CONCLUDED 2026-07-14
+          * (remap-sharing dead; pool not purgeable; ml76 wall = mismatched
+@@ -2312,6 +2315,10 @@
+                          * game had; with the switch on in LiveContainer it would start for real, which is unmeasured there. */
+                         if (poolMB >= 512 && getenv("LC_HOME_PATH") && !madeira_cfg_bool("env.MADEIRA_LC_HELPER_MEMORY", 0)) {
+                             fprintf(stderr, "[swap] ml1150 pool: LiveContainer helper memory off (env.MADEIRA_LC_HELPER_MEMORY = 1 turns it on)\n");
++                            extern long MadeiraMemoryPoolStart(long megabytes);
++                            extern int MadeiraMemoryPoolMore;
++                            MadeiraMemoryPoolMore = poolMore;
++                            (void)MadeiraMemoryPoolStart(0);
+                         } else if (poolMB >= 512) {
+                             if (getenv("LC_HOME_PATH"))
+                                 fprintf(stderr, "[swap] ml1150 pool: LiveContainer helper memory on (env.MADEIRA_LC_HELPER_MEMORY)\n");
+@@ -2326,10 +2333,22 @@
+                             if (MadeiraMemoryPoolLazy) fprintf(stderr, "[swap] ml1150 app: helper memory keeps no windows (env.MADEIRA_POOL_LAZY_WINDOWS)\n");
+                             long got = MadeiraMemoryPoolStart(poolMB);
+                             LOG("ml1150 memory pool: %ld of %ld MB", got, poolMB);
++                        } else {
++                            extern long MadeiraMemoryPoolStart(long megabytes);
++                            extern int MadeiraMemoryPoolMore;
++                            MadeiraMemoryPoolMore = poolMore;
++                            (void)MadeiraMemoryPoolStart(0);
+                         }
+                     }
+                 }
+             }
++            /* Wave 8: ensure the global memory-pressure observer is armed even when swap tier is off. */
++            {
++                extern long MadeiraMemoryPoolStart(long megabytes);
++                extern int MadeiraMemoryPoolMore;
++                MadeiraMemoryPoolMore = madeira_cfg_bool("env.MADEIRA_POOL_MORE", 1);
++                (void)MadeiraMemoryPoolStart(0);
++            }
+ 
+             /* ml1062: environment exports -- the "env.NAME = value" lines of bcd.cfg,
+              * exported before Wine starts. FEX reads its whole configuration from FEX_*

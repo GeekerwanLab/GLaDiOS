@@ -1,0 +1,1009 @@
+diff --git a/app/Madeira/SwiftSteam/Content/DepotDownloader.swift b/app/Madeira/SwiftSteam/Content/DepotDownloader.swift
+index 37e54be..6c15675 100644
+--- a/app/Madeira/SwiftSteam/Content/DepotDownloader.swift
++++ b/app/Madeira/SwiftSteam/Content/DepotDownloader.swift
+@@ -177,8 +177,9 @@ final class DepotDownloader {
+         let prepStarted = Date()
+         manifestStats = ManifestStats()
+         let health = ContentHostHealth(rotates: rotatesContentServers)
++        defer { health.finish() }
+         ChunkDigestCheck.shared.begin()
+-        let pool = Array(hosts.prefix(hostPoolSize))
++        let pool = chunkHosts(hosts)
+         var plans: [DepotPlan] = []
+         var licenseSkipped: [UInt32] = []
+         // BCD DLC: the app each DLC depot's key was issued under, and the DLC apps Steam refused a key for.
+@@ -235,10 +236,7 @@ final class DepotDownloader {
+                 manifest = try await fetchManifest(depotID: depot.depotID, appID: contentAppID,
+                                                    manifestGID: gid, key: key, hosts: hosts, requireRequestCode: true)
+             }
+-            var auth: [String: String] = [:]
+-            for host in pool {
+-                auth[host] = await cdnAuthFragment(depotID: depot.depotID, appID: contentAppID, host: host)
+-            }
++            let auth = try await authorize(pool, depotID: depot.depotID, appID: contentAppID)
+             plans.append(DepotPlan(depotID: depot.depotID, manifestGID: gid, key: key, manifest: manifest,
+                                    hosts: pool, auth: auth,
+                                    declaredSize: depot.publicSizeBytes, health: health))
+@@ -271,7 +269,10 @@ final class DepotDownloader {
+         // switcher): the next start lists the game as paused at this point.
+         Self.saveSnapshot(state, journalDir: journalDir)
+         let lastSnapshot = Date()
+-        defer { Self.saveSnapshot(state, journalDir: journalDir) }
++        var chunkWriterOwnsSnapshot = false
++        defer {
++            if !chunkWriterOwnsSnapshot { Self.saveSnapshot(state, journalDir: journalDir) }
++        }
+ 
+         let remaining = prepared.remainingUncompressed
+         if remaining > 0 {
+@@ -317,10 +318,11 @@ final class DepotDownloader {
+         let journalURLs = prepared.journals
+         let workSets = work
+         let pathSets = prepared.paths
+-        let maxChunks = maxConcurrentChunks
++        let maxChunks = rotatesContentServers && pool.count > 1 ? 12 : maxConcurrentChunks
+         let retryAttempts = attemptsPerChunk
+         let initialSnapshotTime = lastSnapshot
+         let initialState = state
++        chunkWriterOwnsSnapshot = true
+         let finalState = try await Self.downloadPlansChunks(
+             plans: plans, journals: journalURLs, workSets: workSets, pathSets: pathSets,
+             peer: peer, gentleChunks: gentleChunks, maxConcurrentChunks: maxChunks, attemptsPerChunk: retryAttempts,
+@@ -660,7 +662,7 @@ final class DepotDownloader {
+         }
+         work = keepItems
+         let seconds = max(Date().timeIntervalSince(started), 0.001)
+-        SteamLog.event("[steam-depot] check files=\(checks.count) read-mb=\(total >> 20) mb-per-s=\(Int(Double(total >> 20) / seconds)) readers=\(width) kept-bytes=\(state.reusedBytes) to-fetch-chunks=\(bad.reduce(0) { $0 + $1.count })")
++        SteamLog.event("[steam-depot] check files=\(checks.count) logical-mib=\(total >> 20) logical-mib-per-s=\(Int(Double(total >> 20) / seconds)) readers=\(width) kept-bytes=\(state.reusedBytes) to-fetch-chunks=\(bad.reduce(0) { $0 + $1.count })")
+         state.phase = .downloading
+         report(state)
+     }
+@@ -676,16 +678,49 @@ final class DepotDownloader {
+         _ = fcntl(fd, F_NOCACHE, 1)
+         _ = fcntl(fd, F_RDAHEAD, 1)
+         let blockSize = 16 << 20
+-        var block = [UInt8](repeating: 0, count: blockSize)
++        var block: [UInt8] = []
+         var blockStart: UInt64 = 0, blockLength = 0
++        #if canImport(Darwin)
++        // ftruncate makes sparse files for new depots. On a resume, skip disk
++        // reads and repeated hashing for whole holes. Never accept a hole as
++        // a completed chunk unless its manifest digest matches that many zero
++        // bytes. An unsupported SEEK_DATA falls back to the full verification.
++        var attributes = stat()
++        var sparse = fstat(fd, &attributes) == 0 && attributes.st_size > 0
++            && attributes.st_blocks >= 0 && attributes.st_blocks < (attributes.st_size / 512)
++        var nextData: UInt64 = 0
++        var zeroes: [Int: Data] = [:]
++        #endif
+         var digest = [UInt8](repeating: 0, count: Int(CC_SHA1_DIGEST_LENGTH))
+         for (i, chunk) in chunks.enumerated() {
+             if i % 16 == 0 { try Task.checkCancellation() }
+             let length = Int(chunk.uncompressedSize)
+             guard chunk.sha.count == Int(CC_SHA1_DIGEST_LENGTH), length > 0, length <= blockSize else { continue }
++            guard chunk.offset <= UInt64(Int64.max) - UInt64(length) else { continue }
++            #if canImport(Darwin)
++            if sparse && chunk.offset + UInt64(length) <= UInt64(attributes.st_size) {
++                if chunk.offset >= nextData && chunk.offset >= blockStart + UInt64(blockLength) {
++                    let result = lseek(fd, off_t(chunk.offset), SEEK_DATA)
++                    if result >= 0 { nextData = UInt64(result) }
++                    else if errno == ENXIO { nextData = UInt64(attributes.st_size) }
++                    else { sparse = false; nextData = 0 }
++                }
++                if chunk.offset + UInt64(length) <= nextData {
++                    if let zero = zeroes[length] {
++                        results[i] = zero == chunk.sha
++                    } else {
++                        let zero = ChunkDigestCheck.sha1(Data(count: length))
++                        if zeroes.count < 16 { zeroes[length] = zero }
++                        results[i] = zero == chunk.sha
++                    }
++                    continue
++                }
++            }
++            #endif
+             // Refill when this chunk is not wholly inside the block.
+             if chunk.offset < blockStart || chunk.offset + UInt64(length) > blockStart + UInt64(blockLength) {
+                 blockStart = chunk.offset
++                if block.isEmpty { block = [UInt8](repeating: 0, count: blockSize) }
+                 blockLength = block.withUnsafeMutableBytes { max(0, pread(fd, $0.baseAddress, blockSize, off_t(chunk.offset))) }
+                 if blockLength < length { continue }
+             }
+@@ -715,8 +750,13 @@ final class DepotDownloader {
+         onProgress: @escaping @Sendable (SteamDownloadProgress) async -> Void
+     ) async throws -> SteamDownloadProgress {
+         var state = initialState
++        // This runs after the per-depot journal has flushed, also on pause
++        // and error. The outer install's initial state would be stale here.
++        defer { saveSnapshot(state, journalDir: journalDir) }
+         var lastReport = Date.distantPast
+         var lastSnapshot = initialSnapshot
++        var rateDate = started, rateBytes = resumedBytes
++        var rate = 0.0
+         for (index, plan) in plans.enumerated() {
+             let journal = try JournalWriter(url: journals[index])
+             defer { journal.close() }
+@@ -745,8 +785,14 @@ final class DepotDownloader {
+                     let now = Date()
+                     if now.timeIntervalSince(lastReport) >= 0.25 {
+                         lastReport = now
+-                        let elapsed = now.timeIntervalSince(started)
+-                        if elapsed > 1 { state.bytesPerSecond = Double(state.doneBytes &- resumedBytes) / elapsed }
++                        let elapsed = now.timeIntervalSince(rateDate)
++                        if elapsed >= 1 {
++                            let instant = Double(state.doneBytes &- rateBytes) / elapsed
++                            rate = (rate > 0 && elapsed < 8) ? 0.72 * rate + 0.28 * instant : instant
++                            state.bytesPerSecond = rate
++                            rateBytes = state.doneBytes
++                            rateDate = now
++                        }
+                         if let peer {
+                             state.pcBytes = peer.bytes
+                             state.pcDropped = !peer.usable
+@@ -780,15 +826,22 @@ final class DepotDownloader {
+             }
+         }
+         var lastError: Error = SteamError.chunkDownloadFailed("None of Steam's content servers answered.")
++        var tried = Set<String>()
+         for attempt in 0..<max(1, attempts) {
+             try Task.checkCancellation()
+             // Healthy servers first, starting from a per-chunk offset.
+-            let order = plan.health.order(plan.hosts, seed: seed)
+-            let host = order[attempt % order.count]
++            if tried.count == plan.hosts.count { tried.removeAll(keepingCapacity: true) }
++            let start = ProcessInfo.processInfo.systemUptime
++            let host = plan.health.acquire(plan.hosts, seed: seed, excluding: tried, now: start)
++            defer { plan.health.release(host) }
++            tried.insert(host)
+             let url = "\(host)/depot/\(plan.depotID)/chunk/\(chunk.shaHex)\(plan.auth[host] ?? "")"
+             let data: Data
++            let received: Double
+             do {
+-                let encrypted = try await download(url)
++                let encrypted = try await download(url, timeout: plan.hosts.count > 1 && attempt < 2 ? 12 : 30)
++                received = ProcessInfo.processInfo.systemUptime
++                try Task.checkCancellation()
+                 data = try ContentDecryptor.processChunk(encryptedData: encrypted, depotKey: plan.key,
+                                                          expectedCRC: chunk.crc,
+                                                          expectedSize: Int(chunk.uncompressedSize))
+@@ -804,14 +857,19 @@ final class DepotDownloader {
+                 lastError = error
+                 plan.health.recordFailure(host, reason: failureReason(error))
+                 SteamLog.trace("chunk attempt \(attempt + 1) failed: \(failureReason(error))")
+-                if attempt + 1 < attempts { try await Task.sleep(nanoseconds: UInt64(attempt + 1) * 400_000_000) }
++                if attempt + 1 < attempts, tried.count >= plan.hosts.count {
++                    try await Task.sleep(nanoseconds: UInt64(attempt + 1) * 400_000_000)
++                }
+                 continue
+             }
+             // A verified chunk proves the content server worked. A failure to write it here is local (a full or
+             // unreachable disk): it ends the install at once with its own words, without fetching the chunk again
+             // from other servers or marking this one as failing.
+-            plan.health.recordSuccess(host)
++            let decoded = ProcessInfo.processInfo.systemUptime
+             try write(data, to: path, offset: chunk.offset)
++            let written = ProcessInfo.processInfo.systemUptime
++            plan.health.sample(host, bytes: Int(chunk.compressedSize), network: received - start,
++                               processing: decoded - received, writing: written - decoded, now: written)
+             return
+         }
+         throw lastError
+@@ -1020,9 +1078,10 @@ final class DepotDownloader {
+         }
+     }
+ 
+-    private nonisolated static func download(_ urlString: String) async throws -> Data {
++    private nonisolated static func download(_ urlString: String, timeout: TimeInterval = 30) async throws -> Data {
+         guard let url = URL(string: urlString) else { throw SteamError.chunkDownloadFailed("A content address was malformed.") }
+-        let (data, response) = try await http.data(from: url)
++        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
++        let (data, response) = try await http.data(for: request)
+         guard let status = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(status) else {
+             throw SteamError.contentHTTP((response as? HTTPURLResponse)?.statusCode ?? 0)
+         }
+@@ -1309,47 +1368,161 @@ final class DepotDownloader {
+     /// ("mandatory", "optional", "unavailable"), use_as_proxy, and an optional
+     /// allowed_app_ids restriction.
+     nonisolated static func serverEligibility(_ server: [String: Any], appID: UInt32) -> ServerEligibility {
+-        if let https = (server["https_support"] as? String)?.lowercased(), https != "mandatory", https != "optional" {
+-            return .noHTTPS
++        // Check these before classifying the transport. An HTTP exception
++        // must never re-enable a proxy, region-restricted, or wrong-app entry.
++        for flag in ["use_as_proxy", "steam_china_only"] {
++            if let value = server[flag] {
++                guard let n = value as? NSNumber, !n.boolValue else { return .other }
++            }
+         }
+-        if (server["use_as_proxy"] as? Bool) == true || (server["use_as_proxy"] as? NSNumber)?.boolValue == true {
+-            return .other
++        if let ids = server["allowed_app_ids"] {
++            guard let allowed = ids as? [Any], allowed.isEmpty ||
++                allowed.contains(where: { ($0 as? NSNumber)?.stringValue == String(appID) || ($0 as? String) == String(appID) }) else {
++                return .other
++            }
+         }
+-        if let allowed = server["allowed_app_ids"] as? [Any], !allowed.isEmpty,
+-           !allowed.contains(where: { ($0 as? NSNumber)?.uint32Value == appID || ($0 as? String) == String(appID) }) {
+-            return .other
++        if let https = server["https_support"] {
++            guard let mode = (https as? String)?.lowercased(), mode == "mandatory" || mode == "optional" else { return .noHTTPS }
+         }
+         return .usable
+     }
+ 
+-    func contentServers(appID: UInt32) async throws -> [String] {
+-        var hosts: [String] = []
+-        do {
+-            guard let url = URL(string: "https://api.steampowered.com/IContentServerDirectoryService/GetServersForSteamPipe/v1/?cell_id=\(session.cellID)&max_servers=20") else {
+-                throw SteamError.chunkDownloadFailed("Bad content directory URL")
++    /// Same Valve directory as the Web API, over the existing authenticated
++    /// CM connection. No extra DNS/HTTP round trip and no second login.
++    nonisolated static func decodeContentDirectory(_ body: Data) throws -> [[String: Any]] {
++        guard body.count <= 1 << 20 else { throw SteamError.invalidMessage }
++        var top = ProtobufDecoder(body)
++        var result: [[String: Any]] = []
++        while let tag = try top.readTag() {
++            guard tag.fieldNumber == 1 else { try top.skip(wireType: tag.wireType); continue }
++            guard tag.wireType == .lengthDelimited, result.count < 128 else { throw SteamError.invalidMessage }
++            var server = ProtobufDecoder(try top.readBytes())
++            var fields: [String: Any] = [:]
++            var allowed = [UInt32]()
++            func add(_ value: UInt64) throws {
++                guard let id = UInt32(exactly: value), allowed.count < 8192 else { throw SteamError.invalidMessage }
++                allowed.append(id)
+             }
+-            let (data, response) = try await Self.http.data(from: url)
+-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+-                throw SteamError.chunkDownloadFailed("Content directory HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+-            }
+-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+-                  let resp = json["response"] as? [String: Any],
+-                  let servers = resp["servers"] as? [[String: Any]] else {
+-                throw SteamError.chunkDownloadFailed("Content directory returned unexpected data")
++            while let field = try server.readTag() {
++                switch (field.fieldNumber, field.wireType) {
++                case (7, .varint): fields["steam_china_only"] = try server.readVarint() != 0
++                case (8, .lengthDelimited): fields["host"] = try server.readString()
++                case (9, .lengthDelimited): fields["vhost"] = try server.readString()
++                case (10, .varint): fields["use_as_proxy"] = try server.readVarint() != 0
++                case (12, .lengthDelimited): fields["https_support"] = try server.readString()
++                case (13, .varint): try add(server.readVarint())
++                case (13, .lengthDelimited):
++                    var packed = ProtobufDecoder(try server.readBytes())
++                    while !packed.isAtEnd { try add(packed.readVarint()) }
++                case (7...10, _), (12...13, _): throw SteamError.invalidMessage
++                default: try server.skip(wireType: field.wireType)
++                }
+             }
++            fields["allowed_app_ids"] = allowed
++            result.append(fields)
++        }
++        return result
++    }
++
++    func contentServers(appID: UInt32) async throws -> [String] {
++        let began = ProcessInfo.processInfo.systemUptime
++        var hosts: [String] = []
++        var source = "fallback"
++        func select(_ servers: [[String: Any]], from: String) {
+             let pick = Self.selectContentHosts(servers, appID: appID, plainHTTP: Self.plainHTTPHosts, fallback: directoryFallback)
+             hosts = pick.hosts
++            if !hosts.isEmpty { source = from }
+             SteamLog.event(pick.line)
+-        } catch is CancellationError {
+-            throw CancellationError()
+-        } catch {
+-            SteamLog.trace("content directory failed: \(error.localizedDescription)")
+         }
++        try Task.checkCancellation()
++        if session.steamID != 0 {
++            var request = ProtobufEncoder()
++            request.writeUInt32(fieldNumber: 1, value: session.cellID)
++            request.writeUInt32(fieldNumber: 2, value: 32)
++            do {
++                let answer = try await session.callServiceMethodWithResult(
++                    method: .getServersForSteamPipe, body: request.data, timeout: 4)
++                try Task.checkCancellation()
++                if answer.eresult == 1 {
++                    select(try Self.decodeContentDirectory(answer.body), from: "cm")
++                } else {
++                    SteamLog.event("[steam-net] directory-cm-result=\(answer.eresult)")
++                }
++            } catch is CancellationError { throw CancellationError() }
++            catch {
++                try Task.checkCancellation()
++                if (error as? URLError)?.code == .cancelled { throw CancellationError() }
++                SteamLog.event("[steam-net] directory-cm=unavailable")
++            }
++        }
++        if hosts.isEmpty {
++            do {
++                guard let url = URL(string: "https://api.steampowered.com/IContentServerDirectoryService/GetServersForSteamPipe/v1/?cell_id=\(session.cellID)&max_servers=32") else {
++                    throw SteamError.invalidMessage
++                }
++                let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
++                let (data, response) = try await Self.http.data(for: request)
++                try Task.checkCancellation()
++                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
++                      http.url?.host == url.host, http.url?.scheme == "https", data.count <= 1 << 20,
++                      let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
++                      let resp = json["response"] as? [String: Any],
++                      let servers = resp["servers"] as? [[String: Any]], servers.count <= 128 else {
++                    throw SteamError.invalidMessage
++                }
++                select(servers, from: "web")
++            } catch is CancellationError { throw CancellationError() }
++            catch {
++                try Task.checkCancellation()
++                if (error as? URLError)?.code == .cancelled { throw CancellationError() }
++                SteamLog.event("[steam-net] directory-web=unavailable")
++            }
++        }
++        try Task.checkCancellation()
+         let fallback = "https://steampipe.akamaized.net"
+         if !hosts.contains(fallback) { hosts.append(fallback) }
++        let ms = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
++        SteamLog.event("[steam-net] directory=\(source) ms=\(ms) candidates=\(hosts.count)")
+         return hosts
+     }
+ 
++    /// Keep one independent fallback in the pool. The directory order is
++    /// preserved for the other entries and for test/local providers.
++    private func chunkHosts(_ hosts: [String]) -> [String] {
++        var pool = Array(hosts.prefix(hostPoolSize))
++        let backup = "https://steampipe.akamaized.net"
++        if hosts.contains(backup), !pool.contains(backup), !pool.isEmpty {
++            pool[pool.count - 1] = backup
++        }
++        return pool
++    }
++
++    private func authorize(_ hosts: [String], depotID: UInt32, appID: UInt32) async throws -> [String: String] {
++        try Task.checkCancellation()
++        // The CM multiplexes replies by job ID. Only a connected session can
++        // fan out, so an expired login can never start several logons.
++        if session.steamID == 0 { try await session.ensureConnected() }
++        let original = session.steamID
++        var tokens: [String: String] = [:]
++        for start in stride(from: 0, to: hosts.count, by: 3) {
++            try Task.checkCancellation()
++            try await withThrowingTaskGroup(of: (String, String).self) { group in
++                for host in hosts[start..<min(hosts.count, start + 3)] {
++                    group.addTask { @MainActor [self] in
++                        try Task.checkCancellation()
++                        let fragment = await self.cdnAuthFragment(depotID: depotID, appID: appID, host: host, connected: true)
++                        try Task.checkCancellation()
++                        return (host, fragment)
++                    }
++                }
++                for try await (host, token) in group { tokens[host] = token }
++            }
++            guard session.steamID == original else { throw SteamError.connectionFailed("the Steam session changed.") }
++        }
++        return tokens
++    }
++
++
+     /// The directory's servers in its order, as fetch URLs, and the `[steam-cdn]` line. Valve's HTTPS servers, exactly as
+     /// before: a server with https_support "unavailable" (no TLS listener), a proxy-only entry or one restricted to other
+     /// apps is skipped, and so is a host outside Valve's domains. Only when that leaves NO server (vancez's region, bcd-games
+@@ -1361,7 +1534,8 @@ final class DepotDownloader {
+         var hosts: [String] = [], spareSecure: [String] = [], sparePlain: [String] = []
+         var skippedHTTP = 0, skippedOther = 0
+         for server in servers {
+-            let host = (server["vhost"] as? String) ?? (server["host"] as? String) ?? ""
++            let virtual = server["vhost"] as? String ?? ""
++            let host = (virtual.isEmpty ? (server["host"] as? String ?? "") : virtual).lowercased()
+             let eligibility = serverEligibility(server, appID: appID)
+             if usableContentHost(host) {
+                 switch eligibility {
+@@ -1376,7 +1550,7 @@ final class DepotDownloader {
+                 skippedOther += 1
+             }
+             // A spare, for the fallback only.
+-            guard bareContentHost(host) else { SteamLog.trace("[steam-cdn] spare refused host=\(host) reason=not-a-host-name"); continue }
++            guard bareContentHost(host) else { continue }
+             switch eligibility {
+             case .usable:
+                 let entry = "https://\(host)"
+@@ -1405,8 +1579,13 @@ final class DepotDownloader {
+     /// A directory entry that is a host name and nothing else (no scheme, port, path, wildcard, space or local cache),
+     /// on any domain: the fallback's test. Valve's directory also names third-party hosts.
+     nonisolated static func bareContentHost(_ host: String) -> Bool {
+-        host.contains(".") && !host.contains(" ") && !host.contains("/") && !host.contains("*") &&
+-            !host.contains("lancache") && !host.contains(":")
++        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
++        return host.utf8.count <= 253 && labels.count >= 2 && !host.lowercased().contains("lancache")
++            && labels.last?.contains(where: { $0.isLetter }) == true
++            && labels.allSatisfy { label in
++                !label.isEmpty && label.utf8.count <= 63 && label.first != "-" && label.last != "-" &&
++                label.utf8.allSatisfy { $0 == 45 || (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
++            }
+     }
+ 
+     /// The hosts Info.plist lets the app fetch over plain HTTP (NSExceptionAllowsInsecureHTTPLoads), exact names: the
+@@ -1420,8 +1599,7 @@ final class DepotDownloader {
+     }()
+ 
+     nonisolated static func usableContentHost(_ host: String) -> Bool {
+-        guard host.contains("."), !host.contains(" "), !host.contains("/"), !host.contains("*"),
+-              !host.contains("lancache"), !host.contains(":") else { return false }
++        guard bareContentHost(host) else { return false }
+         return host.hasSuffix(".steamcontent.com") || host.hasSuffix(".akamaized.net") ||
+             host.hasSuffix(".steampipe.steamcontent.com") || host.hasSuffix(".steamstatic.com")
+     }
+@@ -1429,7 +1607,7 @@ final class DepotDownloader {
+     /// Unified-service GetCDNAuthToken → "?auth=…" query fragment for this
+     /// depot on this host. An empty token is normal outside regional edge
+     /// networks. Cached per app, depot and host.
+-    private func cdnAuthFragment(depotID: UInt32, appID: UInt32, host: String, refresh: Bool = false) async -> String {
++    private func cdnAuthFragment(depotID: UInt32, appID: UInt32, host: String, refresh: Bool = false, connected: Bool = false) async -> String {
+         let cacheKey = "\(appID)|\(depotID)|\(host)"
+         if !refresh, let cached = cdnAuthTokens[cacheKey], cached.until > Date() { return cached.fragment }
+ 
+@@ -1442,7 +1620,7 @@ final class DepotDownloader {
+         encoder.writeUInt32(fieldNumber: 3, value: appID)    // app_id = 3
+ 
+         do {
+-            try await session.ensureConnected()
++            if !connected { try await session.ensureConnected() }
+             let answer = try await session.callServiceMethodWithResult(
+                 method: .getCDNAuthToken,
+                 body: encoder.data,
+@@ -1474,6 +1652,7 @@ final class DepotDownloader {
+             cdnAuthTokens[cacheKey] = (fragment, until)
+             return fragment
+         } catch {
++            if Task.isCancelled || error is CancellationError { return "" }
+             SteamLog.trace("content authorization request failed; continuing without a token")
+             cdnAuthTokens[cacheKey] = ("", Date().addingTimeInterval(60))
+             return ""
+@@ -1561,6 +1740,113 @@ final class ContentHostHealth: @unchecked Sendable {
+         self.rotates = rotates
+     }
+ 
++    // Relative cost of occupying a request slot on each host. This is scoped
++    // to an install, never to a user's network or a particular region.
++    private struct Route {
++        var outstanding = 0
++        var secondsPerMiB = 0.0
++        var samples = 0
++        var nextProbe = 0.0
++        var lastStart = 0.0
++        var lastSuccess = 0.0
++    }
++    private var routes: [String: Route] = [:]
++    private var windowStart = 0.0
++    private var transferred = 0, completed = 0, retries = 0
++    private var wire = 0.0, decode = 0.0, writeTime = 0.0
++    private var active = Set<String>()
++
++    func acquire(_ hosts: [String], seed: Int, excluding: Set<String>, now: Double) -> String {
++        let ordered = order(hosts, seed: seed)
++        let untried = ordered.filter { !excluding.contains($0) }
++        let available = untried.isEmpty ? ordered : untried
++        lock.lock()
++        defer { lock.unlock() }
++        if windowStart == 0 { windowStart = now }
++        var pick = available[0]
++        if rotates && available.count > 1 {
++            // Don't let the first very fast response monopolize an unmeasured
++            // server. Allow one trial of a recovered route, never a retry storm.
++            var best = Double.infinity
++            for host in available {
++                let r = routes[host] ?? Route()
++                let occupied = Double(r.outstanding)
++                let count = failures[host, default: 0]
++                let cost: Double
++                if count >= Self.demoteAfter && (now < r.nextProbe || occupied > 0) {
++                    cost = 1e8 + Double(count) * 100 + occupied
++                } else if count >= Self.demoteAfter {
++                    cost = -1
++                } else if occupied == 0 && (r.samples == 0 || now - r.lastStart >= 24) {
++                    cost = Double(count) * 0.25
++                } else if r.samples == 0 {
++                    cost = (0.7 + occupied * 0.7) * (1 + Double(count))
++                } else {
++                    // Estimate time until the next request on this route finishes.
++                    // Penalise a backed up connection, with a hard preference for
++                    // other nodes once the per-host socket limit is reached.
++                    let estimate = now - r.lastSuccess < 90 ? r.secondsPerMiB : 1.0
++                    cost = estimate * (1 + 0.45 * occupied) * (1 + Double(count)) + (occupied >= 8 ? 1e6 : 0)
++                }
++                if cost < best { best = cost; pick = host }
++            }
++        }
++        routes[pick, default: Route()].outstanding += 1
++        routes[pick]?.lastStart = now
++        return pick
++    }
++
++    func release(_ host: String) {
++        lock.lock(); defer { lock.unlock() }
++        if let r = routes[host], r.outstanding > 0 { routes[host]?.outstanding -= 1 }
++    }
++
++    func sample(_ host: String, bytes: Int, network: Double, processing: Double, writing: Double, now: Double) {
++        lock.lock()
++        var r = routes[host] ?? Route()
++        // Ignore very small chunks in the bandwidth estimate. Their time is
++        // dominated by latency. They still count towards completed transfers.
++        if bytes >= 32768 {
++            let cost = min(120.0, max(0.001, network * 1048576 / Double(bytes)))
++            let weight = r.samples < 3 ? 0.5 : 0.20
++            r.secondsPerMiB = r.samples == 0 ? cost : r.secondsPerMiB + (cost - r.secondsPerMiB) * weight
++        } else if r.samples == 0 { r.secondsPerMiB = 1.0 }
++        r.samples += 1
++        r.lastSuccess = now
++        r.nextProbe = 0
++        routes[host] = r
++        failures[host] = 0
++        transferred += bytes
++        completed += 1
++        wire += network
++        decode += processing
++        writeTime += writing
++        active.insert(host)
++        let report = now - windowStart >= 30 ? reportLocked(now: now) : nil
++        lock.unlock()
++        if let report { SteamLog.event(report) }
++    }
++
++    private func reportLocked(now: Double) -> String? {
++        guard completed > 0, windowStart > 0 else { return nil }
++        // Sum of request durations can exceed wall time due to concurrency.
++        let line = "[steam-net] chunks=\(completed) bytes=\(transferred) elapsed-ms=\(Int((now-windowStart)*1000)) nodes=\(active.count) retries=\(retries)"
++            + " sum-net-ms=\(Int(wire*1000)) sum-decode-ms=\(Int(decode*1000)) sum-write-ms=\(Int(writeTime*1000))"
++        completed = 0; transferred = 0; retries = 0
++        wire = 0; decode = 0; writeTime = 0
++        active.removeAll(keepingCapacity: true)
++        windowStart = now
++        return line
++    }
++
++    func finish() {
++        lock.lock()
++        let report = reportLocked(now: ProcessInfo.processInfo.systemUptime)
++        lock.unlock()
++        if let report { SteamLog.event(report) }
++    }
++
++
+     func order(_ hosts: [String], seed: Int) -> [String] {
+         guard !hosts.isEmpty else { return hosts }
+         let rotated = (0..<hosts.count).map { hosts[($0 + seed) % hosts.count] }
+@@ -1580,7 +1866,12 @@ final class ContentHostHealth: @unchecked Sendable {
+ 
+     func recordFailure(_ host: String, reason: String) {
+         lock.lock()
++        retries += 1
+         failures[host, default: 0] += 1
++        if failures[host, default: 0] >= Self.demoteAfter {
++            let delay = 12 * min(10, failures[host, default: 0] - Self.demoteAfter + 1)
++            routes[host, default: Route()].nextProbe = ProcessInfo.processInfo.systemUptime + Double(delay)
++        }
+         let report = failures[host] == Self.demoteAfter && reported < 8
+         if report { reported += 1 }
+         lock.unlock()
+@@ -1682,11 +1973,11 @@ extension DepotDownloader {
+         ChunkDigestCheck.shared.begin()
+         let key = try await depotKey(depotID: appID, appID: appID)
+         let manifest = try await fetchManifest(depotID: appID, appID: appID, manifestGID: manifestGID, key: key, hosts: hosts)
+-        let pool = Array(hosts.prefix(hostPoolSize))
+-        var auth: [String: String] = [:]
+-        for host in pool { auth[host] = await cdnAuthFragment(depotID: appID, appID: appID, host: host) }
++        let pool = chunkHosts(hosts)
++        let auth = try await authorize(pool, depotID: appID, appID: appID)
+         let plan = DepotPlan(depotID: appID, manifestGID: manifestGID, key: key, manifest: manifest, hosts: pool, auth: auth,
+                              declaredSize: UInt64(manifest.totalUncompressedSize), health: ContentHostHealth(rotates: rotatesContentServers))
++        defer { plan.health.finish() }
+         let prepared = try await Task.detached(priority: .userInitiated) {
+             try Self.prepare(plans: [plan], installURL: folder, journalDir: journalDir)
+         }.value
+diff --git a/app/Madeira/SwiftSteam/Core/CMServerList.swift b/app/Madeira/SwiftSteam/Core/CMServerList.swift
+index 8fbc6a3..a0d3b2e 100644
+--- a/app/Madeira/SwiftSteam/Core/CMServerList.swift
++++ b/app/Madeira/SwiftSteam/Core/CMServerList.swift
+@@ -32,13 +32,97 @@ actor CMServerList {
+     private let cacheKey = "swiftsteam_cm_servers_websocket"
+     private let staleInterval: TimeInterval = 3600
+ 
++    // A short, timestamped directory cache belongs to this installation. Never
++    // persist an account, an IP override, or a token. A failed lookup never
++    // extends the life of the cached list.
++    private let defaults: UserDefaults
++    private let directory: URLSession
++    // Last-resort WSS discovery endpoint used by SteamKit's SmartCMServerList.
++    // This is never used for downloads. TLS and Steam logon still run normally.
++    private let bootstrap = CMServer(host: "cmp1-sea1.steamserver.net", port: 443)
++    private var usingCache = false
++    private var retryAfter = Date.distantPast
++    private var stampKey: String { cacheKey + ".date" }
++    private var goodKey: String { cacheKey + ".recent" }
++    init(defaults: UserDefaults = .standard, directory: URLSession = .shared) {
++        self.defaults = defaults
++        self.directory = directory
++    }
++
++    private static func valid(_ server: CMServer) -> Bool {
++        let host = server.host
++        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
++        return server.port != 0 && host.utf8.count <= 253 && labels.count > 1 &&
++            labels.allSatisfy { label in
++                !label.isEmpty && label.utf8.count <= 63 && label.first != "-" && label.last != "-" &&
++                label.utf8.allSatisfy { $0 == 45 || (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
++            }
++    }
++
++    private var lastHealthy: CMServer? {
++        guard let time = defaults.object(forKey: goodKey + ".time") as? Date,
++              (0..<staleInterval).contains(Date().timeIntervalSince(time)),
++              let data = defaults.data(forKey: goodKey + ".server"), data.count < 1024,
++              let recent = try? JSONDecoder().decode(CMServer.self, from: data), Self.valid(recent),
++              recent.host.hasSuffix(".steamserver.net") || recent.host.hasSuffix(".steampowered.com")
++        else { return nil }
++        return CMServer(host: recent.host, port: recent.port)
++    }
++
+     // MARK: - Public API
+ 
+     /// Get the best available CM server to connect to
+     func getServer(excluding: Set<String> = []) async throws -> CMServer {
+-        if servers.isEmpty || isListStale {
+-            try await refreshServerList()
++        try Task.checkCancellation()
++        if servers.isEmpty, let cached = loadCachedServers(),
++           let fetched = defaults.object(forKey: stampKey) as? Date,
++           (0..<staleInterval).contains(Date().timeIntervalSince(fetched)) {
++            servers = cached
++            lastFetched = fetched
++            usingCache = true
++            SteamLog.event("[steam-net] cm-directory=warm count=\(cached.count)")
++        }
++        if servers.isEmpty, let last = lastHealthy, !excluding.contains(last.endpoint) {
++            // Only a recent successful WSS endpoint, never a refreshed timestamp
++            // on the entire stale directory. Retry discovery if this route fails.
++            servers = [last]
++            lastFetched = defaults.object(forKey: goodKey + ".time") as? Date
++            usingCache = true
++            SteamLog.event("[steam-net] cm-directory=recent")
+         }
++        // Leave a chance for a new directory after two stale routes or a tiny
++        // cache. Never select an endpoint already tried by this connection.
++        let needFresh = usingCache && (excluding.count >= 2 || servers.allSatisfy { excluding.contains($0.endpoint) })
++        if servers.isEmpty || ((isListStale || needFresh) && retryAfter <= Date()) {
++            do { try await refreshServerList() }
++            catch {
++                try Task.checkCancellation()
++                if error is CancellationError { throw error }
++                let ns = error as NSError
++                if ns.domain == NSURLErrorDomain {
++                    switch ns.code {
++                    case NSURLErrorCancelled, NSURLErrorUserAuthenticationRequired, NSURLErrorUserCancelledAuthentication,
++                         NSURLErrorNotConnectedToInternet, NSURLErrorDataNotAllowed, NSURLErrorInternationalRoamingOff,
++                         NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate,
++                         NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasUnknownRoot,
++                         NSURLErrorServerCertificateNotYetValid, NSURLErrorClientCertificateRejected, NSURLErrorClientCertificateRequired:
++                        throw error
++                    default: break
++                    }
++                }
++                if let cached = loadCachedServers(), cached.contains(where: { !excluding.contains($0.endpoint) }) {
++                    servers = cached
++                    SteamLog.event("[steam-net] cm-directory=stale count=\(cached.count)")
++                } else {
++                    guard !excluding.contains(bootstrap.endpoint) else { throw error }
++                    servers = [bootstrap]
++                    SteamLog.event("[steam-net] cm-directory=bootstrap")
++                }
++                usingCache = true
++                retryAfter = Date().addingTimeInterval(60)
++            }
++        }
++        try Task.checkCancellation()
+ 
+         let available = servers.filter { !excluding.contains($0.endpoint) }
+         guard !available.isEmpty else { throw SteamError.noServersAvailable }
+@@ -61,6 +145,9 @@ actor CMServerList {
+ 
+     func markFailed(endpoint: String) {
+         if let index = servers.firstIndex(where: { $0.endpoint == endpoint }) {
++            if defaults.string(forKey: goodKey) == endpoint {
++                for key in [goodKey, goodKey + ".time", goodKey + ".server"] { defaults.removeObject(forKey: key) }
++            }
+             servers[index].failCount += 1
+             servers[index].lastAttempt = Date()
+         }
+@@ -70,6 +157,13 @@ actor CMServerList {
+         if let index = servers.firstIndex(where: { $0.endpoint == endpoint }) {
+             servers[index].failCount = 0
+             servers[index].lastAttempt = Date()
++            let item = servers[index]
++            if Self.valid(item), (item.host.hasSuffix(".steamserver.net") || item.host.hasSuffix(".steampowered.com")),
++               let bytes = try? JSONEncoder().encode(CMServer(host: item.host, port: item.port)) {
++                defaults.set(endpoint, forKey: goodKey)
++                defaults.set(bytes, forKey: goodKey + ".server")
++                defaults.set(Date(), forKey: goodKey + ".time")
++            }
+         }
+     }
+ 
+@@ -78,6 +172,9 @@ actor CMServerList {
+         guard !freshServers.isEmpty else {
+             throw SteamError.noServersAvailable
+         }
++        try Task.checkCancellation()
++        usingCache = false
++        retryAfter = .distantPast
+         servers = freshServers
+         lastFetched = Date()
+         cacheServerList()
+@@ -97,14 +194,14 @@ actor CMServerList {
+             throw SteamError.connectionFailed("its server list address is invalid.")
+         }
+ 
+-        let (data, response) = try await URLSession.shared.data(from: url)
+-
+-        guard let httpResponse = response as? HTTPURLResponse,
+-              httpResponse.statusCode == 200 else {
+-            if let cached = loadCachedServers(), !cached.isEmpty {
+-                SteamLog.trace("CM directory unavailable, using cached servers")
+-                return cached
+-            }
++        let began = ProcessInfo.processInfo.systemUptime
++        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
++        let (data, response) = try await directory.data(for: request)
++        try Task.checkCancellation()
++        guard let httpResponse = response as? HTTPURLResponse, httpResponse.url?.host == url.host,
++              httpResponse.url?.scheme == "https" else { throw URLError(.secureConnectionFailed) }
++        if [401,403,407].contains(httpResponse.statusCode) { throw URLError(.userAuthenticationRequired) }
++        guard httpResponse.statusCode == 200, data.count <= (1 << 20) else {
+             throw SteamError.connectionFailed("its server list didn't load.")
+         }
+ 
+@@ -118,29 +215,46 @@ actor CMServerList {
+         // Each entry has an "endpoint" field: "hostname:port"
+         let servers = serverList.compactMap { entry -> CMServer? in
+             guard let endpoint = entry["endpoint"] as? String else { return nil }
+-            let parts = endpoint.split(separator: ":")
++            let parts = endpoint.split(separator: ":", omittingEmptySubsequences: false)
+             guard parts.count == 2,
+                   let port = UInt16(parts[1]) else { return nil }
+             return CMServer(host: String(parts[0]), port: port)
+         }
+ 
++        let elapsed = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
++        SteamLog.event("[steam-net] cm-directory=web ms=\(elapsed) count=\(servers.count)")
+         SteamLog.trace("Fetched \(servers.count) WebSocket CM servers")
+-        return servers
++        return Array(servers.filter(Self.valid).prefix(128))
+     }
+ 
+     // MARK: - Caching
+ 
+     private func cacheServerList() {
+         if let data = try? JSONEncoder().encode(servers) {
+-            UserDefaults.standard.set(data, forKey: cacheKey)
++            defaults.set(data, forKey: cacheKey)
++            defaults.set(lastFetched, forKey: stampKey)
+         }
+     }
+ 
+     private func loadCachedServers() -> [CMServer]? {
+-        guard let data = UserDefaults.standard.data(forKey: cacheKey),
++        guard let data = defaults.data(forKey: cacheKey), data.count <= 131072,
+               let cached = try? JSONDecoder().decode([CMServer].self, from: data) else {
+             return nil
+         }
+-        return cached
++        // A legacy, undated list gets one bounded grace period only.
++        if let date = defaults.object(forKey: stampKey) as? Date {
++            guard (0..<86400).contains(Date().timeIntervalSince(date)) else { return nil }
++        } else {
++            let key = stampKey + ".legacy"
++            let date = (defaults.object(forKey: key) as? Date) ?? Date()
++            guard (0..<86400).contains(Date().timeIntervalSince(date)) else { return nil }
++            if defaults.object(forKey: key) == nil { defaults.set(date, forKey: key) }
++        }
++        var list = Array(cached.filter(Self.valid).prefix(128))
++        if let recent = defaults.string(forKey: goodKey), let i = list.firstIndex(where: { $0.endpoint == recent }) {
++            let candidate = list.remove(at: i)
++            list.insert(candidate, at: 0)
++        }
++        return list.isEmpty ? nil : list
+     }
+ }
+diff --git a/app/Madeira/SwiftSteam/Core/SteamConnection.swift b/app/Madeira/SwiftSteam/Core/SteamConnection.swift
+index caff5f9..d17d0eb 100644
+--- a/app/Madeira/SwiftSteam/Core/SteamConnection.swift
++++ b/app/Madeira/SwiftSteam/Core/SteamConnection.swift
+@@ -120,6 +120,8 @@ actor SteamConnection {
+         // Build a custom URLSession with our delegate so we can observe the WS handshake.
+         // The delegate tells us what protocol the server actually negotiated.
+         let config = URLSessionConfiguration.default
++        // Bound opening + the first pong only. The established socket keeps
++        // the normal timeout policy and the regular CM heartbeat.
+         config.timeoutIntervalForRequest = 20
+         // Delegate queue nil → URLSession creates an internal serial queue (correct for our actor model)
+         let session = URLSession(configuration: config, delegate: wsDelegate, delegateQueue: nil)
+@@ -141,8 +143,20 @@ actor SteamConnection {
+         let once = SteamSession.LogonResumeGuard()
+         try await withTaskCancellationHandler {
+             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
++                let began = ProcessInfo.processInfo.systemUptime
++                let deadline = Task {
++                    do { try await Task.sleep(nanoseconds: 8_000_000_000) } catch { return }
++                    guard once.claim() else { return }
++                    task.cancel(with: .goingAway, reason: nil)
++                    cont.resume(throwing: URLError(.timedOut))
++                }
+                 task.sendPing { error in
+                     guard once.claim() else { return }
++                    deadline.cancel()
++                    if error == nil {
++                        let ms = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
++                        SteamLog.event("[steam-net] cm-pong-ms=\(ms)")
++                    }
+                     if let error {
+                         cont.resume(throwing: error)
+                     } else {
+diff --git a/app/Madeira/SwiftSteam/Core/SteamProtocol.swift b/app/Madeira/SwiftSteam/Core/SteamProtocol.swift
+index 9d9364a..b4fe018 100644
+--- a/app/Madeira/SwiftSteam/Core/SteamProtocol.swift
++++ b/app/Madeira/SwiftSteam/Core/SteamProtocol.swift
+@@ -59,6 +59,7 @@ enum EMsg: UInt32 {
+ /// Unified-service methods.
+ enum SteamServiceMethod: String {
+     case getManifestRequestCode = "ContentServerDirectory.GetManifestRequestCode#1"
++    case getServersForSteamPipe = "ContentServerDirectory.GetServersForSteamPipe#1"
+     case getCDNAuthToken = "ContentServerDirectory.GetCDNAuthToken#1"
+     /// Opens a PC's Steam content server for this account on the local network (SteamLANPeer).
+     case requestPeerContentServer = "ContentServerDirectory.RequestPeerContentServer#1"
+@@ -75,6 +76,7 @@ enum SteamServiceMethod: String {
+     case getUserAchievements = "Player.GetUserAchievements#1"
+     /// The account's own playtime and last-played times.
+     case getOwnedGames = "Player.GetOwnedGames#1"
++    case localizedStoreItems = "StoreBrowse.GetItems#1"
+     /// The account's Steam Cloud file list for one app.
+     case cloudGetAppFileChangelist = "Cloud.GetAppFileChangelist#1"
+     /// Where one cloud file can be downloaded from.
+diff --git a/app/Madeira/SwiftSteam/Core/SteamSession.swift b/app/Madeira/SwiftSteam/Core/SteamSession.swift
+index 3640082..8c7d506 100644
+--- a/app/Madeira/SwiftSteam/Core/SteamSession.swift
++++ b/app/Madeira/SwiftSteam/Core/SteamSession.swift
+@@ -258,6 +258,7 @@ class SteamSession {
+ 
+         // Build logon message
+         var logon = CMsgClientLogon()
++        logon.clientLanguage = "schinese"
+         logon.accountName = accountName
+         logon.accessToken = accessToken
+         logon.machineName = SteamDevice.name
+diff --git a/app/Madeira/SwiftSteam/Library/SteamAppInfo.swift b/app/Madeira/SwiftSteam/Library/SteamAppInfo.swift
+index 7468794..2fb65af 100644
+--- a/app/Madeira/SwiftSteam/Library/SteamAppInfo.swift
++++ b/app/Madeira/SwiftSteam/Library/SteamAppInfo.swift
+@@ -25,6 +25,7 @@ struct SteamAppInfo {
+ 
+     let appID: UInt32
+     var name: String = ""
++    var simplifiedName: String?
+     var type: AppType = .game
+     var installDir: String = ""
+     var oslist: String = ""         // "macos", "windows", "macos,windows", etc.
+@@ -349,6 +350,7 @@ struct SteamAppInfo {
+         // Common section
+         if let common = appInfo["common"] as? [String: Any] {
+             info.name = common["name"] as? String ?? ""
++            info.simplifiedName = BCDSteamNames.fromPICS(common)
+             info.type = AppType(pics: common["type"] as? String ?? "")
+             info.oslist = common["oslist"] as? String ?? ""
+             info.freeToDownload = (common["freetodownload"] as? String) == "1"
+@@ -356,7 +358,10 @@ struct SteamAppInfo {
+             // Artwork names, English first, else any language.
+             func asset(_ node: Any?) -> String? {
+                 guard let languages = node as? [String: Any] else { return nil }
+-                let value = (languages["english"] as? String) ?? languages.keys.sorted().compactMap { languages[$0] as? String }.first
++                let order = ["schinese","english"] + languages.keys.sorted()
++                let value = order.lazy.compactMap { languages[$0] as? String }.first {
++                    !$0.isEmpty && $0.utf8.count <= 256 && !$0.contains("..") && !$0.hasPrefix("/")
++                }
+                 guard let value, !value.isEmpty, value.utf8.count <= 256, !value.contains(".."), !value.hasPrefix("/") else { return nil }
+                 return value
+             }
+@@ -630,16 +635,16 @@ enum SteamLanguage {
+     /// Steam API language names with their names in that language, in the
+     /// order Steam's own client lists them.
+     static let all: [(code: String, name: String)] = [
+-        ("arabic", "العربية"), ("bulgarian", "Български"), ("schinese", "简体中文"),
+-        ("tchinese", "繁體中文"), ("czech", "Čeština"), ("danish", "Dansk"),
+-        ("dutch", "Nederlands"), ("english", "English"), ("finnish", "Suomi"),
+-        ("french", "Français"), ("german", "Deutsch"), ("greek", "Ελληνικά"),
+-        ("hungarian", "Magyar"), ("indonesian", "Bahasa Indonesia"), ("italian", "Italiano"),
+-        ("japanese", "日本語"), ("koreana", "한국어"), ("norwegian", "Norsk"),
+-        ("polish", "Polski"), ("portuguese", "Português"), ("brazilian", "Português (Brasil)"),
+-        ("romanian", "Română"), ("russian", "Русский"), ("spanish", "Español (España)"),
+-        ("latam", "Español (Latinoamérica)"), ("swedish", "Svenska"), ("thai", "ไทย"),
+-        ("turkish", "Türkçe"), ("ukrainian", "Українська"), ("vietnamese", "Tiếng Việt"),
++        ("arabic", "阿拉伯语"), ("bulgarian", "保加利亚语"), ("schinese", "简体中文"),
++        ("tchinese", "繁体中文"), ("czech", "捷克语"), ("danish", "丹麦语"),
++        ("dutch", "荷兰语"), ("english", "英语"), ("finnish", "芬兰语"),
++        ("french", "法语"), ("german", "德语"), ("greek", "希腊语"),
++        ("hungarian", "匈牙利语"), ("indonesian", "印尼语"), ("italian", "意大利语"),
++        ("japanese", "日语"), ("koreana", "韩语"), ("norwegian", "挪威语"),
++        ("polish", "波兰语"), ("portuguese", "葡萄牙语"), ("brazilian", "葡萄牙语（巴西）"),
++        ("romanian", "罗马尼亚语"), ("russian", "俄语"), ("spanish", "西班牙语（西班牙）"),
++        ("latam", "西班牙语（拉丁美洲）"), ("swedish", "瑞典语"), ("thai", "泰语"),
++        ("turkish", "土耳其语"), ("ukrainian", "乌克兰语"), ("vietnamese", "越南语"),
+     ]
+ 
+     static func name(_ code: String) -> String {
+@@ -655,12 +660,12 @@ enum SteamLanguage {
+ 
+     static func choose(_ code: String?) {
+         MadeiraConfig.set(configKey, code)
+-        SteamLog.event("[steam-language] setting=\(code ?? "english (default)") download=\(download)")
++        SteamLog.event("[steam-language] setting=\(code ?? "schinese (default)") download=\(download)")
+     }
+ 
+     /// The language downloads use now.
+     static var download: String {
+-        guard let value = chosen else { return "english" }
++        guard let value = chosen else { return BCDSteamNames.language }
+         return value == deviceChoice ? device : value
+     }
+ 
+@@ -772,3 +777,52 @@ enum SteamBranch {
+         SteamLog.event("[steam-branch] app=\(appID) code=\(code == nil ? "removed" : "kept") private=\(kept.count)")
+     }
+ }
++
++
++// Simplified Chinese catalog for BCD. This layer never writes an install
++// directory, an .acf identity, a cloud key or a user's launch argument.
++enum BCDSteamNames {
++    static let language = "schinese"
++    // These publicly listed titles also work on the very first offline start
++    // on a legacy v2 cache. Live per-app metadata always has precedence.
++    private static let offline: [Int: (String,String)] = [
++        4115450: ("影之刃零", "Phantom Blade Zero"),
++        2358720: ("黑神话：悟空", "Black Myth: Wukong"),
++        1044620: ("苍之彼方的四重奏", "Aokana - Four Rhythms Across the Blue")
++    ]
++
++    static func clean(_ value: String?) -> String? {
++        guard let value, value.utf8.count <= 768 else { return nil }
++        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !text.isEmpty, !text.unicodeScalars.contains(where: {
++            CharacterSet.controlCharacters.contains($0) || (0x202a...0x202e).contains($0.value) ||
++            (0x2066...0x2069).contains($0.value) || $0.value == 0xfffd
++        }) else { return nil }
++        return text.precomposedStringWithCanonicalMapping
++    }
++    static func hasHan(_ value: String) -> Bool {
++        value.unicodeScalars.contains { (0x3400...0x9fff).contains($0.value) || (0x20000...0x323af).contains($0.value) }
++    }
++    static func chinese(_ value: String?) -> String? {
++        guard let name=clean(value), hasHan(name) else {return nil}
++        return name
++    }
++    static func fromPICS(_ common: [String:Any]) -> String? {
++        for key in ["name_localized", "localized_name"] {
++            if let table = common[key] as? [String:Any],
++               let name = chinese(table[language] as? String) { return name }
++        }
++        return nil
++    }
++    static func title(_ id:Int, _ original:String, _ preferred:String?) -> String {
++        if let preferred, !preferred.isEmpty {return preferred}
++        return offline[id]?.0 ?? original
++    }
++    static func aliases(_ id:Int, raw:String?, installed:String?, alternate:String?=nil) -> [String] {
++        var result=[String(id)]
++        for word in [raw,installed,alternate,offline[id]?.0,offline[id]?.1] {
++            if let word, !word.isEmpty, !result.contains(word) { result.append(word) }
++        }
++        return result
++    }
++}

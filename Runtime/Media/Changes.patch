@@ -1,0 +1,1316 @@
+diff --git a/app/Madeira/IOSDisplayShim.h b/app/Madeira/IOSDisplayShim.h
+index fda1b2f..a40f8c1 100644
+--- a/app/Madeira/IOSDisplayShim.h
++++ b/app/Madeira/IOSDisplayShim.h
+@@ -12,6 +12,8 @@
+
+ #ifdef __OBJC__
+ #import <QuartzCore/CAMetalLayer.h>
++#include "../../iDeckMedia/DeckSurround.h"
++CAMetalLayer *madeira_display_layer(void);
+ // Register the CAMetalLayer that DXMT-rendered content should go into.
+ // Must be called before the first D3D11 swapchain is created.
+ void madeira_display_set_layer(CAMetalLayer *layer);
+diff --git a/app/Madeira/WineProcessBridge.m b/app/Madeira/WineProcessBridge.m
+index 1879f89..155e651 100644
+--- a/app/Madeira/WineProcessBridge.m
++++ b/app/Madeira/WineProcessBridge.m
+@@ -19,6 +19,7 @@
+  * in via autolink — the static-lib driver code can't autolink itself. */
+ #import <AVFoundation/AVFoundation.h>
+ #import <AudioToolbox/AudioToolbox.h>
++#include "../../iDeckMedia/DeckAudioSession.h"
+ /* madeira-bcd: the app's activity notifications (MADEIRA_AUDIO_RESUME, MADEIRA_PAUSE_IN_BACKGROUND). */
+ #import <UIKit/UIKit.h>
+ #import <Metal/Metal.h>   /* madeira-bcd (KosmicKrisp): the Metal 4 question of bcd_vulkan_session_setup */
+@@ -1738,7 +1739,7 @@ static void madeira_publish_host_cores(void)
+  * after Home: what it submitted then was lost (a streamed texture could stay
+  * black). Log: "[gpu-pause] ...".
+  *
+- * Neither switch set: no observer is registered and nothing here runs. */
++ * Route changes are always observed for the shared 5.1 endpoint. */
+ extern int madeira_audio_session_event(int what);   /* build/ntdll-unix/audio_null_ios.c */
+
+ static int madeira_audio_resume_switch(void)
+@@ -1862,8 +1863,7 @@ int madeira_audio_request_io_slice(double ms)
+     return 1;
+ }
+
+-/* Once per app run, when a session with either switch starts; each observer
+- * checks its switch again when it fires (a later session may have it off). */
++/* Once per app run. Interruption and pause still respect the game settings. */
+ static void madeira_engine_observers_install(void)
+ {
+     static dispatch_once_t once;
+@@ -1872,7 +1872,6 @@ static void madeira_engine_observers_install(void)
+     if (audio) dprintf(STDERR_FILENO, "[audio] interruption handling on (env.MADEIRA_AUDIO_RESUME = 1)\n");
+     if (pause) dprintf(STDERR_FILENO, "[gpu-pause] Metal work waits while the app is not active "
+                        "(env.MADEIRA_PAUSE_IN_BACKGROUND = 1)\n");
+-    if (!audio && !pause) return;
+     dispatch_once(&once, ^{
+         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+         AVAudioSession *session = [AVAudioSession sharedInstance];
+@@ -1892,8 +1891,18 @@ static void madeira_engine_observers_install(void)
+                 madeira_audio_resume("interruption ended", 1);
+             }
+         }];
++        [nc addObserverForName:AVAudioSessionSpatialPlaybackCapabilitiesChangedNotification object:session queue:q
++                    usingBlock:^(NSNotification *n) {
++            deck_refresh_audio(session, NO);
++        }];
+         [nc addObserverForName:AVAudioSessionRouteChangeNotification object:session queue:q
+                     usingBlock:^(NSNotification *n) {
++            AVAudioSessionRouteChangeReason reason =
++                [n.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
++            /* Even a move between two headphone devices may stop the old unit.
++             * A preference change only needs a rebuild if the layout changed. */
++            deck_refresh_audio(session, reason == AVAudioSessionRouteChangeReasonNewDeviceAvailable ||
++                                         reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable);
+             if (!madeira_audio_resume_switch()) return;
+             if (madeira_audio_session_event(3) == 2)
+                 dprintf(STDERR_FILENO, "[audio] route changed (reason %lu), resumed=1 (output started again)\n",
+@@ -1902,10 +1911,12 @@ static void madeira_engine_observers_install(void)
+         [nc addObserverForName:AVAudioSessionMediaServicesWereResetNotification object:session queue:q
+                     usingBlock:^(NSNotification *n) {
+             (void)n;
+-            if (!madeira_audio_resume_switch()) return;
+             NSError *err = nil;
+-            [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&err];
+-            BOOL active = [[AVAudioSession sharedInstance] setActive:YES error:&err];
++            [session setCategory:AVAudioSessionCategoryPlayback error:&err];
++            [session setSupportsMultichannelContent:deck_surround_allowed() error:NULL];
++            BOOL active = [session setActive:YES error:&err];
++            deck_refresh_audio(session, YES);
++            if (!madeira_audio_resume_switch()) return;
+             int r = madeira_audio_session_event(2);
+             dprintf(STDERR_FILENO, "[audio] media services were reset, resumed=%d (session %s)\n",
+                     r >= 1 ? 1 : 0, active ? "active" : "not active");
+@@ -2072,7 +2083,9 @@ static void madeira_engine_observers_install(void)
+             if (aerr) LOG("AVAudioSession setCategory failed: %{public}s",
+                           aerr.localizedDescription.UTF8String);
+             aerr = nil;
++            [session setSupportsMultichannelContent:deck_surround_allowed() error:NULL];
+             [session setActive:YES error:&aerr];
++            deck_refresh_audio(session, NO);
+             if (aerr) LOG("AVAudioSession setActive failed: %{public}s",
+                           aerr.localizedDescription.UTF8String);
+             else LOG("AVAudioSession active: rate=%.0f latency=%.1fms",
+@@ -2557,7 +2570,8 @@ static void madeira_engine_observers_install(void)
+             }
+         }
+
+-        madeira_engine_observers_install();   /* madeira-bcd: env.MADEIRA_AUDIO_RESUME / env.MADEIRA_PAUSE_IN_BACKGROUND; neither set: nothing */
++        deck_refresh_audio([AVAudioSession sharedInstance], NO);
++        madeira_engine_observers_install();
+         madeira_audio_io_slice();             /* madeira-bcd: env.MADEIRA_AUDIO_IO_MS (#349); unset: nothing */
+         /* madeira-stdout-pipe: hand the guest's stdout to a pipe, and leave
+          * stderr on the log.
+diff --git a/build/ntdll-unix/audio_null_ios.c b/build/ntdll-unix/audio_null_ios.c
+index a836719..cb29493 100644
+--- a/build/ntdll-unix/audio_null_ios.c
++++ b/build/ntdll-unix/audio_null_ios.c
+@@ -41,6 +41,8 @@
+ #include <unistd.h>
+ #include <time.h>
+ #include <AudioToolbox/AudioToolbox.h>
++#include "../../iDeckMedia/DeckSpatialMixer.h"
++#include <math.h>
+ #include "audio_clock_guard.h"   /* Upstream Madeira #655 (TimmyTurner51): ring/clock arithmetic, host-tested */
+ #include "bcd_midi_ios.h"   /* BCD (round 603): the MIDI output, bcd_midi_ios.c / bcd_midi_synth_ios.m */
+
+@@ -360,6 +362,7 @@ struct ios_stream {
+     /* Per-client-channel gain into the endpoint's stereo bus. Built once from
+      * the channel mask at create_stream; this is the 5.1 (and 7.1, quad and
+      * mono) downmix. Read-only once the stream is published to the mixer. */
++    DeckSend surround[DeckMaxInputs];
+     float mix_gain[12][2];   /* ml1227: up to 7.1.4 */
+     BYTE *ring;
+     _Atomic uint64_t write_pos;  /* frames produced by the game (monotonic) */
+@@ -389,6 +392,7 @@ struct ios_stream {
+      * buffer (ios_audio_log_first_audible) has been printed. Touched by the stream's own client thread only. */
+     uint64_t create_mach;
+     int audible_logged;
++    unsigned active_inputs; /* channel indices above -60 dBFS in the current diagnostic window */
+     /* madeira-bcd (night round 2026-11-11, G2 S2, MADEIRA_AUDIO_CAPTURE): a recording stream. It is never mixed, never starts the output
+      * endpoint and always answers "no data yet" (ios_get_capture_buffer). Only a keyed session has one. */
+     int capture;
+@@ -443,7 +447,7 @@ static pthread_mutex_t g_streams_lock;   /* ml739: init at process_attach */
+  * ONLY. g_streams_lock is never taken there. */
+ struct ios_audio_device {
+     AudioUnit au;                 /* NULL = null-mode fallback for everyone */
+-    int running;                  /* AudioOutputUnitStart has been called */
++    _Atomic int running;          /* AudioOutputUnitStart has been called */
+     int failed;                   /* setup failed once; do not retry */
+     UINT32 rate;                  /* canonical output rate */
+     UINT32 channels;              /* canonical output channel count */
+@@ -451,6 +455,23 @@ struct ios_audio_device {
+     _Atomic uint64_t clamped;     /* ml1230: output samples clamped to +-1 */
+ };
+ static struct ios_audio_device g_dev;
++static DeckSpatialMixer deck_mixer;
++/* Publish the render path and its input format as one lock-free snapshot. */
++_Static_assert(__atomic_always_lock_free(sizeof(DeckAudioStatus), 0), "audio callback requires lock-free status");
++static _Atomic(DeckAudioStatus) deck_output;
++static _Atomic uint64_t deck_spatial_frames, deck_fallback_frames;
++static _Atomic int32_t deck_render_error;
++
++DeckAudioStatus ideck_audio_status(void)
++{
++    if (!g_dev.running) return (DeckAudioStatus){0};
++    return atomic_load_explicit(&deck_output, memory_order_relaxed);
++}
++
++DeckAudioOutput ideck_audio_output(void)
++{
++    return ideck_audio_status().output;
++}
+ static pthread_mutex_t g_dev_lock = PTHREAD_MUTEX_INITIALIZER;
+ /* BCD in the background (app/Madeira/BackgroundRun.swift, through
+  * madeira_audio_background; Madeira #498, 7a158d4 and 1dbd877). BCD declares the "audio"
+@@ -704,6 +725,7 @@ static void ios_build_mix_gains(struct ios_stream *s, UINT32 mask)
+     };
+     UINT32 ch = s->channels > 12 ? 12 : s->channels, c, bit, i;
+
++    deck_channel_map(s->surround, ch, mask);
+     memset(s->mix_gain, 0, sizeof(s->mix_gain));
+     if (!ch) return;
+
+@@ -810,8 +832,7 @@ static void ios_mix_stream(struct ios_stream *s, float *out, UInt32 nframes,
+         if (sidx >= need) break;
+         fr = s->ring + (size_t)((play + sidx) % cap) * fb;
+
+-        /* Fold every client channel into the stereo bus with the gains
+-         * ios_build_mix_gains chose at create_stream. */
++        /* The 5.1 bed and the original stereo mix share one ring read. */
+         for (c = 0; c < mch; c++) {
+             float v;
+             if (s->is_float) {
+@@ -825,8 +846,13 @@ static void ios_mix_stream(struct ios_stream *s, float *out, UInt32 nframes,
+                 memcpy(&i32, fr + (size_t)c * 4, 4);
+                 v = (float)i32 * (1.0f / 2147483648.0f);
+             }
+-            l += v * s->mix_gain[c][0];
+-            r += v * s->mix_gain[c][1];
++            if (!isfinite(v)) continue;
++            if (dev_ch == DeckChannels) {
++                deck_send(out + (size_t)f * DeckChannels, s->surround[c], v);
++            } else {
++                l += v * s->mix_gain[c][0];
++                r += v * s->mix_gain[c][1];
++            }
+         }
+
+         out[(size_t)f * dev_ch + 0] += l;
+@@ -864,7 +890,8 @@ static OSStatus ios_audio_render_cb(void *refcon, AudioUnitRenderActionFlags *fl
+     UINT32 dev_rate = g_dev.rate ? g_dev.rate : 48000;
+     size_t total = (size_t)nframes * dev_ch;
+     size_t k, cap_floats, clamped = 0;
+-    int i;
++    int i, spatial = 0;
++    DeckAudioStatus status = {0};
+     (void)refcon; (void)flags; (void)ts; (void)bus;
+
+     /* Never write past what Core Audio handed us: the format is packed
+@@ -881,13 +908,36 @@ static OSStatus ios_audio_render_cb(void *refcon, AudioUnitRenderActionFlags *fl
+
+     memset(out, 0, total * sizeof(float));
+     if (atomic_load_explicit(&g_ios_audio_paused, memory_order_relaxed)) {   /* madeira-bcd (round 604): paused, silence */
++        atomic_store_explicit(&deck_output, status, memory_order_relaxed);
+         atomic_fetch_add_explicit(&g_dev.cb_epoch, 1, memory_order_release);
+         return noErr;
+     }
+     for (i = 0; i < IOS_MAX_STREAMS; i++) {
+         struct ios_stream *s = atomic_load_explicit(&g_mix[i], memory_order_acquire);
+-        if (s) ios_mix_stream(s, out, nframes, dev_ch, dev_rate);
++        if (!s || !s->started || !s->mixable) continue;
++        if (s->channels > status.inputChannels) status.inputChannels = s->channels;
++        if (s->channels > 2 && deck_mixer.unit &&
++            nframes && nframes <= DeckMaxSlice) {
++            if (!spatial) memset(deck_mixer.bed, 0, nframes * DeckChannels * sizeof(float));
++            spatial = 1;
++            ios_mix_stream(s, deck_mixer.bed, nframes, DeckChannels, dev_rate);
++        } else {
++            ios_mix_stream(s, out, nframes, dev_ch, dev_rate);
++        }
++    }
++    status.output = !status.inputChannels ? DeckAudioIdle : status.inputChannels <= 2 ? DeckAudioStereo :
++                    dev_ch == DeckChannels ? DeckAudioDiscrete : DeckAudioDownmix;
++    if (spatial) {
++        OSStatus error = deck_spatial_render(&deck_mixer, out, nframes);
++        if (!error) {
++            status.output = DeckAudioSpatial;
++            atomic_fetch_add_explicit(&deck_spatial_frames, nframes, memory_order_relaxed);
++        } else {
++            atomic_store_explicit(&deck_render_error, error, memory_order_relaxed);
++            atomic_fetch_add_explicit(&deck_fallback_frames, nframes, memory_order_relaxed);
++        }
+     }
++    atomic_store_explicit(&deck_output, status, memory_order_relaxed);
+     {   /* madeira-bcd MADEIRA_AUDIO_GAIN: the game's volume (100%: this is one comparison) */
+         int gain = atomic_load_explicit(&g_gain_permille, memory_order_relaxed);
+         if (gain != 1000) ios_apply_gain(out, total, gain);
+@@ -917,10 +967,8 @@ static int ios_fmt_is_float(const struct WAVEFORMATEX_stub *fmt) {
+     return 0;
+ }
+
+-/* Create the ONE process-wide RemoteIO endpoint, at float32 stereo and the
+- * rate of whichever client opened it first. Returns 0 if the endpoint exists.
+- * Caller holds g_dev_lock. */
+-static int ios_dev_create_locked(const struct ios_stream *s)
++/* One packed float RemoteIO for all clients. Caller holds g_dev_lock. */
++static int ios_dev_open_locked(const struct ios_stream *s, UINT32 channels)
+ {
+     AudioComponentDescription desc = {0};
+     AudioComponent comp;
+@@ -932,7 +980,7 @@ static int ios_dev_create_locked(const struct ios_stream *s)
+     if (g_dev.failed) return -1;
+
+     g_dev.rate = s->sample_rate ? s->sample_rate : 48000;
+-    g_dev.channels = s->channels >= 2 ? 2 : 1;
++    g_dev.channels = channels;
+     ios_audio_gain_init();   /* madeira-bcd MADEIRA_AUDIO_GAIN: read once, when the first endpoint is made */
+
+     desc.componentType = kAudioUnitType_Output;
+@@ -967,6 +1015,10 @@ static int ios_dev_create_locked(const struct ios_stream *s)
+         goto fail;
+     }
+
++    if (channels == DeckChannels &&
++        deck_set_layout(g_dev.au, kAudioUnitScope_Input, kAudioChannelLayoutTag_MPEG_5_1_A))
++        goto fail;
++
+     cb.inputProc = ios_audio_render_cb;
+     cb.inputProcRefCon = NULL;     /* the callback walks g_mix, not one stream */
+     err = AudioUnitSetProperty(g_dev.au, kAudioUnitProperty_SetRenderCallback,
+@@ -987,6 +1039,9 @@ fail:
+     return -1;
+ }
+
++static _Atomic int g_dev_suspended;
++#include "../../iDeckMedia/DeckAudioEndpoint.h"
++
+ /* Describe this stream's ring for the mixer and publish it. Failure leaves the
+  * stream unmixed, which is the pre-existing null-mode behaviour: the position
+  * clock still runs off the wall clock, so the game keeps making progress. */
+@@ -1017,7 +1072,7 @@ static int ios_dev_attach(struct ios_stream *s, const struct WAVEFORMATEX_stub *
+         fprintf(stderr, "[ios_audio] ml1026 mixer full -- client stays silent\n");
+         return -1;
+     }
+-    {   /* the downmix this client gets, one L/R gain pair per channel */
++    {   /* Precomputed stereo coefficients. The actual output is logged after render. */
+         char gains[160];
+         size_t n = 0;
+         UINT32 c, mch = s->channels > 12 ? 12 : s->channels;
+@@ -1029,7 +1084,7 @@ static int ios_dev_attach(struct ios_stream *s, const struct WAVEFORMATEX_stub *
+             n += (size_t)w;
+         }
+         fprintf(stderr, "[ios_audio] ml1026 MIX slot=%d rate=%u ch=%u fb=%u float=%d "
+-                        "(endpoint %u Hz %u ch) mask=0x%x downmix%s L/R=[%s]\n",
++                        "(endpoint %u Hz %u ch) mask=0x%x stereo_coefficients%s L/R=[%s]\n",
+                 slot, s->sample_rate, s->channels, s->frame_bytes, s->is_float,
+                 g_dev.rate, g_dev.channels, s->channel_mask,
+                 ios_downmix_enabled() ? "" : "(off)", gains);
+@@ -1050,11 +1105,15 @@ static void ios_dev_detach(struct ios_stream *s)
+     int cleared = 0;
+     uint64_t e0;
+
++    /* Route rebuilds walk this table under the same lock. Publish removal
++     * before waiting for the last real-time callback that could see s. */
++    pthread_mutex_lock(&g_dev_lock);
+     for (i = 0; i < IOS_MAX_STREAMS; i++)
+         if (atomic_load_explicit(&g_mix[i], memory_order_relaxed) == s) {
+             atomic_store_explicit(&g_mix[i], NULL, memory_order_release);
+             cleared = 1;
+         }
++    pthread_mutex_unlock(&g_dev_lock);
+     if (!cleared || !g_dev.running) return;
+
+     e0 = atomic_load_explicit(&g_dev.cb_epoch, memory_order_acquire);
+@@ -1081,7 +1140,6 @@ static void ios_dev_detach(struct ios_stream *s)
+  * position keeps moving, padding drains and the client keeps being woken. The
+  * endpoint starts again when the session is back. Without the switch
+  * g_dev_suspended is never set, and the driver works exactly as before. */
+-static _Atomic int g_dev_suspended;   /* iOS holds the endpoint stopped; set and cleared under g_dev_lock */
+ static uint64_t g_dev_suspend_mach;   /* mach time it stopped; under g_dev_lock */
+
+ static int ios_audio_resume_on(void)
+@@ -1108,7 +1166,7 @@ static void ios_dev_start(void)
+      * the endpoint (BCD in the background without a reason to keep running), so a start is unchanged. */
+     if (g_dev.au && !g_dev.running && !g_bg_halt
+         && !atomic_load_explicit(&g_dev_suspended, memory_order_acquire)) {
+-        OSStatus err = AudioOutputUnitStart(g_dev.au);
++        OSStatus err = deck_start_locked();
+         if (err) {
+             fprintf(stderr, "[ios_audio] ml1026 AudioOutputUnitStart: %d -- null-mode\n", (int)err);
+             if (ios_audio_resume_on()) {   /* madeira-bcd: the clock runs on until the session is back */
+@@ -1168,7 +1226,7 @@ int madeira_audio_background(int keepalive, int mute, int halt)
+     /* Not while iOS holds the endpoint (MADEIRA_AUDIO_RESUME): the session event starts it. */
+     if (g_dev.au && !g_dev.running && !g_bg_halt && (any || g_bg_keepalive)
+         && !atomic_load_explicit(&g_dev_suspended, memory_order_acquire)) {
+-        OSStatus err = AudioOutputUnitStart(g_dev.au);
++        OSStatus err = deck_start_locked();
+         if (err) fprintf(stderr, "[ios_audio] bg AudioOutputUnitStart: %d\n", (int)err);
+         else g_dev.running = 1;
+     } else if (g_dev.au && g_dev.running && (g_bg_halt || (!any && !g_bg_keepalive))) {
+@@ -1201,7 +1259,7 @@ int madeira_audio_check(void)
+         if (last_valid && e == last_epoch) {
+             OSStatus err;
+             AudioOutputUnitStop(g_dev.au);
+-            err = AudioOutputUnitStart(g_dev.au);
++            err = deck_start_locked();
+             if (err) { g_dev.running = 0; fprintf(stderr, "[ios_audio] endpoint stalled; restart failed: %d\n", (int)err); }
+             else { restarted = 1; fprintf(stderr, "[ios_audio] endpoint stalled; restarted\n"); }
+         }
+@@ -1224,7 +1282,7 @@ void madeira_audio_resume_after_interruption(void)
+     if (g_dev.au && g_dev.running) {
+         OSStatus err;
+         AudioOutputUnitStop(g_dev.au);
+-        err = AudioOutputUnitStart(g_dev.au);
++        err = deck_start_locked();
+         if (err) { g_dev.running = 0; fprintf(stderr, "[ios_audio] restart after interruption: %d\n", (int)err); }
+         else fprintf(stderr, "[ios_audio] restarted after an interruption\n");
+     }
+@@ -1236,7 +1294,7 @@ void madeira_audio_resume_after_interruption(void)
+  * synthesis exactly as before. */
+ static int ios_stream_is_live(const struct ios_stream *s)
+ {
+-    return s->mixable && g_dev.au != NULL;
++    return s->mixable && atomic_load_explicit(&deck_endpoint_ready, memory_order_acquire);
+ }
+
+ /* madeira-bcd MADEIRA_AUDIO_RESUME: while iOS holds the endpoint stopped, play
+@@ -1316,20 +1374,7 @@ int madeira_audio_session_event(int what)
+                         "the clients' rings play out by the clock\n");
+         return 0;
+     }
+-    if (what == 2 && g_dev.au) {
+-        struct ios_stream fmt;
+-        memset(&fmt, 0, sizeof(fmt));
+-        fmt.sample_rate = g_dev.rate;      /* the format every client's ring is mixed for */
+-        fmt.channels = g_dev.channels;
+-        if (g_dev.running) AudioOutputUnitStop(g_dev.au);
+-        AudioComponentInstanceDispose(g_dev.au);
+-        g_dev.au = NULL;
+-        g_dev.running = 0;
+-        g_dev.failed = 0;
+-        if (ios_dev_create_locked(&fmt))
+-            fprintf(stderr, "[ios_audio] madeira-bcd MADEIRA_AUDIO_RESUME: media services reset; the endpoint "
+-                            "could not be built again -- null-mode\n");
+-    }
++    /* The session queue has already rebuilt the output on a services reset. */
+     for (i = 0; i < IOS_MAX_STREAMS; i++) {
+         struct ios_stream *m = atomic_load_explicit(&g_mix[i], memory_order_relaxed);
+         if (m && m->started) { any = 1; break; }
+@@ -1359,8 +1404,8 @@ int madeira_audio_session_event(int what)
+             if (m && m->started) { any = 1; break; }
+         }
+     }
+-    if (g_dev.au && any && !g_dev.running) {
+-        err = AudioOutputUnitStart(g_dev.au);
++    if (g_dev.au && (any || g_bg_keepalive) && !g_dev.running && !g_bg_halt) {
++        err = deck_start_locked();
+         if (!err) { g_dev.running = 1; restarted = 1; }
+     }
+     if (!g_dev.au || !any || g_dev.running)
+@@ -1629,8 +1674,8 @@ static NTSTATUS ios_create_stream(void *args) {
+     s->fb_frames = 0;
+     s->fb_mach = mach_absolute_time();
+
+-    if (p->flow == eRender && s->ring)
+-        ios_dev_attach(s, p->fmt);   /* failure -> null-mode */
++    if (p->flow == eRender && s->ring && ios_dev_attach(s, p->fmt))
++        s->mixable = 0;   /* an unattached stream stays in clock-only mode */
+
+     if (p->channel_count) *p->channel_count = s->channels;
+     if (p->stream) *p->stream = (stream_handle)(uintptr_t)s;
+@@ -2151,6 +2196,7 @@ static NTSTATUS ios_release_render_buffer(void *args) {
+                         float a = v < 0 ? -v : v;
+                         st[slot].sum_abs += a; if (a > st[slot].peak) st[slot].peak = a; if (a >= 0.99f) st[slot].clip++;
+                         if (a > bpeak) bpeak = a;
++                        if (a >= IOS_FIRST_AUDIBLE_PEAK) s->active_inputs |= 1u << c2;
+                         st[slot].frames++;
+                     }
+                 }
+@@ -2162,9 +2208,11 @@ static NTSTATUS ios_release_render_buffer(void *args) {
+                             w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11]);
+                 }
+                 if (time(NULL) - st[slot].last >= 10 && st[slot].frames) {
+-                    fprintf(stderr, "[ios_audio] ml1065 slot=%d source: %llu samples, mean|x|=%.4f peak=%.3f clipped=%llu (rate %u ch %u float=%d bits=%d)\n",
++                    fprintf(stderr, "[ios_audio] ml1065 slot=%d source: %llu samples, mean|x|=%.4f peak=%.3f clipped=%llu (rate %u ch %u float=%d bits=%d) active_inputs=0x%x\n",
+                             slot, (unsigned long long)st[slot].frames, st[slot].sum_abs / (double)st[slot].frames, st[slot].peak,
+-                            (unsigned long long)st[slot].clip, s->sample_rate, s->channels, s->is_float, s->sample_bits);
++                            (unsigned long long)st[slot].clip, s->sample_rate, s->channels, s->is_float, s->sample_bits, s->active_inputs);
++                    deck_log_output();
++                    s->active_inputs = 0;
+                     st[slot].frames = 0; st[slot].sum_abs = 0; st[slot].peak = 0; st[slot].clip = 0; st[slot].last = time(NULL);
+                 }
+             }
+@@ -2227,19 +2275,19 @@ static NTSTATUS ios_get_mix_format(void *args) {
+         memset(p->fmt, 0, 40);
+         struct WAVEFORMATEX_stub *f = p->fmt;
+         f->wFormatTag = 0xFFFE; /* WAVE_FORMAT_EXTENSIBLE */
+-        f->nChannels = IOS_AUDIO_CHANNELS;
++        f->nChannels = (WORD)deck_mix_channels(p->flow);
+         f->nSamplesPerSec = IOS_AUDIO_SAMPLE_RATE;
+         f->wBitsPerSample = IOS_AUDIO_BITS;
+-        f->nBlockAlign = IOS_AUDIO_FRAME_BYTES;
+-        f->nAvgBytesPerSec = IOS_AUDIO_SAMPLE_RATE * IOS_AUDIO_FRAME_BYTES;
++        f->nBlockAlign = (WORD)(f->nChannels * sizeof(float));
++        f->nAvgBytesPerSec = IOS_AUDIO_SAMPLE_RATE * f->nBlockAlign;
+         f->cbSize = 22; /* extensible body */
+         /* Extensible body: Samples (2), ChannelMask (4), SubFormat (16).
+-         * KSDATAFORMAT_SUBTYPE_PCM = {00000001-0000-0010-8000-00AA00389B71} */
++         * KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = {00000003-0000-0010-8000-00AA00389B71} */
+         uint16_t *samples = (uint16_t *)((char *)p->fmt + 18);
+         *samples = IOS_AUDIO_BITS;
+         uint32_t *mask = (uint32_t *)((char *)p->fmt + 20);
+-        *mask = 0x3; /* SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT */
+-        /* SubFormat GUID PCM */
++        *mask = f->nChannels == DeckChannels ? DeckMask51 : 3;
++        /* SubFormat GUID IEEE float */
+         static const uint8_t pcm_guid[16] = {   /* KSDATAFORMAT_SUBTYPE_IEEE_FLOAT (ml1068; was PCM) */
+             0x03,0x00,0x00,0x00, 0x00,0x00, 0x10,0x00,
+             0x80,0x00, 0x00,0xAA, 0x00,0x38,0x9B,0x71
+@@ -2431,7 +2479,7 @@ static NTSTATUS ios_is_started(void *args) {
+
+ static NTSTATUS ios_get_prop_value(void *args) {
+     struct get_prop_value_params *p = args;
+-    p->result = E_FAIL; /* property not supported — mmdevapi falls back */
++    p->result = deck_speaker_property(p->flow, p->prop, p->value, 24);
+     return STATUS_SUCCESS;
+ }
+
+@@ -3018,28 +3066,9 @@ static NTSTATUS ios_wow64_get_prop_value(void *args)
+         PTR32 buffer;
+         PTR32 buffer_size;
+     } *params32 = args;
+-    /* `value` is deliberately NOT forwarded: a 64-bit PROPVARIANT written into
+-     * the 32-bit slot would corrupt it, and this driver's get_prop_value is an
+-     * unconditional E_FAIL (mmdevapi falls back), so none is ever produced.
+-     * If that ever changes, say so instead of publishing a wrong struct. */
+-    struct get_prop_value_params params = {
+-        .device = ios_wow_host_ptr(params32->device),
+-        .flow = params32->flow,
+-        .guid = ios_wow_host_ptr(params32->guid),
+-        .prop = ios_wow_host_ptr(params32->prop),
+-        .value = NULL,
+-        .buffer = ios_wow_host_ptr(params32->buffer),
+-        .buffer_size = ios_wow_host_ptr(params32->buffer_size),
+-    };
+-    NTSTATUS status = ios_get_prop_value(&params);
+-
+-    if (params.result >= 0) {
+-        fprintf(stderr, "[ios_audio] WOW64 get_prop_value succeeded but the 32-bit "
+-                        "PROPVARIANT copy-back is not implemented -- reporting E_FAIL\n");
+-        params32->result = (HRESULT)E_FAIL;
+-    }
+-    else params32->result = params.result;
+-    return status;
++    params32->result = deck_speaker_property(params32->flow, ios_wow_host_ptr(params32->prop),
++                                             ios_wow_host_ptr(params32->value), 16);
++    return STATUS_SUCCESS;
+ }
+
+ /* The MIDI/aux blocks carry pointers too, and a 32-bit mmdevapi builds them
+diff --git a/dxmt/src/d3d11/d3d11_swapchain.cpp b/dxmt/src/d3d11/d3d11_swapchain.cpp
+index da0d563..0a4eb7d 100644
+--- a/dxmt/src/d3d11/d3d11_swapchain.cpp
++++ b/dxmt/src/d3d11/d3d11_swapchain.cpp
+@@ -25,6 +25,7 @@
+ #include "wsi_window.hpp"
+ #include "dxmt_info.hpp"
+ #include "dxmt_presenter.hpp"
++#include "../../../iDeckMedia/DeckHDRBridge.h"
+ #include <atomic>
+ #include <cfloat>
+ #include <format>
+@@ -211,6 +212,8 @@ public:
+
+   ~MTLD3D11SwapChain() {
+     device_context_->WaitUntilGPUIdle();
++    if (colorspace_ == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
++      deck_hdr_control(layer_weak_.handle, DeckHDRStandard, nullptr);
+     WMT::ReleaseMetalView(native_view_);
+     native_view_ = {};
+     CloseHandle(present_semaphore_);
+@@ -510,6 +513,11 @@ public:
+       backbuffer_desc_.Height = desc_.Height;
+     }
+
++    if (desc_.Format != DXGI_FORMAT_R10G10B10A2_UNORM &&
++        colorspace_ == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) {
++      colorspace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
++      presenter->changeHDRMetadata(nullptr);
++    }
+     ApplyLayerProps();
+
+     backbuffer_desc_.Format = desc_.Format;
+@@ -594,7 +602,7 @@ public:
+         ConvertColorSpace(desc_.Format == DXGI_FORMAT_R16G16B16A16_FLOAT
+                               ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
+                               : colorspace_,
+-                          LayerSupportEDR());
++                          colorspace_ == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 && LayerSupportEDR());
+     if (presenter->changeLayerProperties(
+             ConvertSwapChainFormat(desc_.Format), target_color_space, desc_.Width * scale_factor,
+             desc_.Height * scale_factor, desc_.SampleDesc.Count
+@@ -1254,9 +1262,12 @@ public:
+       DXGI_COLOR_SPACE_TYPE ColorSpace, UINT *pColorSpaceSupport) override {
+     if (!pColorSpaceSupport)
+       return E_INVALIDARG;
+-    *pColorSpaceSupport = CGColorSpace_checkColorSpaceSupported(ConvertColorSpace(ColorSpace, false))
+-            ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT
+-            : 0;
++    bool supported = ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
++        ? desc_.Format == DXGI_FORMAT_R10G10B10A2_UNORM &&
++          !Config::getInstance().getOption<bool>("dxgi.forceSDR", false) &&
++          deck_hdr_control(layer_weak_.handle, DeckHDRQuery, nullptr)
++        : CGColorSpace_checkColorSpaceSupported(ConvertColorSpace(ColorSpace, false));
++    *pColorSpaceSupport = supported ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
+     return S_OK;
+   };
+
+@@ -1275,7 +1286,14 @@ public:
+
+   HRESULT STDMETHODCALLTYPE
+   SetColorSpace1(DXGI_COLOR_SPACE_TYPE ColorSpace) override {
+-    auto target_color_space = ConvertColorSpace(ColorSpace, LayerSupportEDR());
++    UINT flags = 0;
++    CheckColorSpaceSupport(ColorSpace, &flags);
++    if (!flags) return E_INVALIDARG;
++    std::unique_lock<d3d11_device_mutex> lock(device_->mutex);
++    auto target_color_space = ConvertColorSpace(ColorSpace,
++        ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 && LayerSupportEDR());
++    if (ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
++      presenter->changeHDRMetadata(nullptr);
+     if (presenter->changeLayerColorSpace(target_color_space))
+       device_context_->WaitUntilGPUIdle();
+     colorspace_ = ColorSpace;
+@@ -1285,15 +1303,18 @@ public:
+   HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE Type,
+                                            UINT Size,
+                                            void *pMetaData) override {
+-                                            return S_OK;
++    std::unique_lock<d3d11_device_mutex> lock(device_->mutex);
+     if (Type == DXGI_HDR_METADATA_TYPE_NONE) {
++      if (Size) return E_INVALIDARG;
+       presenter->changeHDRMetadata(nullptr);
+       return S_OK;
+     }
+     if (Type == DXGI_HDR_METADATA_TYPE_HDR10) {
+-      if (Size != sizeof(WMTHDRMetadata))
+-        return E_INVALIDARG;
+-      presenter->changeHDRMetadata(reinterpret_cast<const WMTHDRMetadata *>(pMetaData));
++      static_assert(sizeof(WMTHDRMetadata) == sizeof(DeckHDR10));
++      if (!pMetaData || Size != sizeof(WMTHDRMetadata)) return E_INVALIDARG;
++      WMTHDRMetadata metadata;
++      memcpy(&metadata, pMetaData, sizeof(metadata));
++      presenter->changeHDRMetadata(&metadata);
+       return S_OK;
+     }
+     return DXGI_ERROR_UNSUPPORTED;
+diff --git a/dxmt/src/dxgi/dxgi_output.cpp b/dxmt/src/dxgi/dxgi_output.cpp
+index a57a5aa..c9d0fe1 100644
+--- a/dxmt/src/dxgi/dxgi_output.cpp
++++ b/dxmt/src/dxgi/dxgi_output.cpp
+@@ -141,10 +141,6 @@ class MTLDXGIOutputImpl : public MTLDXGIOutput {
+ public:
+   MTLDXGIOutputImpl(IMTLDXGIAdapter *adapter, HMONITOR monitor, DxgiOptions &options)
+       : adapter_(adapter), monitor_(monitor), options_(options) {
+-    WMTGetDisplayDescription(monitor_ == wsi::getDefaultMonitor()
+-                                 ? WMTGetPrimaryDisplayId()
+-                                 : WMTGetSecondaryDisplayId(),
+-                             &native_desc_);
+     for (uint32_t i = 0; i < DXMT_GAMMA_CP_COUNT; i++) {
+       gamma_ramp_.red[i] = gamma_ramp_.green[i] = gamma_ramp_.blue[i] =
+           float(i) / float(DXMT_GAMMA_CP_COUNT - 1);
+@@ -601,23 +597,30 @@ public:
+     pDesc->AttachedToDesktop = 1;
+     pDesc->Rotation = DXGI_MODE_ROTATION_UNSPECIFIED;
+     pDesc->Monitor = monitor_;
++    // Match the current output after a display change. This value is a
++    // reference-white estimate, not a device model's peak-nit rating.
++    WMTDisplayDescription display{};
++    WMTGetDisplayDescription(monitor_ == wsi::getDefaultMonitor()
++                                 ? WMTGetPrimaryDisplayId()
++                                 : WMTGetSecondaryDisplayId(), &display);
+     if (options_.forceSDR) {
++      display.maximum_potential_edr_color_component_value = 1.0f;
+       pDesc->BitsPerColor = 8;
+       pDesc->ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+     } else {
+       pDesc->BitsPerColor =
+-          native_desc_.maximum_potential_edr_color_component_value > 1 ? 10 : 8;
++          display.maximum_potential_edr_color_component_value > 1 ? 10 : 8;
+       pDesc->ColorSpace =
+-          native_desc_.maximum_potential_edr_color_component_value > 1
++          display.maximum_potential_edr_color_component_value > 1
+               ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+               : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+     }
+-    memcpy(pDesc->RedPrimary, native_desc_.red_primaries, 8);
+-    memcpy(pDesc->GreenPrimary, native_desc_.green_primaries, 8);
+-    memcpy(pDesc->BluePrimary, native_desc_.blue_primaries, 8);
+-    memcpy(pDesc->WhitePoint, native_desc_.white_points, 8);
++    memcpy(pDesc->RedPrimary, display.red_primaries, 8);
++    memcpy(pDesc->GreenPrimary, display.green_primaries, 8);
++    memcpy(pDesc->BluePrimary, display.blue_primaries, 8);
++    memcpy(pDesc->WhitePoint, display.white_points, 8);
+     pDesc->MinLuminance = 0.0f;
+-    pDesc->MaxLuminance = native_desc_.maximum_potential_edr_color_component_value * 100.0f;
++    pDesc->MaxLuminance = display.maximum_potential_edr_color_component_value * 100.0f;
+     pDesc->MaxFullFrameLuminance = pDesc->MaxLuminance;
+     return S_OK;
+   }
+@@ -648,7 +651,6 @@ public:
+ private:
+   Com<IMTLDXGIAdapter> adapter_ = nullptr;
+   HMONITOR monitor_ = nullptr;
+-  WMTDisplayDescription native_desc_;
+   DxgiOptions &options_;
+   DXMTGammaRamp gamma_ramp_;
+ };
+diff --git a/dxmt/src/dxmt/dxmt_presenter.cpp b/dxmt/src/dxmt/dxmt_presenter.cpp
+index a8f8b70..737f695 100644
+--- a/dxmt/src/dxmt/dxmt_presenter.cpp
++++ b/dxmt/src/dxmt/dxmt_presenter.cpp
+@@ -1,6 +1,7 @@
+
+ #include <algorithm>
+ #include "Metal.hpp"
++#include "../../../iDeckMedia/DeckHDRBridge.h"
+ #include "dxmt_format.hpp"
+ #include "dxmt_presenter.hpp"
+ #include "util_likely.hpp"
+@@ -96,15 +97,15 @@ Presenter::changeLayerColorSpace(WMTColorSpace colorspace) {
+ void
+ Presenter::changeHDRMetadata(const WMTHDRMetadata *metadata) {
+   if (metadata) {
++    if (has_hdr_metadata_ && !memcmp(&hdr_metadata_, metadata, sizeof(*metadata))) return;
+     has_hdr_metadata_ = true;
+     hdr_metadata_ = *metadata;
+-    pso_valid.clear();
+   } else {
+-    if (has_hdr_metadata_) {
+-      has_hdr_metadata_ = false;
+-      pso_valid.clear();
+-    }
++    if (!has_hdr_metadata_) return;
++    has_hdr_metadata_ = false;
+   }
++  if (colorspace_ == WMTColorSpaceHDR_PQ) hdr_metadata_dirty_ = true;
++  else pso_valid.clear();
+ }
+
+ void
+@@ -154,15 +155,28 @@ Presenter::synchronizeLayerProperties() {
+   }
+
+   auto final_colorspace = display_setting_version_ > 0 ? display_colorspace_ : colorspace_;
+-  auto is_hdr = WMT_COLORSPACE_IS_HDR(final_colorspace);
++  // A 10-bit PQ drawable is already display-encoded. Core Animation owns
++  // the tone map. No SDR LUT, inverse PQ, headroom scaling or second EETF.
++  const bool native_pq = final_colorspace == WMTColorSpaceHDR_PQ;
++  auto is_hdr = WMT_COLORSPACE_IS_HDR(final_colorspace) && !native_pq;
+   auto hdr_metadata = display_setting_version_ > 0 ? &display_hdr_metadata_
+                       : has_hdr_metadata_          ? &hdr_metadata_
+                                                    : nullptr;
+-  if (unlikely(!pso_valid.test_and_set())) {
++  const bool rebuild = !pso_valid.test_and_set();
++  if (unlikely(rebuild || hdr_metadata_dirty_)) {
++    hdr_metadata_dirty_ = false;
+     frame_presented_.wait(frame_requested_);
+-    buildRenderPipelineState(final_colorspace == WMTColorSpaceHDR_PQ, is_hdr && hdr_metadata != nullptr, sample_count_ > 1, gamma_version_ != 0);
+-    layer_.setProps(layer_props_);
+-    layer_.setColorSpace(final_colorspace);
++    if (rebuild) {
++      buildRenderPipelineState(false, is_hdr && hdr_metadata != nullptr, sample_count_ > 1,
++                               !native_pq && gamma_version_ != 0);
++      layer_.setProps(layer_props_);
++    }
++    if (native_pq) {
++      if (!deck_hdr_control(layer_.handle, hdr_metadata ? DeckHDRPQWithMetadata : DeckHDRPQ, hdr_metadata))
++        layer_.setColorSpace(final_colorspace);
++    } else {
++      layer_.setColorSpace(final_colorspace);
++    }
+   }
+
+   DXMTPresentMetadata metadata;
+diff --git a/dxmt/src/dxmt/dxmt_presenter.hpp b/dxmt/src/dxmt/dxmt_presenter.hpp
+index 9c8420b..1c8389e 100644
+--- a/dxmt/src/dxmt/dxmt_presenter.hpp
++++ b/dxmt/src/dxmt/dxmt_presenter.hpp
+@@ -81,6 +81,7 @@ private:
+   WMTColorSpace colorspace_ = WMTColorSpaceSRGB;
+   WMTHDRMetadata hdr_metadata_;
+   bool has_hdr_metadata_ = false;
++  bool hdr_metadata_dirty_ = false;
+   WMTPixelFormat source_format_ = WMTPixelFormatInvalid;
+   uint64_t display_setting_version_ = 0;
+   WMTColorSpace display_colorspace_ = WMTColorSpaceSRGB;
+diff --git a/dxmt/src/winemetal/unix/winemetal_unix.c b/dxmt/src/winemetal/unix/winemetal_unix.c
+index 8a4af40..9ccc760 100644
+--- a/dxmt/src/winemetal/unix/winemetal_unix.c
++++ b/dxmt/src/winemetal/unix/winemetal_unix.c
+@@ -11,6 +11,7 @@
+ #include <TargetConditionals.h>
+ #if TARGET_OS_IOS
+ #import <UIKit/UIKit.h>
++#include "../../../../iDeckMedia/DeckHDRLayer.h"
+ /* iOS lacks CGDirectDisplay: provide minimal stubs for single-display use. */
+ typedef uint32_t CGDirectDisplayID;
+ #define kCGNullDirectDisplay ((CGDirectDisplayID)0)
+@@ -5681,6 +5682,7 @@ static char g_pfx_key;
+ struct madeira_pfx_layer {
+   _Atomic(void *) key;                        /* the CAMetalLayer; compared, never dereferenced */
+   id weak;                                    /* the same layer, through objc_storeWeak */
++  _Atomic int pq;   /* bypass the SDR post-FX LUT for PQ drawables */
+   _Atomic unsigned vw, vh;                    /* the drawable size the game's side asked for */
+   _Atomic unsigned rw, rh;                    /* the size the real layer was last given */
+   _Atomic int kind;                           /* how the last frame got into its drawable: 0 copy, 1 MetalFX, 2 bilinear */
+@@ -5872,6 +5874,10 @@ static int madeira_pfx_next(CAMetalLayer *layer, id *out) {
+   MTLPixelFormat fmt;
+   MadeiraPFXDrawable *px;
+   if (!e) return 0;
++#if TARGET_OS_IOS
++  atomic_store_explicit(&e->pq, deck_hdr_pixel_format(layer.pixelFormat) && layer.EDRMetadata != nil,
++                        memory_order_relaxed);
++#endif
+   vw = atomic_load_explicit(&e->vw, memory_order_relaxed);
+   vh = atomic_load_explicit(&e->vh, memory_order_relaxed);
+   if (!vw || !vh) return 0;
+@@ -6018,9 +6024,10 @@ static int madeira_pfx_emit(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<MTLT
+   NSUInteger iw, ih, ow, oh;
+   int kind = 0;
+   if (!cb || !src || !dst) return 0;
++  int pq = e && atomic_load_explicit(&e->pq, memory_order_relaxed);
+   iw = src.width; ih = src.height; ow = dst.width; oh = dst.height;
+   if (iw == ow && ih == oh && src.pixelFormat == dst.pixelFormat) {
+-    if (madeira_postfx_apply(cb, src, dst)) {   /* madeira-bcd: postfx */
++    if (!pq && madeira_postfx_apply(cb, src, dst)) {   /* madeira-bcd: postfx */
+       atomic_fetch_add_explicit(&g_pfx_copied, 1, memory_order_relaxed);
+       if (e) atomic_store_explicit(&e->kind, 0, memory_order_relaxed);
+       return 1;
+@@ -6046,13 +6053,13 @@ static int madeira_pfx_emit(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<MTLT
+       scaler.outputTexture = e->up;
+       scaler.fence = nil;
+       [scaler encodeToCommandBuffer:cb];
+-      if (!madeira_postfx_apply(cb, e->up, dst)) {   /* madeira-bcd: postfx */
++      if (pq || !madeira_postfx_apply(cb, e->up, dst)) {   /* madeira-bcd: postfx */
+         blit = [cb blitCommandEncoder];
+         [blit copyFromTexture:e->up toTexture:dst];
+         [blit endEncoding];
+       }
+       kind = 1;
+-    } else if (madeira_postfx_active() && madeira_postfx_apply(cb, src, dst)) {   /* madeira-bcd: postfx */
++    } else if (!pq && madeira_postfx_active() && madeira_postfx_apply(cb, src, dst)) {   /* madeira-bcd: postfx */
+       kind = 2;
+     } else if ((pso = madeira_pfx_bilinear(dev, dst.pixelFormat))) {
+       MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+@@ -7764,6 +7771,10 @@ _MetalLayer_setProps(void *obj) {
+ #endif
+     layer.drawableSize = madeira_pfx_layer_size(layer, props->drawable_width, props->drawable_height);   /* madeira-bcd: present-fx: the enlarged size where it upscales; else the size given, as before */
+     layer.pixelFormat = to_metal_pixel_format(props->pixel_format);
++#if TARGET_OS_IOS
++    if (layer.EDRMetadata && !deck_hdr_pixel_format(layer.pixelFormat))
++      deck_apply_hdr(layer, NO, NULL);
++#endif
+   });
+   return STATUS_SUCCESS;
+ }
+@@ -8850,6 +8861,12 @@ _MetalLayer_setColorSpace(void *obj) {
+   struct unixcall_generic_obj_uint64_uint64_ret *params = obj;
+   CAMetalLayer *layer = (CAMetalLayer *)params->handle;
+   enum WMTColorSpace colorspace = params->arg;
++#if TARGET_OS_IOS
++  if (colorspace == WMTColorSpaceHDR_PQ) {
++    execute_on_main(^{ params->ret = deck_apply_hdr(layer, YES, NULL); });
++    return STATUS_SUCCESS;
++  }
++#endif
+   CFStringRef name = GetColorSpaceName(colorspace);
+   params->ret = false;
+   if (!name)
+@@ -8859,6 +8876,9 @@ _MetalLayer_setColorSpace(void *obj) {
+     return STATUS_SUCCESS;
+   execute_on_main(^{
+     layer.colorspace = ref;
++#if TARGET_OS_IOS
++    layer.EDRMetadata = nil;
++#endif
+     layer.wantsExtendedDynamicRangeContent = WMT_COLORSPACE_IS_HDR(colorspace);
+     CGColorSpaceRelease(ref);
+   });
+@@ -8965,10 +8985,22 @@ _WMTGetDisplayDescription(void *obj) {
+   struct unixcall_generic_obj_ptr_noret *params = obj;
+   struct WMTDisplayDescription *desc_out = params->arg.ptr;
+ #if TARGET_OS_IOS
+-  (void)params;
+-  desc_out->maximum_edr_color_component_value = 1.0;
+-  desc_out->maximum_reference_edr_color_component_value = 0.0;
+-  desc_out->maximum_potential_edr_color_component_value = 1.0;
++  memset(desc_out, 0, sizeof(*desc_out));
++  execute_on_main(^{
++    extern CAMetalLayer *madeira_display_layer(void);
++    DeckDisplay display = deck_display(madeira_display_layer());
++    /* Output chromaticities describe the panel gamut, not the container. */
++    desc_out->red_primaries[0] = display.p3 ? .680f : .640f;
++    desc_out->red_primaries[1] = display.p3 ? .320f : .330f;
++    desc_out->green_primaries[0] = display.p3 ? .265f : .300f;
++    desc_out->green_primaries[1] = display.p3 ? .690f : .600f;
++    desc_out->blue_primaries[0] = .150f;
++    desc_out->blue_primaries[1] = .060f;
++    desc_out->white_points[0] = .3127f;
++    desc_out->white_points[1] = .3290f;
++    desc_out->maximum_edr_color_component_value = display.current;
++    desc_out->maximum_potential_edr_color_component_value = wmtr_enabled() ? 1.0f : display.potential;
++  });
+ #else
+   CGDirectDisplayID display_id = params->handle;
+   ColorSyncProfileRef profile = ColorSyncProfileCreateWithDisplayID(display_id);
+@@ -9006,7 +9038,13 @@ _MetalLayer_getEDRValue(void *obj) {
+   value->maximum_edr_color_component_value = 1.0;
+   value->maximum_potential_edr_color_component_value = 1.0;
+
+-#if !TARGET_OS_IOS
++#if TARGET_OS_IOS
++  if (!wmtr_enabled()) execute_on_main(^{
++    DeckDisplay display = deck_display(layer);
++    value->maximum_edr_color_component_value = display.current;
++    value->maximum_potential_edr_color_component_value = display.potential;
++  });
++#else
+   if (![layer.delegate isKindOfClass:NSView.class])
+     return STATUS_SUCCESS;
+
+@@ -9125,7 +9163,14 @@ _WMTQueryDisplaySettingForLayer(void *obj) {
+
+   params->version = 0;
+ #if TARGET_OS_IOS
++  /* No display override on iOS. Supply a neutral shader scale, not stack
++   * garbage. Core Animation handles changes in headroom after presentation.
++   * Never synchronously enter UIKit from this per-frame call. */
+   (void)layer;
++  if (hdr_metadata_out) memset(hdr_metadata_out, 0, sizeof(*hdr_metadata_out));
++  params->colorspace = WMTColorSpaceSRGB;
++  params->edr_value.maximum_edr_color_component_value = 1.0f;
++  params->edr_value.maximum_potential_edr_color_component_value = 1.0f;
+   return STATUS_SUCCESS;
+ #else
+   if (![layer.delegate isKindOfClass:NSView.class])
+@@ -10729,6 +10774,20 @@ static NTSTATUS _madeira_ctl(void *args) {
+     a->ret = 1;
+     break;
+   }
++#if TARGET_OS_IOS
++  case DeckHDRControl: {
++    if (!a->ptr || wmtr_enabled() || a->len > DeckHDRPQWithMetadata) break;
++    CAMetalLayer *layer = (CAMetalLayer *)(uintptr_t)a->ptr;
++    DeckHDR10 metadata;
++    memcpy(&metadata, a->name, sizeof(metadata));
++    execute_on_main(^{
++      if (a->len == DeckHDRQuery) a->ret = deck_hdr_supported(layer);
++      else a->ret = deck_apply_hdr(layer, a->len != DeckHDRStandard,
++                                  a->len == DeckHDRPQWithMetadata ? &metadata : NULL);
++    });
++    break;
++  }
++#endif
+   case 30: {  /* madeira-bcd: present-fx (tools/patch-winemetal-present-fx.py): ptr = five uint32: winemetal enlarges the picture itself
+                * (1/0), the upscaling mode (0 none, 1 a factor, 2 to the screen), the factor times 1000, the screen's long
+                * and short side in pixels */
+@@ -10883,6 +10942,10 @@ static NTSTATUS _madeira_ctl(void *args) {
+ static NTSTATUS _madeira_ctl_wow64(void *args) {
+   struct madeira_ctl_args *a = args;
+   if (a && a->op == 7) return _madeira_ctl(args);
++#if TARGET_OS_IOS
++  /* The layer handle is always 64 bit. No guest pointer is embedded. */
++  if (a && a->op == DeckHDRControl) return _madeira_ctl(args);
++#endif
+   if (a && a->op == 31) return _madeira_ctl(args);   /* madeira-bcd frames made: no pointer in it */
+   /* madeira-bcd ctl-gpu-time-wow64-v1 (round 624, Far Cry 2 Z7CADQ; tools/patch-winemetal-ctl-gpu-time-wow64.py): op 3 for a
+    * 32-bit caller while the [frame] instrument is on (MADEIRA_FRAME_STATS), its guest pointer converted; then DXMT's [gpu-perf]
+diff --git a/madeira-d3d12/src/pe/madeira_d3d12.c b/madeira-d3d12/src/pe/madeira_d3d12.c
+index dae1583..2950d1d 100644
+--- a/madeira-d3d12/src/pe/madeira_d3d12.c
++++ b/madeira-d3d12/src/pe/madeira_d3d12.c
+@@ -41,6 +41,8 @@
+  * the D3D12 path inherits the working local/remote split rather than growing a
+  * second transport, which the design asks for explicitly. */
+ #include "winemetal.h"
++#include "../../../iDeckMedia/DeckHDRBridge.h"
++_Static_assert(sizeof(DeckHDR10) == sizeof(DXGI_HDR_METADATA_HDR10), "DXGI HDR10 layout");
+
+ #include "madeira_d3d12_stubs.h"
+ #include "madeira_ir_abi.h"
+@@ -562,7 +564,7 @@ static int mad_upload_swap_on(void);
+ static volatile LONG g_lzh_check, g_lzh_first, g_lzh_writes;
+ static void mad_lzh_clear(obj_handle_t device);
+ static volatile LONG64 g_lib_bytes; static volatile LONG g_lib_count;   /* ml1060: metallib bytes handed to newLibrary */
+-static int g_lzlib = -1;   /* madeira-bcd pso-lazy-libs, see mad_lzlib_on */
++static _Atomic int g_lzlib = -1;   /* madeira-bcd pso-lazy-libs, see mad_lzlib_on */
+ static volatile LONG g_lzlib_dropped, g_lzlib_kept, g_lzlib_restored, g_lzlib_failed;
+ static void mad_acct(struct mad_resource *r, unsigned cat, UINT64 bytes, int sign);
+ static void mad_acct_report(void);
+@@ -1590,7 +1592,10 @@ struct mad_rootsig {
+ #define MAD_SCBV_MAX_EXT 64u
+ struct mad_pso {
+     ID3D12PipelineStateVtbl *vtbl; LONG refs; const IID *iid; const char *name;
+-    obj_handle_t rps;          /* Metal render pipeline state */
++    /* Different queues may bind this PSO concurrently. The fast paths test
++     * handles and failure flags before rlock. Publish completed states with
++     * their restored descriptor fields visible to these readers. */
++    _Atomic obj_handle_t rps;          /* Metal render pipeline state */
+     obj_handle_t bcd_field;
+     obj_handle_t vs_lib, ps_lib, vs_fn, ps_fn;
+     int uses_depth, uses_stencil;
+@@ -1607,8 +1612,8 @@ struct mad_pso {
+     unsigned bcd_stride_flags, bcd_anchor_ready;
+     CRITICAL_SECTION var_lock;
+     obj_handle_t device_handle;
+-    int lazy;   /* madeira-bcd: plain render pipeline built at its first draw (mad_pso_realize) */
+-    int lazy_cs;   /* madeira-bcd: compute pipeline built at its first dispatch */
++    _Atomic int lazy;   /* madeira-bcd: plain render pipeline built at its first draw (mad_pso_realize) */
++    _Atomic int lazy_cs;   /* madeira-bcd: compute pipeline built at its first dispatch */
+     UINT64 cs_hash; UINT cs_len;   /* madeira-bcd: FNV-1a of the CS bytecode, for GPU fault reports */
+     UINT64 vs_hash;                /* madeira-bcd skin-check: FNV-1a of the VS bytecode (0 unless skin-check is on) */
+     char *il_tag; int il_int;      /* madeira-bcd skin-check-trace: the input layout in short; il_int: an integer element (blend indices) */
+@@ -1632,7 +1637,7 @@ struct mad_pso {
+     char gs_name[64];                               /* the converter's name for the mesh (geometry) function */
+     int is_compute;
+     int has_tess;   /* ml1050: carries HS/DS, which this runtime cannot run yet */
+-    obj_handle_t cps;                               /* Metal compute pipeline state */
++    _Atomic obj_handle_t cps;                               /* Metal compute pipeline state */
+     UINT tg[3];                                     /* threadgroup size the kernel was compiled with */
+     /* ml1008: which compiler produced this pipeline's shaders, and the argument
+      * table shape when it was the DXBC one. Recorded per pipeline and never
+@@ -3781,7 +3786,7 @@ static int mad_conv_log_ok(void) {   /* madeira-bcd quiet-log */
+     return k <= 64 || k % 1000 == 0;
+ }
+ static int mad_pso_lazy_on(void) {   /* madeira-bcd: bcd.cfg pso-lazy (default 1), see mad_pso_realize */
+-    static int on = -1;
++    static _Atomic int on = -1;
+     if (on < 0) { on = mad_cfg_int_pe("pso-lazy", 1) ? 1 : 0;
+                   d3d12_log("[madeira-d3d12] pipelines are built %s (bcd.cfg pso-lazy)\n", on ? "at their first draw/dispatch" : "at creation"); }
+     return on;
+@@ -6900,7 +6905,7 @@ static obj_handle_t mad_cpso_realize(struct mad_pso *p) {
+  * on, so a compute pipeline is still built where it is first used. A queue that
+  * is full builds at the first draw as before. 0 = at the first draw (as before). */
+ #define MAD_PA_MAX 2048
+-static int g_pso_async = -1;
++static _Atomic int g_pso_async = -1;
+ static struct mad_pso *g_pa_q[MAD_PA_MAX];
+ static LONG g_pa_head, g_pa_tail;
+ static SRWLOCK g_pa_lock = SRWLOCK_INIT;
+@@ -7021,7 +7026,7 @@ static void mad_prebuild_start(void) {
+     }
+ }
+ static void mad_prebuild_lists(UINT count, ID3D12CommandList *const *lists) {
+-    static int on = -1;
++    static _Atomic int on = -1;
+     static volatile LONG g_prebuilt, g_prebuild_batches;
+     struct mad_pso *v[256]; LONG n = 0; UINT i, k, j;
+     if (on < 0) on = mad_cfg_int_pe("pso-parallel", 1) ? 1 : 0;
+@@ -7042,8 +7047,8 @@ static void mad_prebuild_lists(UINT count, ID3D12CommandList *const *lists) {
+     {
+         static SRWLOCK serial = SRWLOCK_INIT;   /* one batch at a time uses the pool */
+         struct mad_prebuild w; LONG nt, t;
+-        mad_prebuild_start();
+         AcquireSRWLockExclusive(&serial);
++        mad_prebuild_start();   /* Publish the entire worker pool before another batch sees it. */
+         w.v = v; w.n = n; w.next = 0; w.done = 0;
+         nt = g_pb_threads < n - 1 ? g_pb_threads : n - 1;
+         g_pb_work = &w;
+@@ -11528,12 +11533,13 @@ static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList
+ }
+ enum { MAD_SUB_ECL = 1, MAD_SUB_SIGNAL, MAD_SUB_WAIT, MAD_SUB_PRESENT };
+ struct mad_swapchain;
+-static void mad_present_run(struct mad_swapchain *s, UINT idx);   /* ml1121 */
++static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRState *hdr);   /* ml1121 */
+ struct mad_subjob {
+     struct mad_subjob *next;
+     int kind;
+     UINT count; struct mad_list **lists;   /* ECL: validated, AddRef'd, inflight counted */
+     ID3D12Fence *fence; UINT64 value;      /* SIGNAL / WAIT: AddRef'd */
++    DeckHDRState hdr;   /* colour at submission, not when the worker catches up */
+     struct mad_swapchain *swap; UINT index;   /* PRESENT (ml1121): no reference held -- swap_Release drains the queue first */
+ };
+ /* Upstream Madeira #659 (TimmyTurner51), opt-in behind async-snap = 1 (default 0):
+@@ -12533,7 +12539,7 @@ static DWORD WINAPI mad_sub_worker(void *arg) {
+             ID3D12Fence_Release(j->fence);
+             break;
+         case MAD_SUB_PRESENT:   /* ml1121 */
+-            mad_present_run(j->swap, j->index);
++            mad_present_run(j->swap, j->index, &j->hdr);
+             EnterCriticalSection(&q->sub_lock);
+             q->sub_presents--;
+             WakeAllConditionVariable(&q->sub_presented);
+@@ -19224,7 +19230,7 @@ static struct mad_libshare *mad_libshare_slot(UINT64 k0, UINT64 k1) {
+  * MTLLibrary. 0 keeps one per pipeline (the table is never trimmed, so this is the
+  * switch to compare memory with). */
+ static int mad_libshare_on(void) {
+-    static int on = -1;
++    static _Atomic int on = -1;
+     if (on < 0) { on = mad_cfg_int_pe("pso-share-libs", 1) ? 1 : 0;
+                   d3d12_log("[madeira-d3d12] identical shader libraries are %s (bcd.cfg pso-share-libs)\n", on ? "shared" : "kept per pipeline"); }
+     return on;
+@@ -23853,6 +23859,8 @@ struct mad_swapchain {
+     DXGI_SWAP_CHAIN_DESC1 desc;
+     DXGI_SWAP_CHAIN_FULLSCREEN_DESC fs;
+     obj_handle_t view, layer;
++    SRWLOCK hdr_lock;   /* zero-initialized with the swapchain */
++    DeckHDRState requested_hdr, applied_hdr;
+     enum WMTPixelFormat pf;
+     struct mad_resource *buffers[MAD_SWAP_MAX_BUFFERS];
+     UINT nbuf, index;
+@@ -24004,7 +24012,17 @@ static void mad_swap_release_buffers(struct mad_swapchain *s) {
+  * size and format again first. Distinct layers (desktop mode) never trigger it. */
+ static obj_handle_t g_layer_cfg_layer;
+ static const void *g_layer_cfg_owner;
+-static void mad_swap_apply_layer(struct mad_swapchain *s) {
++static DeckHDRState mad_swap_hdr(struct mad_swapchain *s) {
++    DeckHDRState hdr;
++    AcquireSRWLockExclusive(&s->hdr_lock);
++    hdr = s->requested_hdr;
++    ReleaseSRWLockExclusive(&s->hdr_lock);
++    return hdr;
++}
++static void mad_swap_apply_hdr(struct mad_swapchain *s, const DeckHDRState *hdr) {
++    if (deck_hdr_submit(s->layer, hdr)) s->applied_hdr = *hdr;
++}
++static void mad_swap_apply_layer(struct mad_swapchain *s, const DeckHDRState *hdr) {
+     struct WMTLayerProps props;
+     double old_w, old_h, ms;
+     unsigned old_pf;
+@@ -24031,6 +24049,7 @@ static void mad_swap_apply_layer(struct mad_swapchain *s) {
+                     props.drawable_height, (unsigned)props.pixel_format);
+     t0 = mad_tick();
+     MetalLayer_setProps(s->layer, &props);
++    mad_swap_apply_hdr(s, hdr);
+     ms = mad_swd_ms(t0);
+     if (s->diag_seq)
+         mad_swd_log("[swap-diag] #%ld layer 0x%llx set in %.1f ms\n", (long)s->diag_seq,
+@@ -24074,7 +24093,8 @@ static HRESULT mad_swap_make_buffers(struct mad_swapchain *s) {
+     /* The layer takes the same pixel format so the presenting blit is a plain
+      * copy. framebuffer_only must be off: a framebuffer-only drawable cannot
+      * be a blit destination. */
+-    mad_swap_apply_layer(s);
++    DeckHDRState hdr = mad_swap_hdr(s);
++    mad_swap_apply_layer(s, &hdr);
+     d3d12_log("[madeira-d3d12] swapchain: %ux%u, %u buffers, format %u, hwnd %p\n",
+               s->desc.Width, s->desc.Height, n, (unsigned)s->desc.Format, (void *)s->hwnd);
+     return S_OK;
+@@ -24241,7 +24261,10 @@ static ULONG STDMETHODCALLTYPE swap_Release(IDXGISwapChain4 *T) {
+         if (s->queue && s->queue->sub_thread) mad_queue_drain(s->queue);   /* ml1121: queued presents name this swapchain */
+         t1 = mad_tick();
+         mad_swap_release_buffers(s);
+-        if (g_layer_cfg_owner == s) g_layer_cfg_owner = NULL;   /* the next Present re-applies its own layer settings */
++        if (g_layer_cfg_owner == s) {
++            if (s->applied_hdr.pq) deck_hdr_control(s->layer, DeckHDRStandard, NULL);
++            g_layer_cfg_owner = NULL;
++        }
+         if (g_lsfg.sc == (const void *)s) g_lsfg.sc = NULL;   /* madeira-bcd: Lossless Scaling frame generation follows the next large swap chain */
+         if (s->view) ReleaseMetalView(s->view);
+         if (s->latency_event) CloseHandle(s->latency_event);
+@@ -24423,6 +24446,7 @@ static HRESULT swap_Present_inner(IDXGISwapChain4 *T, UINT sync, UINT flags) {
+         struct mad_subjob *j = calloc(1, sizeof *j);
+         if (j) {
+             j->kind = MAD_SUB_PRESENT; j->swap = s; j->index = s->index;
++            j->hdr = mad_swap_hdr(s);
+             s->index = (s->index + 1) % s->nbuf;   /* GetCurrentBackBufferIndex moves on at once, as on Windows */
+             EnterCriticalSection(&q->sub_lock); q->sub_presents++; LeaveCriticalSection(&q->sub_lock);
+             mad_sub_enqueue(q, j);
+@@ -24449,7 +24473,8 @@ static HRESULT swap_Present_inner(IDXGISwapChain4 *T, UINT sync, UINT flags) {
+         }
+         mad_queue_drain(q);
+     }
+-    mad_present_run(s, s->index);
++    DeckHDRState hdr = mad_swap_hdr(s);
++    mad_present_run(s, s->index, &hdr);
+     s->index = (s->index + 1) % s->nbuf;
+     return S_OK;
+ }
+@@ -24518,7 +24543,7 @@ static void mad_pl_poll(void) {
+     }
+     ReleaseSRWLockExclusive(&g_pl_lock);
+ }
+-static void mad_present_run(struct mad_swapchain *s, UINT idx) {
++static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRState *hdr) {
+     struct mad_resource *src;
+     obj_handle_t drawable, tex, cb, enc;
+     struct wmtcmd_blit_copy_from_texture_to_texture t2t;
+@@ -24638,7 +24663,9 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx) {
+             d3d12_log("[madeira-d3d12] swapchain %ux%u (hwnd %p): another swapchain reconfigured the shared Metal layer -- its drawable size and format restored before present #%llu\n",
+                       s->desc.Width, s->desc.Height, (void *)s->hwnd, (unsigned long long)s->presents);
+         mad_swd_step(s->queue, 'A');
+-        mad_swap_apply_layer(s);
++        mad_swap_apply_layer(s, hdr);
++    } else if (!deck_hdr_same(&s->applied_hdr, hdr)) {
++        mad_swap_apply_hdr(s, hdr);
+     }
+     {   /* madeira-bcd: Lossless Scaling frame generation (Direct3D 12 bridge): nothing without MADEIRA_LSFG_CTL (g_lsfg.state is -1 after the first Present) */
+         struct lsfg_bridge_frame lf;
+@@ -24851,6 +24878,11 @@ static HRESULT mad_swap_resize(struct mad_swapchain *s, UINT count, UINT w, UINT
+     if (w) s->desc.Width = w;
+     if (h) s->desc.Height = h;
+     if (fmt != DXGI_FORMAT_UNKNOWN) s->desc.Format = fmt;
++    if (s->desc.Format != DXGI_FORMAT_R10G10B10A2_UNORM) {
++        AcquireSRWLockExclusive(&s->hdr_lock);
++        deck_hdr_set_space(&s->requested_hdr, 0);
++        ReleaseSRWLockExclusive(&s->hdr_lock);
++    }
+     s->desc.Flags = flags;
+     s->diag_seq = say ? seq : 0;
+     hr = mad_swap_make_buffers(s);
+@@ -24966,16 +24998,23 @@ static HRESULT STDMETHODCALLTYPE swap_SetMatrixTransform(IDXGISwapChain4 *T, con
+ static HRESULT STDMETHODCALLTYPE swap_GetMatrixTransform(IDXGISwapChain4 *T, DXGI_MATRIX_3X2_F *m) { (void)T; (void)m; return DXGI_ERROR_INVALID_CALL; }
+ static UINT STDMETHODCALLTYPE swap_GetCurrentBackBufferIndex(IDXGISwapChain4 *T) { return ((struct mad_swapchain *)T)->index; }
+ static HRESULT STDMETHODCALLTYPE swap_CheckColorSpaceSupport(IDXGISwapChain4 *T, DXGI_COLOR_SPACE_TYPE cs, UINT *flags) {
+-    (void)T;
++    struct mad_swapchain *s = (struct mad_swapchain *)T;
+     if (!flags) return E_INVALIDARG;
+-    *flags = (cs == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709) ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
++    int supported = cs == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ||
++        (cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 &&
++         s->desc.Format == DXGI_FORMAT_R10G10B10A2_UNORM && deck_hdr_control(s->layer, DeckHDRQuery, NULL));
++    *flags = supported ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
+     return S_OK;
+ }
+ static HRESULT STDMETHODCALLTYPE swap_SetColorSpace1(IDXGISwapChain4 *T, DXGI_COLOR_SPACE_TYPE cs) {
+-    (void)T;
+-    if (cs == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709) return S_OK;
+-    d3d12_log("[madeira-d3d12] SetColorSpace1(%u) refused: only sRGB is presented\n", (unsigned)cs);
+-    return E_INVALIDARG;
++    struct mad_swapchain *s = (struct mad_swapchain *)T;
++    UINT flags = 0;
++    swap_CheckColorSpaceSupport(T, cs, &flags);
++    if (!flags) return E_INVALIDARG;
++    AcquireSRWLockExclusive(&s->hdr_lock);
++    deck_hdr_set_space(&s->requested_hdr, cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
++    ReleaseSRWLockExclusive(&s->hdr_lock);
++    return S_OK;
+ }
+ static HRESULT STDMETHODCALLTYPE swap_ResizeBuffers1(IDXGISwapChain4 *T, UINT count, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags,
+                                                      const UINT *node_masks, IUnknown *const *queues) {
+@@ -24989,7 +25028,16 @@ static HRESULT STDMETHODCALLTYPE swap_ResizeBuffers1(IDXGISwapChain4 *T, UINT co
+              queues && (count || s->nbuf) && queues[0] && (void *)queues[0] != (void *)s->queue ? ", not the swapchain's" : "");
+     return mad_swap_resize(s, count, w, h, fmt, flags, api);
+ }
+-static HRESULT STDMETHODCALLTYPE swap_SetHDRMetaData(IDXGISwapChain4 *T, DXGI_HDR_METADATA_TYPE type, UINT n, void *d) { (void)T; (void)type; (void)n; (void)d; return S_OK; }
++static HRESULT STDMETHODCALLTYPE swap_SetHDRMetaData(IDXGISwapChain4 *T, DXGI_HDR_METADATA_TYPE type, UINT n, void *d) {
++    struct mad_swapchain *s = (struct mad_swapchain *)T;
++    if (type != DXGI_HDR_METADATA_TYPE_NONE && type != DXGI_HDR_METADATA_TYPE_HDR10) return DXGI_ERROR_UNSUPPORTED;
++    if (type == DXGI_HDR_METADATA_TYPE_HDR10 && (n != sizeof(DeckHDR10) || !d)) return E_INVALIDARG;
++    if (type == DXGI_HDR_METADATA_TYPE_NONE && n) return E_INVALIDARG;
++    AcquireSRWLockExclusive(&s->hdr_lock);
++    deck_hdr_set_metadata(&s->requested_hdr, type == DXGI_HDR_METADATA_TYPE_HDR10 ? d : NULL);
++    ReleaseSRWLockExclusive(&s->hdr_lock);
++    return S_OK;
++}
+
+ static HRESULT mad_swapchain_create(struct mad_queue *q, IDXGIFactory1 *factory, HWND hwnd,
+                                     const DXGI_SWAP_CHAIN_DESC1 *desc,
+diff --git a/wine/dlls/mmdevapi/client.c b/wine/dlls/mmdevapi/client.c
+index b57f601..98d47d1 100644
+--- a/wine/dlls/mmdevapi/client.c
++++ b/wine/dlls/mmdevapi/client.c
+@@ -388,6 +388,16 @@ HRESULT validate_fmt(const WAVEFORMATEXTENSIBLE *fmt, BOOL compatible)
+     return ret;
+ }
+
++/* Modified by iDeck for the iOS 5.1 endpoint. LGPL-2.1-or-later.
++ * Keep a stereo client that worked before the route advertised six channels.
++ * validate_fmt still validates the full format. The rate rules are unchanged. */
++static BOOL ideck_channels_match(EDataFlow flow, const WAVEFORMATEX *fmt, const WAVEFORMATEX *mix)
++{
++    if (fmt->nChannels == mix->nChannels) return TRUE;
++    return flow == eRender && mix->nChannels == 6 && fmt->nChannels == 2 &&
++           (fmt->wBitsPerSample == 16 || fmt->wBitsPerSample == 32);
++}
++
+ static HRESULT stream_init(struct audio_client *client, const BOOLEAN force_def_period,
+                            const AUDCLNT_SHAREMODE mode, const DWORD flags,
+                            REFERENCE_TIME duration, REFERENCE_TIME period,
+@@ -441,9 +451,10 @@ static HRESULT stream_init(struct audio_client *client, const BOOLEAN force_def_
+         if (flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM)
+             compatible = TRUE;
+         else if (flags & AUDCLNT_STREAMFLAGS_RATEADJUST)
+-            compatible = fmt->nChannels == mix_fmt->nChannels;
++            compatible = ideck_channels_match(client->dataflow, fmt, mix_fmt);
+         else
+-            compatible = fmt->nSamplesPerSec == mix_fmt->nSamplesPerSec && fmt->nChannels == mix_fmt->nChannels;
++            compatible = fmt->nSamplesPerSec == mix_fmt->nSamplesPerSec &&
++                         ideck_channels_match(client->dataflow, fmt, mix_fmt);
+
+         CoTaskMemFree(mix_fmt);
+     }
+@@ -834,7 +845,8 @@ static HRESULT WINAPI client_IsFormatSupported(IAudioClient3 *iface, AUDCLNT_SHA
+         if (FAILED(hr = IAudioClient3_GetMixFormat(iface, &mix_fmt)))
+             return hr;
+
+-        compatible = fmt->nSamplesPerSec == mix_fmt->nSamplesPerSec && fmt->nChannels == mix_fmt->nChannels;
++        compatible = fmt->nSamplesPerSec == mix_fmt->nSamplesPerSec &&
++                     ideck_channels_match(This->dataflow, fmt, mix_fmt);
+
+         CoTaskMemFree(mix_fmt);
+     }
+diff --git a/wine/dlls/mmdevapi/devenum.c b/wine/dlls/mmdevapi/devenum.c
+index 8143208..25eacc0 100644
+--- a/wine/dlls/mmdevapi/devenum.c
++++ b/wine/dlls/mmdevapi/devenum.c
+@@ -1605,6 +1605,45 @@ static HRESULT WINAPI MMDevPropStore_GetAt(IPropertyStore *iface, DWORD prop, PR
+     return S_OK;
+ }
+
++/* Modified by iDeck for the iOS 5.1 endpoint. LGPL-2.1-or-later.
++ * The same endpoint survives route changes. Read the current layout from
++ * the driver instead of persisting a headset's mask in the prefix. */
++static BOOL ideck_route_property(MMDevice *dev, REFPROPERTYKEY key, PROPVARIANT *pv)
++{
++    struct get_mix_format_params params = {0};
++    WAVEFORMATEXTENSIBLE mix = {0};
++    char *name;
++    BOOL speakers = IsEqualPropertyKey(*key, PKEY_AudioEndpoint_PhysicalSpeakers);
++    if (dev->flow != eRender || dev->state != DEVICE_STATE_ACTIVE || !drvs.module_unixlib)
++        return FALSE;
++    if (!speakers && !IsEqualPropertyKey(*key, PKEY_AudioEngine_DeviceFormat) &&
++        !IsEqualPropertyKey(*key, PKEY_AudioEngine_OEMFormat)) return FALSE;
++    if (!get_device_name_from_guid(&dev->devguid, &name, &params.flow)) return FALSE;
++    params.device = name;
++    params.fmt = &mix;
++    params.result = E_FAIL;
++    wine_unix_call(get_mix_format, &params);
++    free(name);
++    if (FAILED(params.result) || mix.Format.wFormatTag != WAVE_FORMAT_EXTENSIBLE ||
++        mix.Format.cbSize != sizeof(mix) - sizeof(mix.Format) || !mix.dwChannelMask)
++        return FALSE;
++
++    PropVariantInit(pv);
++    if (speakers)
++    {
++        pv->vt = VT_UI4;
++        pv->ulVal = mix.dwChannelMask;
++    }
++    else
++    {
++        if (!(pv->blob.pBlobData = CoTaskMemAlloc(sizeof(mix)))) return FALSE;
++        memcpy(pv->blob.pBlobData, &mix, sizeof(mix));
++        pv->blob.cbSize = sizeof(mix);
++        pv->vt = VT_BLOB;
++    }
++    return TRUE;
++}
++
+ static HRESULT WINAPI MMDevPropStore_GetValue(IPropertyStore *iface, REFPROPERTYKEY key, PROPVARIANT *pv)
+ {
+     MMDevPropStore *This = impl_from_IPropertyStore(iface);
+@@ -1628,6 +1667,8 @@ static HRESULT WINAPI MMDevPropStore_GetValue(IPropertyStore *iface, REFPROPERTY
+         return S_OK;
+     }
+
++    if (ideck_route_property(This->parent, key, pv)) return S_OK;
++
+     hres = MMDevice_GetPropValue(&This->parent->devguid, This->parent->flow, key, pv);
+     if (FAILED(hres))
+         return hres;

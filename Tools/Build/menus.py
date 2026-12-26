@@ -1,0 +1,200 @@
+"""Adapt the engine's presentation models without changing game actions or storage."""
+
+
+def integrate(read, files, replace, section):
+    replace("BCDLauncherView", r"\(spec.companyPossessive) installer", r"\(spec.company) installer")
+    # Keep the card menu small and non-destructive. The full game page owns
+    # uninstall, file deletion and the associated confirmation questions.
+    section("BCDMenu", "        switch details.removal {",
+            "        show(BCDMenuContent(title: game.title,", "")
+    replace("BCDMenu", '.accessibilityAction(named: "Game menu")',
+            '.accessibilityAction(named: "游戏菜单")')
+    replace("BCDMenu", "if let game = content.game { BCDGameStatusLine(game: game) }",
+            '''if let game = content.game {
+                    Label(game.deckState,systemImage:game.deckStatusSymbol)
+                        .font(.subheadline).foregroundStyle(game.deckStatusColor)
+                }''')
+    replace("BCDMenu", '            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)',
+            '''            .accessibilityElement(children:.combine).accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)''')
+    replace("BCDMenu", "            .overlay { if model.isOpen { menu.transition(.opacity) } }",
+            '''            .accessibilityElement(children:model.isOpen ? .ignore : .contain)
+            .accessibilityHidden(model.isOpen)
+            .overlay {
+                if model.isOpen {
+                    menu.accessibilityElement(children:.contain)
+                        .accessibilityAddTraits(.isModal)
+                        .accessibilityAction(.escape) { model.dismiss() }
+                        .transition(.opacity)
+                }
+            }''')
+
+    unit = "BCDGamePage"
+
+    def patch(old, new):
+        replace(unit, old, new)
+
+    patch('                                achievements:{ achievements=$0 },restoreControls:installButtons)',
+          '''                                achievements:{ achievements=$0 },restoreControls:installButtons)
+                        .accessibilityHidden(options != nil || model.pending != nil || model.chooser != nil)''')
+    patch('        .bcdEdgeBack(when: { canGoBackFromEdge }, perform: backFromEdge)',
+          '''        .bcdEdgeBack(when: { canGoBackFromEdge }, perform: backFromEdge)
+        .accessibilityAction(.escape) {
+            if model.pending != nil { model.answer(false) }
+            else if model.chooser != nil { model.chooserBack() }
+            else if canGoBackFromEdge { backFromEdge() }
+        }''')
+    patch('        .sheet(item: $sharing, onDismiss: {',
+          '''        .accessibilityHidden(model.pending != nil || model.chooser != nil)
+        .accessibilityAddTraits(.isModal)
+        .sheet(item: $sharing, onDismiss: {''')
+    # Use one question card for the shell and the engine. The original
+    # action callbacks and focus identifiers are preserved in DeckMenuSheet.
+    section(unit, "/// The answer that deletes or replaces something.", "// MARK: - Options", "")
+    patch('focus.focused = new?.question.destructive == true ? "game.ask.no" : "game.ask.yes"',
+          'focus.focused = (new?.question.destructive == true || new?.question.defaultCancel == true) ? "game.ask.no" : "game.ask.yes"')
+    section("BCDSettingsSections", '                BCDSettingsInfoRow(title: backend.controllerName ??',
+            '            }\n        }\n    }\n}\n\n// MARK: - Sections still to come',
+            '                DeckControllerReadout(name:backend.controllerName,lines:backend.controllerInput)\n')
+    enter='        cover({ [weak self] in self?.hideControllers() }, layer: BCDSettingsModel.controllersLayer)'
+    replace("BCDSettings",enter,enter+'\n        focus?.focused = "controllers.done"')
+    replace("BCDControllerScreen",'                    .padding(.horizontal, 12).padding(.vertical, 8)',
+            '                    .padding(.horizontal, 12).frame(minWidth:44,minHeight:44).contentShape(Rectangle())')
+    controller_details(replace,section)
+
+    # Achievements have their own row on DeckDetails. The confirmed reset is
+    # already available inside Recommended settings. Keep the Mods condition.
+    section(unit, '            // Night round 2026-11-11 (A5 S14;',
+            '        }\n        if let tuning = d.tuning', '')
+    section(unit, '                rows.append(BCDGameRow(id: "achievements",',
+            '                if game.state.isInstalled {', '')
+    patch('                           openAchievements: { achievements = BCDAchievementRoute(game) },\n', '')
+    patch('    var openAchievements: () -> Void = {}\n', '')
+    patch('        var openAchievements: () -> Void\n', '')
+    patch('openCompatibility: openCompatibility, openAchievements: openAchievements, openMods: openMods',
+          'openCompatibility: openCompatibility, openMods: openMods')
+
+    # Expose only the two row value types to the Swift adapter.
+    for name in ('BCDGameRow', 'BCDGameSection'):
+        patch('private struct '+name+': Identifiable {', 'struct '+name+': Identifiable {')
+    patch('enum BCDGameOptionsPage: Equatable {\n    case main',
+          'enum BCDGameOptionsPage: Equatable {\n    case main\n    case folder(DeckGameFolder)')
+    patch('    func back(_ details: BCDGameDetails) -> (page: BCDGameOptionsPage, focus: String)? {',
+          '''    @MainActor func back(_ details: BCDGameDetails, game:BCDGame?) -> (page: BCDGameOptionsPage, focus: String)? {
+        func owner(_ key:String) -> (BCDGameOptionsPage,String) {
+            let plan=BCDGameOptionsList.options(details,game:game).plan
+            let page=plan.parent(of:key).map(BCDGameOptionsPage.folder) ?? .main
+            return (page,"game.panel.row."+key)
+        }''')
+    patch('        case .main: return nil\n        case .group(let id):',
+          '''        case .main: return nil
+        case .folder(let folder): return (.main,"game.panel.row."+folder.id)
+        case .group(let id):''')
+    patch('            if let parent = details.groups.first(where: { $0.id == id })?.parent { return (.group(parent), "game.panel.row." + id) }',
+          '            if let link=DeckGameOptions.parentLink(to:id,in:details) { return (.group(link.group),link.focus) }')
+    patch('            return (.main, "game.panel.row.group." + id)', '            return owner("group."+id)')
+    for key in ('tuning', 'config'):
+        patch('case .'+key+': return (.main, "game.panel.row.'+key+'")',
+              'case .'+key+': return owner("'+key+'")')
+    assert read(unit).count(".back(model.details)") == 5
+    files[unit] = read(unit).replace(".back(model.details)", ".back(model.details,game:model.game)")
+    patch('BCDGameConfigPage(game: game, model: model, done: { show(.main, "game.panel.row.config") })',
+          '''BCDGameConfigPage(game: game, model: model, done: {
+                if let back=page.back(model.details,game:game) { show(back.page,back.focus) }
+            })''')
+
+    patch('case .main: return "Options"', '''case .main: return "游戏选项"
+        case .folder(let folder): return folder.title''')
+    patch('title: group.title, symbol: group.symbol, detail: group.summary,',
+          'title: DeckGameOptions.title(group,in:d), symbol: group.symbol, detail: group.summary,')
+    patch('case .group(let id): return model.details.groups.first { $0.id == id }?.title ?? "Options"',
+          '''case .group(let id):
+            return model.details.groups.first { $0.id==id }.map { DeckGameOptions.title($0,in:model.details) } ?? "游戏选项"''')
+    patch('            let sections = Self.sections(model.details, game: game, model: model, commands: commands)',
+          '''            let sections = Self.options(model.details,game:game,model:model,commands:commands)
+                .root { show(.folder($0),nil) }''')
+    patch('            sectionViews(sections)\n        case .group(let id):',
+          '''            sectionViews(sections)
+        case .folder(let folder):
+            let rows=Self.options(model.details,game:game,model:model,commands:commands).contents(folder)
+            ForEach(rows) { row in BCDGameRowView(row:row) }
+        case .group(let id):''')
+    patch('    static func sections(_ details: BCDGameDetails, game: BCDGame?) -> [BCDGameSection] {\n'
+          '        sections(details, game: game, model: nil, commands: nil)\n    }',
+          '''    static func options(_ details: BCDGameDetails, game: BCDGame?) -> DeckGameOptions {
+        options(details,game:game,model:nil,commands:nil)
+    }''')
+    patch('!BCDGameOptionsList.sections(model.details, game: model.game).isEmpty',
+          '!BCDGameOptionsList.options(model.details,game:model.game).plan.sections.isEmpty')
+    patch('case .main: return sections(details, game: game).first?.rows.first?.focusID ?? "game.panel.close"',
+          '''case .main:
+            let first=options(details,game:game).plan.sections.first?.items.first
+            return first.map { "game.panel.row."+$0 } ?? "game.panel.close"
+        case .folder(let folder):
+            return options(details,game:game).contents(folder).first?.focusID ?? "game.panel.back"''')
+    patch('    private static func sections(_ d: BCDGameDetails, game: BCDGame?, model: BCDGamePageModel?,\n'
+          '                                 commands: Commands?) -> [BCDGameSection] {',
+          '''    private static func options(_ d: BCDGameDetails, game: BCDGame?, model: BCDGamePageModel?,
+                                commands: Commands?) -> DeckGameOptions {''')
+    patch('        return list\n    }\n\n    // MARK: A section',
+          '        return DeckGameOptions(list.flatMap(\\.rows))\n    }\n\n    // MARK: A section')
+
+    # Keep the panel's back/close controls large and its headings navigable.
+    s=read(unit)
+    start=s.index("    private var header: some View {",s.index("private struct BCDGameOptionsList: View"))
+    end=s.index("    private var title: String {",start)
+    header=s[start:end].replace("width: 38, height: 38","width: 44, height: 44")
+    header=header.replace("cornerRadius: 19","cornerRadius: 22")
+    header=header.replace('            Spacer(minLength: 8)', '''            .accessibilityElement(children:.combine).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)''')
+    header=header.replace('.accessibilityLabel("Back")','.accessibilityLabel("返回上一级")')
+    header=header.replace('.accessibilityLabel("Close Options")','.accessibilityLabel("关闭游戏选项")')
+    files[unit]=s[:start]+header+s[end:]
+    patch('                Text(section.title)\n                    .font(.system(size: 17, weight: .bold).width(.condensed))',
+          '                Text(section.title)\n                    .font(.system(size: 17, weight: .bold).width(.condensed)).accessibilityAddTraits(.isHeader)')
+    patch('BCDEyebrow(text: section.title).padding(.top, 10)', 'BCDEyebrow(text: section.title).accessibilityAddTraits(.isHeader).padding(.top, 10)')
+
+
+def controller_details(replace,section):
+    screen="BCDControllerScreen"
+    section(screen,"    private var summary: String {","    // MARK: Connected",r'''    private var summary: String {
+        guard hub.isOn else { return "已暂停读取手柄" }
+        return "\(hub.pads.count) 个手柄 · XInput \(hub.xinput ? "开" : "关") · 键鼠映射\(hub.mapping ? "开" : "关")"
+    }
+
+''')
+    # Actions stay registered while the controls remain on screen. A second
+    # press must use the live value, including after a change made by touch.
+    for key in ("isOn","mapping"):
+        replace(screen,"isOn: hub."+key+")","isOn: { hub."+key+" })")
+    replace(screen,"note: String?, isOn: Bool,","note: String?, isOn: @escaping () -> Bool,")
+    replace(screen,"Toggle(isOn: Binding(get: { isOn }, set: set))","Toggle(isOn: Binding(get:isOn,set:set))")
+    replace(screen,'        .padding(.vertical, 2)\n        .bcdFocusable(id, cornerRadius: 12) { set(!isOn) }',
+            '        .frame(minHeight:44)\n        .bcdFocusable(id, cornerRadius: 12) { set(!isOn()) }')
+
+    unit="BCDPlayersViews"
+    replace("BCDPlayers","var title: String { BCDPlayerSlots.title(slot) }",r'var title: String { "玩家 \(slot + 1)" }')
+    replace(unit,'minHeight: 36)', 'minHeight: 44)')
+    replace(unit,'.frame(minHeight: 34)', '.frame(minWidth:44,minHeight:44)')
+    replace(unit,'.bcdFocusable(id, cornerRadius: 17, action: action)',
+            '.bcdFocusable(id,cornerRadius:22,action:action).id(id)')
+    replace(unit,r'Text("P\(row.slot + 1)")',r'Text("P\(row.slot + 1)").accessibilityHidden(true)')
+    replace(unit,'chip(BCDPlayerWords.rumble(row.rumble),',r'chip("\(row.rumble)%",')
+    replace(unit,'if listening { model.actions?.cancelAssign() } else { model.actions?.beginAssign(slot: row.slot) }\n                }',
+            r'''if model.listening==row.slot { model.actions?.cancelAssign() }
+                    else { model.actions?.beginAssign(slot:row.slot) }
+                }
+                .accessibilityLabel(Text(verbatim:listening ? "取消为\(row.title)分配手柄" : "为\(row.title)分配手柄"))''')
+    replace(unit,'model.actions?.setRumble(slot: row.slot, percent: Self.nextRumble(after: row.rumble))\n                }',
+            r'''guard let current=model.rows.first(where:{ $0.slot==row.slot }) else { return }
+                    model.actions?.setRumble(slot:row.slot,percent:Self.nextRumble(after:current.rumble))
+                }
+                .accessibilityLabel(Text(verbatim:"\(row.title)的振动强度"))
+                .accessibilityValue(Text(verbatim:"\(row.rumble)%"))''')
+    replace(unit,'chip(BCDPlayerSlots.title(model.touchSlot), id: "controllers.players.touch")',
+            r'chip("玩家 \(model.touchSlot+1)", id: "controllers.players.touch")')
+    replace(unit,'model.actions?.setTouchPlayer(slot: (model.touchSlot + 1) % BCDPlayerSlots.count)\n            }',
+            r'''model.actions?.setTouchPlayer(slot: (model.touchSlot + 1) % BCDPlayerSlots.count)
+            }
+            .accessibilityLabel("触控对应的玩家")
+            .accessibilityValue(Text(verbatim:"玩家 \(model.touchSlot+1)"))''')

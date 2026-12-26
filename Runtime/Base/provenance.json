@@ -1,0 +1,78 @@
+{
+  "base_overlay_sha256": "be4c58e38c4daf7ca1af6bde78991f2e988bc81b597891b424ab0ed14bad457e",
+  "build": {
+    "classify": true,
+    "fex": "dailywait192all70g4t32b16l17",
+    "gfx": "dd770",
+    "mode": "daily",
+    "sha256": "f8deaf522821acbf21316aa04228ecb01e245dcdf97261f0fac85479b63e6125",
+    "thread": "both",
+    "version": "1023",
+    "wow": "wowdailyg4b16t327"
+  },
+  "edition": "bk",
+  "files": 41,
+  "graphics_defaults": {
+    "MADEIRA_D3D12_FENCE_QUEUE": 0,
+    "MADEIRA_D3D12_RENDER_PACK": 7,
+    "MADEIRA_D3D12_STRIDE_BATCH": 7
+  },
+  "ideck_localized_sha256": {
+    "ChineseInterface.swift": "e562051007f4bed3212fffa51c850357926048ddb575fad0428279f641ead3ea",
+    "EarlySpace.swift": "cadfcf0a23905903349ccb39476c4a23e638d9c0f5f4b0f4caf1c08426605bbe",
+    "Launcher.swift": "9d9732d74be7b4c679b97e53525046a2b021a2ca2b0ea64723589b36a39ab49a",
+    "WukongCheck.swift": "0da8fcc02785df6466b9051f4682202da7dfc1186d9b4a3a9c7e688306582850"
+  },
+  "launcher_sha256": {
+    "ChineseInterface.swift": "ef73b1432185d7d9c7e3d4ab569a32e29ffaf060771c5afc325d0df5480cfbf9",
+    "EarlySpace.swift": "aa5ba8ceb7faf543f9fceb62b4a55cd4bd48db2eefff52ec39d657468cad1b61",
+    "LaunchCore.swift": "5fd586514ee9cae75cbfe944b98bc6d9082e6bfc1c7e98cec85da35dd51bf2bc",
+    "LaunchFiles.swift": "840301d29620c1f7f50645f2770b119c70a39380e747d165856373977903e3f3",
+    "Launcher.swift": "1a1769c1f7ce70d25d29756fdd60b0b1ad83826195804bf65701521d3df677a1",
+    "LocalizedViews.swift": "21f4368570a0e4cc06f7eb3a76b5c3030b5279404165715e8ada28d2b4f593df",
+    "Resources/BCDDisplay.plist": "617ca21b84d35eea444114167d0cd39e70fe4f8a7018dae991ebb284101bcb7b",
+    "Resources/Settings.bundle/Root.plist": "f5caf5800aab193c42153245afaf506d5df998609560d115aaded8445ac2b7b1",
+    "Resources/Settings.bundle/en.lproj/Root.strings": "7420a6b285ec18a88f6f6e424f0bcd69fb8245b1aa6d038883fe35264f3701e5",
+    "Resources/Settings.bundle/zh-Hans.lproj/Root.strings": "61f5e6785832c9d4a9854ccc3b741fc5be3bb50ccd44408e9e8459ec2ac0c979",
+    "Resources/en.lproj/InfoPlist.strings": "910217f2b2441aca3e38a264e7904a3cb04b139bf1604058a663cc7a90d0fc84",
+    "Resources/en.lproj/Localizable.strings": "9261ecceda608ef174256e5fdc774c1e6e3dcf533409c1bc393d490d01c713f1",
+    "Resources/zh-Hans.lproj/InfoPlist.strings": "c8b6902d29e39b0db813d842b0fc1b48ca327a689ed9b10354f3df367743ef85",
+    "Resources/zh-Hans.lproj/Localizable.strings": "6f21e7627af3ea93065d3b3ffafdb3067b855a12ac64b57b36de5e4b52d1cefe",
+    "WukongCheck.swift": "7adc34fce6293a102e893717f4c0c63acc6f19955900854c6f7835cd8593b2ab",
+    "WukongMode.swift": "ac181ab7360a2672943e1ac649cab58f5cc2666170cace0a3527f6528790cbdd"
+  },
+  "locales": "422ec05d4665e22526294fc6f98bc0c2f6e43e084db7c38d489433a82031a67b",
+  "map_sha256": {
+    "source-hashes.json": "b6ecc7442b235ae0ad5b41c6cff83b72331904776eb0f87ae5f023b256125f7a",
+    "wow-source-hashes.json": "531d6b22655fedc0336ea600db23fb0cf076666ff34f501f6aa4442efa849d33"
+  },
+  "module_sha256": {
+    "d3d12.dll": "6cecd77c466e4877597eedb7a25cd6a5ffdecf06218ea83075927ea2349e0917",
+    "kernel32-usd.dll": "ddc90c37b6295fe867076ee16ded661a52dfd69ef4576482250dc0634f9bae34",
+    "kernelbase.dll": "9252b993bf8b48ec6b5ff25cccceab9dba0b96377587e5f74ed24c9803f33b80",
+    "madeira_d3d12.dll": "6cecd77c466e4877597eedb7a25cd6a5ffdecf06218ea83075927ea2349e0917",
+    "ucrtbase-optin.dll": "b903deb240df9dcf6628a53d399d297bca54fef2cb8e527c96dcd0fe5af41270",
+    "ucrtbase.dll": "28437a97bb5ecd01c638d11c678703744b2e84222f831857f46e25d0daf15bf1",
+    "xtajit.dll": "db8b5eb68ac46d4b8070cdc328429e508a3260f40c7deb9b8f0a9cb29109175a",
+    "xtajit64-avx.dll": "2f16343a655b4be4cce7be36407cf438188cf22ccb1954a81c80678f50e73ab3",
+    "xtajit64.dll": "2f16343a655b4be4cce7be36407cf438188cf22ccb1954a81c80678f50e73ab3"
+  },
+  "original_arm_patch": "f37693a6031a0e63cbd99fb6ce949d55a8069b381590f683d8242f036556e079",
+  "original_wow_patch": "d855c0e31a1e03445db41880d8ac8beca49dfbf4f9a8bc235d2c51d6040fffc1",
+  "patches": {
+    "arm64ec": "1f783987490af841f345edcb332ff9a35f7ec50d06121b90bf7b9cc4631a27e2",
+    "d3d12": "ac971a3d07d51893561346222b0d9e580005775716ed2d950f2549d2c807d7db",
+    "shared": "851361c0e4a1bcb9af51dbf1a9a6ac511df8445dd62652ecbe9b71fbec641667",
+    "wine": "76e7da22b2eeb9e0a22c90f0f8370ed2b160783229b32e807f63a7d25b05b6f5",
+    "wow64": "70aa1665a69d6137d1b13afce3617473453e05cf241134645565a5be6ace7533"
+  },
+  "release_sha256": {
+    "BCD-source.tar.xz": "7a91b603eff7871b8a7489ad6649c9c83a8e58c719de99939de9607263fb1f4b",
+    "BCD.ipa": "1526944023f800c0ab8663c8cb4bfab2bc77e097cddb430fcb8793fc1f0cf9e2"
+  },
+  "source": "https://github.com/GeekerwanLab/GLaDiOS/releases/tag/v0.1.1023-iv",
+  "wow": {
+    "files": 21,
+    "policy": 7
+  }
+}

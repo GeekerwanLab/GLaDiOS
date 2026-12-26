@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  compliance-and-python:
+    name: Compliance, Lockfile & Deployment Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify SemVer VERSION, deps.lock.json & THIRD-PARTY-NOTICES.md
+        run: |
+          python3 -B scripts/release.py --show
+          python3 -B scripts/sync.py --verify
+      - name: Scan for forbidden binaries, secrets, and local paths
+        run: |
+          set -euo pipefail
+          FORBIDDEN=$(git ls-files | grep -E '\.(ipa|mobileprovision|p12|cer|key)$|libmetalirconverter\.dylib' || true)
+          if [ -n "$FORBIDDEN" ]; then
+            echo "ERROR: Forbidden proprietary or signing artifacts tracked in git:"
+            echo "$FORBIDDEN"
+            exit 1
+          fi
+      - name: Run Deployment & Media Python unit tests
+        run: |
+          python3 -B -m unittest discover -s Tests/Deployment -p 'test_*.py'
+          python3 -B -m unittest discover -s Tests/Media -p 'test_*.py'
+
+  swift-core:
+    name: Swift Core Tests (macOS)
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Swift Core unit tests
+        run: swift test -c release

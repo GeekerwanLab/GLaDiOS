@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run with xcrun swift Tools/Localization/ScreenText.swift <controller.py output>.
+// Uses on-device Vision and the synthetic simulator fixtures only.
+import Foundation
+import Vision
+import ImageIO
+
+// Vision also recognizes nearly invisible text. Sample linear luminance in
+// the two single-line paper fixtures. Trim 2% at each end for stray pixels.
+func sampledContrast(_ box:CGRect, in image:CGImage, sideways:Bool) -> Double {
+    // Vision gives a bottom-left origin after applying the orientation.
+    let rect = sideways
+        ? CGRect(x:box.minY,y:box.minX,width:box.height,height:box.width)
+        : CGRect(x:box.minX,y:1-box.maxY,width:box.width,height:box.height)
+    guard let crop=image.cropping(to:VNImageRectForNormalizedRect(rect,image.width,image.height)),
+          let gray=CGColorSpace(name:CGColorSpace.linearGray),
+          let bitmap=CGContext(data:nil,width:crop.width,height:crop.height,bitsPerComponent:8,
+                               bytesPerRow:crop.width,space:gray,bitmapInfo:CGImageAlphaInfo.none.rawValue)
+    else {return 0}
+    bitmap.draw(crop,in:CGRect(x:0,y:0,width:crop.width,height:crop.height))
+    guard let data=bitmap.data else {return 0}
+    let pixels=withExtendedLifetime(bitmap) {
+        UnsafeBufferPointer(start:data.assumingMemoryBound(to:UInt8.self),count:crop.width*crop.height).sorted()
+    }
+    let skip=pixels.count/50
+    return (Double(pixels[pixels.count-1-skip])+0.05*255)/(Double(pixels[skip])+0.05*255)
+}
+
+struct Trace:Decodable { var viewport:[Int];var done:Bool }
+let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+let files=try FileManager.default.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)
+    .filter { $0.pathExtension=="png" }
+    .sorted { $0.lastPathComponent<$1.lastPathComponent }
+var results=[String:[String]]()
+let contrastChecks=["options-paper":["尚未检"],"options-confirm-paper":["卸载","黑神话"]]
+var failedContrast=false
+for file in files {
+    try autoreleasepool {
+        let key=file.deletingPathExtension().lastPathComponent
+        let report=file.deletingPathExtension().appendingPathExtension("json")
+        guard FileManager.default.fileExists(atPath:report.path) else {return}
+        let trace=try JSONDecoder().decode(Trace.self,from:Data(contentsOf:report))
+        guard trace.done,trace.viewport.count==4,let source=CGImageSourceCreateWithURL(file as CFURL,nil),
+              let image=CGImageSourceCreateImageAtIndex(source,0,nil) else {return}
+        let sideways=trace.viewport[2]>trace.viewport[3] && image.width<image.height
+        let request=VNRecognizeTextRequest()
+        request.recognitionLanguages=["zh-Hans","en-US"]
+        request.usesLanguageCorrection=false
+        request.recognitionLevel = .accurate
+        try VNImageRequestHandler(cgImage:image,orientation:sideways ? .left : .up).perform([request])
+        results[key]=request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
+        if let words=contrastChecks[key] {
+            let row=request.results?.first { observation in
+                guard let text=observation.topCandidates(1).first?.string else {return false}
+                return words.allSatisfy { text.contains($0) }
+            }
+            let ratio=row.map { sampledContrast($0.boundingBox,in:image,sideways:sideways) } ?? 0
+            print(key,"sampled contrast",String(format:"%.2f",ratio))
+            if ratio<4.5 { failedContrast=true }
+        }
+    }
+}
+guard !results.isEmpty else { fatalError("Use controller.py with --screens") }
+let encoder=JSONEncoder()
+encoder.outputFormatting=[.sortedKeys,.prettyPrinted,.withoutEscapingSlashes]
+try encoder.encode(results).write(to:root.appendingPathComponent("snapshot.ocr.json"),options:.atomic)
+print("Read \(results.count) snapshots")
+if failedContrast {
+    print("Missing paper menu label or sampled contrast below 4.5")
+    exit(1)
+}

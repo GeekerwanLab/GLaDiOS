@@ -1,0 +1,154 @@
+diff --git a/wine/dlls/kernel32/Makefile.in b/wine/dlls/kernel32/Makefile.in
+index bd42e28..0cfb3ed 100644
+--- a/wine/dlls/kernel32/Makefile.in
++++ b/wine/dlls/kernel32/Makefile.in
+@@ -25,6 +25,7 @@ SOURCES = \
+ 	sync.c \
+ 	tape.c \
+ 	thread.c \
++	x64thread.c \
+ 	toolhelp.c \
+ 	version.c \
+ 	version.rc \
+diff --git a/wine/dlls/kernel32/kernel32.spec b/wine/dlls/kernel32/kernel32.spec
+index 4705654..52531de 100644
+--- a/wine/dlls/kernel32/kernel32.spec
++++ b/wine/dlls/kernel32/kernel32.spec
+@@ -647,7 +647,7 @@
+ @ stdcall GetCurrentProcessorNumber() NTDLL.NtGetCurrentProcessorNumber
+ @ stdcall GetCurrentProcessorNumberEx(ptr) NTDLL.RtlGetCurrentProcessorNumberEx
+ @ stdcall -norelay GetCurrentThread() KERNEL32_GetCurrentThread
+-@ stdcall -norelay GetCurrentThreadId() KERNEL32_GetCurrentThreadId
++@ stdcall -norelay GetCurrentThreadId()
+ @ stdcall -import GetCurrentThreadStackLimits(ptr ptr)
+ @ stdcall -arch=win64 GetCurrentUmsThread()
+ @ stdcall -import GetDateFormatA(long long ptr str ptr long)
+diff --git a/wine/dlls/kernel32/thread.c b/wine/dlls/kernel32/thread.c
+index 45e92a9..34b674c 100644
+--- a/wine/dlls/kernel32/thread.c
++++ b/wine/dlls/kernel32/thread.c
+@@ -18,6 +18,8 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++/* Pair the EC definition with the x64 export under the same name. */
++#define GetCurrentThreadId WineLocalThreadIdHeader
+ #include <assert.h>
+ #include <stdarg.h>
+ #include <sys/types.h>
+@@ -153,7 +155,8 @@ DWORD WINAPI KERNEL32_GetCurrentProcessId(void)
+  * RETURNS
+  *  current thread identifier
+  */
+-DWORD WINAPI KERNEL32_GetCurrentThreadId(void)
++#undef GetCurrentThreadId
++DWORD WINAPI GetCurrentThreadId(void)
+ {
+     return HandleToULong(NtCurrentTeb()->ClientId.UniqueThread);
+ }
+diff --git a/wine/dlls/kernel32/x64thread.c b/wine/dlls/kernel32/x64thread.c
+new file mode 100644
+index 0000000..2ee4b00
+--- /dev/null
++++ b/wine/dlls/kernel32/x64thread.c
+@@ -0,0 +1,24 @@
++/*
++ * x86-64 only. ARM64EC callers retain Wine's original definitions.
++ * Offsets verified against Wine's own TEB and PEB declarations below.
++ */
++#if 0
++#pragma makedep arm64ec_x64
++#endif
++#ifdef __arm64ec_x64__
++#include <stdarg.h>
++#include "windef.h"
++#include "winbase.h"
++#include "winternl.h"
++#include "wine/asm.h"
++#include <stddef.h>
++_Static_assert(offsetof(TEB,ClientId.UniqueThread)==0x48, "TEB ID");
++_Static_assert(offsetof(TEB,LastErrorValue)==0x68, "TEB last error");
++_Static_assert(offsetof(TEB,TlsSlots)==0x1480, "TLS inline");
++_Static_assert(offsetof(TEB,TlsExpansionSlots)==0x1780, "TLS extended");
++_Static_assert(TLS_MINIMUM_AVAILABLE==64, "inline count");
++_Static_assert(sizeof(((PEB*)0)->TlsExpansionBitmapBits)*8==1024, "extended count");
++_Static_assert(sizeof(void*)==8, "x64 only");
++_Static_assert(ERROR_SUCCESS==0 && ERROR_INVALID_PARAMETER==87, "errors");
++__ASM_GLOBAL_FUNC( "EXP+#GetCurrentThreadId", "movl %gs:0x48, %eax\n\tret" )
++#endif
+diff --git a/wine/dlls/kernelbase/Makefile.in b/wine/dlls/kernelbase/Makefile.in
+index 6229e27..81900ae 100644
+--- a/wine/dlls/kernelbase/Makefile.in
++++ b/wine/dlls/kernelbase/Makefile.in
+@@ -21,6 +21,7 @@ SOURCES = \
+ 	string.c \
+ 	sync.c \
+ 	thread.c \
++	x64thread.c \
+ 	version.c \
+ 	volume.c \
+ 	winerror.mc
+diff --git a/wine/dlls/kernelbase/x64thread.c b/wine/dlls/kernelbase/x64thread.c
+new file mode 100644
+index 0000000..1e979a1
+--- /dev/null
++++ b/wine/dlls/kernelbase/x64thread.c
+@@ -0,0 +1,24 @@
++/*
++ * x86-64 only. ARM64EC callers retain Wine's original definitions.
++ * Offsets verified against Wine's own TEB and PEB declarations below.
++ */
++#if 0
++#pragma makedep arm64ec_x64
++#endif
++#ifdef __arm64ec_x64__
++#include <stdarg.h>
++#include "windef.h"
++#include "winbase.h"
++#include "winternl.h"
++#include "wine/asm.h"
++#include <stddef.h>
++_Static_assert(offsetof(TEB,ClientId.UniqueThread)==0x48, "TEB ID");
++_Static_assert(offsetof(TEB,LastErrorValue)==0x68, "TEB last error");
++_Static_assert(offsetof(TEB,TlsSlots)==0x1480, "TLS inline");
++_Static_assert(offsetof(TEB,TlsExpansionSlots)==0x1780, "TLS extended");
++_Static_assert(TLS_MINIMUM_AVAILABLE==64, "inline count");
++_Static_assert(sizeof(((PEB*)0)->TlsExpansionBitmapBits)*8==1024, "extended count");
++_Static_assert(sizeof(void*)==8, "x64 only");
++_Static_assert(ERROR_SUCCESS==0 && ERROR_INVALID_PARAMETER==87, "errors");
++__ASM_GLOBAL_FUNC( "EXP+#TlsGetValue", "movl %ecx, %ecx\n\tmovl $0, %gs:0x68\n\tcmpl $64, %ecx\n\tjae 1f\n\tmovq %gs:0x1480(,%rcx,8), %rax\n\tret\n\t1:\n\tsubl $64, %ecx\n\tcmpl $1024, %ecx\n\tjae 2f\n\tmovq %gs:0x1780, %rax\n\ttestq %rax, %rax\n\tjz 3f\n\tmovq (%rax,%rcx,8), %rax\n\t3:\n\tret\n\t2:\n\tmovl $87, %gs:0x68\n\txorl %eax, %eax\n\tret" )
++#endif
+diff --git a/wine/dlls/ucrtbase/Makefile.in b/wine/dlls/ucrtbase/Makefile.in
+index 0d6522b..a33ce2f 100644
+--- a/wine/dlls/ucrtbase/Makefile.in
++++ b/wine/dlls/ucrtbase/Makefile.in
+@@ -48,4 +48,5 @@ SOURCES = \
+ 	thread.c \
+ 	time.c \
+ 	undname.c \
+-	wcs.c
++	wcs.c \
++	x64classify.c
+diff --git a/wine/dlls/ucrtbase/x64classify.c b/wine/dlls/ucrtbase/x64classify.c
+new file mode 100644
+index 0000000..b522640
+--- /dev/null
++++ b/wine/dlls/ucrtbase/x64classify.c
+@@ -0,0 +1,17 @@
++/*
++ * Integer-only x64 entry points following BCD's x64math convention.
++ * The Wine ARM64EC functions and their EC import redirections stay native.
++ * Semantics follow dlls/msvcrt/math.c at 41b95aa2. Generated by apply.py.
++ */
++#if 0
++#pragma makedep arm64ec_x64
++#endif
++#ifdef __arm64ec_x64__
++#include "wine/asm.h"
++__ASM_GLOBAL_FUNC( "EXP+#_finite", "pextrw $3, %xmm0, %eax\n\tandl $0x7ff0, %eax\n\tsubl $0x7ff0, %eax\n\tshrl $31, %eax\n\tret" )
++__ASM_GLOBAL_FUNC( "EXP+#_finitef", "pextrw $1, %xmm0, %eax\n\tandl $0x7f80, %eax\n\tsubl $0x7f80, %eax\n\tshrl $31, %eax\n\tret" )
++__ASM_GLOBAL_FUNC( "EXP+#_isnan", "movq %xmm0, %rdx\n\tmovabsq $0xffe0000000000000, %rcx\n\taddq %rdx, %rdx\n\txorl %eax, %eax\n\tcmpq %rdx, %rcx\n\tsetb %al\n\tret" )
++__ASM_GLOBAL_FUNC( "EXP+#_isnanf", "movd %xmm0, %edx\n\tandl $0x7fffffff, %edx\n\tmovl $0x7f800000, %eax\n\tsubl %edx, %eax\n\tshrl $31, %eax\n\tret" )
++__ASM_GLOBAL_FUNC( "EXP+#_fpclass", "movq %xmm0, %rdx\n\tmovq %rdx, %rcx\n\tshrq $52, %rcx\n\tandl $2047, %ecx\n\tsubl $1, %ecx\n\tcmpl $2045, %ecx\n\tja 1f\n\tmovl $256, %eax\n\tmovl $8, %ecx\n\ttestq %rdx, %rdx\n\tcmovsl %ecx, %eax\n\tret\n\t1:\n\ttestl %ecx, %ecx\n\tjns 2f\n\tmovq %rdx, %rcx\n\taddq %rcx, %rcx\n\tjz 3f\n\tmovl $128, %eax\n\tmovl $16, %ecx\n\ttestq %rdx, %rdx\n\tcmovsl %ecx, %eax\n\tret\n\t3:\n\tmovl $64, %eax\n\tmovl $32, %ecx\n\ttestq %rdx, %rdx\n\tcmovsl %ecx, %eax\n\tret\n\t2:\n\tmovq %rdx, %rax\n\tshlq $12, %rax\n\tjz 4f\n\tshrq $63, %rax\n\taddl $1, %eax\n\tret\n\t4:\n\tmovl $512, %eax\n\tmovl $4, %ecx\n\ttestq %rdx, %rdx\n\tcmovsl %ecx, %eax\n\tret" )
++__ASM_GLOBAL_FUNC( "EXP+#_fpclassf", "movd %xmm0, %edx\n\tmovl %edx, %ecx\n\tshrl $23, %ecx\n\tandl $255, %ecx\n\tsubl $1, %ecx\n\tcmpl $253, %ecx\n\tja 1f\n\tmovl $256, %eax\n\tmovl $8, %ecx\n\ttestl %edx, %edx\n\tcmovsl %ecx, %eax\n\tret\n\t1:\n\ttestl %ecx, %ecx\n\tjns 2f\n\tmovl %edx, %ecx\n\taddl %ecx, %ecx\n\tjz 3f\n\tmovl $128, %eax\n\tmovl $16, %ecx\n\ttestl %edx, %edx\n\tcmovsl %ecx, %eax\n\tret\n\t3:\n\tmovl $64, %eax\n\tmovl $32, %ecx\n\ttestl %edx, %edx\n\tcmovsl %ecx, %eax\n\tret\n\t2:\n\tmovl %edx, %eax\n\tshll $9, %eax\n\tjz 4f\n\tshrl $31, %eax\n\taddl $1, %eax\n\tret\n\t4:\n\tmovl $512, %eax\n\tmovl $4, %ecx\n\ttestl %edx, %edx\n\tcmovsl %ecx, %eax\n\tret" )
++#endif

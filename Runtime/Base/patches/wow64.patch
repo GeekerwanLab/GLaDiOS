@@ -1,0 +1,838 @@
+diff --git a/FEX/External/rpmalloc/rpmalloc/rpmalloc.c b/FEX/External/rpmalloc/rpmalloc/rpmalloc.c
+index 3cbb74e..9c10f0f 100644
+--- a/FEX/External/rpmalloc/rpmalloc/rpmalloc.c
++++ b/FEX/External/rpmalloc/rpmalloc/rpmalloc.c
+@@ -1037,6 +1037,7 @@ ios_fex_band_select(ios_valloc2_t valloc2) {
+ 	i = ios_va_cat(buf, i, " -- the usable ceiling is TASK_VM_INFO.max_address, which is far lower\n");
+ 	ios_va_emit(buf, i);
+ 
++	uintptr_t bcd_wow_first_probe = 0;
+ 	for (c = 0; c < (int)(sizeof(cand) / sizeof(cand[0])); ++c) {
+ 		MEM_ADDRESS_REQUIREMENTS req;
+ 		MEM_EXTENDED_PARAMETER param;
+@@ -1053,6 +1054,7 @@ ios_fex_band_select(ios_valloc2_t valloc2) {
+ 		 * walk: on 26.x the walk reports [0x70,0x80) as 65536 MB FREE with all
+ 		 * four slots CLEAR while the kernel refuses every mapping in it. */
+ 		probe = valloc2(GetCurrentProcess(), 0, 0x10000, MEM_RESERVE, PAGE_NOACCESS, &param, 1);
++		if (!c) bcd_wow_first_probe = (uintptr_t)probe;
+ 
+ 		i = ios_va_cat(buf, 0, "[va-profile] ml706 cand");
+ 		buf[i++] = (char)('0' + c);
+@@ -1170,6 +1172,64 @@ ios_fex_band_select(ios_valloc2_t valloc2) {
+ 		}
+ 	}
+ 
++/*
++ * SPDX-License-Identifier: GPL-3.0-only
++ * Copyright 2026 thebcd69 (BCD)
++ * BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
++ * Applied only to a disposable copy of rpmalloc during the Wine 12 build.
++ */
++#if defined(__aarch64__) && !defined(__arm64ec__) && !defined(_M_ARM64EC)
++	/* Modified by BCD 2026-12-17. Wine 12 experimental WoW64.
++	 * A displaced 16 GiB reservation on a wide host can straddle 512 GiB.
++	 * With no band, retain the original last resort. If even the first
++	 * 64 KiB probe landed inside the clipped reservation, the selector
++	 * can also succeed but strand all later users in a tiny prefix.
++	 * Validate 1 GiB entirely in the omitted tail before handing the
++	 * published range to all three allocators. Leave other bands alone. */
++	const uintptr_t split = 0x8000000000ULL;
++	const int clipped = ios_fex_band_base == 0x7c00000000ULL &&
++	                    ios_fex_band_end == split - 1 &&
++	                    bcd_wow_first_probe > ios_fex_band_base &&
++	                    bcd_wow_first_probe < split;
++	if (!ios_fex_band_base || clipped) {
++		HMODULE nt = GetModuleHandleW(L"ntdll.dll");
++		const uintptr_t* lo = nt ? (const uintptr_t*)(void*)GetProcAddress(nt, "ios_fex_arena_base") : NULL;
++		const uintptr_t* hi = nt ? (const uintptr_t*)(void*)GetProcAddress(nt, "ios_fex_arena_end") : NULL;
++		const uintptr_t base = lo ? *lo : 0;
++		const uintptr_t end = hi ? *hi : 0;
++		const uintptr_t floor = clipped ? split : base;
++		if ((clipped ? (base > ios_fex_band_base && bcd_wow_first_probe >= base)
++		             : (base > 0x7fc0000000ULL && base < split)) &&
++		    end > floor && end - floor >= 0x40000000 &&
++		    end > base &&
++		    end - base == 0x400000000ULL && !(base & 0xffff) &&
++		    end - 1 <= (uintptr_t)si.lpMaximumApplicationAddress) {
++			MEM_ADDRESS_REQUIREMENTS req;
++			MEM_EXTENDED_PARAMETER param;
++			void* probe;
++			memset(&req, 0, sizeof(req));
++			memset(&param, 0, sizeof(param));
++			req.Alignment = 0x10000;
++			req.LowestStartingAddress = (PVOID)floor;
++			req.HighestEndingAddress = (PVOID)(end - 1);
++			param.Type = MemExtendedParameterAddressRequirements;
++			param.Pointer = &req;
++			probe = valloc2(GetCurrentProcess(), 0, 0x40000000, MEM_RESERVE, PAGE_NOACCESS, &param, 1);
++			if (probe) {
++				uintptr_t got = (uintptr_t)probe;
++				if (VirtualFree(probe, 0, MEM_RELEASE) && got >= floor && got <= end - 0x40000000 &&
++				    !(got & 0xffff)) {
++					ios_fex_band_base = base;
++					ios_fex_band_end = end - 1;
++					i = ios_va_cat(buf, 0, clipped ?
++					    "[va-profile] bcd12 verified the full WoW64 arena with a 1 GiB tail reservation\n" :
++					    "[va-profile] bcd12 verified the relocated WoW64 arena with a 1 GiB reservation\n");
++					ios_va_emit(buf, i);
++				}
++			}
++		}
++	}
++#endif
+ 	if (ios_fex_band_base) {
+ 		i = ios_va_cat(buf, 0, "[va-profile] ml706 SELECTED base=");
+ 		i = ios_va_hex(buf, i, ios_fex_band_base);
+diff --git a/FEX/FEXCore/Source/Interface/Core/Core.cpp b/FEX/FEXCore/Source/Interface/Core/Core.cpp
+index bbbef68..53f09a3 100644
+--- a/FEX/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEX/FEXCore/Source/Interface/Core/Core.cpp
+@@ -562,6 +562,9 @@ void ContextImpl::InitializeCompiler(FEXCore::Core::InternalThreadState* Thread)
+   Thread->CurrentFrame->State.L1Mask = Thread->LookupCache->GetScaledL1PointerMask();
+ 
+   Thread->CurrentFrame->Pointers.L2Pointer = Thread->LookupCache->GetPagePointer();
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  Thread->CurrentFrame->BcdSecondaryPtr = Thread->LookupCache->GetBcdSecondary();
++#endif
+ 
+   Dispatcher->InitThreadPointers(Thread);
+ 
+@@ -896,6 +899,22 @@ extern "C" void FEX_MadeiraIRCapMark(uint64_t GuestRIP);
+ extern "C" void FEX_MadeiraIRCapClear();
+ extern "C" uint64_t FEX_MadeiraIRCapCurrentRIP();
+ 
++// moffs-rip-v1 madeira-bcd (tools/patch-fex-ios-moffs-rip.py, round 630, Unreal Gold): env MADEIRA_FEX_MOFFS_RIP=1 gives MOV moffs
++// (opcodes A0-A3) a guest-RIP entry like every other memory instruction. CanHaveSideEffects knows the GPR/RIP/SIB memory operands
++// but not the literal address of MOV moffs, so the inline self-modifying-code handler resumed in front of such a store and ran the
++// register-only instructions before it twice. The entry emits no host instruction. Unset or any other value: unchanged. Read once.
++static bool MadeiraMoffsRip(const FEXCore::X86Tables::X86InstInfo* TableInfo) {
++  static const bool On = [] {
++    const char* Env = getenv("MADEIRA_FEX_MOFFS_RIP");
++    const bool Value = Env && Env[0] == '1' && Env[1] == '\0';
++    if (Value) {
++      LogMan::Msg::IFmt("[fex-moffs] MADEIRA_FEX_MOFFS_RIP=1: MOV moffs instructions record their guest RIP");
++    }
++    return Value;
++  }();
++  return On && TableInfo && (TableInfo->Flags & FEXCore::X86Tables::InstFlags::FLAGS_MEM_OFFSET);
++}
++
+ ContextImpl::GenerateIRResult
+ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP, bool ExtendedDebugInfo, uint64_t MaxInst) {
+   FEXCORE_PROFILE_SCOPED("GenerateIR");
+@@ -1069,7 +1088,8 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
+         // that more explicitly later.
+         Thread->OpDispatcher->FlushRegisterCache(true);
+ 
+-        if (ExtendedDebugInfo || Thread->OpDispatcher->CanHaveSideEffects(TableInfo, DecodedInfo)) {
++        if (ExtendedDebugInfo || Thread->OpDispatcher->CanHaveSideEffects(TableInfo, DecodedInfo) ||
++            MadeiraMoffsRip(TableInfo)) { // madeira-bcd: MADEIRA_FEX_MOFFS_RIP=1 (tools/patch-fex-ios-moffs-rip.py)
+           Thread->OpDispatcher->_GuestOpcode(InstAddress - GuestRIP);
+         }
+ 
+diff --git a/FEX/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp b/FEX/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+index 714c6dc..855f29c 100644
+--- a/FEX/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
++++ b/FEX/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+@@ -210,6 +210,14 @@ void Dispatcher::EmitDispatcher() {
+     // ARM64EC target (never in L1) take the loop top as before.
+     ldrb(TMP1, STATE_PTR(CpuStateFrame, State.flags[X86State::RFLAG_TF_RAW_LOC]));
+     (void)cbnz(ARMEmitter::Size::i32Bit, TMP1, &LoopTop);
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++    if (FEXCore::BcdFold) {
++      ldp<ARMEmitter::IndexType::OFFSET>(TMP1, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++      eor(ARMEmitter::Size::i64Bit, TMP4, EC_CALL_CHECKER_PC_REG, EC_CALL_CHECKER_PC_REG, ARMEmitter::ShiftType::LSR, 17);
++      and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, TMP4, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(sizeof(LookupCache::LookupCacheEntry)));
++    } else
++#endif
++    {
+     ldp<ARMEmitter::IndexType::OFFSET>(TMP1, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
+     and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, EC_CALL_CHECKER_PC_REG, ARMEmitter::ShiftType::LSL,
+          FEXCore::ilog2(sizeof(LookupCache::LookupCacheEntry)));
+@@ -310,6 +318,14 @@ void Dispatcher::EmitDispatcher() {
+    * preserved); no flag-setting instructions (NZCV must survive here). */
+   {
+     ARMEmitter::ForwardLabel L1Miss;
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++    if (FEXCore::BcdFold) {
++      ldp<ARMEmitter::IndexType::OFFSET>(TMP1, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++      eor(ARMEmitter::Size::i64Bit, TMP4, RipReg, RipReg, ARMEmitter::ShiftType::LSR, 17);
++      and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, TMP4, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(sizeof(LookupCache::LookupCacheEntry)));
++    } else
++#endif
++    {
+     ldp<ARMEmitter::IndexType::OFFSET>(TMP1, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
+     // Entry address = L1Pointer + ((RIP << ilog2(entry size)) & pre-scaled mask)
+     and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, RipReg, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(sizeof(LookupCache::LookupCacheEntry)));
+@@ -324,6 +340,25 @@ void Dispatcher::EmitDispatcher() {
+   }
+ 
+   if (DisableL2Cache()) {
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++    if (FEXCore::BcdSecond) {
++      // Existing L1 miss. TMP1/2/4 are the scratch registers of the same path.
++      // A miss keeps RIP and NZCV intact. No stack or translated code changes.
++      using S = FEXCore::BcdSecondary;
++      ldr(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, BcdSecondaryPtr));
++      (void)cbz(ARMEmitter::Size::i64Bit, TMP1, &NoBlock);
++      (void)cbz(ARMEmitter::Size::i64Bit, RipReg, &NoBlock);
++      eor(ARMEmitter::Size::i64Bit, TMP2, RipReg, RipReg, ARMEmitter::ShiftType::LSR, S::Order);
++      and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, S::Mask);
++      add(TMP1, TMP1, TMP2, ARMEmitter::ShiftType::LSL, 4);
++      ldar(TMP2, TMP1);
++      sub(TMP2, TMP2, RipReg);
++      (void)cbnz(ARMEmitter::Size::i64Bit, TMP2, &NoBlock);
++      ldr(TMP4, TMP1, 8);
++      (void)cbz(ARMEmitter::Size::i64Bit, TMP4, &NoBlock);
++      br(TMP4);
++    }
++#endif
+     (void)b(&NoBlock);
+   } else {
+     // This is the block cache lookup routine
+@@ -370,6 +405,15 @@ void Dispatcher::EmitDispatcher() {
+       // If we've made it here then we have a real compiled block
+       {
+         // update L1 cache
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++        if (FEXCore::BcdFold) {
++          ldr(TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Mask));
++          eor(ARMEmitter::Size::i64Bit, TMP1, RipReg.R(), RipReg.R(), ARMEmitter::ShiftType::LSR, 17);
++          and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, TMP1, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(sizeof(LookupCache::LookupCacheEntry)));
++          ldr(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++        } else
++#endif
++        {
+         ldp<ARMEmitter::IndexType::OFFSET>(TMP1, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
+ 
+         // Calculate (tmp1 + ((ripreg & L1_ENTRIES_MASK) << 4)) for the address
+@@ -760,6 +804,17 @@ void Dispatcher::EmitDispatcher() {
+       add(ARMEmitter::Size::i64Bit, TMP3, TMP3, rip_offset);
+     }
+ 
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++    if (FEXCore::BcdFold) {
++      ldr(TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Mask));
++      eor(ARMEmitter::Size::i64Bit, TMP1, TMP3, TMP3, ARMEmitter::ShiftType::LSR, 17);
++      and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, TMP1, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(sizeof(LookupCache::LookupCacheEntry)));
++      ldr(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++    } else
++#endif
++    {
++    ldp<ARMEmitter::IndexType::OFFSET>(TMP1, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++
+     // Calculate (tmp1 + ((ripreg & L1_ENTRIES_MASK) << 4)) for the address
+     // L1Mask is pre-shifted.
+     and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, TMP3, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(sizeof(LookupCache::LookupCacheEntry)));
+diff --git a/FEX/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp b/FEX/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+index e934334..cca2379 100644
+--- a/FEX/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
++++ b/FEX/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+@@ -365,6 +365,15 @@ DEF_OP(ExitFunction) {
+ #endif // !FEX_CALLRET_STACK_UNUSED
+ 
+     // L1 Cache
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++    if (FEXCore::BcdFold) {
++      ldr(TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Mask));
++      eor(ARMEmitter::Size::i64Bit, TMP1, RipReg, RipReg, ARMEmitter::ShiftType::LSR, 17);
++      and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, TMP1, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(sizeof(LookupCache::LookupCacheEntry)));
++      ldr(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++    } else
++#endif
++    {
+     ldp<ARMEmitter::IndexType::OFFSET>(TMP1, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
+ 
+     // Calculate (tmp1 + ((ripreg & L1_ENTRIES_MASK) << 4)) for the address
+diff --git a/FEX/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp b/FEX/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
+index b8ca359..15ee6dd 100644
+--- a/FEX/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
++++ b/FEX/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
+@@ -21,6 +21,9 @@ $end_info$
+ #include <FEXCore/Core/SignalDelegator.h>
+ #include <FEXCore/Debug/InternalThreadState.h>
+ #include <FEXCore/Utils/EnumUtils.h>
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++namespace FEXCore { extern bool BcdTimedPause; }
++#endif
+ 
+ namespace FEXCore::CPU {
+ 
+@@ -344,6 +347,14 @@ DEF_OP(RDRAND) {
+ }
+ 
+ DEF_OP(Yield) {
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  if (FEXCore::BcdTimedPause) {
++    // A bounded hint. Do not rely on the duration or remove the original YIELD.
++    mrs(TMP1, ARMEmitter::SystemRegister::CNTVCT_EL0);
++    add(ARMEmitter::Size::i64Bit, TMP1, TMP1, 32);
++    wfet(TMP1);
++  }
++#endif
+   yield();
+ }
+ 
+diff --git a/FEX/FEXCore/Source/Interface/Core/LookupCache.cpp b/FEX/FEXCore/Source/Interface/Core/LookupCache.cpp
+index 1b93edb..da2b1d2 100644
+--- a/FEX/FEXCore/Source/Interface/Core/LookupCache.cpp
++++ b/FEX/FEXCore/Source/Interface/Core/LookupCache.cpp
+@@ -19,6 +19,12 @@ $end_info$
+ #endif
+ 
+ namespace FEXCore {
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++bool BcdMemoRequested = false;
++bool BcdFold = false;
++bool BcdSecond = false;
++unsigned BcdGrowth=0;
++#endif
+ GuestToHostMap::GuestToHostMap()
+   : BlockLinks_mbr {"FEXMem_BlockLinks"} {
+   BlockLinks_pma = fextl::make_unique<std::pmr::polymorphic_allocator<std::byte>>(&BlockLinks_mbr);
+@@ -116,6 +122,12 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+     L1Pointer = AllocationBase;
+   }
+   FEXCore::Allocator::VirtualName("FEXMem_Lookup_L1", reinterpret_cast<void*>(L1Pointer), MAX_L1_SIZE);
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  if (!L2Enabled && BcdSecond) {
++    void *storage = FEXCore::Allocator::aligned_alloc(alignof(BcdSecondary), sizeof(BcdSecondary));
++    if (storage) BcdAlt = ::new (storage) BcdSecondary();
++  }
++#endif
+ 
+   {
+     const uint64_t Live = LookupCacheLive.fetch_add(1, std::memory_order_relaxed) + 1;
+@@ -126,6 +138,13 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+                       L2Enabled ? "full-l2" : "l1-only", AllocationSize >> 20, Live, Cum, Bytes >> 20, TotalCacheSize >> 20);
+   }
+ 
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  if (!L2Enabled && BcdMemoRequested) {
++    // Allocation failure keeps the original reverse map path.
++    void *storage = FEXCore::Allocator::aligned_alloc(alignof(BcdMembership), sizeof(BcdMembership));
++    if (storage) BcdRecent = ::new (storage) BcdMembership();
++  }
++#endif
+   VirtualMemSize = ctx->Config.VirtualMemSize;
+ 
+   if (DynamicL1Cache()) {
+@@ -152,6 +171,18 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+ }
+ 
+ LookupCache::~LookupCache() {
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  if (BcdRecent) {
++    BcdRecent->~BcdMembership();
++    FEXCore::Allocator::aligned_free(BcdRecent);
++  }
++#endif
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  if (BcdAlt) {
++    BcdAlt->~BcdSecondary();
++    FEXCore::Allocator::aligned_free(BcdAlt);
++  }
++#endif
+   // ml606: free what was actually mapped. PagePointer/TotalCacheSize only
+   // describe the full layout and are wrong (PagePointer is 0) in L1-only mode.
+   FEXCore::Allocator::VirtualFree(reinterpret_cast<void*>(AllocationBase), AllocationSize);
+@@ -181,12 +212,18 @@ void LookupCache::ClearL2Cache(const FEXCore::LookupCacheBaseLockToken& lk) {
+ }
+ 
+ void LookupCache::ClearThreadLocalCaches(const LookupCacheWriteLockToken&) {
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  if (BcdAlt) BcdAlt->Reset();
++#endif
+   // TODO: Preserve code cache entries?
+   // ml606: clear exactly what is mapped. In L1-only mode that is the L1 array
+   // alone; using TotalCacheSize here would decommit 48MB we never allocated.
+   FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(AllocationBase), AllocationSize, false);
+ 
+   // TODO: Rename this member to avoid confusion with code caching
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  if (BcdRecent) BcdRecent->Reset();
++#endif
+   CachedCodePages.clear();
+ }
+ 
+diff --git a/FEX/FEXCore/Source/Interface/Core/LookupCache.h b/FEX/FEXCore/Source/Interface/Core/LookupCache.h
+index eed3fc6..042746c 100644
+--- a/FEX/FEXCore/Source/Interface/Core/LookupCache.h
++++ b/FEX/FEXCore/Source/Interface/Core/LookupCache.h
+@@ -21,6 +21,16 @@
+ #include <mutex>
+ 
+ namespace FEXCore {
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++extern bool BcdFold;
++#endif
++// A process-lifetime setting, established before the first compiled block.
++static inline uint64_t BcdLookupIndex(uint64_t A, uint64_t Mask) {
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  if(BcdFold) A ^= A >> 17;
++#endif
++  return A & Mask;
++}
+ struct LookupCacheBaseLockToken {
+ protected:
+   // Protected constructor - only derived classes can construct
+@@ -183,6 +193,101 @@ struct GuestToHostMap {
+   void ClearCache(const LookupCacheWriteLockToken&);
+ };
+ 
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++extern bool BcdSecond;
++extern unsigned BcdGrowth;
++// An early change from N to 2*N rows costs N additional slots. Charge
++// each early promotion only once. Never credit a shrink or a destroyed thread.
++// Exhaustion leaves every normal time-based promotion and shrink unchanged.
++// The budget is per loaded module, not a cap on total memory or table size.
++inline std::atomic<uint32_t> BcdRemainingRows {1U << 20};
++static_assert(std::atomic<uint32_t>::is_always_lock_free);
++static inline bool BcdCanGrow(uint64_t rows) {
++  if (rows < 8192 || rows > 65536 || (rows & (rows-1))) return false;
++  uint32_t left = BcdRemainingRows.load(std::memory_order_relaxed);
++  while (rows <= left) {
++    if (BcdRemainingRows.compare_exchange_strong(left, left - static_cast<uint32_t>(rows), std::memory_order_relaxed)) {
++      return true;
++    }
++  }
++  return false;
++}
++static inline bool BcdBurst(unsigned policy, uint64_t count, uint64_t entries, int64_t period,
++                            uint64_t inc, uint64_t dec) {
++  if (!policy || policy>7 || inc!=250 || dec!=50 || count<inc ||
++      period<0 || period>=1000000000 || entries<8192 || entries>=131072 ||
++      (entries&(entries-1))) return false;
++  if (policy==6 && entries>=32768) return false;
++  if (policy==7 && entries>=65536) return false;
++  const uint64_t goal = policy==5 ? entries/4 : policy==4 ? entries/16 :
++                        policy==3 ? 8192u : policy==2 ? 2048u : 512u;
++  return count>=goal;
++}
++// A small, independently indexed backup to the direct-mapped dispatch cache.
++// It is never persisted. Per owner thread, same lifetime, lock and invalidation
++// as the L1. The guest tag is compared in full in the dispatcher on every hit.
++struct alignas(64) BcdSecondary {
++  static constexpr size_t Order = 13;
++  struct Slot { uintptr_t Guest, Host; };
++  static_assert(sizeof(Slot)==16 && offsetof(Slot,Guest)==0 && offsetof(Slot,Host)==8);
++  static constexpr size_t Mask = (1U << Order) - 1;
++  Slot Table[Mask+1] {};
++  static constexpr size_t Index(uintptr_t A) { return (A ^ (A >> Order)) & Mask; }
++  void Publish(uintptr_t Guest, uintptr_t Host) {
++    if (!Guest || !Host) return;
++    auto &v=Table[Index(Guest)];
++    __atomic_store_n(&v.Guest, uintptr_t{0}, __ATOMIC_RELEASE);
++    __atomic_store_n(&v.Host, Host, __ATOMIC_RELEASE);
++    __atomic_store_n(&v.Guest, Guest, __ATOMIC_RELEASE);
++  }
++  void Forget(uintptr_t Guest) {
++    auto &v=Table[Index(Guest)];
++    if (__atomic_load_n(&v.Guest, __ATOMIC_RELAXED) == Guest)
++      __atomic_store_n(&v.Guest, uintptr_t{0}, __ATOMIC_RELEASE);
++  }
++  void Reset() {
++    for (auto &v : Table) __atomic_store_n(&v.Guest, uintptr_t{0}, __ATOMIC_RELEASE);
++  }
++};
++static_assert(offsetof(BcdSecondary, Table)==0);
++
++#endif
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++// SPDX-License-Identifier: GPL-3.0-only
++// A hint for the *membership* (page,address), not a translation or a pointer.
++// The full page number follows from Address for the common same-page case.
++// If a block touches multiple pages all other page associations are inserted
++// into the authoritative tree normally. Existing LookupCache lock discipline.
++struct alignas(64) BcdMembership {
++  static constexpr unsigned Order = 13;
++  struct alignas(16) Row { uint64_t First, Second; };
++  Row Table[1u << Order] {};
++  static constexpr unsigned Index(uint64_t A) {
++    return static_cast<unsigned>((A * 0x9e3779b97f4a7c15ULL) >> (64 - Order));
++  }
++  void Forget(uint64_t A, uint64_t Page) {
++    if ((A >> 12) != Page) return;
++    Row& R = Table[Index(A)];
++    if (R.First == A) R.First = 0;
++    if (R.Second == A) R.Second = 0;
++  }
++  void Reset() { for (Row& R : Table) R = {}; }
++  template<class ReverseMap>
++  bool Register(ReverseMap& Reverse, uint64_t A, uint64_t Page) {
++    if (!A || (A >> 12) != Page) {
++      Reverse[Page].insert(A);
++      return true;
++    }
++    Row& R = Table[Index(A)];
++    if (R.First == A || R.Second == A) return false;
++    Reverse[Page].insert(A);
++    if (R.First) R.Second = R.First;
++    R.First = A;
++    return true;
++  }
++};
++static_assert(sizeof(BcdMembership) == 128 * 1024);
++#endif
+ class LookupCache {
+ public:
+   struct LookupCacheEntry {
+@@ -192,6 +297,9 @@ public:
+ 
+   LookupCache(FEXCore::Context::ContextImpl* CTX);
+   ~LookupCache();
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  uintptr_t GetBcdSecondary() const { return reinterpret_cast<uintptr_t>(BcdAlt); }
++#endif
+ 
+   // Swaps out the underlying GuestToHostMap and clears all associated caches.
+   // This interface requires the previous CodeBuffer to be provided despite not using it. This ensures the shared write lock is still valid.
+@@ -285,7 +393,17 @@ public:
+ #endif
+     const auto CurrentTime = std::chrono::system_clock::now();
+     const auto Period = CurrentTime - LastPeriod;
+-    if (Period >= SamplePeriod) {
++    bool BcdQuick=false;
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++    if (BcdGrowth && BcdSecond && BcdFold && BcdAlt && DisableL2Cache() && Period<SamplePeriod && CurrentTime>=LastPeriod) {
++      static_assert(sizeof(LookupCacheEntry) == 16);
++      BcdQuick=BcdBurst(BcdGrowth,L2L3CacheHits,CurrentL1Entries,
++                        std::chrono::duration_cast<std::chrono::nanoseconds>(Period).count(),
++                        DynamicL1CacheIncreaseCountHeuristic(),DynamicL1CacheDecreaseCountHeuristic()) &&
++               BcdCanGrow(CurrentL1Entries);
++    }
++#endif
++    if (Period >= SamplePeriod || BcdQuick) {
+       // If larger than the sample period then check if we need to increase L1 cache size.
+       const double AveragePerSecond = static_cast<double>(L2L3CacheHits) /
+                                       (BcdQuick ? 1000.0 : static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(Period).count())) * 1000.0;
+@@ -356,6 +474,9 @@ public:
+ 
+   // Invalidates L1/L2 for a given guest block
+   void InvalidateCache(uint64_t Address, const LookupCacheWriteLockToken& lk) {
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++    if (BcdAlt) BcdAlt->Forget(Address);
++#endif
+     // Do L1
+ #if defined(_WIN32)
+     // A dynamic L1 changes size, and an entry stays at the index the size of its time gave it: check
+@@ -406,6 +527,9 @@ public:
+ 
+     for (auto it = lower; it != upper; it++) {
+       for (const auto& Entry : it->second) {
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++        if (BcdRecent) BcdRecent->Forget(Entry, it->first);
++#endif
+         InvalidateCache(Entry, lk);
+       }
+     }
+@@ -452,14 +576,26 @@ public:
+   }
+ 
+ private:
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  BcdSecondary *BcdAlt {};
++#endif
+   void AddL1Entry(uint64_t GuestAddress, uint64_t HostCode) {
+     auto& L1Entry = reinterpret_cast<LookupCacheEntry*>(L1Pointer)[BcdLookupIndex(GuestAddress, L1PointerMask)];
+     L1Entry.GuestCode = GuestAddress;
+     L1Entry.HostCode = HostCode;
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++    if (BcdAlt) BcdAlt->Publish(GuestAddress, HostCode);
++#endif
+   }
+ 
+   void CacheBlockMapping(uint64_t Address, const GuestToHostMap::BlockEntry& Entry, bool L1Only, const LookupCacheBaseLockToken& lk) {
+     for (const auto& CodePage : Entry.CodePages) {
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++      if (BcdRecent) {
++        BcdRecent->Register(CachedCodePages, Address, CodePage >> 12);
++        continue;
++      }
++#endif
+       CachedCodePages[CodePage >> 12].insert(Address);
+     }
+ 
+@@ -515,6 +651,9 @@ private:
+ 
+   // Maps from a page index to all blocks in the page that have at some point been fetched into L1/L2
+   fextl::map<uint64_t, fextl::robin_set<uint64_t>> CachedCodePages;
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  BcdMembership *BcdRecent {};
++#endif
+ 
+   uintptr_t PagePointer;
+   uintptr_t PageMemory;
+diff --git a/FEX/FEXCore/include/FEXCore/Core/CoreState.h b/FEX/FEXCore/include/FEXCore/Core/CoreState.h
+index 5074857..f4ea696 100644
+--- a/FEX/FEXCore/include/FEXCore/Core/CoreState.h
++++ b/FEX/FEXCore/include/FEXCore/Core/CoreState.h
+@@ -563,12 +563,24 @@ struct CpuStateFrame {
+    * Kept separate from ARM64EC's mm state. */
+   alignas(16) uint64_t x87_exact_int[8][2] {};
+   uint32_t x87_exact_valid {};
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  // In the existing, aligned padding behind the x87 fields.
++  uintptr_t BcdSecondaryPtr {};
++#endif
+   // madeira-bcd x87-exact: added }
+ };
+ // madeira-bcd x87-exact: added {
+ // The JIT addresses both from STATE (LoadContext / StoreContext immediates; a release build does not check the range): a
+ // 32-bit access reaches 16380, a 64-bit one 32760.
+ static_assert(offsetof(CpuStateFrame, State) == 0, "STATE is the frame and the CPU state");
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++static_assert(offsetof(CpuStateFrame, BcdSecondaryPtr) == offsetof(CpuStateFrame, x87_exact_valid) + 8);
++static_assert(offsetof(CpuStateFrame, BcdSecondaryPtr) + 8 <= sizeof(CpuStateFrame));
++static_assert(sizeof(CpuStateFrame) == 4096);
++static_assert((offsetof(CpuStateFrame, x87_exact_valid) + 3) / alignof(CpuStateFrame) ==
++              (sizeof(CpuStateFrame) - 1) / alignof(CpuStateFrame));
++static_assert(offsetof(CpuStateFrame, BcdSecondaryPtr) < 32768);
++#endif
+ static_assert(offsetof(CpuStateFrame, x87_exact_valid) % 4 == 0 && offsetof(CpuStateFrame, x87_exact_valid) <= 16380,
+               "x87_exact_valid must be in LoadContext's 32-bit immediate range");
+ static_assert(offsetof(CpuStateFrame, x87_exact_int) % 16 == 0 &&
+diff --git a/FEX/Source/Windows/Common/InvalidationTracker.cpp b/FEX/Source/Windows/Common/InvalidationTracker.cpp
+index c59878f..6e009ea 100644
+--- a/FEX/Source/Windows/Common/InvalidationTracker.cpp
++++ b/FEX/Source/Windows/Common/InvalidationTracker.cpp
+@@ -45,6 +45,21 @@ uint64_t InvalidationTracker::OwnedSharedMutex::Self() {
+ static std::atomic<uint64_t> NestedNotificationSkips {0};
+ static std::atomic<uint64_t> NestedNotificationSkipsReported {0};
+ 
++// section-skip-v1 madeira-bcd (tools/patch-fex-ios-section-skip.py): MADEIRA_FEX_SECTION_SKIP=1 turns on the skip for unmapped sections that
++// were never executable (InvalidateContainingSection). Exactly "1"; off otherwise. Read once.
++static bool SectionSkipEnabled() {
++  static const bool Enabled = [] {
++    const char* Env = getenv("MADEIRA_FEX_SECTION_SKIP");
++    const bool On = Env && Env[0] == '1' && !Env[1];
++    if (On) {
++      LogMan::Msg::EFmt("[iOS-xrem] madeira-bcd section-skip=1 (MADEIRA_FEX_SECTION_SKIP=1): an unmapped section that was never "
++                        "executable takes no invalidation");
++    }
++    return On;
++  }();
++  return Enabled;
++}
++
+ #if !defined(ARCHITECTURE_arm64ec)
+ InvalidationTracker::InvalidationTracker(FEXCore::Context::Context& CTX,
+                                          const std::unordered_map<DWORD, FEXCore::Core::InternalThreadState*>& Threads, uint64_t GuestBase)
+@@ -503,6 +518,9 @@ InvalidationTracker::InvalidateContainingSectionResult InvalidationTracker::Inva
+     }
+     XIntervals.Remove({SectionBase, SectionBase + SectionSize});
+     RWXIntervals.Remove({SectionBase, SectionBase + SectionSize});
++    if (DEPDisabled) {   // dep-promote-stale-v1 madeira-bcd: a freed page is no longer "promoted"
++      DEPPromotedIntervals.Remove({SectionBase, SectionBase + SectionSize});
++    }
+     ForgetHotSMCPages(SectionBase, SectionBase + SectionSize);
+   }
+ 
+@@ -540,6 +558,9 @@ void InvalidationTracker::InvalidateAlignedInterval(uint64_t Address, uint64_t S
+     }
+     XIntervals.Remove({AlignedBase, AlignedBase + AlignedSize});
+     RWXIntervals.Remove({AlignedBase, AlignedBase + AlignedSize});
++    if (DEPDisabled) {   // dep-promote-stale-v1 madeira-bcd: a freed page is no longer "promoted"
++      DEPPromotedIntervals.Remove({AlignedBase, AlignedBase + AlignedSize});
++    }
+     ForgetHotSMCPages(AlignedBase, AlignedBase + AlignedSize);
+   }
+ }
+@@ -743,7 +764,9 @@ FEXCore::IntervalList<uint64_t>::Interval InvalidationTracker::PromoteDEPRegionL
+   const auto AlignedSize = (BaseAddress - AlignedBase + Info.RegionSize + FEXCore::Utils::FEX_PAGE_SIZE - 1) & FEXCore::Utils::FEX_PAGE_MASK;
+   FEXCore::IntervalList<uint64_t>::Interval ProtInterval {AlignedBase, AlignedBase + AlignedSize};
+ 
+-  if (DEPPromotedIntervals.Query(Address).Enclosed) {
++  // dep-promote-stale-v1 madeira-bcd: a record of an earlier promotion counts only while the page is still executable; a page that was freed and allocated
++  // again (a stale record) is promoted again, instead of being reported as not executable.
++  if (DEPPromotedIntervals.Query(Address).Enclosed && XIntervals.Query(Address).Enclosed) {
+     return ProtInterval;
+   }
+ 
+diff --git a/FEX/Source/Windows/WOW64/Module.cpp b/FEX/Source/Windows/WOW64/Module.cpp
+index 941c49b..d395e24 100644
+--- a/FEX/Source/Windows/WOW64/Module.cpp
++++ b/FEX/Source/Windows/WOW64/Module.cpp
+@@ -59,6 +59,7 @@ $end_info$
+ #include <mutex>
+ #include <utility>
+ #include <unordered_map>
++#include <new> // madeira-bcd: wow64-ctor-guard v1 (placement new for the thread map)
+ #include <ntstatus.h>
+ #include <windef.h>
+ #include <winternl.h>
+@@ -82,6 +83,15 @@ using FEX::Windows::WOW64::CurrentTEB;
+  * libFEXCore_Base.a and xtajit64.dll's copy, so it needs its own storage for the RX->RW alias
+  * distance used by every JIT code write. Set in BTCpuProcessInit before InitCore(), because the
+  * dispatcher's emit path reads it through the JIT class constructor. */
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++namespace FEXCore {
++extern bool BcdMemoRequested;
++extern bool BcdSecond;
++extern bool BcdFold;
++extern unsigned BcdGrowth;
++bool BcdTimedPause=false;
++}
++#endif
+ namespace FEXCore::DualMap {
+ int64_t WriteOffset = 0;
+ } // namespace FEXCore::DualMap
+@@ -361,7 +371,40 @@ std::optional<FEX::Windows::CPUFeatures> CPUFeatures;
+ std::optional<FEX::Windows::OvercommitTracker> OvercommitTracker;
+ std::optional<FEX::Windows::ImageTracker> ImageTracker;
+ 
+-std::mutex ThreadCreationMutex;
++// wow64-tcm-recursive v1 madeira-bcd (tools/patch-fex-ios-wow-recursive-tcm.py; FTL PHE15B, Peggle SF5ZDS, night round 2026-11-11).
++// wow64.dll's NtProtectVirtualMemory thunk holds this lock from BTCpuNotifyMemoryProtect(FALSE) to (TRUE) while the unix call stores the old
++// protection through the 32-bit program's own pointer. A sound library (BASS) passes a pointer into an SMC-armed page, the store faults, and
++// the exception path (BTCpuResetToConsistentStateImpl's AV branch) takes this lock again on the same thread. A std::mutex waits for
++// itself for ever; this one lets its owner in again. Zero-state like the std::mutex it wraps (constinit: no run-time constructor).
++class RecursiveThreadCreationMutex {
++public:
++  void lock() {
++    const auto Self = reinterpret_cast<uintptr_t>(CurrentTEB());
++    if (Self && Owner.load(std::memory_order_relaxed) == Self) {
++      ++Depth;
++      return;
++    }
++    M.lock();
++    Owner.store(Self, std::memory_order_relaxed);
++    Depth = 1;
++  }
++
++  void unlock() {
++    if (Depth > 1) {
++      --Depth;
++      return;
++    }
++    Depth = 0;
++    Owner.store(0, std::memory_order_relaxed);
++    M.unlock();
++  }
++
++private:
++  std::mutex M;
++  std::atomic<uintptr_t> Owner {0};
++  uint32_t Depth {0};
++};
++constinit RecursiveThreadCreationMutex ThreadCreationMutex;
+ // Map of TIDs to their FEX thread state, `ThreadCreationMutex` must be locked when accessing
+ std::unordered_map<DWORD, FEXCore::Core::InternalThreadState*> Threads;
+ 
+@@ -1148,6 +1191,13 @@ extern "C" __attribute__((naked)) void IosWowSyscallEntry() {
+ 
+ void BTCpuProcessInit() {
+   FEX::Windows::InitCRTProcess();
++#ifdef FEX_IOS_HOST
++  /* madeira-bcd: wow64-ctor-guard v1. The state of this module's global thread map as the module
++   * starts. A map its static initialiser touched has max_load_factor 1; an all-zero one (0) makes the
++   * first emplace throw, and the throw ends the process (see tools/patch-fex-ios-wow-threads-ctor.py). */
++  IosRawReport("E [wow64-ctor] madeira-bcd: Threads@{} max_load_factor={} bucket_count={} size={} (1 = the static initialiser ran)",
++               static_cast<void*>(&Threads), Threads.max_load_factor(), Threads.bucket_count(), Threads.size());
++#endif
+   FEX::Windows::SetupThreadHandlers();
+ 
+ #ifdef FEX_IOS_HOST
+@@ -1190,6 +1240,39 @@ void BTCpuProcessInit() {
+ 
+   FEXCore::Config::Set(FEXCore::Config::CONFIG_INTERPRETER_INSTALLED, "0");
+   FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE, "0");
++#if defined(FEX_IOS_HOST) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  {
++    FEX_CONFIG_OPT(ByFile, DISKCACHE);
++    FEX_CONFIG_OPT(Persistent, ENABLECODECACHINGWIP);
++    FEX_CONFIG_OPT(L1Only, DISABLEL2CACHE);
++    const auto *localOff=getenv("MADEIRA_FEX_LOCAL_OFF");
++    const auto *wowOff=getenv("BCD_DISABLE_WOW_LOOKUP");
++    unsigned active=7;
++    if (ByFile() || Persistent() || (localOff && *localOff=='1') || (wowOff && *wowOff=='1')) active=0;
++    FEXCore::BcdMemoRequested=(active & 1) && L1Only();
++    FEXCore::BcdSecond=(active & 2) && L1Only();
++    FEXCore::BcdFold=(active & 4)!=0;
++    if (active) {
++      const auto *Permit=getenv("BCD_LOCAL_TIMED_HINT_AVAILABLE");
++      const auto *Off=getenv("BCD_DISABLE_TIMED_PAUSE");
++      uint64_t Hz=0;
++      __asm volatile("mrs %0, CNTFRQ_EL0" : "=r"(Hz));
++      FEXCore::BcdTimedPause=Permit && !strcmp(Permit,"1") &&
++        !(Off && Off[0]=='1') && Hz==1000000000ULL;
++      if (FEXCore::BcdTimedPause) LogMan::Msg::EFmt("[code-buffer] pause_ticks=32");
++    }
++    // A short observation may request an earlier promotion only after
++    // enough slow lookups to promote over an entire ordinary period.
++    // Never publish pointers here. Respect both the common and specific opt-outs.
++    if (const char *Off=getenv("BCD_DISABLE_EARLY_GROWTH");
++        FEXCore::BcdFold && FEXCore::BcdSecond && !(Off && Off[0]=='1')) {
++      FEXCore::BcdGrowth=4;
++      LogMan::Msg::EFmt("[code-buffer] early_growth=4");
++    }
++    if (active) LogMan::Msg::EFmt("[code-buffer] wow_lookup={} page={} second={} fold={}",active,
++                       unsigned(FEXCore::BcdMemoRequested),unsigned(FEXCore::BcdSecond),unsigned(FEXCore::BcdFold));
++  }
++#endif
+ 
+   /* MADEIRA ml950: 64-bit x87 is the DEFAULT for 32-bit guests on this host.
+    *
+@@ -1534,11 +1617,28 @@ void BTCpuProcessInit() {
+ 
+ void BTCpuProcessTerm(HANDLE Handle, BOOL After, ULONG Status) {}
+ 
++#ifdef FEX_IOS_HOST
++// madeira-bcd: thread-init-nomem v1: not declared by FEX's winternl.h; ntdll exports it (Source/Windows/Defs/ntdll.def)
++extern "C" NTSTATUS WINAPI NtTerminateThread(HANDLE, LONG);
++#endif
+ void BTCpuThreadInit() {
+   static constexpr size_t DefaultWow64CS {4};
+-  std::scoped_lock Lock(ThreadCreationMutex);
++  std::unique_lock Lock(ThreadCreationMutex); // madeira-bcd: thread-init-nomem v1: released before a thread without a state ends
+   FEX::Windows::InitCRTThread();
+   auto* Thread = CTX->CreateThread();
++#ifdef FEX_IOS_HOST
++  /* madeira-bcd: thread-init-nomem v1 (tools/patch-fex-ios-thread-init-nomem.py, round 630): CreateThread returns NULL when the emulator's
++   * window has no room for another thread state (the 32-bit Steam client on a 63 GB address map: 9PB1B5, W2J15H, R883EG).
++   * The lines below used it at once and the NULL read ended the whole process. This thread ends alone instead; the lock is
++   * released first, since the thread never returns from NtTerminateThread. */
++  if (!Thread) {
++    LogMan::Msg::EFmt("[wow64-tls] tid={:#x} CreateThread returned null: no room for another thread state; this thread ends "
++                      "with STATUS_NO_MEMORY (madeira-bcd thread-init-nomem)", GetCurrentThreadId());
++    Lock.unlock();
++    NtTerminateThread(NtCurrentThread(), STATUS_NO_MEMORY);
++    return;
++  }
++#endif
+ 
+   // Default segment setup.
+   auto Frame = Thread->CurrentFrame;
+@@ -1586,6 +1686,17 @@ void BTCpuThreadInit() {
+     TD->IosSweepRegistered = true;
+   }
+ 
++#ifdef FEX_IOS_HOST
++  /* madeira-bcd: wow64-ctor-guard v1. A thread map that still has no initial state (max_load_factor 0:
++   * its static initialiser did not take effect, as on iOS 18) would throw inside emplace below, and the
++   * throw ends the process. Construct it now; a map that was initialised never gets here. */
++  if (Threads.max_load_factor() <= 0.0f) {
++    LogMan::Msg::EFmt("[wow64-ctor] madeira-bcd: Threads@{} max_load_factor={} bucket_count={} size={}: the static initialiser "
++                      "had no effect; constructing the thread map now",
++                      static_cast<void*>(&Threads), Threads.max_load_factor(), Threads.bucket_count(), Threads.size());
++    ::new (static_cast<void*>(&Threads)) std::unordered_map<DWORD, FEXCore::Core::InternalThreadState*>();
++  }
++#endif
+   auto ThreadTID = GetCurrentThreadId();
+   Threads.emplace(ThreadTID, Thread);
+   if (StatAllocHandler) {
+@@ -2002,7 +2113,12 @@ bool BTCpuResetToConsistentStateImpl(EXCEPTION_POINTERS* Ptrs) {
+           Context->Pc = Config.AbsoluteLoopTopAddressFillSRA;
+           Context->X1 = 1; // Set ENTRY_FILL_SRA_SINGLE_INST_REG to force a single step
+         } else {
+-          LogMan::Msg::DFmt("Handled self-modifying code: pc: {:X} fault: {:X}", Context->Pc, FaultAddress);
++          // Modified by BCD (2026-12-02): preserve the 256-line diagnostic threshold, then sample repeated faults.
++          static std::atomic<uint64_t> HandledSmcWrites {};
++          const auto Count = HandledSmcWrites.fetch_add(1, std::memory_order_relaxed) + 1;
++          if (Count <= 256 || Count % 4096 == 0) {
++            LogMan::Msg::DFmt("Handled self-modifying code: pc: {:X} fault: {:X}", Context->Pc, FaultAddress);
++          }
+         }
+         return true;
+       }

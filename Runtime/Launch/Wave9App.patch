@@ -1,0 +1,12 @@
+--- a/app/Madeira/BCDHUDLive.swift
++++ b/app/Madeira/BCDHUDLive.swift
+@@ -352,8 +352,7 @@
+             // Sorting a minute of frame times is the dearest thing here: twice a second is plenty for a reading that moves slowly.
+             if now - lowsAt >= 0.5 || force {
+                 lowsAt = now
+-                lows = (BCDFrameMath.low(frames, now: now, window: 30, percent: 1), BCDFrameMath.low(frames, now: now, window: 60, percent: 0.1),
+-                        BCDFrameMath.worstMs(frames, now: now), BCDFrameMath.stutters(frames, now: now))
++                lows = BCDFrameMath.lowsSummary(frames, now: now)
+             }
+             d.low1 = lows.low1; d.low01 = lows.low01; d.worstMs = lows.worst; d.stutters = lows.stutters
+         }

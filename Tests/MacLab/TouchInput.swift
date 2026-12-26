@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import UIKit
+
+// In-process responder tests only. Never post events to the system or a game.
+@MainActor private final class TestWindow: UIWindow {
+    var receivesInput = true
+    override var isKeyWindow: Bool { receivesInput }
+}
+
+@MainActor private final class InputProbe: UIView, DeckInputTarget {
+    let testWindow = TestWindow(frame: .zero)
+    override var window: UIWindow? { testWindow }
+    var events = [String]()
+    private(set) var controllerActive = false
+    func setControllerActive(_ active: Bool) { controllerActive = active }
+    func touchKey(_ code: UInt16, characters: String, pressed: Bool) {
+        events.append("key \(code) \(pressed)")
+    }
+    func touchModifier(_ usage: UInt32, pressed: Bool) { events.append("mod \(usage) \(pressed)") }
+    func touchButton(_ button: UInt32, pressed: Bool) { events.append("mouse \(button) \(pressed)") }
+    func scroll(_ delta: CGPoint) { events.append("scroll \(Int(delta.y))") }
+    func move(_ delta: CGPoint) { events.append("move") }
+    func touchInsertText(_ text: String) { events.append("text \(text)") }
+    func expect(_ expected: [String]) {
+        precondition(events == expected, "expected \(expected) but received \(events)")
+        events.removeAll()
+    }
+}
+
+@main enum TouchInputCheck {
+    @MainActor private static func preferences() {
+        let name = "org.gladios.probe." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let p = DeckStickPreferences(defaults: defaults)
+        p.select("win.100")
+        p.update(DeckStickTuning(mode: .swipe, sensitivity: 120, invertY: true))
+        p.select("win.200")
+        precondition(p.value == DeckStickTuning())
+        p.update(DeckStickTuning(precision: 80))
+        p.select("mac.100", pointer: true)
+        precondition(p.pointer && p.value == DeckStickTuning())
+        p.select("win.100")
+        precondition(!p.pointer && p.value.mode == .swipe && p.value.sensitivity == 120 && p.value.invertY)
+        p.update(DeckStickTuning())
+        let restored = DeckStickPreferences(defaults: defaults)
+        restored.select("win.200")
+        precondition(restored.value.precision == 80)
+        restored.select("win.100")
+        precondition(restored.value == DeckStickTuning())
+        print("PASS per-game stick settings, separate Mac and Windows profiles, default reset")
+    }
+
+    @MainActor private static func layouts() {
+        let name = "org.gladios.mac.layout." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let size = CGSize(width: 874, height: 402)
+        let screen = ControlPresetScreen(width: size.width, height: size.height, left: 0, right: 0, top: 0, bottom: 0)
+        let legacy = ControlPresetLayout.keyboard(for: screen)
+        defaults.set(try! JSONEncoder().encode(legacy), forKey: "iDeck.pad.keyboard")
+        defaults.set("键盘和鼠标", forKey: "iDeck.pad.style")
+        defaults.set(false, forKey: "iDeck.pad.visible")
+        func load(_ game: UInt32) -> DeckMacLayout {
+            let layout = DeckMacLayout(game: game, preferences: defaults)
+            layout.resize(size, .zero)
+            return layout
+        }
+        let first = load(111)
+        precondition(!first.visible && first.kind == .pc && first.items.map(\.id) == legacy.map(\.id))
+        first.choose(.arrows)
+        let actions = first.items.map(\.action)
+        precondition(first.visible && actions.contains(.keyStick(.arrows)))
+        for key: Int32 in [0x5A, 0x58, 0x43, 0x41, 0x53, 0x44, 0x20, 0x1B, 0x0D] {
+            precondition(actions.contains(.key(key)) && DeckMacButton.layout(key) != nil)
+        }
+        precondition(Set(actions).count == actions.count)
+        first.edit()
+        first.add(.key(0x56))
+        first.finish()
+        let reloaded = load(111)
+        precondition(reloaded.kind == .arrows && reloaded.visible && reloaded.items.last?.action == .key(0x56))
+        reloaded.choose(.pc)
+        precondition(reloaded.items.map(\.id) == legacy.map(\.id))
+        reloaded.choose(.arrows)
+        precondition(reloaded.items.last?.action == .key(0x56))
+        let other = load(222)
+        precondition(!other.visible && other.kind == .pc && other.items.map(\.id) == legacy.map(\.id))
+        other.choose(.arrows)
+        precondition(!other.items.contains { $0.action == .key(0x56) })
+        precondition(defaults.object(forKey: "iDeck.pad.visible") as? Bool == false)
+        print("PASS per-game arrow controls, editing, legacy fallbacks and separate layouts")
+    }
+
+    @MainActor static func main() {
+        layouts()
+        preferences()
+        for (width, height) in [(874.0, 402.0), (1133.0, 744.0)] {
+            let screen = ControlPresetScreen(width: width, height: height, left: 40, right: 40, top: 0, bottom: 20)
+            let controls = ControlPresetLayout.xbox(for: screen).map(BCDTouchItem.init(stored:))
+            let pc = ControlPresetLayout.keyboard(for: screen).map(BCDTouchItem.init(stored:))
+            let size = CGSize(width: width, height: height)
+            let swipe = DeckPadAreas.presented(controls, size: size, swipe: true)
+            let firstStick = swipe.first!
+            let area = firstStick.ownZone!
+            let center = CGPoint(x: firstStick.x * width, y: firstStick.y * height)
+            precondition(firstStick.action.padName == "RS" && firstStick.id == controls[1].id)
+            precondition(controls[1].ownZone == nil && Set(swipe.map(\.id)) == Set(controls.map(\.id)))
+            precondition(DeckPadAreas.contains(center, center: center, zone: area, size: size))
+            precondition(!DeckPadAreas.contains(CGPoint(x: center.x, y: 65), center: center, zone: area, size: size))
+            precondition(!DeckPadAreas.contains(CGPoint(x: 0.31 * width, y: center.y), center: center, zone: area, size: size))
+            precondition(DeckPadAreas.presented(pc, size: size, swipe: true) == pc)
+            let mirrored = DeckPadAreas.swipeZone(x: 0.1, y: 0.8, in: size)
+            let home = CGPoint(x: width * 0.1, y: height * 0.8)
+            precondition(DeckPadAreas.contains(home, center: home, zone: mirrored, size: size))
+            precondition(!DeckPadAreas.contains(center, center: home, zone: mirrored, size: size))
+            var edited = controls
+            edited[1].zone = .defaultZone
+            precondition(DeckPadAreas.presented(edited, size: size, swipe: true)[0].ownZone == .defaultZone)
+            let probe = InputProbe()
+            let input = DeckTouch()
+            input.target = probe
+            input.configure(controls)
+            precondition(probe.controllerActive)
+            let first = UUID(), second = UUID()
+            func send(_ name: String, _ down: Bool, owner: UUID = first, x: Double = 0, y: Double = 0) {
+                let id = controls.first { $0.action == .pad(name) }!.id
+                input.touch(owner: owner, control: id, value: down ? TouchPadAction.sample(name, x: x, y: y) : nil)
+            }
+            send("B", true)
+            send("Menu", true, owner: second)
+            send("B", false)
+            probe.expect(["key 53 true"])
+            send("Menu", false, owner: second)
+            probe.expect(["key 53 false"])
+            for (button, code) in [("A", 36), ("X", 14), ("Y", 49), ("D↑", 126), ("D←", 123)] {
+                send(button, true)
+                send(button, false)
+                probe.expect(["key \(code) true", "key \(code) false"])
+            }
+            send("LS", true, y: 1)
+            send("LS", true, x: 1)
+            send("LS", false)
+            probe.expect(["key 13 true", "key 13 false", "key 2 true", "key 2 false"])
+            send("RT", true)
+            input.send(.mouse(BCDTouchEvent.leftDown))
+            send("RT", false)
+            input.send(.mouse(BCDTouchEvent.leftUp))
+            probe.expect(["mouse 0 true", "mouse 0 false"])
+            send("LT", true)
+            input.configure(pc)
+            precondition(!probe.controllerActive)
+            send("LT", false)
+            send("B", true)
+            probe.expect(["mouse 1 true", "mouse 1 false"])
+            input.send(.key(0x20, down: true))
+            input.send(.wheel(-120))
+            probe.testWindow.receivesInput = false
+            input.releaseButtons()
+            input.send(.key(0x20, down: false))
+            input.send(.key(0x1B, down: true))
+            probe.expect(["key 49 true", "scroll -1", "key 49 false"])
+            probe.testWindow.receivesInput = true
+            input.configure(controls)
+            send("A", true)
+            input.discardButtons()
+            probe.testWindow.receivesInput = false
+            input.releaseButtons()
+            send("A", false)
+            probe.expect(["key 36 true"])
+            probe.testWindow.receivesInput = true
+            send("A", true)
+            send("A", false)
+            probe.expect(["key 36 true", "key 36 false"])
+            print("PASS GLaDiOS controls \(Int(width))x\(Int(height)), \(controls.count) pad and \(pc.count) keyboard controls")
+        }
+    }
+}

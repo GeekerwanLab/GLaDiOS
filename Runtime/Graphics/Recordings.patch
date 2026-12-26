@@ -1,0 +1,118 @@
+diff --git a/madeira-d3d12/src/pe/madeira_d3d12.c b/madeira-d3d12/src/pe/madeira_d3d12.c
+--- a/madeira-d3d12/src/pe/madeira_d3d12.c
++++ b/madeira-d3d12/src/pe/madeira_d3d12.c
+@@ -2336,7 +2336,15 @@
+      * the last latch per parameter (its table and cdata offset + 1) */
+     struct mad_rootsig *rec_rs[2]; UINT64 rec_tab[2][MAD_ROOT_PARAM_MAX]; struct mad_heap *rec_heap;
+     UINT64 lat_va[2][MAD_ROOT_PARAM_MAX]; unsigned lat_data[2][MAD_ROOT_PARAM_MAX];
+-    int is_snap, detached;   /* #659 (opt-in async-snap): snapshot of recorded arrays for lockless Reset */
++    /* A closed list may be executed more than once without Reset. The worker
++     * and the closed list share one immutable recording until BOTH release it.
++     * Only recording storage is shared, never the encoder's argument rings. */
++    int is_snap;
++    struct mad_list *detached;
++    struct {
++        struct mad_cmd *cmds; struct mad_resource **used; UINT32 *cdata;
++        unsigned ccap, ucap, cdcap;
++    } spare;
+     struct mad_list *snap_next;
+ };
+
+@@ -2390,10 +2398,21 @@
+     return mad_qi(o, riid, out, 1);
+ }
+ static ULONG STDMETHODCALLTYPE list_AddRef(ID3D12GraphicsCommandList *This) { return mad_addref((struct mad_obj *)This); }
++static void mad_list_recycle_snap(struct mad_list *s);
++static void deck_drop_recording(struct mad_list *l) {
++    struct mad_list *s = l->detached;
++    if (!s) return;
++    l->detached = NULL;
++    l->cmds = l->spare.cmds; l->ccap = l->spare.ccap; l->ncmds = 0;
++    l->used = l->spare.used; l->ucap = l->spare.ucap; l->nused = 0;
++    l->cdata = l->spare.cdata; l->cdcap = l->spare.cdcap; l->ncdata = 0;
++    mad_list_recycle_snap(s);
++}
+ static ULONG STDMETHODCALLTYPE list_Release(ID3D12GraphicsCommandList *This) {
+     struct mad_list *l = (struct mad_list *)This;
+     LONG r = InterlockedDecrement(&l->refs);
+     if (r == 0) { mad_pd_purge(This);   /* ml1143 */
++        deck_drop_recording(l);
+         if (l->alloc && !l->closed) InterlockedDecrement(&l->alloc->recording);
+         if (l->alloc) ID3D12CommandAllocator_Release((ID3D12CommandAllocator *)l->alloc);
+         for (unsigned k = 0; k < l->nrings; k++) NSObject_release(l->rings[k]);
+@@ -2428,7 +2447,7 @@
+     InterlockedIncrement(&l->alloc->recording);
+     l->recorded_generation = l->alloc->generation;
+     l->closed = 0;
+-    l->detached = 0;
++    deck_drop_recording(l);
+     l->ncmds = 0;
+     l->nused = 0;
+     l->ncdata = 0;
+@@ -11442,7 +11461,10 @@
+     if(e.bcd_local_declared) InterlockedExchangeAdd(&g_es_use_n,(LONG)e.bcd_local_declared);
+     if(e.bcd_local_skipped) InterlockedExchangeAdd(&g_es_use_skipped,(LONG)e.bcd_local_skipped);
+     if (e.sk) mad_skin_end(&e);   /* madeira-bcd skin-check */
+-    if (l->nrings && q->device->gpu_event && mad_ring_share_on()) mad_ring_park(q, l);
++    /* The recording can outlive the queue. Retire its rings with the batch
++     * while the queue is live, even if ring sharing is disabled for the game. */
++    if (l->nrings && q->device->gpu_event && (l->is_snap || l->detached || mad_ring_share_on()))
++        mad_ring_park(q, l);
+ }
+
+ /* ml1120: the replay itself; runs on the caller (async-submit = 0) or on the
+@@ -11581,22 +11603,23 @@
+         struct mad_resource **tu = s->used; unsigned tuc = s->ucap;
+         UINT32 *td = s->cdata; unsigned tdc = s->cdcap;
+         s->cmds = l->cmds; s->ccap = l->ccap; s->ncmds = l->ncmds;
+-        l->cmds = tc; l->ccap = tcc; l->ncmds = 0;
++        l->spare.cmds = tc; l->spare.ccap = tcc;
+         s->used = l->used; s->ucap = l->ucap; s->nused = l->nused;
+-        l->used = tu; l->ucap = tuc; l->nused = 0;
++        l->spare.used = tu; l->spare.ucap = tuc;
+         s->cdata = l->cdata; s->cdcap = l->cdcap; s->ncdata = l->ncdata;
+-        l->cdata = td; l->cdcap = tdc; l->ncdata = 0;
+-    }
+-    s->vtbl = l->vtbl; s->refs = 1; s->iid = l->iid;
++        l->spare.cdata = td; l->spare.cdcap = tdc;
++    }
++    s->vtbl = l->vtbl; s->refs = 2; s->iid = l->iid;
+     s->name = l->name; s->type = l->type; s->device = l->device;
+     s->closed = 1; s->recorded_generation = l->recorded_generation;
+     s->alloc = l->alloc;
+     if (s->alloc) ID3D12CommandAllocator_AddRef((ID3D12CommandAllocator *)s->alloc);
+-    l->detached = 1;
++    l->detached = s;
+     return s;
+ }
+
+ static void mad_list_recycle_snap(struct mad_list *s) {
++    if (InterlockedDecrement(&s->refs)) return;
+     if (s->alloc) { ID3D12CommandAllocator_Release((ID3D12CommandAllocator *)s->alloc); s->alloc = NULL; }
+     s->ncmds = 0; s->nused = 0; s->ncdata = 0;
+     s->snap_next = NULL;
+@@ -11654,7 +11677,9 @@
+                     q->rejected++;
+                     continue;
+                 }
+-                if (!l->detached && mad_async_snap_on()) {
++                /* Repeats and allocation fallbacks use the original list.
++                 * Its normal inflight counter protects it until CPU replay. */
++                if (!l->detached && !l->inflight && mad_async_snap_on() && q->device->gpu_event) {
+                     struct mad_list *snap = mad_list_detach_snap(l);
+                     if (snap) {
+                         snap->sub_tick = mad_tick();
+@@ -12520,6 +12545,13 @@
+             for (i = 0; i < j->count; i++) {
+                 struct mad_list *jl = j->lists[i];
+                 if (jl->is_snap) {
++                    /* If parking ran out of memory, retire on the live
++                     * submission queue, never through a cached queue pointer. */
++                    if (jl->nrings) {
++                        mad_list_rings_rewind(jl);
++                        if (jl->nrings) mad_ring_pool_put(q->device, jl);
++                    }
++                    jl->ring_q = NULL;
+                     mad_list_recycle_snap(jl);
+                     continue;
+                 }

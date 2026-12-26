@@ -1,0 +1,111 @@
+"""Settings display only. Preserve the engine catalog and update keys verbatim."""
+from pathlib import Path
+import json,plistlib,re
+ROOT=Path(__file__).resolve().parents[2]
+LOCAL=ROOT/'Tools/Localization'
+
+def compile_options(dist,catalog,preview=False):
+    blob=json.loads((LOCAL/'ChoiceLabels.json').read_text())
+    rows=blob['rows']=json.loads((LOCAL/'Options.zh-Hans.json').read_text())
+    text=Path(catalog).read_text()
+    keys=set(re.findall(r'ConfigOption\(key: "([^"]+)"',text))
+    categories=set(re.findall(r', category: "([^"]+)"',text))
+    choices=set()
+    for ln in text.splitlines():
+        if 'choices: [' not in ln:continue
+        value=ln.split('choices: [',1)[1].split('], sources:',1)[0]
+        choices.update(json.loads(x)for x in re.findall(r'\("(?:\\.|[^"\\])*", ("(?:\\.|[^"\\])*")\)',value))
+    assert keys and categories==set(blob['groups']) and choices==set(blob['labels'])
+    assert len(set(blob['groups'].values()))==len(categories)
+    assert all(len(v)>1 and (re.search('[一-龥]',v) or v=='Direct3D 12') for v in blob['groups'].values())
+    if not preview and rows.keys()!=keys:
+        raise ValueError(('Update the GLaDiOS settings catalog',len(keys-rows.keys()),len(rows.keys()-keys)))
+    for key,(title,summary) in rows.items():
+        assert title.strip() and len(title)<75 and len(summary)<180
+        assert re.search('[一-龥]',title) and 'BCD' not in title+summary, key
+    (dist/'DeckOptions.plist').write_bytes(plistlib.dumps(blob,fmt=plistlib.FMT_BINARY))
+    print('Localized settings',len(rows),'of',len(keys),'keys,',len(categories),'groups,',len(choices),'distinct choices')
+
+def integrate(read,files,replace,section):
+    unit="BCDSettingsAll"
+    def edit(a,b):replace(unit,a,b)
+    edit('    @State private var query = ""','''    @State private var query = ""
+    @State private var guide = DeckOptionGuide()
+    @State private var technicalNotes = false''')
+    edit('        let shown = backend.entries.filter { matches($0) }','''        let term = DeckOptionGuide.searchKey(query.trimmingCharacters(in:.whitespacesAndNewlines))
+        let shown = term.isEmpty ? backend.entries : backend.entries.filter { guide.matches($0,term:term) }''')
+    edit('            if !model.allQuery.isEmpty { query = model.allQuery }','''            if !model.allQuery.isEmpty { query = model.allQuery }
+            #if IDECK_PREVIEW
+            if let sample = UserDefaults.standard.string(forKey:"DeckOptionQuery") { query = sample }
+            #endif''')
+    section(unit,'    private func matches(_ entry: BCDConfigEntry)','    private var unlistedKeys:', '')
+    section(unit,'            Text("Every option BCD reads','                .font(BCDStyle.body', '''            Text("大部分选项在重开 GLaDiOS 后生效。选择默认值会移除对应配置，也可在手柄上按 Y 恢复。内存开关位于「内存与性能」。")
+''')
+    edit('            searchField(count: shown.count)','''            searchField(count: shown.count)
+            BCDSettingsGroup {
+                BCDSettingsActionRow(id: BCDSettingsID.control(.all, "guide"),
+                    title: "选项说明", detail: technicalNotes ? "技术原文" : "简体中文",
+                    symbol: "character.bubble") { technicalNotes.toggle() }
+            }''')
+    edit('BCDEyebrow(text: title)','BCDEyebrow(text: guide.category(title))')
+    edit('BCDConfigRow(entry: entry,','BCDConfigRow(entry: guide.display(entry,technical:technicalNotes),')
+    edit('BCDSettingsID.control(.all, "search"), BCDSettingsID.control(.all, "reset-defaults")',
+         'BCDSettingsID.control(.all, "search"), BCDSettingsID.control(.all, "guide"), BCDSettingsID.control(.all, "reset-defaults")')
+    # Keep actual matches above the fold while filtering, particularly on phones.
+    # The global reset affects invisible rows too. Only present it in the full list.
+    edit('        let unlisted = unlistedKeys','''        let unlisted = unlistedKeys
+        let results = lines(shown)
+        let filtering = !term.isEmpty''')
+    edit('            Text("大部分选项', '''            if filtering {
+                HStack(spacing:10) {
+                    searchField(count:shown.count + unlisted.count)
+                    Button { technicalNotes.toggle() } label: {
+                        Image(systemName:"character.bubble")
+                            .font(.system(size:20,weight:.medium))
+                            .frame(width:46,height:46)
+                            .foregroundStyle(technicalNotes ? BCDStyle.surface : BCDStyle.textSoft)
+                            .background(technicalNotes ? Color.white : BCDStyle.surface,in:Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("选项说明")
+                    .accessibilityValue(technicalNotes ? "技术原文" : "简体中文")
+                    .bcdSettingsControl(BCDSettingsID.control(.all, "guide"),cornerRadius:23) { technicalNotes.toggle() }
+                }
+            } else {
+            Text("大部分选项''')
+    edit('            if backend.changed', '            }\n            if backend.changed')
+    edit('ForEach(lines(shown))','ForEach(results)')
+    edit('order(shown, unlisted)','order(results, unlisted, filtering:filtering)')
+    edit('let options = shown.filter { $0.category == category }','let options = grouped[category] ?? []')
+    edit('        var out: [Line] = []','''        let grouped = Dictionary(grouping:shown,by: { $0.category })
+        var out: [Line] = []
+        out.reserveCapacity(shown.count + grouped.count)''')
+    section(unit,'    private func order(_ shown:','            + unlisted.map(BCDConfigRow.focusID)', '''    private func order(_ results:[Line], _ unlisted:[String], filtering:Bool) -> [String] {
+        var first = [BCDSettingsID.control(.all, "search"), BCDSettingsID.control(.all, "guide")]
+        if !filtering { first.append(BCDSettingsID.control(.all, "reset-defaults")) }
+        let rows = results.compactMap { item -> String? in
+            if case .option(let entry, _, _) = item { return BCDConfigRow.focusID(entry.key) }
+            return nil
+        }
+        return first + rows
+''')
+    edit('Text(BCDSettingsText.scrub(entry.note))','Text(verbatim:entry.note)')
+    for old,localized in {
+        'Reset to Defaults':'恢复默认设置',
+        'Restore all options on this page, including custom lines, Steam Cloud options and search results you have filtered out? Your games, saves, per-game settings and dedicated memory switches are kept.':'要重置此页的所有选项吗？自定义配置、Steam 云选项和未显示的搜索结果都将重置。游戏、存档、单独的游戏设置和专用内存开关会保留。',
+        'Reset All Settings to Defaults?':'恢复此页所有选项的默认值？',
+        'Restore Defaults':'恢复默认值','These settings already use their defaults.':'所有选项已是默认值。',
+        'Default settings restored.':'已恢复默认设置。','BCD could not reset bcd.cfg. Check that the file is writable and try again.':'无法重置全局配置，请确认配置文件可写后重试。',
+        'Find an option':'搜索中文说明、英文或配置键','Clear the search':'清除搜索',
+        'Other lines in bcd.cfg':'其他全局配置','Add a line':'添加配置',
+        'For an option the list does not have, such as env.FEX_TSOENABLED = 1. A key as this list shows it works too.':'可输入未列出的环境变量或配置键，也可使用上方显示的简写。请先确认兼容层支持该选项。',
+        'key, or env.NAME':'配置键或 env.NAME','value':'值','Add to bcd.cfg':'写入全局配置',
+        r'standard \(BCDSettingsText.scrub(entry.defaultValue))':r'默认 \(BCDSettingsText.scrub(entry.defaultValue))',
+        'set':'已设置','Standard (on)':'默认开启','Standard (off)':'默认关闭','Standard':'默认',
+        'On':'开启','Off':'关闭',r'Yours: \(value)':r'自定义（\(value)）'
+    }.items():
+        token='"'+old+'"'
+        s=read(unit)
+        if token not in s:raise ValueError(('Settings wording changed',token))
+        files[unit]=s.replace(token,'"'+localized+'"')
+

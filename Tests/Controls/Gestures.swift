@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import XCTest
+
+@MainActor final class ControlGestures: XCTestCase {
+    let app = XCUIApplication()
+    private func launch(mode: String = "touch", hidden: Bool = false, swipe: Bool = false,
+                        takeover: Double = 0, lifetime: Bool = false, mac: Bool = false) {
+        continueAfterFailure = false
+        app.launchArguments = ["-pointer", mode, "-hidden", hidden ? "YES" : "NO", "-swipe", swipe ? "YES" : "NO"]
+        app.launchArguments += ["-takeover", String(takeover), "-lifetime", lifetime ? "YES" : "NO"]
+        app.launchArguments += ["-mac", mac ? "YES" : "NO", "-iDeck.playBar.folded", "NO", "-iDeck.pad.visible", "YES"]
+        app.launchEnvironment["MADEIRA_DESKTOP"] = mode == "desktop" ? "1" : "0"
+        app.launch()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.staticTexts["trace"].waitForExistence(timeout: 6))
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+    }
+
+    private func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+        app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+    }
+
+    private func trace() -> [String: Int] {
+        let text = app.staticTexts["trace"].value as? String ?? ""
+        let entries = text.split(separator: " ").map { $0.split(separator: "=") }
+        let values = Dictionary(uniqueKeysWithValues: entries.map { (String($0[0]), Int($0[1])!) })
+        XCTAssertEqual(values["ready"], 1)
+        return values
+    }
+
+    func testFingerIsolation() {
+        for mode in ["touch", "absolute", "relative", "desktop", "direct"] {
+            launch(mode: mode)
+            let start = point(0.34, 0.45)
+            start.tap()
+            start.press(forDuration: 0.56, thenDragTo: point(0.43, 0.68))
+            app.otherElements["game"].twoFingerTap()
+            let state = trace()
+            XCTAssertGreaterThanOrEqual(state["contacts"] ?? 0, 4, "\(mode) \(state)")
+            for event in ["extras", "cursor", "pointer", "down", "move", "up"] {
+                XCTAssertNil(state[event], "\(mode) \(state)")
+            }
+            app.terminate()
+        }
+    }
+
+    func testHidingPadRestoresClicks() {
+        launch(hidden: true)
+        point(0.3, 0.4).tap()
+        let state = trace()
+        XCTAssertEqual(state["down"], 1)
+        XCTAssertEqual(state["up"], 1)
+    }
+
+    func testTakeoverWhilePressing() {
+        for (mode, delay, expected) in [("touch", 0.09, 0), ("touch", 0.36, 1),
+                                       ("absolute", 0.65, 1), ("direct", 0.10, 1)] {
+            launch(mode: mode, hidden: true, takeover: delay)
+            point(0.32, 0.45).press(forDuration: 1, thenDragTo: point(0.4, 0.6))
+            let state = trace()
+            XCTAssertEqual(state["unlocked"], 1)
+            XCTAssertEqual(state["down"] ?? 0, expected, "\(mode) \(state)")
+            XCTAssertEqual(state["up"] ?? 0, expected, "\(mode) \(state)")
+            XCTAssertNil(state["move"])
+            XCTAssertEqual(state["extras"], 1, "old contact leaked after unlocking")
+            point(0.32, 0.45).tap()
+            XCTAssertEqual(trace()["up"], expected + 1)
+            app.terminate()
+        }
+    }
+
+    func testOwnershipAndCancellation() {
+        launch(lifetime: true)
+        XCTAssertEqual(trace()["lifetime"], 1)
+    }
+
+    func testMacOverlayAndLiveTuning() {
+        launch(mac: true)
+        let pad = app.buttons["session.bar.pad"]
+        XCTAssertTrue(pad.waitForExistence(timeout: 5))
+        XCTAssertEqual(trace()["macPad"], 1)
+        point(0.32, 0.42).tap()
+        XCTAssertNil(trace()["down"])
+        pad.tap()
+        XCTAssertEqual(trace()["macPad"], 0)
+        point(0.32, 0.42).tap()
+        XCTAssertEqual(trace()["down"], 1)
+        XCTAssertEqual(trace()["up"], 1)
+        pad.tap()
+        app.buttons["session.bar.layouts"].tap()
+        app.buttons["右摇杆设置"].tap()
+        let swipe = app.buttons["session.stick.swipe"]
+        XCTAssertTrue(swipe.waitForExistence(timeout: 4))
+        swipe.tap()
+        let trial = app.descendants(matching: .any)["session.stick.trial"]
+        let start = trial.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.65))
+        let top = trial.frame.minY
+        start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: 4, dy: -48)))
+        XCTAssertEqual(trial.frame.minY, top, accuracy: 3, "the test area should own vertical drags")
+        XCTAssertNil(trace()["macLook"])
+        app.buttons["完成"].tap()
+        point(0.56, 0.52).press(forDuration: 0.1, thenDragTo: point(0.82, 0.52))
+        XCTAssertGreaterThan(trace()["macLook"] ?? 0, 0)
+        XCTAssertEqual(trace()["down"], 1)
+    }
+
+    func testTwoSeparateSticks() {
+        launch()
+        // The trigger is 102.4 pt wide. This spot is within its visible
+        // end, but outside the old 32 pt circular window hit test.
+        point(0.85, 0.38).withOffset(CGVector(dx: -42, dy: 0)).tap()
+        XCTAssertGreaterThan(trace()["trigger"] ?? 0, 0)
+        point(0.76, 0.70).press(forDuration: 0.1, thenDragTo: point(0.59, 0.70))
+        let state = trace()
+        XCTAssertGreaterThan(state["peak"] ?? 0, 32000)
+        XCTAssertNil(state["left"])
+        XCTAssertEqual(state["neutral"], 1)
+        point(0.19, 0.70).press(forDuration: 0.1, thenDragTo: point(0.19, 0.45))
+        let end = trace()
+        XCTAssertGreaterThan(end["left"] ?? 0, 0)
+        XCTAssertEqual(end["neutral"], 1)
+        XCTAssertNil(end["extras"])
+    }
+
+    func testSwipeZoneRespectsButtonsAndStopsBeforeLift() {
+        launch(swipe: true)
+        point(0.85, 0.38).tap()
+        let button = trace()
+        XCTAssertGreaterThan(button["trigger"] ?? 0, 0)
+        XCTAssertNil(button["right"])
+        point(0.56, 0.52).tap()
+        XCTAssertNil(trace()["right"])
+        point(0.56, 0.52).press(forDuration: 0.08, thenDragTo: point(0.82, 0.52),
+                               withVelocity: .fast, thenHoldForDuration: 0.3)
+        let state = trace()
+        XCTAssertGreaterThan(state["right"] ?? 0, 0)
+        XCTAssertGreaterThan(state["rest"] ?? 0, 0)
+        XCTAssertEqual(state["neutral"], 1)
+        XCTAssertNil(state["contacts"])
+        XCTAssertNil(state["pointer"])
+    }
+}

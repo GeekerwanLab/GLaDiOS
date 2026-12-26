@@ -1,0 +1,910 @@
+{
+ "BCDAccounts": {
+  "\"Off\"": "\"关闭\"",
+  "\"Online\"": "\"在线\"",
+  "\"Away\"": "\"离开\"",
+  "\"Invisible\"": "\"隐身\"",
+  "\"Steam Friends\"": "\"Steam 好友\"",
+  "\"Off. A game started through BCD Dock does not sign in to Steam Friends: no friends list or invites in the game, and nothing about Friends is sent to Steam.\"": "\"已关闭。通过 GLaDiOS Dock 启动游戏时不会登录 Steam 好友，也不会向 Steam 发送好友相关信息。游戏中将无法查看好友列表或接收邀请。\"",
+  "\"\\(status.title). A game started through BCD Dock signs in to Steam Friends with this status, the way Steam's own Friends window does. \"": "\"当前为「\\(status.title)」。通过 GLaDiOS Dock 启动游戏时，会以此状态登录 Steam 好友。\"",
+  "\"While the game runs, the in-game menu has a Friends page: join a friend, accept or send an invite, change the status. \"": "\"你可以在游戏内菜单的「好友」页面加入好友的游戏、收发邀请或切换状态。\"",
+  "\"It applies from the next start of a game.\"": "\"下次启动游戏时生效。\"",
+  "\"Downloads from a PC on this network\"": "\"从局域网内的电脑下载\"",
+  "\"On. A download asks a PC of your Steam account on this network first, and takes the rest from Steam's servers. \"": "\"已开启。优先从局域网内登录同一 Steam 账号的电脑下载，缺少的文件从 Steam 服务器补齐。\"",
+  "\"Off. Games download from Steam's servers. \"": "\"已关闭。游戏直接从 Steam 服务器下载。开启后，\"",
+  "\"Turning it on adds this device to your Steam account's devices as \\\"BCD\\\", which shows in Steam on your PC.\"": "\"Steam 会将这台设备登记为「GLaDiOS」，可在电脑端的设备列表中查看。\"",
+  "\"On the PC: the same Steam account, Steam's Settings › Downloads › Game file transfer over local network on, and no download or game running. \"": "\"请在电脑上登录同一 Steam 账号，打开「Steam 设置 › 下载 › 通过本地网络传输游戏文件」，并暂停电脑上的下载、退出正在运行的游戏。\"",
+  "\"Both devices must use the same router. PC address: only if BCD doesn't find the PC; its IP address on this network.\"": "\"两台设备需连接到同一路由器。只有在无法自动发现电脑时，才需填写电脑的局域网 IP 地址。\""
+ },
+ "BCDFeedbackAttach": {
+  "\"Attach my last game's log\"": "\"附上最近一次游戏日志\"",
+  "\"BCD's own log\"": "\"GLaDiOS 应用日志\"",
+  "\"Game: \\(game(of: log.name))\"": "\"游戏「\\(game(of: log.name))」\"",
+  "\" · no game ran in it\"": "\" · 未运行游戏\"",
+  "\"No log yet. One appears once a game has run.\"": "\"暂无日志。运行一次游戏后即可查看。\"",
+  "\"\\(detail). It goes with every bug report, cleaned on this device first as in Logs (a performance trace, if you recorded one, goes along). Turn this off to send the words alone.\"": "\"\\(detail)。报告问题时会附上日志，并按「日志与诊断」中的说明在本机移除个人信息。如录制过性能数据，也会一同发送。关闭后仅发送文字。\"",
+  "\"\\(detail). Bug reports go without it. Turn this on to send it with them.\"": "\"\\(detail)。当前只发送问题描述，开启后会一并发送日志。\"",
+  "\"\\(detail). It goes with this message, cleaned on this device first as in Logs (a performance trace, if you recorded one, goes along).\"": "\"\\(detail)。发送前会在本机按「日志与诊断」的规则移除个人信息。如录制过性能数据，也会一同发送。\"",
+  "\"\\(detail). Turn this on to send it with this message. Bug reports carry it unless you turn that off.\"": "\"\\(detail)。开启后可将日志随这条消息发送。报告问题时默认附上日志，可单独关闭。\"",
+  "\"Your log was not sent: \\(why) Your message is still here. Turn off \\u{201C}\\(title)\\u{201D} to send it alone.\"": "\"日志未能发送。\\(why) 消息内容仍保留在这里。关闭「\\(title)」即可只发送文字。\"",
+  "\"The log goes too, with user names, e-mail addresses, IP addresses and account IDs taken out on this device.\"": "\"日志将一同发送。发送前会在本机移除用户名、电子邮件地址、IP 地址和账户 ID。\""
+ },
+ "BCDVTInterp": {
+  "\"Apple frame interpolation (experimental)\"": "\"Apple 插帧（实验性）\"",
+  "\"Off\"": "\"关闭\"",
+  "\"One frame between two\"": "\"每两帧之间插入 1 帧\"",
+  "\"Up to three\"": "\"最多插入 3 帧\"",
+  "\"An experiment. iOS's own video frame interpolation makes one or three pictures between every two frames the game draws, from the two pictures alone: it needs no help from the game and nothing but iOS 26. Whether this device takes the game's resolution, and how long a pair takes, is what the test in Settings (Graphics, Experimental) finds out; try a small resolution first. It switches on Live upscaling and frame generation for this game, turns MetalFX frame generation off, and a frame-rate limit then holds the game's own frames with the extra ones on top. Extra frames add a little delay. A Vulkan game on KosmicKrisp (vulkan = kosmickrisp) gets the frames from the driver itself, without Live upscaling. With Lossless Scaling frame generation on, in any game, Lossless Scaling makes the frames and this stays off.\"": "\"使用系统视频插帧，在游戏相邻两帧间生成 1 帧或 3 帧，无需游戏支持。需要 iOS 26 或更高版本。建议先在「设置 › 图形与显示 › 实验性功能」中测试支持的分辨率和耗时，再从较低分辨率开始尝试。启用后会打开此游戏的「实时超分与帧生成」，关闭 MetalFX 帧生成。帧率上限只限制原始帧，额外生成的帧会略微增加延迟。使用 KosmicKrisp 的 Vulkan 游戏由驱动直接插帧，无需开启实时超分。若已开启 Lossless Scaling 帧生成，则优先使用该功能，Apple 插帧会停用。\"",
+  "\"it needs iOS 26\"": "\"需要 iOS 26 或更高版本\"",
+  "\"Lossless Scaling frame generation runs in this session\"": "\"本次已启用 Lossless Scaling 帧生成\"",
+  "\"Live upscaling and frame generation (\\(presentKey) = 1) is off for it\"": "\"本游戏未启用实时超分与帧生成（\\(presentKey) = 1）\"",
+  "\"Starting: iOS is loading its model\"": "\"正在加载系统插帧模型\"",
+  "\" for a \\($0) picture\"": "\"（画面尺寸为 \\($0)）\"",
+  "\". The game runs as usual meanwhile.\"": "\"。加载期间游戏可照常运行。\"",
+  "\"Ready. No extra frames right now: the game is faster than the screen can show twice, or it has only just started.\"": "\"模型已就绪。游戏刚启动，或游戏帧率已超过屏幕刷新率的一半，暂时无需插帧。\"",
+  "\"Making \\(Int(generatedFPS.rounded())) extra frames a second for a game at \\(Int(gameFPS.rounded())) FPS\"": "\"每秒额外生成 \\(Int(generatedFPS.rounded())) 帧，游戏原始帧率为 \\(Int(gameFPS.rounded())) FPS\"",
+  "\", on a \\(size) picture\"": "\"，画面尺寸为 \\(size)\"",
+  "\" One pair takes iOS %.1f ms.\"": "\" 每对画面处理耗时 %.1f 毫秒。\"",
+  "\"It cannot run here: \"": "\"无法插帧，\"",
+  "\"iOS gave no reason\"": "\"系统未提供原因\"",
+  "\"Apple frame interpolation\"": "\"Apple 插帧\"",
+  "\"An experiment: iOS's video frame interpolation makes one or three pictures between every two frames the game draws. In a session that started with it, Off and on switch at once; the number of pictures, and a session that started without it, follow the next time the game starts.\"": "\"使用系统视频插帧，在相邻两帧之间额外生成 1 帧或 3 帧。若启动游戏时已启用，可即时开关。修改插帧数量或首次开启，需下次启动游戏才会生效。\"",
+  "\"1 frame\"": "\"插入 1 帧\"",
+  "\"Up to 3\"": "\"最多插入 3 帧\"",
+  "\"It applies the next time this game starts.\"": "\"下次启动此游戏时生效。\"",
+  "\"Test Apple frame interpolation on this device\"": "\"测试本机的 Apple 插帧性能\"",
+  "\"Finds out what iOS's frame interpolation does here, without a game: which picture sizes it takes, how long one pair of frames takes, and whether its result is right. It takes up to a minute and needs iOS 26. The result is also in the log, under [vt-interp] probe.\"": "\"无需启动游戏，即可检测系统支持的画面尺寸、每对画面的处理耗时以及插帧结果是否正确。测试最长约需 1 分钟，需要 iOS 26 或更高版本。也可在日志中搜索「[vt-interp] probe」查看结果。\"",
+  "\"This needs iOS 26 or later.\"": "\"需要 iOS 26 或更高版本。\"",
+  "\"Not while a game is running: the test would take its memory and its GPU time.\"": "\"游戏运行时无法测试，以免占用游戏所需的内存和 GPU 资源。\"",
+  "\"Running\"": "\"测试中\"",
+  "\"Not run\"": "\"未测试\"",
+  "\"Done\"": "\"已完成\"",
+  "\"Running. This takes up to a minute.\"": "\"正在测试，最长约需 1 分钟。\""
+ },
+ "MadeiraDockModel": {
+  "\"Starting…\"": "\"正在启动…\"",
+  "\"The components are ready. JIT was turned on \\(age.seconds) seconds ago: tap Enable JIT again, then Play.\"": "\"组件已就绪。JIT 已开启 \\(age.seconds) 秒，请重新点「开启 JIT」，再开始游戏。\"",
+  "\" (at \\($0))\"": "\"（位置为 \\($0)）\"",
+  "\"This game's one-time installs are running…\"": "\"正在安装此游戏首次运行所需的组件…\"",
+  "\"Starting BCD Dock. Valve's client will sign in and check the license.\"": "\"正在启动 GLaDiOS Dock。Steam 客户端将登录并验证游戏许可。\"",
+  "\"BCD Dock ended without errors.\"": "\"GLaDiOS Dock 已正常退出。\"",
+  "\"Steam still counts this account as playing in another session. Waiting up to 3 minutes for Steam to end it…\"": "\"Steam 仍显示此账户正在其他设备上游戏。正在等待会话结束，最长 3 分钟…\"",
+  "\"The Dock session never started. The log has the details.\"": "\"GLaDiOS Dock 未能启动，详情请查看日志。\"",
+  "\"Done with the one-time installs.\"": "\"已完成首次安装。\"",
+  "\"The session for the one-time installs has ended.\"": "\"首次安装会话已结束。\"",
+  "\"BCD Dock quit without reporting a result. Export the log to find out why.\"": "\"GLaDiOS Dock 退出时未返回结果。请导出日志查看原因。\""
+ },
+ "MemoryRights": {
+  "\"This install lacks the increased memory limit, the usual cause of crashes on it. \"": "\"此安装没有提高内存上限的权限，游戏可能会因此退出。\"",
+  "\"Add it with GetMoreRam, or sign BCD with a paid developer account, before sending a log.\"": "\"发送日志前，请先在「设置 › 关于 GLaDiOS › 安装自检」核对内存授权。\"",
+  "\"This install lacks the increased memory limit, so iOS closes large games early; \"": "\"此安装没有提高内存上限的权限，系统可能提前结束大型游戏。\"",
+  "\"small games can still run. Add it with GetMoreRam (with SideStore or LiveContainer), or sign BCD with \"": "\"小型游戏通常仍可运行。普通 Apple 账号也可尝试申请。\"",
+  "\"a paid developer account. BCD's README explains how.\"": "\"请用原账号和标识重新签名，再到「设置 › 关于 GLaDiOS › 安装自检」核对授权。\"",
+  "\"This install lacks the increased memory limit, the usual reason a game stops this early. \"": "\"此安装没有提高内存上限的权限，这是游戏在启动初期退出的常见原因。\"",
+  "\"Add it with GetMoreRam (with SideStore or LiveContainer), or sign BCD with a paid developer account.\"": "\"请让签名工具为主程序申请提高内存上限，续签后在「安装自检」核对授权。\"",
+  "\"Memory limit\"": "\"内存上限\"",
+  "\"The last start stopped early\"": "\"上次启动提前结束\"",
+  "\"JIT can't turn on\"": "\"无法开启 JIT\"",
+  "\"Last time BCD stopped before its JIT memory was ready for the game. \"": "\"上次游戏启动时，GLaDiOS 在 JIT 内存准备就绪前就已退出。\"",
+  "\"Check Settings › JIT, then try starting the game again. If it happens again, send a log from Settings › Logs so the last completed step can be checked.\"": "\"请先检查「设置 › JIT 与 VPN」，然后重新启动游戏。若再次出现，可在「设置 › 日志与诊断」中查看上次启动的最后一步。\""
+ },
+ "SteamRuntime": {
+  "\"The Steam client files in BCD's Windows folder (build \\(sha.prefix(12))) are not a build BCD Dock supports; running Steam on the Desktop can \"": "\"当前 Windows 目录中的 Steam 客户端（版本 \\(sha.prefix(12))）不受 GLaDiOS Dock 支持。运行 Windows 桌面版 Steam 可能会覆盖这些文件。\"",
+  "\"replace them. Open Settings > BCD Dock and choose Replace client components, then play again.\"": "\"请在「设置 › Steam 客户端」中选择「替换客户端组件」，然后重试。\""
+ },
+ "StikJITHelper": {
+  "\" This launch can't be repeated in the same run: quit BCD (swipe it away in the app \"": "\"请先从应用切换器中向上轻扫，完全退出 GLaDiOS，\"",
+  "\"switcher) and open it again first.\"": "\"再打开应用重新启动游戏。\"",
+  "\"StikDebug was attached to BCD but did not answer when the game started (it had been attached for \\(ageSeconds) seconds; \"": "\"游戏启动时 StikDebug 没有响应，已连接 \\(ageSeconds) 秒。\"",
+  "\"an attach that old often goes quiet on iOS 26 and later). This launch can't be repeated in the same run: quit BCD \"": "\"在 iOS 26 及更高版本上，连接时间较长可能导致失去响应。\"",
+  "\"(swipe it away in the app switcher), open it, tap Enable JIT and start the game within half a minute.\"": "\"请在应用切换器中上滑退出 GLaDiOS。重新打开后点「开启 JIT」，并在 30 秒内启动游戏。\"",
+  "\"Tagged JIT preparation or cleanup failed. Quit BCD before trying again.\"": "\"带标记的 JIT 内存准备或清理失败。请完全退出 GLaDiOS 后重试。\"",
+  "\"BCD couldn't map its JIT memory. Quit BCD (swipe it away in the app switcher), open it \"": "\"无法映射 JIT 内存。请在应用切换器中上滑退出 GLaDiOS，\"",
+  "\"again, and start the game first.\"": "\"重新打开后先启动游戏。\"",
+  "\"Mapping the JIT memory failed (vm_remap error \\(kr1)). Quit and reopen BCD to try again. \"": "\"JIT 内存映射失败（vm_remap 错误 \\(kr1)）。请完全退出 GLaDiOS 后重试。\"",
+  "\"The JIT memory couldn't be made writable (vm_protect error \\(kr2)). Quit and reopen BCD to try again. \"": "\"无法将 JIT 内存设为可写（vm_protect 错误 \\(kr2)）。请完全退出 GLaDiOS 后重试。\"",
+  "\"The tagged JIT memory failed its sharing check. Disable pool-tagged, quit BCD and try again.\"": "\"带标记的 JIT 内存未通过共享检查。请关闭 pool-tagged，完全退出 GLaDiOS 后重试。\"",
+  "\"BCD's JIT memory failed its check (pool-floor = 0). Remove pool-floor = 0 from this game's \"": "\"JIT 内存检查失败。请从本游戏的设置中移除 pool-floor = 0，\"",
+  "\"settings, then quit BCD (swipe it away in the app switcher) and open it again.\"": "\"然后在应用切换器中上滑退出 GLaDiOS 并重新打开。\"",
+  "\"BCD couldn't protect a gap in tagged JIT memory. Quit BCD before trying again.\"": "\"无法保护带标记的 JIT 内存间隔，请完全退出 GLaDiOS 后重试。\"",
+  "\"Tagged JIT preparation failed. Quit BCD before trying again.\"": "\"无法准备带标记的 JIT 内存，请完全退出 GLaDiOS 后重试。\"",
+  "\"BCD couldn't release tagged JIT memory (error \\(result)). Quit BCD before trying again.\"": "\"无法释放带标记的 JIT 内存（错误 \\(result)）。请完全退出 GLaDiOS 后重试。\"",
+  "\"BCD couldn't clean up tagged JIT memory (error \\(cleanup)). Quit BCD before trying again.\"": "\"无法清理带标记的 JIT 内存（错误 \\(cleanup)）。请完全退出 GLaDiOS 后重试。\"",
+  "\" Built-in JIT works as well: it always runs BCD's script.\"": "\"也可使用内置 JIT，它会自动运行 GLaDiOS 的脚本。\"",
+  "\"JIT is on, but StikDebug isn't attached to BCD, so BCD can't set up the JIT memory. \"": "\"JIT 已开启，但 StikDebug 未连接到 GLaDiOS，无法准备 JIT 内存。\"",
+  "\"That happens when JIT is turned on from StikDebug's app list. Use Enable JIT in BCD instead: StikDebug \"": "\"从 StikDebug 应用列表开启 JIT 时可能遇到此问题。请改用 GLaDiOS 中的「开启 JIT」，\"",
+  "\"then attaches with BCD's script and brings you back, ready for the game.\"": "\"让 StikDebug 运行所需脚本并自动返回。\"",
+  "\"JIT is on, but StikDebug isn't attached to BCD, and BCD can't set up its JIT memory without it on this \"": "\"JIT 已开启，但 StikDebug 未连接到 GLaDiOS，这台设备无法准备 JIT 内存。\"",
+  "\"device. StikDebug ran without BCD's script: on this iOS version it runs scripts only with Settings › Always \"": "\"当前系统需要 StikDebug 运行 GLaDiOS 的脚本。\"",
+  "\"Run Scripts turned on. Turn that on in StikDebug, then use Enable JIT in BCD.\"": "\"请在 StikDebug 的设置中启用「始终运行脚本」（Always Run Scripts），再回到 GLaDiOS 点「开启 JIT」。\"",
+  "\"The debugger attached to BCD and left again without running BCD's JIT script, so BCD can't set up its JIT \"": "\"调试器在运行脚本前已断开连接，无法准备 JIT 内存。\"",
+  "\"memory. In StikDebug, turn on Settings › Always Run Scripts, then tap Enable JIT again.\"": "\"请在 StikDebug 的设置中启用「始终运行脚本」（Always Run Scripts），再点「开启 JIT」。\"",
+  "\"BCD has waited 30 seconds for JIT memory and StikDebug has not answered. Close BCD (swipe it away in the app \"": "\"等待 JIT 内存超过 30 秒，StikDebug 未响应。请在应用切换器中上滑退出 GLaDiOS。\"",
+  "\"switcher), make sure LocalDevVPN is connected, tap Enable JIT and press Play again straight away.\"": "\"确认 LocalDevVPN 已连接，重新打开后点「开启 JIT」，然后立即启动游戏。\""
+ },
+ "SwiftSteam/Core/SteamError": {
+  "\"Steam didn't accept that account name and password.\"": "\"Steam 账号名或密码不正确。\"",
+  "\"Steam is limiting sign-in attempts right now. Wait a while, then try again.\"": "\"Steam 暂时限制了登录次数，请稍后重试。\"",
+  "\"Steam has disabled this account.\"": "\"Steam 已停用此账号。\"",
+  "\"BCD couldn't get the key Steam uses to protect your password. Try again.\"": "\"未能获取 Steam 用于保护密码的密钥，请重试。\"",
+  "\"This QR code timed out. Get a new one to try again.\"": "\"二维码已过期，请刷新后重新扫描。\"",
+  "\"The sign-in timed out. Start over to try again.\"": "\"登录超时，请重新登录。\"",
+  "\"Steam sent a reply BCD couldn't read (\\(detail)).\"": "\"无法读取 Steam 的回复（\\(detail)）。\"",
+  "\"BCD couldn't find a Steam server to connect to.\"": "\"未找到可连接的 Steam 服务器。\"",
+  "\"Couldn't connect to Steam: \\(reason)\"": "\"无法连接 Steam。\\(reason)\"",
+  "\"Steam could not make a secure connection (\\(code)). Check your network or VPN and try again.\"": "\"无法与 Steam 建立安全连接（\\(code)）。请检查网络或 VPN 后重试。\"",
+  "\"Steam could not verify the server certificate (\\(code)). Check your device's date and network settings.\"": "\"无法验证 Steam 服务器证书（\\(code)）。请检查设备日期和网络设置。\"",
+  "\"Steam requested or rejected a client certificate (\\(code)). Check your network or VPN settings.\"": "\"Steam 要求提供客户端证书或拒绝了该证书（\\(code)）。请检查网络或 VPN 设置。\"",
+  "\"Couldn't connect to Steam (\\(domain), \\(code)). Check that you're online, then try again.\"": "\"无法连接 Steam（\\(domain)，\\(code)）。请检查网络后重试。\"",
+  "\"Steam is taking too long to answer. Check that you're online, then try again. If you are online and it keeps \"": "\"Steam 响应超时。请检查网络后重试。若网络正常但仍超时，\"",
+  "\"happening, sign in to Steam again.\"": "\"请重新登录 Steam。\"",
+  "\"The connection to Steam was closed.\"": "\"与 Steam 的连接已断开。\"",
+  "\"Steam no longer accepts your sign-in. Sign in again.\"": "\"Steam 登录已失效，请重新登录。\"",
+  "\"Steam turned the connection away (code \\(code)). Try again in a little while.\"": "\"Steam 拒绝了连接（错误码 \\(code)），请稍后重试。\"",
+  "\"Steam sent a message BCD couldn't understand.\"": "\"无法识别 Steam 返回的消息。\"",
+  "\"Steam returned no details for app \\(appID).\"": "\"Steam 未返回应用 \\(appID) 的详情。\"",
+  "\"This game has no Windows version to download on Steam.\"": "\"Steam 没有提供这款游戏的 Windows 版下载。\"",
+  "\"The game's file list didn't load. \\(reason)\"": "\"无法加载游戏文件列表。\\(reason)\"",
+  "\"The download stopped. \\(reason)\"": "\"下载已停止。\\(reason)\"",
+  "\"The download stopped. A content server answered with HTTP \\(status).\"": "\"下载已停止。内容服务器返回 HTTP \\(status)。\"",
+  "\"Couldn't decrypt the game's data. \\(reason)\"": "\"无法解密游戏数据。\\(reason)\"",
+  "\"Downloaded data couldn't be unpacked.\"": "\"无法解压已下载的数据。\"",
+  "\"A piece of the game didn't decode (\\(format)). Try again. What's already downloaded stays.\"": "\"无法解析游戏数据块（\\(format)）。请重试，已下载的内容会保留。\"",
+  "\"A downloaded piece didn't match its checksum.\"": "\"下载的数据块未通过校验。\"",
+  "\"Steam won't let this account download the game's files. Make sure the game is on this account.\"": "\"Steam 未授权此账号下载游戏文件，请确认此账号拥有该游戏。\"",
+  "\"This download needs %.1f GB, but only %.1f GB is free on this device.\"": "\"下载需要 %.1f GB，设备仅剩 %.1f GB 可用。\"",
+  "\"The \\(branch) version needs a beta code that Steam accepts. Enter it in the game's Options › Version, or pick another version.\"": "\"版本 \\(branch) 需要 Steam 测试码。请在游戏的「选项 → 版本」中输入有效测试码，或选择其他版本。\"",
+  "\"Steam's download servers would not hand out this game's file list (HTTP \\(status)), even after BCD asked Steam for new \"": "\"已重新请求下载许可，Steam 服务器仍未提供游戏文件列表（HTTP \\(status)）。\"",
+  "\"download permission. Wait a few minutes and tap Try again; what's already downloaded stays. If it keeps happening, check \"": "\"请等待几分钟后点「重试」，已下载的内容会保留。若仍然失败，\"",
+  "\"that the game still shows in your Steam library, then send the log.\"": "\"请检查游戏是否仍在 Steam 库中，并查看日志。\""
+ },
+ "SwiftSteam/SteamSignIn": {
+  "\"Steam signed you in, but BCD couldn't store the sign-in in this device's Keychain (error \\(status)). Make sure this device \"": "\"Steam 已登录，但无法将登录信息保存到本机钥匙串（错误 \\(status)）。\"",
+  "\"is unlocked, then try again.\"": "\"请解锁设备后重试。\""
+ },
+ "AutoTune": {
+  "\"\\n\\nNothing changes until you choose Try it next start (then restart BCD). Not now keeps the game as it is, and its page keeps the suggestion. If the game does not play better with the line, auto-tune takes it back.\"": "\"\\n\\n选择「下次启动时尝试」并重启 GLaDiOS 后才会生效。选择「暂不」会保留当前设置，稍后仍可在游戏详情页查看建议。如果效果没有改善，自动调优会撤销这项改动。\"",
+  "\"iOS ended the game because it used all the memory iOS gives BCD on this device (it reached \\(peak) MB of about \"": "\"游戏已用到 \\(peak) MB，接近系统允许 GLaDiOS 使用的内存上限（约\"",
+  "\"\\(limitWords(peakMB: peak, memoryPct: pct))). BCD tries other memory settings on the next start.\"": "\" \\(limitWords(peakMB: peak, memoryPct: pct))），系统因此结束了游戏。下次启动时，GLaDiOS 会尝试其他内存设置。\""
+ },
+ "AutoTuneAsk": {
+  "\"\\n\\nNothing changes until you say so. Try it next start adds it to the next start (restart BCD first); Not now keeps the game as it is, and its page keeps the suggestion.\"": "\"\\n\\n选择「下次启动时尝试」并重启 GLaDiOS 后才会生效。选择「暂不」会保留当前设置和游戏详情页上的建议。\""
+ },
+ "AutoTuneCore": {
+  "\"A crash in BCD itself, not a setting\"": "\"GLaDiOS 自身发生了崩溃，与游戏设置无关\"",
+  "\" Fixed in build \\(fixed): update BCD.\"": "\" 此问题已在版本 \\(fixed) 中修复，请更新 GLaDiOS。\""
+ },
+ "BCDAmazon/BCDLiveStoreAmazon": {
+  "\"BCD starts the program the game's own fuel.json names, without the Amazon Games app. A game that needs the Amazon Games app running may not start.\"": "\"GLaDiOS 会直接启动游戏的 fuel.json 中指定的程序。如果游戏依赖正在运行的 Amazon Games，可能无法启动。\""
+ },
+ "BCDCompatibilityView": {
+  "\"\\(game.title) · \\(report.verdict.title)\\n\\(report.context.model) · iOS \\(report.context.ios) · BCD \\(report.context.build)\"": "\"\\(game.title) · \\(report.verdict.title)\\n\\(report.context.model) · iOS \\(report.context.ios) · GLaDiOS \\(report.context.build)\"",
+  "\"\\nFPS: \\(fps(timing.averageFPS)) average, \\(fps(timing.low1FPS)) 1% low, \\(fps(timing.high1FPS)) 1% high · \\(timing.measuredSeconds) seconds.\"": "\"\\n帧率（FPS）平均 \\(fps(timing.averageFPS))，最低 1% 为 \\(fps(timing.low1FPS))，最高 1% 为 \\(fps(timing.high1FPS)) · 共测量 \\(timing.measuredSeconds) 秒。\"",
+  "\"\\n\\nThe product ID, device model, software versions and selected result go to BCD Feedback for review.\"": "\"\\n\\n产品编号、设备型号、软件版本及所选结果将发送给上游项目的反馈团队审核。\""
+ },
+ "BCDContent/BCDContentCodec": {
+  "\"This game's files are encrypted by Epic (a pre-release download). BCD can't read them.\"": "\"这是 Epic 的加密预载文件，GLaDiOS 暂时无法读取。\""
+ },
+ "BCDContent/BCDContentSecrets": {
+  "\"BCD couldn't save the sign-in in the Keychain (\\(status)).\"": "\"无法将登录信息存入钥匙串（\\(status)）。\""
+ },
+ "BCDDesktopShortcuts": {
+  "\"BCD couldn't create the Windows shortcut.\"": "\"无法创建 Windows 快捷方式。\"",
+  "\"Only shortcuts created by BCD can be removed here.\"": "\"这里只能移除由 GLaDiOS 创建的快捷方式。\""
+ },
+ "BCDDriveFolderCleaner": {
+  "\"BCD keeps system, save, and store-managed folders protected.\"": "\"GLaDiOS 会保护系统目录、存档目录和由商店管理的文件夹。\"",
+  "\"This folder path is not inside drive_c.\"": "\"此目录不在 drive_c 中。\"",
+  "\"The drive_c folder was not found.\"": "\"找不到 drive_c 文件夹。\"",
+  "\"\\(part) was not found.\"": "\"未找到「\\(part)」。\"",
+  "\"Symbolic links cannot be deleted here.\"": "\"无法在此删除符号链接。\"",
+  "\"Only folders can be deleted here.\"": "\"这里只能删除文件夹。\"",
+  "\"The parent path is not a folder.\"": "\"上一级路径不是文件夹。\"",
+  "\"This folder is outside drive_c.\"": "\"此文件夹不在 drive_c 中。\"",
+  "\"Could not move \\(target.lastPathComponent) for deletion (\\(String(cString: strerror(code)))).\"": "\"无法移动待删除的「\\(target.lastPathComponent)」（\\(String(cString: strerror(code)))）。\"",
+  "\"Could not open \\(URL(fileURLWithPath: path).lastPathComponent) (\\(String(cString: strerror(code)))).\"": "\"无法打开「\\(URL(fileURLWithPath: path).lastPathComponent)」（\\(String(cString: strerror(code)))）。\"",
+  "\"Could not inspect \\(name) (\\(String(cString: strerror(code)))).\"": "\"无法检查「\\(name)」（\\(String(cString: strerror(code)))）。\"",
+  "\"Could not remove folder \\(item.name) (\\(String(cString: strerror(code)))).\"": "\"无法移除文件夹「\\(item.name)」（\\(String(cString: strerror(code)))）。\"",
+  "\"Could not remove file \\(item.name) (\\(String(cString: strerror(code)))).\"": "\"无法移除文件「\\(item.name)」（\\(String(cString: strerror(code)))）。\"",
+  "\"Could not finish removing \\(target.lastPathComponent) (\\(String(cString: strerror(code)))).\"": "\"未能完成移除「\\(target.lastPathComponent)」的操作（\\(String(cString: strerror(code)))）。\""
+ },
+ "BCDEA/BCDLiveStoreEA": {
+  "\"EA does not offer a PC download of this game. It stays in the list, but BCD cannot install it.\"": "\"EA 没有提供这款游戏的电脑版下载。你仍能在列表中看到它，但无法安装。\"",
+  "\"Games with EA's kernel anti-cheat (Battlefield 2042 and later, EA SPORTS FC, Madden) cannot run in BCD.\"": "\"GLaDiOS 无法运行使用 EA 内核级反作弊的游戏，包括《战地 2042》及后续作品、EA SPORTS FC 和 Madden。\""
+ },
+ "BCDEpic/BCDEpic": {
+  "\"BCD read your Epic library (\\(result.stats.records) items) but Epic's catalog gave no games to list. Try again later.\"": "\"已从 Epic 游戏库读取 \\(result.stats.records) 项内容，但商店目录没有返回可显示的游戏。请稍后重试。\"",
+  "\"BCD couldn't read your Epic library. Try again later.\"": "\"读取 Epic 游戏库失败，请稍后重试。\""
+ },
+ "BCDEpic/BCDEpicAuth": {
+  "\"Epic wants you to finish a step on its website (an account or policy question) before it lets BCD in. Do that, then sign in again.\"": "\"请先在 Epic 官网完成账号或政策相关的确认，再回来重新登录。\"",
+  "\"Epic's reply wasn't what BCD expects (Epic may have changed it). Try again later.\"": "\"Epic 返回的数据格式可能有变，请稍后重试。\""
+ },
+ "BCDEpic/BCDEpicCloud": {
+  "\"This game keeps its saves in a place BCD does not know yet.\"": "\"GLaDiOS 尚未识别这款游戏的存档位置。\"",
+  "\"BCD couldn't reach Epic's save service. Try again later.\"": "\"无法连接 Epic 的存档服务，请稍后重试。\""
+ },
+ "BCDEpic/BCDEpicContent": {
+  "\"Epic's answer about this game's download wasn't what BCD expects (it may have changed). Try again later.\"": "\"Epic 返回的游戏下载信息格式可能有变，请稍后重试。\"",
+  "\"BCD couldn't download the game's file list from any of Epic's servers. Check the connection and try again.\"": "\"无法从 Epic 服务器下载游戏文件清单，请检查网络后重试。\""
+ },
+ "BCDEpic/BCDEpicDriver": {
+  "\"BCD doesn't have this game's details yet. Refresh the library, then try again.\"": "\"尚未取得这款游戏的详细信息，请刷新游戏库后重试。\"",
+  "\"Installing Epic games is switched off in this copy of BCD.\"": "\"当前版本的 GLaDiOS 未启用 Epic 游戏安装。\""
+ },
+ "BCDEpic/BCDEpicManifest": {
+  "\"Epic's description of this game wasn't what BCD expects (it may have changed). Try again later.\"": "\"Epic 返回的游戏说明格式可能有变，请稍后重试。\"",
+  "\"This build of the game is encrypted by Epic (a pre-release download). BCD can't read it.\"": "\"这个版本是 Epic 的加密预载包，GLaDiOS 暂时无法读取。\"",
+  "\"Epic describes this game in a newer format than this version of BCD reads. It's planned for a later update.\"": "\"这款游戏使用了更新的 Epic 文件格式。当前版本暂不支持，计划在后续版本中加入支持。\""
+ },
+ "BCDEpic/BCDEpicRules": {
+  "\"Epic says this game must be online to start. BCD's Epic sign-in for games is switched off, so it may stop at a sign-in or online check.\"": "\"Epic 要求联网启动这款游戏。游戏内的 Epic 登录目前已关闭，启动时可能会停在登录或联网检查页面。\"",
+  "\"Epic says this game must be online to start. BCD starts it signed in to your Epic account, so it needs an internet connection.\"": "\"Epic 要求联网启动这款游戏。GLaDiOS 会使用你的 Epic 账号登录游戏，请保持网络连接。\"",
+  "\"This game asks Epic to confirm you own it each time it starts. BCD does that when it starts the game signed in, so it needs an internet connection. Games like this often add copy protection of their own that may not run here.\"": "\"每次启动时，这款游戏都会向 Epic 确认你拥有游戏。GLaDiOS 会在登录后联网验证。游戏自带的其他保护机制可能与当前环境不兼容。\"",
+  "\"This game's anti-cheat (BattlEye) guards only GTA Online. BCD starts the game with its own -nobattleye option, so Story Mode plays and GTA Online stays off.\"": "\"这款游戏的 BattlEye 仅用于 GTA 在线模式。GLaDiOS 以故事模式启动，在线模式不可用。\"",
+  "\"This game uses Epic Online Services. BCD starts it signed in to your Epic account. If it still asks you to sign in on a web page, that part isn't supported yet.\"": "\"这款游戏使用 Epic 在线服务。GLaDiOS 会登录你的 Epic 账号。如果游戏还要求在网页上登录，当前版本暂不支持该步骤。\"",
+  "\"This game uses Epic Online Services. It may ask you to sign in to Epic or show an online error: BCD's Epic sign-in for games is switched off.\"": "\"这款游戏使用 Epic 在线服务。游戏内的 Epic 登录已关闭，可能会要求登录或提示联网失败。\""
+ },
+ "BCDEpic/BCDEpicSigned": {
+  "\"BCD couldn't reach Epic to sign \\(game) in. Check the internet connection.\"": "\"无法连接 Epic 为 \\(game) 登录，请检查网络。\"",
+  "\"Epic wants you to finish a step on its website (an account or policy question) before it lets BCD sign you in. Do that, then press Play.\"": "\"请先在 Epic 官网完成账号或政策相关的确认，再回来点「开始游戏」。\"",
+  "\"Epic's answer wasn't what BCD expects (it may have changed). Try again later.\"": "\"Epic 返回的数据格式可能有变，请稍后重试。\""
+ },
+ "BCDEpic/EpicFormats": {
+  "\"This game uses a format BCD cannot read yet (\\(what)).\"": "\"GLaDiOS 暂时无法读取这种游戏格式（\\(what)）。\""
+ },
+ "BCDFoldableSettings": {
+  "\"Liquid Glass, system tabs and a sidebar, and controller navigation for iPhone Duo. Off: the interface BCD had before.\"": "\"为 iPhone Duo 启用液态玻璃、系统标签栏、侧边栏和手柄导航。关闭后使用 GLaDiOS 默认界面。\"",
+  "\" Applies the next time BCD starts.\"": "\" 下次启动 GLaDiOS 时生效。\""
+ },
+ "BCDGOG/BCDGOG": {
+  "\"BCD couldn't read your GOG library. Try again later.\"": "\"无法读取 GOG 游戏库，请稍后重试。\"",
+  "\". BCD doesn't install these from GOG yet.\"": "\"。GLaDiOS 暂不支持从 GOG 安装这类内容。\""
+ },
+ "BCDGamePage": {
+  "\", built into this version of BCD.\"": "\"，已内置于当前版本的 GLaDiOS。\"",
+  "\"\\n\\nAlso removes from your library: \\(del.otherEntries.joined(separator: \", \")).\"": "\"\\n\\n以下游戏也会从游戏库中移除。\\n\\(del.otherEntries.joined(separator: \"、\"))\"",
+  "\"This permanently deletes the folder and cannot be undone (it bypasses Files Trash).\\(othersText)\"": "\"此文件夹将被永久删除，不会移入「最近删除」。此操作无法撤销。\\(othersText)\"",
+  "\"\\(count) save\\(count == 1 ? \"\" : \"s\")\"": "\"\\(count) 个存档\"",
+  "\"Sending saves to \\(names.cloud): \\(done) of \\(total).\"": "\"正在向\\(names.cloud)上传存档（\\(done)/\\(total)）。\"",
+  "\"Bringing saves from \\(names.cloud): \\(done) of \\(total).\"": "\"正在从\\(names.cloud)下载存档（\\(done)/\\(total)）。\"",
+  "\"Neither \\(names.cloud) nor this device has saves of this game yet.\"": "\"\\(names.cloud)和本机均无此游戏的存档。\"",
+  "\"This device and \\(names.cloud) hold the same \\(BCDGameText.saves(matching)).\"": "\"本机和\\(names.cloud)的 \\(BCDGameText.saves(matching)) 一致。\"",
+  "\"\\(BCDGameText.saves(count).capitalizedFirst) on one side only go across at the next sync.\"": "\"有 \\(BCDGameText.saves(count).capitalizedFirst) 仅保留在一端，将在下次同步时传输。\"",
+  "\"\\(names.cloud) and this device disagree on \\(BCDGameText.saves(count)). BCD changes neither until you pick the copies to keep.\"": "\"\\(names.cloud)与本机有 \\(BCDGameText.saves(count)) 不一致。选择要保留的版本前，GLaDiOS 不会改动任一端。\"",
+  "\"\\(details.cloudNames.cloud) and this device disagree on \\(BCDGameText.saves(count)). Pick the copies to keep in Options.\"": "\"\\(details.cloudNames.cloud)与本机有 \\(BCDGameText.saves(count)) 不一致。请在游戏选项中选择要保留的版本。\"",
+  "\"BCD isn't syncing this game's saves with \\(names.cloud). Turning it on writes to your \\(names.store) account: this game's save files are sent to \\(names.cloud) and newer ones come back.\"": "\"此游戏尚未与\\(names.cloud)同步。开启后会写入你的 \\(names.store) 账户，向\\(names.cloud)上传存档，并下载更新的版本。\"",
+  "\"\\(names.cloud) has no saves for this game.\"": "\"\\(names.cloud)没有这款游戏的存档。\"",
+  "\"Updated: \\(changes) change\\(changes == 1 ? \"\" : \"s\")\"": "\"已更新 \\(changes) 处配置\"",
+  "\"The list online didn't pass BCD's checks: the one in use stays\"": "\"在线清单未通过 GLaDiOS 校验，继续使用当前清单。\""
+ },
+ "BCDGameSetup/BCDGameFixRun": {
+  "\"the file's place is not one BCD can find (use %GAME%, %DOCUMENTS%, %APPDATA%, ... or C:\\\\...)\"": "\"无法识别文件位置，请使用 %GAME%、%DOCUMENTS%、%APPDATA% 等路径或 C:\\\\… 形式的路径\"",
+  "\"BCD does not edit that place\"": "\"GLaDiOS 不会修改该位置\"",
+  "\"BCD does not write that place or a program\"": "\"GLaDiOS 不会写入该位置或改写程序文件\"",
+  "\"BCD takes aside only a file or folder inside the game's folder, a user's folders, ProgramData or Program Files\"": "\"只能移走游戏目录、用户目录、ProgramData 或 Program Files 下的文件或文件夹\"",
+  "\"the registry key is not one BCD changes\"": "\"此注册表项不在 GLaDiOS 可修改的范围内\"",
+  "\"\\(file.lastPathComponent) is not a text file BCD edits\"": "\"\\(file.lastPathComponent) 不是可编辑的文本文件\"",
+  "\"the place is not valid\"": "\"目标位置无效\"",
+  "\"the text cannot be written in the file's encoding\"": "\"无法以此文件的编码写入文本\"",
+  "\" (file made)\"": "\"（已创建文件）\"",
+  "\"the text cannot be written\"": "\"无法写入文本\"",
+  "\"\\(file.lastPathComponent) cannot be read\"": "\"无法读取「\\(file.lastPathComponent)」\"",
+  "\"\\(file.lastPathComponent) moved to Fix Backups\"": "\"已将「\\(file.lastPathComponent)」移至 Fix Backups\"",
+  "\"the registry key is not valid\"": "\"注册表项无效\"",
+  "\"\\(source.lastPathComponent) is not there\"": "\"「\\(source.lastPathComponent)」不存在\"",
+  "\"the destination is a folder or a .dll file\"": "\"目标位置是文件夹或 DLL 文件\"",
+  "\"reading cabinets is not available here\"": "\"此处不支持读取 CAB 文件\"",
+  "\"\\(member) is not a DLL\"": "\"「\\(member)」不是 DLL 文件\"",
+  "\"\\(target.lastPathComponent) taken out of \\(source.lastPathComponent)\"": "\"已从「\\(source.lastPathComponent)」提取「\\(target.lastPathComponent)」\""
+ },
+ "BCDGameSetup/BCDGamePageLiveSetup": {
+  "\"Moved \\(moved.files) file\\(moved.files == 1 ? \"\" : \"s\") (\\(BCDFormat.bytes(moved.bytes))) to Files › BCD › Game Saves › \\(moved.place.replacingOccurrences(of: \"/\", with: \" › \")).\"": "\"已将 \\(moved.files) 个文件（\\(BCDFormat.bytes(moved.bytes))）移到「文件 › GLaDiOS › Game Saves › \\(moved.place.replacingOccurrences(of: \"/\", with: \" › \"))」。\""
+ },
+ "BCDGameSetup/BCDPrefixToolsLive": {
+  "\"Copy made: \\(Self.plural(made.files, \"file\")), \\(BCDFormat.bytes(made.bytes)), in Files › BCD › Prefix Copies › \\(made.copy.name).\"": "\"副本已保存，\\(Self.plural(made.files, \"file\"))，\\(BCDFormat.bytes(made.bytes))，位于「文件 › GLaDiOS › Prefix Copies › \\(made.copy.name)」。\"",
+  "\"Exported \\(Self.plural(made.files, \"file\")) (\\(BCDFormat.bytes(made.bytes))) to Files › BCD › Prefix Exports › \\(url.lastPathComponent).\"": "\"已将 \\(Self.plural(made.files, \"file\"))（\\(BCDFormat.bytes(made.bytes))）导出到「文件 › GLaDiOS › Prefix Exports › \\(url.lastPathComponent)」。\"",
+  "\"Quit the game first: the registry is in use while a game runs.\"": "\"请先退出游戏。游戏运行时正在使用注册表。\"",
+  "\"Making a copy…\"": "\"正在创建副本…\"",
+  "\"That copy is not there any more.\"": "\"找不到该副本，可能已被删除。\"",
+  "\"Putting the copy back…\"": "\"正在还原副本…\"",
+  "\"Put back \\(Self.plural(n, \"file\")) from the copy. The next start uses them.\"": "\"已从副本还原 \\(Self.plural(n, \"file\"))。下次启动时生效。\"",
+  "\"Deleting the copy…\"": "\"正在删除副本…\"",
+  "\"Copy deleted.\"": "\"副本已删除。\"",
+  "\"Packing the prefix's own part…\"": "\"正在打包 Windows 环境中的用户数据…\"",
+  "\" \\(Self.plural(made.links, \"save folder\")) moved out of the prefix stay in Game Saves.\"": "\"已移出 Windows 环境的 \\(Self.plural(made.links, \"save folder\")) 仍保存在 Game Saves 目录。\"",
+  "\"This zip was not made by BCD's prefix export, so BCD cannot import it.\"": "\"此压缩包并非由 GLaDiOS 或兼容版本的运行环境导出。\"",
+  "\"Made \\(info.made.replacingOccurrences(of: \"T\", with: \" \").replacingOccurrences(of: \"Z\", with: \" UTC\")); \\(Self.plural(info.files, \"file\")), \"": "\"创建时间为 \\(info.made.replacingOccurrences(of: \"T\", with: \" \").replacingOccurrences(of: \"Z\", with: \" UTC\"))，含 \\(Self.plural(info.files, \"file\"))，\"",
+  "\"The zip could not be read.\"": "\"无法读取压缩包。\"",
+  "\"Imported \\(Self.plural(result.written, \"file\"))\"": "\"已导入 \\(Self.plural(result.written, \"file\"))\"",
+  "\"; \\(result.refused) entries outside the prefix's own part were left out\"": "\"，另有 \\(result.refused) 个不属于此运行环境用户数据的条目未导入\"",
+  "\". The next start uses them.\"": "\"。下次启动时生效。\"",
+  "\"BCD's prefix template is not in the app.\"": "\"此安装包中缺少 Windows 环境模板。\"",
+  "\"BCD's prefix template could not be unpacked.\"": "\"无法解压 Windows 环境模板。\"",
+  "\"Making the fresh registry…\"": "\"正在创建初始注册表…\"",
+  "\"BCD's template has no Windows user.\"": "\"运行环境模板中未找到 Windows 用户。\"",
+  "\"The registry is the one BCD ships. The next start uses it; the copy before it is in Prefix Copies.\"": "\"已恢复初始注册表，下次启动时生效。原注册表保存在 Prefix Copies 目录中。\"",
+  "\"Looking at Wine's system files…\"": "\"正在检查 Wine 系统文件…\"",
+  "\"Nothing was missing.\"": "\"系统文件完整，无需恢复。\"",
+  "\"Put back \\(Self.plural(n, \"file\")) of Windows' own folder.\"": "\"已在 Windows 系统目录中恢复 \\(Self.plural(n, \"file\"))。\""
+ },
+ "BCDGameStart": {
+  "\"BCD does not swap an anti-cheat or protection program\"": "\"GLaDiOS 不会替换反作弊或保护程序。\""
+ },
+ "BCDHelpCore": {
+  "\"This is the whole message:\\n\\n\\(message)\\n\\nWith it go the BCD build, the iOS version and the device model.\"": "\"以下是完整消息。\\n\\n\\(message)\\n\\n还会附上 GLaDiOS 构建版本、iOS 版本和设备型号。\"",
+  "\"Guided debug run\"": "\"引导式调试\"",
+  "\" The game's last log goes first, cleaned on this device (with its performance trace, if you recorded one), and its code goes with the message.\"": "\" 将先在本机清理游戏的上次日志，再发送日志和已有的性能记录，并在留言中附上日志编号。\""
+ },
+ "BCDLosslessLive": {
+  "\"This version of Lossless Scaling does not have the frame generation shaders BCD knows (LSFG 3.1).\"": "\"此版本的 Lossless Scaling 不包含 GLaDiOS 支持的 LSFG 3.1 帧生成着色器。\"",
+  "\"Sign in to Steam first (Settings, Accounts).\"": "\"请先在「设置 › 商店与账号」登录 Steam。\"",
+  "\"Checking your Steam purchase\\u{2026}\"": "\"正在验证 Steam 购买记录…\"",
+  "\"This Steam account has no license for Lossless Scaling any more, so the stored file was removed.\"": "\"此 Steam 账户已不再拥有 Lossless Scaling，已移除本机保存的文件。\"",
+  "\"This Steam account does not own Lossless Scaling. Buy it on Steam, then check again.\"": "\"此 Steam 账户尚未购买 Lossless Scaling。请在 Steam 购买后重新验证。\"",
+  "\"Checking your Steam purchase did not work: \"": "\"未能验证 Steam 购买记录。\"",
+  "\"Downloading from Steam\\u{2026}\"": "\"正在从 Steam 下载…\"",
+  "\"The download finished but Lossless.dll was not in it.\"": "\"下载已完成，但未找到 Lossless.dll。\"",
+  "\"Sealing the file on this device\\u{2026}\"": "\"正在将文件安全保存到本机…\"",
+  "\"Downloading Lossless Scaling did not work: \"": "\"无法下载 Lossless Scaling。\""
+ },
+ "BCDMods/BCDAspectRatioInstaller": {
+  "\"Some mod files were moved or removed outside BCD. Remove the mod to clean up or reinstall.\"": "\"部分模组文件已在 GLaDiOS 外被移动或移除。请移除模组以清理残留，或重新安装。\"",
+  "\"Launcher replacement files changed outside BCD. Verify game files in Steam before removing.\"": "\"启动器的替换文件已在 GLaDiOS 外被修改。请先在 Steam 验证游戏文件，再移除。\"",
+  "\"An original file backup (\\(backup.backup)) is missing. Verify game files in Steam if you want to restore it.\"": "\"原文件备份（\\(backup.backup)）缺失。可在 Steam 验证游戏文件以还原。\"",
+  "\"Downloaded file could not be opened.\"": "\"无法打开已下载的文件。\"",
+  "\"Downloaded file is invalid or exceeds the size limit.\"": "\"下载的文件无效或超过大小限制。\"",
+  "\"Cannot read downloaded file.\"": "\"无法读取下载的文件。\"",
+  "\"Downloaded file exceeds the size limit.\"": "\"下载的文件超过大小限制。\"",
+  "\"Checksum verification failed for this mod archive. Download refused.\"": "\"模组压缩包校验失败，已拒绝此次下载。\"",
+  "\"Mod archive has an unexpected number of entries.\"": "\"模组压缩包内的文件数量不符合预期。\"",
+  "\"Mod archive contains an unsafe path: \\(entry.name)\"": "\"模组压缩包包含不安全的路径「\\(entry.name)」。\"",
+  "\"Mod archive contains duplicate paths.\"": "\"模组压缩包内有重复路径。\"",
+  "\"Mod archive exceeds the extracted size limit.\"": "\"模组解压后的大小超过限制。\"",
+  "\"Mod archive structure could not be verified.\"": "\"无法验证模组压缩包的结构。\"",
+  "\"Mod archive contains a symbolic link or special file.\"": "\"模组压缩包包含符号链接或特殊文件。\"",
+  "\"This mod does not have a verifiable archive checksum.\"": "\"此模组缺少可验证的压缩包校验值。\"",
+  "\"This mod must be installed manually.\"": "\"此模组需要手动安装。\"",
+  "\"This aspect ratio mod is already installed.\"": "\"已安装此宽高比模组。\"",
+  "\"Mod archive is missing required file '\\(archiveRel)'.\"": "\"模组压缩包缺少必需的文件「\\(archiveRel)」。\"",
+  "\"This directory mod does not have verifiable per-file checksums.\"": "\"此目录模组没有可逐个文件验证的校验值。\"",
+  "\"Missing downloaded file or checksum for '\\(rel)'.\"": "\"缺少「\\(rel)」的下载文件或校验值。\"",
+  "\"Checksum verification failed for '\\(rel)'. Download refused.\"": "\"「\\(rel)」校验失败，已拒绝此次下载。\"",
+  "\"Mod files exceed the total size limit.\"": "\"模组文件的总大小超过限制。\"",
+  "\"Game installation folder is unavailable.\"": "\"游戏安装文件夹不可用。\"",
+  "\"Missing staged file for '\\(relPath)'.\"": "\"缺少「\\(relPath)」的暂存文件。\"",
+  "\"Original game file '\\(entry.target)' and its backup are missing. Verify game files in Steam first.\"": "\"原游戏文件「\\(entry.target)」和备份均已丢失。请先在 Steam 验证游戏文件。\"",
+  "\"Original launcher '\\(lr.target)' and its backup are missing. Verify game files in Steam first.\"": "\"原启动器「\\(lr.target)」和备份均已丢失。请先在 Steam 验证游戏文件。\"",
+  "\"Launcher replacement source '\\(lr.source)' is missing in this game folder.\"": "\"此游戏文件夹中缺少用于替换启动器的文件「\\(lr.source)」。\"",
+  "\"Launcher '\\(lr.target)' is already replaced without a backup. Verify game files in Steam first.\"": "\"启动器「\\(lr.target)」已被替换，且没有备份。请先在 Steam 验证游戏文件。\"",
+  "\"Existing file conflict in the game folder: \\(preview)\\(suffix). Remove or back up conflicting files first.\"": "\"游戏文件夹内有冲突文件「\\(preview)\\(suffix)」。请先移除或备份。\"",
+  "\"Could not back up original file '\\(item.relPath)'.\"": "\"无法备份原文件「\\(item.relPath)」。\"",
+  "\"Could not back up original launcher '\\(lr.entry.target)'.\"": "\"无法备份原启动器「\\(lr.entry.target)」。\"",
+  "\"This aspect ratio mod is not installed.\"": "\"尚未安装此宽高比模组。\"",
+  "\"This mod does not have an INI resolution setting to synchronize.\"": "\"此模组的 INI 文件中没有可同步的分辨率设置。\"",
+  "\"Mod configuration file '\\(relPath)' is missing.\"": "\"缺少模组配置文件「\\(relPath)」。\"",
+  "\"Cannot safely remove '\\(entry.target)' because its backup '\\(entry.backup)' is missing. Verify game files in Steam to restore it.\"": "\"「\\(entry.target)」缺少备份「\\(entry.backup)」，无法安全移除。请在 Steam 验证游戏文件以还原。\"",
+  "\"Cannot safely restore '\\(lr.target)' because its backup '\\(lr.backup)' is missing. Verify game files in Steam first.\"": "\"「\\(lr.target)」缺少备份「\\(lr.backup)」，无法安全还原。请先在 Steam 验证游戏文件。\"",
+  "\"Unsafe path inside game folder: '\\(relativePath)'.\"": "\"游戏文件夹中的路径「\\(relativePath)」不安全。\"",
+  "\"Symbolic links are not permitted in mod paths ('\\(relativePath)').\"": "\"模组路径中不允许包含符号链接（\\(relativePath)）。\"",
+  "\"Mod target '\\(relativePath)' is not an ordinary file.\"": "\"模组的目标「\\(relativePath)」不是普通文件。\"",
+  "\"Parent path for '\\(relativePath)' is not a directory.\"": "\"「\\(relativePath)」的上一级路径不是文件夹。\"",
+  "\"Resolved path escapes the game folder: '\\(relativePath)'.\"": "\"解析后的路径「\\(relativePath)」超出了游戏文件夹的范围。\"",
+  "\"Could not place '\\(destination.lastPathComponent)' into the game folder.\"": "\"无法将「\\(destination.lastPathComponent)」放入游戏文件夹。\""
+ },
+ "BCDMods/BCDModPackages": {
+  "\"BCD could not verify the mod's location.\"": "\"无法核实模组的位置。\"",
+  "\"BCD could not locate the original mod. All files were kept.\"": "\"未找到原始模组，所有文件均已保留。\"",
+  "\"This mod has an unsafe Windows path.\"": "\"此模组包含不安全的 Windows 路径。\"",
+  "\"This game or mod folder is unavailable.\"": "\"游戏或模组文件夹不可用。\"",
+  "\"Cannot read the mod folder.\"": "\"无法读取模组文件夹。\"",
+  "\"Cannot read the complete mod folder.\"": "\"无法完整读取模组文件夹。\"",
+  "\"A filename is not valid UTF-8.\"": "\"文件名不是有效的 UTF-8 文本。\"",
+  "\"This folder has too many entries to verify.\"": "\"此文件夹中的项目过多，无法验证。\"",
+  "\"A file or folder differs only by case or spelling at the selected location.\"": "\"所选位置有名称仅大小写或写法不同的文件或文件夹。\"",
+  "\"Choose a destination inside the game folder.\"": "\"请在游戏文件夹内选择目标位置。\"",
+  "\"Cannot open the game folder.\"": "\"无法打开游戏文件夹。\"",
+  "\"The mod's containing folder must already exist in this game.\"": "\"请先在游戏目录中创建存放此模组的文件夹。\"",
+  "\"The mod record could not be verified.\"": "\"无法验证模组记录。\"",
+  "\"Use one name for this file or folder.\"": "\"请只为此文件或文件夹指定一个名称。\"",
+  "\"Cannot verify the game folder.\"": "\"无法验证游戏文件夹。\"",
+  "\"That path already exists. Choose a different name.\"": "\"该路径已存在，请换一个名称。\"",
+  "\"This game already has 16 imported mods.\"": "\"此游戏已导入 16 个模组。\"",
+  "\"Choose one ordinary file.\"": "\"请选择一个普通文件。\"",
+  "\"Mods need a game and private storage on the same volume.\"": "\"游戏和模组的专用存储目录必须在同一个磁盘卷中。\"",
+  "\"The filesystem could not synchronize this mod. Check its current state and try again.\"": "\"文件系统未能同步此模组。请检查模组状态后再试。\"",
+  "\"The game or mod folder changed. No file was replaced.\"": "\"游戏或模组文件夹已发生变化，所有文件均未被替换。\"",
+  "\"The chosen item changed during the move. Close any other file activity and review the Mods list.\"": "\"移动期间所选项目发生变化。请停止其他文件操作并检查模组列表。\"",
+  "\"This game's install folder was replaced or moved.\"": "\"这款游戏的安装文件夹已被替换或移动。\"",
+  "\"This mod contains changed or new files. Back them up before removing the mod.\"": "\"模组包含新增或已更改的文件，请先备份再移除。\"",
+  "\"Could not remove the disabled mod.\"": "\"无法移除已停用的模组。\""
+ },
+ "BCDReadinessCore": {
+  "\"\\(m.file) wants \\(name), which Microsoft's Visual C++ runtime does not have. BCD cannot supply it.\"": "\"\\(m.file) 需要 \\(name)，但微软的 Visual C++ 运行库没有提供该组件，GLaDiOS 也无法补充。\"",
+  "\"\\(m.file) is a 32-bit program that wants \\(name), which Microsoft's 32-bit MFC does not have. BCD cannot supply it.\"": "\"\\(m.file) 是 32 位程序，需要 \\(name)。微软的 32 位 MFC 没有提供该组件，GLaDiOS 也无法补充。\"",
+  "\"\\(m.file) wants OpenAL. Install it from the Start menu: BCD Runtimes › OpenAL.\"": "\"\\(m.file) 需要 OpenAL。请在 Windows 开始菜单中打开「GLaDiOS Runtimes › OpenAL」进行安装。\"",
+  "\"\\(m.file) wants NVIDIA PhysX. Install it from the Start menu: BCD Runtimes › PhysX (legacy).\"": "\"\\(m.file) 需要 NVIDIA PhysX。请在 Windows 开始菜单中打开「GLaDiOS Runtimes › PhysX (legacy)」进行安装。\"",
+  "\"\\(m.file) wants \\(name), an older DirectX file. Install it from the Start menu: BCD Runtimes › DirectX June 2010.\"": "\"\\(m.file) 需要旧版 DirectX 文件 \\(name)。请在 Windows 开始菜单中打开「GLaDiOS Runtimes › DirectX June 2010」进行安装。\"",
+  "\"Add the increased memory limit with GetMoreRam, or sign BCD with a paid developer account.\"": "\"请让签名工具为主程序申请提高内存上限，续签后在「安装自检」核对授权。\"",
+  "\"This game uses Microsoft XNA. Install it from the Start menu: BCD Runtimes › XNA Framework 4.0.\"": "\"这款游戏使用 Microsoft XNA。请在 Windows 开始菜单中打开「GLaDiOS Runtimes › XNA Framework 4.0」进行安装。\"",
+  "\"This is a Unity game. Unity asks for several 512 MB blocks of address space when it starts, and an install without the \"": "\"这款游戏使用 Unity 引擎。启动时需要多个 512 MB 的地址空间块。\"",
+  "\"increased memory limit has too little of it, so most Unity games stop at once here. Add the limit with GetMoreRam, or sign BCD \"": "\"当前安装缺少提高内存上限的权限，可用空间不足，多数 Unity 游戏会在启动时退出。\"",
+  "\"with a paid developer account.\"": "\"请沿用原账号和标识重新签名，在「安装自检」中确认已获提高内存上限的权限。\"",
+  "\"This is a Unity game, and this device gives BCD only \\(gb) GB of address space, even with the memory limit \"": "\"此游戏使用 Unity 引擎。即使已提高内存上限，这台设备也只为 GLaDiOS 提供 \\(gb) GB 地址空间，\"",
+  "\"(about 4 to 5 GB of it free), so most Unity games cannot start on it. On some of these devices, BCD's automatic settings try a mode after \"": "\"其中约 4 至 5 GB 可用，多数 Unity 游戏无法启动。部分设备会在失败后尝试另一种分配方式，\"",
+  "\"a stop that fits up to 16 of the game's 511 MB blocks of address space; most Unity games ask for more.\"": "\"最多可容纳 16 个 511 MB 的地址空间块，多数 Unity 游戏需要更多。\"",
+  "\"This is a Unity game, and this device's address space (\\(gb) GB, without the Extended Virtual Addressing \"": "\"此游戏使用 Unity 引擎。此设备有 \\(gb) GB 地址空间，但未获得扩展虚拟寻址权限，\"",
+  "\"entitlement) leaves BCD only about 5 GB free, too little for the game's engine, so most Unity games cannot start on it. After a stop, \"": "\"GLaDiOS 可用的空间仅约 5 GB，多数 Unity 游戏无法启动。\"",
+  "\"BCD's automatic settings try a mode that fits up to 16 of the game's 511 MB blocks of address space; most Unity games ask for more.\"": "\"游戏退出后，GLaDiOS 会尝试最多容纳 16 个 511 MB 地址空间块的模式。多数 Unity 游戏需要更多。\"",
+  "\"\\(m.file) needs \\(name), which is not in the game's folder. This copy of the game is incomplete: add the \"": "\"\\(m.file) 需要的 \\(name) 不在游戏文件夹中。\"",
+  "\"missing file (or install the game again) and try again.\"": "\"请补齐缺失文件或重新安装游戏后再试。\"",
+  "\"\\(m.file) needs \\(name) (NVIDIA's low-latency library, a small file that is part of the game), which is not \"": "\"\\(m.file) 需要 \\(name)，它是游戏自带的 NVIDIA 低延迟库。\"",
+  "\"in the game's folder. This copy of the game is incomplete: add the missing file (or install the game again) and try again.\"": "\"当前游戏文件夹中缺少此文件，请补齐或重新安装游戏后再试。\"",
+  "\"\\(m.file) wants \\(name) (Microsoft's MFC). Download the Visual C++ runtime in Settings first.\"": "\"\\(m.file) 需要 \\(name)（微软 MFC）。请先在设置中下载 Visual C++ 运行库。\"",
+  "\"\\(m.file) is a 32-bit program that wants \\(name) (Microsoft's MFC). Download the 32-bit MFC in Settings › Visual C++ runtime first.\"": "\"\\(m.file) 是 32 位程序，需要 \\(name)（微软 MFC）。请前往「设置 › Visual C++」下载 32 位 MFC。\"",
+  "\"\\(m.file) is a .NET program. Download Wine Mono in Settings › .NET Framework first.\"": "\"\\(m.file) 是 .NET 程序。请先在「设置 › .NET 环境」下载 Wine Mono。\"",
+  "\"\\(m.file) needs a Glide runtime (\\(name)) that is not in the game's folder. Start the game's other program \"": "\"\\(m.file) 需要 Glide 运行库（\\(name)），游戏文件夹中缺少此文件。\"",
+  "\"(Direct3D or software), or put a Glide wrapper beside it.\"": "\"请使用游戏的 Direct3D 或软件渲染版本，或在同一目录放入 Glide 兼容组件。\"",
+  "\"\\(m.file) is a 32-bit game, and 32-bit games need a 4 GB block of address space that this install does not have. \"": "\"\\(m.file) 是 32 位游戏，需要连续的 4 GB 地址空间。当前安装无法提供这段空间。\"",
+  "\"The game's folder or file name contains a character (\\u{201C}\\(bad)\\u{201D}) that Windows' older file functions \"": "\"游戏文件或文件夹名称中的「\\(bad)」不受旧版 Windows 文件接口支持，\"",
+  "\"cannot hold, so a game that uses them cannot open its own files. Rename the folder to plain letters and digits.\"": "\"可能导致游戏无法打开文件。请将名称改为只含英文字母和数字。\"",
+  "\" (\\(more) more in the log.)\"": "\"（另有 \\(more) 项，详见日志。）\""
+ },
+ "BCDRecommendedCatalogView": {
+  "\"Epic's RDR2 starts through BCD Host.\"": "\"Epic 版《荒野大镖客：救赎 2》由 GLaDiOS 主程序启动。\"",
+  "\"Steam 1091500 through BCD Dock; a GOG copy.\"": "\"Steam 版（1091500）通过 GLaDiOS 的 Steam 客户端启动，另有 GOG 版本。\""
+ },
+ "BCDSchedHintsLive": {
+  "\"BCD is running a game\"": "\"GLaDiOS 正在运行游戏\""
+ },
+ "BCDScreenshotLive": {
+  "\"The picture came out black, so it may show nothing. It is in Files › BCD › Screenshots.\"": "\"截图可能为黑屏，已保存到「文件 › GLaDiOS › Screenshots」。\"",
+  "\"Screenshot saved in Files › BCD › Screenshots.\"": "\"截图已保存到「文件 › GLaDiOS › Screenshots」。\"",
+  "\"Saved in Files › BCD › Screenshots. Photos is off for BCD in Settings.\"": "\"截图已保存到「文件 › GLaDiOS › Screenshots」。GLaDiOS 的照片权限已关闭。\"",
+  "\"Screenshot saved to Photos and Files › BCD › Screenshots.\"": "\"截图已保存到「照片」和「文件 › GLaDiOS › Screenshots」。\"",
+  "\"Saved in Files › BCD › Screenshots. Photos did not take it.\"": "\"截图已保存到「文件 › GLaDiOS › Screenshots」，未能存入「照片」。\"",
+  "\"The game has no picture to take yet.\"": "\"游戏尚未输出画面，暂时无法截图。\"",
+  "\"Not enough free memory to take a picture safely.\"": "\"当前可用内存不足，暂时无法安全截图。\"",
+  "\"The picture could not be saved.\"": "\"截图保存失败。\""
+ },
+ "BCDSteamDLC/BCDSteamDLCDownload": {
+  "\"Steam didn't send what BCD needs to remove this DLC. Try again.\"": "\"Steam 尚未返回移除此 DLC 所需的信息，请重试。\""
+ },
+ "BCDTVOutput": {
+  "\"BCD: the game on the TV\"": "\"GLaDiOS · 在电视上显示游戏\"",
+  "\"BCD TV\"": "\"GLaDiOS 电视显示\""
+ },
+ "BCDThemeCore": {
+  "\"This file is not a BCD color profile. Export one from Appearance to use as a template.\"": "\"无法识别此颜色配置。请在「外观与配置」中导出一份配置作为模板。\"",
+  "\"This profile uses an unsupported version.\"": "\"不支持此配色方案的版本。\"",
+  "\"Use a profile name of 1–60 characters and a simple profile ID.\"": "\"配色方案名称需为 1 到 60 个字符，请同时使用简短的方案标识。\"",
+  "\"The \\(role) color must be a six-digit hex color, such as #7C3AED.\"": "\"颜色字段「\\(role)」须使用六位十六进制色值，例如 #7C3AED。\"",
+  "\"The main color is not a valid hex color.\"": "\"主色的十六进制色值无效。\"",
+  "\"\\(foreground) needs more contrast against \\(background).\"": "\"请提高前景色「\\(foreground)」与背景色「\\(background)」的对比度。\"",
+  "\"Button text needs more contrast against \\(accent).\"": "\"请提高按钮文字与「\\(accent)」的对比度。\"",
+  "\"Choose a color profile smaller than 64 KB.\"": "\"请选择小于 64 KB 的配色方案。\""
+ },
+ "DockInstallers": {
+  "\"The installs are finished. BCD is saving the setup and asks you to restart in about \\(left) second\\(left == 1 ? \"\" : \"s\"). \"": "\"安装已完成。GLaDiOS 正在保存配置，约 \\(left) 秒后会提示你重启。\"",
+  "\"The one-time installs were cut short last time (BCD went to the background), so they run again now. \"": "\"上次首次安装时 GLaDiOS 切到了后台，安装中断，这次将重新运行。\"",
+  "\"\\nIf it does not finish, close BCD (swipe it away in the app switcher) and open it again: the next start skips the installs and starts the game.\"": "\"\\n若一直没有完成，请在应用切换器中上划关闭 GLaDiOS 再重新打开。下次启动时会跳过安装，直接开始游戏。\"",
+  "\" If it never finishes, close BCD (swipe it away in the app switcher) and open it again: the next start skips the installs and starts the game.\"": "\" 若一直没有完成，请在应用切换器中上划关闭 GLaDiOS 再重新打开。下次启动时会跳过安装，直接开始游戏。\""
+ },
+ "FeedbackUpload": {
+  "\"The server did not accept this version of BCD.\"": "\"服务器不接受当前版本的 GLaDiOS。\""
+ },
+ "GameRecommendationsApply": {
+  "\"There is no list for this game yet, so BCD suggests its standard settings: \\(lines) config line\\(lines == 1 ? \"\" : \"s\"). \"": "\"暂时没有这款游戏的推荐配置。GLaDiOS 建议使用标准设置，共 \\(lines) 条配置。\"",
+  "\"Swap this game's config for BCD's standard settings? Your own edits to it will be gone.\"": "\"要使用 GLaDiOS 标准设置替换当前游戏配置吗？你手动修改的内容会丢失。\"",
+  "\"Write BCD's recommended setup for \\(rec.title) over this game's config and switches? Your own edits to them will be gone.\"": "\"要用 GLaDiOS 为「\\(rec.title)」推荐的配置和开关覆盖此游戏的设置吗？你的手动修改将丢失。\"",
+  "\"This is a demanding game. In the game's own graphics settings, set everything to the lowest \"": "\"这款游戏的性能要求较高。请将游戏内画质预设调至最低档\"",
+  "\"preset (Very Low, or Low where there is no Very Low). If the game offers AMD FSR, set it to Performance.\\n\\nBCD's recommended settings limit it to 30 FPS; you can change the limit on the game's page.\"": "\"（优先选择「极低」，没有该项时选「低」）。如支持 AMD FSR，请选择「性能」模式。\\n\\nGLaDiOS 推荐限制在 30 FPS，可在游戏详情页调整。\""
+ },
+ "GameRecommendationsList": {
+  "\"a line BCD does not take from a download: \\(why)\"": "\"下载的配置中含有不支持的条目（\\(why)）\""
+ },
+ "GameRecommendationsSource": {
+  "\"its signature is not BCD's\"": "\"签名与上游发行方不符\""
+ },
+ "Library": {
+  "\"BCD has recommended settings for \\(name). The Windows desktop does not use them. \"": "\"「\\(name)」有推荐设置。Windows 桌面不会使用这些设置。\"",
+  "\"Reset to Recommended after updating BCD.\"": "\"更新 GLaDiOS 后，请选择「恢复推荐设置」。\""
+ },
+ "SavesAndShortcuts": {
+  "\"This zip file is too big for BCD to read.\"": "\"压缩文件过大，无法读取。\""
+ },
+ "SessionForceEnd": {
+  "\"The game could not be ended. Restart BCD to recover.\"": "\"未能结束游戏，请重新打开 GLaDiOS。\"",
+  "\"BCD stops the game without waiting for it. What you haven't saved is lost, and the game gets no chance to ask you anything.\"": "\"将立即结束游戏，未保存的进度会丢失。游戏没有机会在退出前询问是否保存。\""
+ },
+ "SteamCloud": {
+  "\"Steam Cloud lists more files than BCD can handle.\"": "\"Steam 云列出的文件数量超过支持的上限。\"",
+  "\"BCD can't read encrypted Steam Cloud files.\"": "\"暂不支持读取加密的 Steam 云文件。\"",
+  "\"Steam split the upload into more parts than BCD allows.\"": "\"Steam 上传分片数量超过支持的上限。\""
+ },
+ "SteamDesktop": {
+  "\"a package name BCD does not take: \\(name.prefix(40))\"": "\"不支持此软件包名称（\\(name.prefix(40))）\"",
+  "\" (all BCD's)\"": "\"（均由 GLaDiOS 提供）\""
+ },
+ "SwiftAmazon/AmazonAPI": {
+  "\"This game's files use a checksum this version of BCD does not know.\"": "\"此版本无法识别游戏文件使用的校验方式。\"",
+  "\"The game installed, but BCD could not tell which program starts it. Add it with Add a game (folder C:\\\\Amazon\\\\\\(folder)).\"": "\"游戏已安装，但无法确定启动程序。请用「添加游戏」选择 C:\\\\Amazon\\\\\\(folder) 下的启动程序。\""
+ },
+ "SwiftAmazon/AmazonAuth": {
+  "\"the sign-in page was not opened from BCD\"": "\"登录页面并非由 GLaDiOS 打开\""
+ },
+ "SwiftEA/EAAPI": {
+  "\"EA has no PC build of this game for BCD to download.\"": "\"EA 没有为此游戏提供可下载的电脑版。\""
+ },
+ "SwiftEA/EAFormats": {
+  "\"EA's build file is not a zip BCD can read (no central directory).\"": "\"EA 提供的文件缺少中央目录，无法按 ZIP 格式读取。\""
+ },
+ "SwiftItch/ItchArchive": {
+  "\"BCD cannot unpack this archive yet (\\(what)).\"": "\"暂不支持解压此格式（\\(what)）。\"",
+  "\"The archive has a file BCD will not unpack (\\(name)).\"": "\"压缩包中包含不支持解压的文件（\\(name)）。\""
+ },
+ "SwiftSteam/Library/SteamLibraryFetcher": {
+  "\"This game shares content in more places than BCD can follow.\"": "\"游戏的内容共享层级超过支持的上限。\"",
+  "\"This game depends on more shared content than BCD can handle.\"": "\"游戏依赖的共享内容数量超过支持的上限。\""
+ },
+ "WineMono": {
+  "\"Built into this copy of BCD\"": "\"当前版本内置\"",
+  "\"BCD couldn't set up the Wine Mono folder: \\(error.localizedDescription)\"": "\"无法准备 Wine Mono 文件夹。\\(error.localizedDescription)\""
+ },
+ "BCDSteamDesktop": {
+  "\"You sign in in Steam's own window; BCD hands it no sign-in. While it runs, BCD's own Steam connection and \"": "\"请在 Steam 自己的窗口中登录。GLaDiOS 不会传递登录信息。运行期间，GLaDiOS 的 Steam 连接和下载任务会暂停，\"",
+  "\"downloads wait. It is also in the Library, as \\(title).\"": "\"你也可以从游戏库中打开「\\(title)」。\"",
+  "\"Games you start from Steam share this one session and its settings. To start another game through \"": "\"从 Steam 启动的其他游戏会共用这个会话及其设置。\"",
+  "\"BCD Dock afterwards, restart BCD.\"": "\"之后若要通过 GLaDiOS Dock 启动游戏，请重新打开 GLaDiOS。\""
+ },
+ "BCDUpdateCheck": {
+  "\"BCD \\(latest.version) is available; this is \\(current.version). Update with AltStore or SideStore, \"": "\"上游项目已发布 \\(latest.version)，当前集成的是 \\(current.version)。\"",
+  "\"or from BCD's releases on GitHub. Please update before sending a log: a problem in an older version \"": "\"上游版本的修改需要合入 GLaDiOS 后才会生效。发送日志前，建议先检查 GLaDiOS 是否有更新，\"",
+  "\"may already be fixed.\"": "\"新版本可能已经修复了该问题。\""
+ },
+ "ContentView": {
+  "\"The Wine server could not start (\"": "\"Wine 服务启动失败（\"",
+  "\"no reason given\"": "\"系统未提供原因\"",
+  "\"completely (swipe it away in the app switcher), open it again and start the game; if it happens again, send the log.\"": "\"然后重新打开应用并启动游戏。若仍然失败，请查看日志。\"",
+  "\"). Close BCD \"": "\"）。请在应用切换器中上滑退出 GLaDiOS，\""
+ },
+ "DeviceCapability": {
+  "\"This device's graphics chip lacks Metal's Tier 2 argument buffers. BCD checks for that support when launching \"": "\"这台设备的 GPU 不支持 Metal 二级参数缓冲区。\"",
+  "\"Direct3D games from the library because they may crash or draw incorrectly. The Desktop \"": "\"从游戏库启动 Direct3D 游戏时可能发生崩溃或画面错误，因此 GLaDiOS 会先检查这项能力。\"",
+  "\"and 2D programs may still work: a launcher, an installer or a client that does not draw with Direct3D \"": "\"Windows 桌面和部分二维程序可能仍能运行。对于不使用 Direct3D 的启动器、安装程序或客户端，\"",
+  "\"starts from the Desktop's Start menu (Run).\"": "\"可使用桌面开始菜单中的「运行」打开。\"",
+  "\"This device's processor (A10) cannot run 64-bit Windows programs in BCD: the x64 \"": "\"这台设备的 A10 处理器无法在 GLaDiOS 中运行 64 位 Windows 程序，\"",
+  "\"emulator needs instructions (LSE atomics, LDAPR) it lacks. 32-bit programs may still work.\"": "\"原因是缺少 x64 转译所需的 LSE 原子指令和 LDAPR 指令。32 位程序仍有可能运行。\"",
+  "\"This device's graphics chip (A13) has no mesh shaders. Direct3D 10 and 11 games run \"": "\"这台设备的 A13 GPU 不支持网格着色器。运行 Direct3D 10 或 11 游戏时，\"",
+  "\"without their geometry shader and tessellation passes, which can leave parts of a scene missing, and \"": "\"会跳过几何着色和曲面细分，可能导致部分场景缺失。\"",
+  "\"most Direct3D 12 games do not start. Direct3D 9 games are not affected.\"": "\"多数 Direct3D 12 游戏无法启动。Direct3D 9 游戏不受影响。\""
+ },
+ "ExternalGamesPicker": {
+  "\"If Open did nothing: the tool that signed BCD kept its bundle id different from the \"": "\"如果点「打开」后没有反应，可能是应用的标识符与证书的 App ID 不匹配，\"",
+  "\"certificate's App ID, and iOS may refuse the folder. Re-sign BCD with the option that sets the \"": "\"系统拒绝了文件夹访问。请重新签名并确保应用标识符与签名使用的 App ID 一致，\"",
+  "\"bundle id to the certificate's App ID, or install it with SideStore, AltStore or Feather, then try again.\"": "\"或使用 SideStore、AltStore 或 Feather 重新安装后再试。\""
+ },
+ "BCDOpenGL": {
+  "\"Desktop OpenGL\"": "\"桌面版 OpenGL\"",
+  "\"For a game that draws with OpenGL and stops at its start because it cannot make its window or finds no OpenGL. \"": "\"若使用 OpenGL 的游戏因无法创建窗口或未检测到 OpenGL 而停止启动，请尝试启用此选项。\"",
+  "\"A game gets OpenGL only when it is chosen here, or when a recommended list or auto-tune chooses it for that game. Choose Desktop OpenGL \"": "\"默认为关闭。可以手动选择，也可由推荐配置或自动调优为本游戏启用。建议优先使用桌面版 OpenGL\"",
+  "\"(Mesa and Metal): it suits nearly every OpenGL game. OpenGL ES is Apple's own and only for a game whose recommended settings say so: \"": "\"（Mesa 与 Metal），适合大多数 OpenGL 游戏。仅在推荐配置明确要求时才使用系统提供的 OpenGL ES。\"",
+  "\"a game that asks for desktop OpenGL stops at its version check there. Both are new: they use more memory, the game compiles \"": "\"依赖桌面版 OpenGL 的游戏会因版本检查失败而退出。这两种实现都会增加内存占用，\"",
+  "\"its shaders as it goes, and some games stay slow. A Direct3D game gains nothing. From the next start.\"": "\"游戏运行时还需编译着色器，部分游戏仍可能较慢。此选项对 Direct3D 游戏没有帮助。下次启动游戏时生效。\"",
+  "\"OpenGL games\"": "\"使用 OpenGL 的游戏\"",
+  "\"Per game\"": "\"逐个游戏设置\"",
+  "\"A game that draws with OpenGL has its own switch: open the game, then Options, Direct3D, OpenGL. It stays off until Desktop OpenGL or OpenGL ES is chosen there, or a recommended list or auto-tune chooses it for that game.\"": "\"打开对应的游戏，前往「游戏选项 › 兼容性与调优 › Direct3D › OpenGL」选择桌面版 OpenGL 或 OpenGL ES。此功能默认关闭，推荐配置或自动调优也可以为个别游戏开启。\""
+ },
+ "BCDLossless": {
+  "\"2× (one frame added)\"": "\"2 倍（插入 1 帧）\"",
+  "\"3× (two added)\"": "\"3 倍（插入 2 帧）\"",
+  "\"4× (three added)\"": "\"4 倍（插入 3 帧）\"",
+  "\"Lossless Scaling frame generation (experimental)\"": "\"Lossless Scaling 帧生成（实验性）\"",
+  "\"Your own copy of Lossless Scaling makes one to three pictures between every two frames the game draws: it needs no help from the game, and it works on the picture before MetalFX enlarges it. For Direct3D 11 and 12 games, and for Vulkan games on KosmicKrisp (Vulkan set to KosmicKrisp), where BCD translates its shaders to Metal when the game starts. Set it up once in Settings, under Graphics: BCD checks the purchase with Steam and downloads the program with your account. Extra frames cost GPU time and add a little delay; the frame-rate limit then counts every frame shown (in a Vulkan game it holds the game's own frames and the extra ones come on top). Apple frame interpolation stays off while this is on. A 64-bit game runs on BCD's own build of the Direct3D 11 library while this is on; a Direct3D 12 game uses that library for the extra frames only.\"": "\"使用你已购买的 Lossless Scaling，在相邻两帧之间额外生成 1 至 3 帧。无需游戏支持，在 MetalFX 放大画面前执行。支持 Direct3D 11、Direct3D 12 和使用 KosmicKrisp 的 Vulkan 游戏。Vulkan 游戏会在启动时将相关着色器转换为 Metal。请先在「设置 › 图形与显示」完成一次配置，GLaDiOS 将通过 Steam 验证购买记录并下载程序。帧生成会占用 GPU 资源并略微增加延迟。帧率上限通常包含生成帧，Vulkan 游戏只限制原始帧。启用后 Apple 插帧会停用。64 位游戏使用 GLaDiOS 提供的 Direct3D 11 运行库，Direct3D 12 游戏只在生成额外帧时用到它。\"",
+  "\"For frame generation with your own copy of Lossless Scaling, a program sold on Steam. Nothing of it is in BCD: BCD asks Steam whether your account owns it, downloads it with your account, and keeps its file sealed on this device. The purchase is checked again every week. A game uses it when its page says so, under Display.\"": "\"可使用你在 Steam 购买的 Lossless Scaling 生成中间帧。GLaDiOS 不附带该软件，会通过你的 Steam 账户验证购买记录并下载所需文件，文件仅加密保存在本机。每周重新验证一次。完成后可在游戏详情的「显示」中为每款游戏单独开启。\"",
+  "\"Making \\(st[\"generated\"] ?? \"?\") extra frames a second. The game draws \\(st[\"game\"] ?? \"?\") FPS; the passes take \\(st[\"cost\"] ?? \"?\") ms of the game's thread per frame; the motion search works on \\(st[\"flow\"] ?? \"?\") of a \\(st[\"size\"] ?? \"?\") picture.\"": "\"每秒生成 \\(st[\"generated\"] ?? \"?\") 个额外帧，游戏原始帧率为 \\(st[\"game\"] ?? \"?\") FPS。每帧占用游戏线程 \\(st[\"cost\"] ?? \"?\") 毫秒。运动搜索比例为 \\(st[\"flow\"] ?? \"?\")，画面尺寸为 \\(st[\"size\"] ?? \"?\")。\"",
+  "\"On, but no frames are being made now: the game draws \\(st[\"game\"] ?? \"?\") FPS and the screen (\\(st[\"screen\"] ?? \"?\") Hz) cannot show more than the game already gives it.\"": "\"已开启。游戏当前帧率为 \\(st[\"game\"] ?? \"?\") FPS，屏幕刷新率为 \\(st[\"screen\"] ?? \"?\") Hz，暂时不需要额外生成帧。\"",
+  "\"Starting: the shaders are being prepared. The game may stutter for a few seconds.\"": "\"正在准备着色器，游戏可能短暂卡顿。\"",
+  "\"Not working: \\(st[\"message\"] ?? \"unknown reason\").\"": "\"帧生成未能运行。\\(st[\"message\"] ?? \"unknown reason\")\"",
+  "\"Switched off in the game.\"": "\"已在游戏中关闭。\"",
+  "\"Waiting for the game to draw. Direct3D 11 and 12 games are supported; if nothing appears after a few seconds this game may draw with something else.\"": "\"正在等待游戏绘制画面。支持 Direct3D 11 和 12。若长时间没有画面，可能是游戏使用了其他图形接口。\"",
+  "\"Sign in to Steam first (Settings, Accounts).\"": "\"请先在「设置 › 商店与账号」登录 Steam。\"",
+  "\"This Steam account does not own Lossless Scaling.\"": "\"此 Steam 账户尚未购买 Lossless Scaling。\"",
+  "\"Not set up. BCD checks your Steam purchase and downloads Lossless Scaling with your account; nothing of it is in BCD itself.\"": "\"尚未设置。GLaDiOS 会通过你的 Steam 账户验证购买记录并下载 Lossless Scaling。应用中不包含该软件。\"",
+  "\"The last check of your Steam purchase is more than a week old. Check again to go on using it.\"": "\"距离上次验证已超过一周。请重新验证 Steam 购买记录后继续使用。\"",
+  "\"It was set up with another Steam account. Sign in to that account, or set it up again with this one.\"": "\"上次使用了其他 Steam 账户。请登录原账户，或使用当前账户重新设置。\"",
+  "\"Its record on this device cannot be read. Set it up again.\"": "\"无法读取本机的验证记录。请重新设置。\"",
+  "\"Frame generation\"": "\"帧生成\"",
+  "\"Your copy of Lossless Scaling makes one to three pictures between every two frames the game draws. It costs GPU time and adds a little delay. The frame-rate limit counts every frame shown while it is on.\"": "\"使用你已购买的 Lossless Scaling，在相邻两帧之间插入 1 至 3 帧。会占用 GPU 资源并略微增加延迟。开启时，帧率上限会计入额外生成的帧。\"",
+  "\"Set Lossless Scaling up first, in Settings under Graphics.\"": "\"请先在「设置 › 图形与显示」配置 Lossless Scaling。\"",
+  "\"It applies the next time this game starts.\"": "\"下次启动本游戏时生效。\"",
+  "\"Lighter passes\"": "\"性能模式\"",
+  "\"Lossless Scaling's performance layout: fewer and smaller intermediate pictures, clearly less GPU work, a slightly softer result. Changing it rebuilds the passes: a short hitch.\"": "\"使用更少、更小的中间图像来降低 GPU 负载，画面会略微变软。切换时需要重新构建处理流程，可能短暂卡顿。\"",
+  "\"Motion search detail\"": "\"运动搜索精度\"",
+  "\"How much of the picture's size the motion search works on. Less is cheaper and a little less exact.\"": "\"按原始画面尺寸的一定比例搜索运动。降低比例可以减少开销，精度也会略有下降。\"",
+  "\"Always generate\"": "\"始终生成额外帧\"",
+  "\"Also while the game is as fast as the screen can show. For looking at the picture; it is off again the next time the game starts.\"": "\"即使游戏帧率已达到屏幕刷新率也继续插帧，方便检查画面。下次启动游戏时自动关闭。\"",
+  "\"Measure only\"": "\"仅测量开销\"",
+  "\"Runs the passes without showing their pictures, so the frame rate shows what the passes cost. Off again the next time the game starts.\"": "\"执行帧生成但不显示生成的画面，以便测量处理开销。下次启动游戏时自动关闭。\"",
+  "\"Ready. The Steam purchase is checked again within \\(days) day\\(days == 1 ? \"\" : \"s\").\"": "\"已就绪。将在 \\(days) 天内重新验证 Steam 购买记录。\""
+ },
+ "BCDTouchLayouts": {
+  "\"Custom Layout 1\"": "\"自定义布局 1\""
+ },
+ "BCDPrefixTools": {
+  "\"A copy keeps the part of the prefix that is yours: the registry, the users' folders and C:\\\\ProgramData, without caches. Games and Wine's own files are not in it. Everything here waits while a game runs, and each change that replaces something first makes a \\\"Before\\\" copy that stays in Files › BCD › Prefix Copies.\"": "\"副本包含 Windows 环境的注册表、用户文件夹和 C:\\\\ProgramData，不包含缓存、游戏或 Wine 系统文件。请先退出游戏。替换数据前会自动备份原文件，保存在「文件 › GLaDiOS › Prefix Copies」。\"",
+  "\"Put back the copy \\\"\\(item.id)\\\"?\"": "\"要还原副本「\\(item.id)」吗？\"",
+  "\"The registry and the users' files in the copy replace the files with the same names in the prefix. Files the copy does not hold stay. BCD makes a \\\"Before put back\\\" copy of what is there now first. Games are not touched.\"": "\"将用副本中的注册表和用户文件覆盖同名文件，其余文件会保留。GLaDiOS 会先备份还原前的状态，游戏文件不受影响。\"",
+  "\"Start from a fresh registry?\"": "\"要重置注册表吗？\"",
+  "\"The three registry files go back to what BCD ships: Wine's defaults, without what installers and games added (their settings in the registry, installed runtimes' entries). Users' folders, saves, games and Wine's files stay. BCD makes a \\\"Before reconfigure\\\" copy first, and refuses when this prefix's Windows user is not the one the fresh registry names.\"": "\"这将把三个注册表文件恢复到 Wine 的初始状态，移除安装程序和游戏添加的设置以及运行库注册信息。保留用户文件夹、存档、游戏和 Wine 文件。GLaDiOS 会先创建副本。如果当前 Windows 用户与初始模板不同，将停止重置。\"",
+  "\"Put Wine's system files back?\"": "\"要恢复 Wine 系统文件吗？\"",
+  "\"Files of C:\\\\windows that BCD ships and that are missing or empty in the prefix come back (fonts, inf files, win.ini and the like). Nothing that exists is replaced, and the registry stays. Wine's DLLs are linked again at every start anyway.\"": "\"将补齐 C:\\\\windows 下缺失或为空的字体、INF 文件和 win.ini 等文件。保留已有的非空文件和注册表。每次启动时都会重新链接 Wine 的 DLL。\"",
+  "\"Import this prefix export?\"": "\"要导入此 Windows 环境备份吗？\"",
+  "\"\\n\\nIts registry files and users' files replace the files with the same names in the prefix; other files stay. BCD makes a \\\"Before import\\\" copy first. Games are not part of an export.\"": "\"\\n\\n备份中的注册表和用户文件会覆盖同名文件，其余文件会保留。GLaDiOS 会先创建导入前的副本。备份中不含游戏。\"",
+  "\"Windows prefix\"": "\"Windows 运行环境\"",
+  "\"Make a copy now\"": "\"立即创建副本\"",
+  "\"Export to Files\"": "\"导出到「文件」\"",
+  "\"A zip of the same part, for another device, in Files › BCD › Prefix Exports.\"": "\"将相同范围的数据打包为 ZIP，保存在「文件 › GLaDiOS › Prefix Exports」，可用于迁移到其他设备。\"",
+  "\"Import an export\"": "\"导入备份\"",
+  "\"Choose a zip BCD's export made.\"": "\"请选择先前导出的 ZIP 文件。\"",
+  "\"Start from a fresh registry\"": "\"重置注册表\"",
+  "\"At the next start the registry is the one BCD ships.\"": "\"下次启动时使用初始注册表。\"",
+  "\"Start fresh\"": "\"重置\"",
+  "\"Put Wine's system files back\"": "\"恢复 Wine 系统文件\"",
+  "\"Brings back what is missing or empty in C:\\\\windows.\"": "\"补齐 C:\\\\windows 下缺失或为空的文件。\"",
+  "\"Put back\"": "\"恢复\"",
+  "\"Could not read this prefix export\"": "\"无法读取 Windows 环境备份\"",
+  "\"Only a zip created by BCD's prefix export can be imported here. Your current settings are unchanged.\"": "\"请选择从兼容版本导出的 Windows 环境 ZIP 文件。当前设置未更改。\"",
+  "\"A copy of the prefix's own part. Choose it to put it back or delete it.\"": "\"此副本包含 Windows 环境中的用户数据。选中后可还原或删除。\"",
+  "\"Put this copy back\"": "\"还原此副本\"",
+  "\"Delete this copy\"": "\"删除此副本\""
+ },
+ "BCDDock": {
+  "\"January 2026\"": "\"2026 年 1 月\"",
+  "\"Jan 2026\"": "\"2026.01\"",
+  "\"January 2026: the client Dock has been tested with the longest. The one to use unless a game asks for more.\"": "\"2026 年 1 月版通过了较长时间的兼容性测试。建议优先使用，除非游戏需要新版本。\"",
+  "\"September 2026\"": "\"2026 年 9 月\"",
+  "\"Sep 2026\"": "\"2026.09\"",
+  "\"September 2026: for games that ask for a newer Steam interface than the January client has, such as Grim Dawn, Hades II and \"": "\"2026 年 9 月版适合需要新版 Steam 接口的游戏，例如《恐怖黎明》《哈迪斯 2》和\"",
+  "\"Enshrouded. Steam Friends are not available with it.\"": "\"《雾锁王国》。此版本不支持 Steam 好友。\"",
+  "\"November 2026\"": "\"2026 年 11 月\"",
+  "\"Nov 2026\"": "\"2026.11\"",
+  "\"November 2026: Valve's current client, for games that ask for a Steam interface neither of the others has. New in BCD and less \"": "\"2026 年 11 月版提供额外的 Steam 接口，可用于较早版本无法启动的游戏。\"",
+  "\"tested: if a game no longer starts with it, switch back.\"": "\"此版本的兼容性测试较少，若游戏无法启动，请切回先前版本。\"",
+  "\"Signs in as \\(name). 1 Steam game installed.\"": "\"将以「\\(name)」登录。已安装 1 款 Steam 游戏。\"",
+  "\"Signs in as \\(name). \\(count) Steam games installed.\"": "\"将以「\\(name)」登录。已安装 \\(count) 款 Steam 游戏。\"",
+  "\"These client files (build \\(build)) are not a build BCD Dock supports, so Dock cannot start games.\"": "\"GLaDiOS Dock 不支持当前客户端文件（版本 \\(build)），无法启动游戏。\"",
+  "\"Replace client components (\\(BCDFormat.bytes(parts.downloadBytes)))\"": "\"替换客户端组件（\\(BCDFormat.bytes(parts.downloadBytes))）\"",
+  "\"About \\(BCDFormat.bytes(parts.downloadBytes)) from Valve's own update servers, once. Every file is checked against a fixed SHA-256 before BCD uses it.\"": "\"首次使用时需从 Valve 的更新服务器下载约 \\(BCDFormat.bytes(parts.downloadBytes))。使用前会按预设的 SHA-256 值核对每个文件。\"",
+  "\"Valve's client hasn't installed a Steam game on this \\(BCDSectionKit.deviceWord) yet.\"": "\"此 \\(BCDSectionKit.deviceWord) 上尚未通过 Steam 客户端安装游戏。\"",
+  "\"Record \\(game.name)'s one-time installs as done?\"": "\"将「\\(game.name)」的首次安装标记为已完成吗？\"",
+  "\"Reset \\(game.name)'s one-time installs?\"": "\"要重置「\\(game.name)」的首次安装记录吗？\""
+ },
+ "BCDTheme": {
+  "\"Your colors could not be saved. Try selecting the profile again.\"": "\"未能保存配色，请重新选择配色方案。\""
+ },
+ "BCDSettingsAppearance": {
+  "\"Main color\"": "\"主色\"",
+  "\"Bar color\"": "\"导航栏颜色\"",
+  "\"Use BCD Violet\"": "\"使用经典紫\"",
+  "\"BCD Violet will be selected. Your other profiles will stay available.\"": "\"将切换到经典紫，其他配色方案会保留。\"",
+  "\"Delete profile\"": "\"删除配色方案\"",
+  "\"Delete \\(themes.current.name)?\"": "\"删除配色方案「\\(themes.current.name)」？\"",
+  "\"Color profile\"": "\"配色方案\"",
+  "\"Save color profile\"": "\"保存配色方案\"",
+  "\"Profile name\"": "\"方案名称\"",
+  "\"Save\"": "\"保存\"",
+  "\"OK\"": "\"好\"",
+  "\"Choose a color\"": "\"选取颜色\"",
+  "\"Import or share a BCD color profile using Files.\"": "\"通过「文件」导入或分享 GLaDiOS 配色方案。\""
+ },
+ "BCDSettingsLive": {
+  "\"No new games were found on \\(folder.name). Steam games there are in your library already.\"": "\"在「\\(folder.name)」中未找到新游戏，其中的 Steam 游戏已在游戏库中。\"",
+  "\"No new games found.\"": "\"未找到新游戏。\"",
+  "\"\\(added) game\\(added == 1 ? \"\" : \"s\") added to your library.\"": "\"已将 \\(added) 款游戏添加到游戏库。\"",
+  "\"BCD log.txt\"": "\"GLaDiOS 日志.txt\"",
+  "\"BCD log (the run before).txt\"": "\"GLaDiOS 日志（上次运行）.txt\""
+ },
+ "BCDSettingsSections": {
+  "\"Frame generation with your copy\"": "\"使用已购买的 Lossless Scaling 插帧\"",
+  "\"Check my Steam purchase again\"": "\"重新验证 Steam 购买记录\"",
+  "\"Asks Steam whether this account still owns Lossless Scaling, and renews the week.\"": "\"向 Steam 确认此账户仍持有 Lossless Scaling，并将验证有效期延长一周。\"",
+  "\"Deletes the sealed file and the record of the check. Games go back to running without it.\"": "\"删除加密文件和验证记录。游戏将不再使用此功能。\"",
+  "\"Connected\"": "\"已连接\"",
+  "\"Not connected\"": "\"未连接\"",
+  "\" · \\(BCDFormat.bytes(free)) free\"": "\" · 可用 \\(BCDFormat.bytes(free))\"",
+  "\" of \\(BCDFormat.bytes($0))\"": "\"，共 \\(BCDFormat.bytes($0))\"",
+  "\"\\(folder.relativePath) · Not in Library\"": "\"\\(folder.relativePath) · 未入库\"",
+  "\"\\(folder.relativePath) · In Library: \\(folder.linkedGames.joined(separator: \", \"))\"": "\"\\(folder.relativePath) · 已入库，\\(folder.linkedGames.joined(separator: \"、\"))\"",
+  "\"\\n\\nRemoves from your library: \\(folder.linkedGames.joined(separator: \", \")).\"": "\"\\n\\n以下游戏也会从游戏库中移除。\\n\\(folder.linkedGames.joined(separator: \"、\"))\"",
+  "\"Delete \\(folder.name) permanently?\"": "\"永久删除「\\(folder.name)」？\"",
+  "\"Permanently deletes this folder and all its files from your device without moving them to Trash. This cannot be undone.\"": "\"此文件夹及其中的所有文件将被永久删除，不会移入「最近删除」。此操作无法撤销。\""
+ },
+ "BCDMagnifierBar": {
+  "\"Move the view left\"": "\"向左移动画面\"",
+  "\"Move the view up\"": "\"向上移动画面\"",
+  "\"Move the view down\"": "\"向下移动画面\"",
+  "\"Move the view right\"": "\"向右移动画面\"",
+  "\"Close the magnifier\"": "\"关闭放大镜\""
+ },
+ "BCDExplain": {
+  "\"What does this mean?\"": "\"这是什么意思？\""
+ },
+ "BCDPadAuto": {
+  "\"Controller as keys when the game has no controller support (experimental)\"": "\"游戏不支持手柄时自动切换到键鼠（实验性）\"",
+  "\"On: when this game has not asked for a controller 25 seconds after it started, your controller works as keyboard and mouse (the mode of the same name, with its bindings), and goes back to being a controller the moment the game asks for one. It only applies while Controller mode is left at its standard choice. With the on-screen controller showing and no controller connected, a line suggests the keyboard layout once.\"": "\"游戏启动 25 秒后仍未请求手柄时，自动改用「手柄模拟键鼠」的按键映射。游戏一旦请求手柄就会恢复。仅对默认手柄模式生效。如果只使用屏幕手柄，会提示一次改用键盘布局。\"",
+  "\"This game is not asking for a controller: yours now works as keyboard and mouse.\"": "\"游戏未请求手柄，已切换到手柄模拟键鼠。\"",
+  "\"The game is asking for a controller now: yours is a controller again.\"": "\"游戏已请求手柄，已恢复手柄模式。\""
+ },
+ "BCDPadModel": {
+  "\"What player 1's controller is to the game. Nearly every game reads XInput and sees an Xbox pad (a 360 or an One is the same to it). \"": "\"设置游戏如何识别 1 号手柄。多数游戏使用 XInput，Xbox 360 和 Xbox One 通常没有区别。\"",
+  "\"A DualSense shows Sony's PC games the controller they look for, with rumble, the light bar and the adaptive triggers; a generic gamepad is \"": "\"DualSense 可让索尼的电脑游戏识别震动、灯条和自适应扳机。\"",
+  "\"what DirectInput games list. A game that reads only XInput sees no controller under the HID choices; the Xbox 360 controller is \"": "\"通用手柄使用 DirectInput。仅读取 XInput 的游戏识别不了 HID 手柄。\"",
+  "\"for a game that shows no controller under the Xbox choice although it supports one. From the game's next start.\"": "\"如果游戏支持 Xbox 手柄却未能识别，可以改选 Xbox 360。下次启动生效。\""
+ },
+ "BCDInputPage": {
+  "\"While you hold the button, the game sees it pressed and let go again and again. It works on the controller the game sees: the on-screen one or a paired one. Off until you turn it on.\"": "\"按住按键时，游戏会收到重复的按下和松开操作。适用于屏幕手柄和已连接的手柄。默认关闭。\"",
+  "\"A button of the controller plays a chain of presses instead of itself. The button is not sent to the game while its macro is set.\"": "\"用一个手柄按键触发一串按键操作。设置宏后，游戏不会收到该按键原来的输入。\"",
+  "\"Turbo \"": "\"连发 \"",
+  "\"Turbo left click\"": "\"鼠标左键连发\"",
+  "\"Turbo right click\"": "\"鼠标右键连发\"",
+  "\"Turbo keys\"": "\"连发按键\"",
+  "\"Presses a second\"": "\"每秒按键次数\"",
+  "\"Macro \\(n) button\"": "\"宏 \\(n) 触发键\"",
+  "\"Macro \\(n) plays\"": "\"宏 \\(n) 执行方式\"",
+  "\"Macro \\(n) steps\"": "\"宏 \\(n) 步骤\"",
+  "\"Step time\"": "\"单步时长\"",
+  "\"About macros\"": "\"关于宏\"",
+  "\"Turbo and macros\"": "\"连发与宏\""
+ },
+ "BCDControllerScreen": {
+  "\"Read controllers here\"": "\"在此处读取手柄输入\"",
+  "\"Controller as keyboard and mouse\"": "\"手柄模拟键鼠\"",
+  "\"8 directions\"": "\"八个方向\"",
+  "\"\\(control.title(.xbox)) on Xbox\"": "\"Xbox 手柄的 \\(control.title(.xbox))\"",
+  "\"\\(control.title(.playStation)) on PlayStation\"": "\"PlayStation 手柄的 \\(control.title(.playStation))\""
+ },
+ "BCDControlShareCore": {
+  "\". It is in the layout list; your own layouts are unchanged.\"": "\"。可在布局列表中找到，原有布局保持不变。\""
+ },
+ "BCDExtraKeyBar": {
+  "\"Held for the next key\"": "\"按住此键，等待下一次按键\""
+ },
+ "BCDTouchEditor": {
+  "\"Text on this control, \\($0). Change it\"": "\"此控件当前显示「\\($0)」，点按修改\""
+ },
+ "BCDPresentFX": {
+  "\"The game has not drawn a frame yet.\"": "\"游戏尚未绘制第一帧。\"",
+  "\"The game draws \\(game), about as large as this screen already: nothing to enlarge. Choose a smaller resolution on the game's page to gain frames.\"": "\"游戏渲染分辨率 \\(game) 已接近屏幕分辨率，无需放大。如需提高帧率，可在游戏详情中降低渲染分辨率。\"",
+  "\"The game draws \\(game) and it is shown as it is.\"": "\"游戏渲染分辨率为 \\(game)，按原始大小显示。\"",
+  "\"a plain enlargement: MetalFX cannot do this pair of sizes\"": "\"当前尺寸组合不支持 MetalFX，已改用普通缩放\"",
+  "\"The game draws \\(game); the screen gets \\(shownWidth) × \\(shownHeight) (\\(how)).\"": "\"游戏以 \\(game) 渲染，屏幕显示为 \\(shownWidth) × \\(shownHeight)（\\(how)）。\""
+ },
+ "BCDGamePageLiveHelp": {
+  "\"The log was not sent: \\(error.localizedDescription) Your message is still here. Turn off \\u{201C}Send the game's last log\\u{201D} to send it alone.\"": "\"日志未能发送。\\(error.localizedDescription)\\n留言仍保留在这里。可关闭「发送游戏上次运行日志」仅发送留言。\""
+ },
+ "BCDGameDLC": {
+  "\"Download: the game \\(fixed(gameBytes)) + \\(dlc) =\\u{00A0}\\(fixed(totalBytes))\"": "\"下载量为游戏本体 \\(fixed(gameBytes)) + \\(dlc) = \\(fixed(totalBytes))\""
+ },
+ "BCDGamePageLive": {
+  "\"Next start tries \\(next.joined(separator: \"; \")) (attempt \\(state.decided + 1) of \\(tuned.most)).\"": "\"下次启动将尝试 \\(next.joined(separator: \"; \"))（第 \\(state.decided + 1) 次，共 \\(tuned.most) 次）。\"",
+  "\"Auto-tune suggests trying \\(lines.joined(separator: \"; \")) at the next start: it may make the game run better. Nothing changes until you choose Try the suggested fix.\"": "\"自动调优建议下次启动尝试 \\(lines.joined(separator: \"; \"))，有望改善游戏表现。选择「尝试建议的修复」后才会生效。\""
+ },
+ "BCDAspectRatioMods": {
+  "\"Catalog file '\\(path)' is outside destination '\\(source.destination ?? \"\")'.\"": "\"目录中的文件「\\(path)」不在目标目录「\\(source.destination ?? \"\")」内。\"",
+  "\"Catalog directory mod '\\(id)' is missing its source path.\"": "\"目录模组「\\(id)」缺少源路径。\"",
+  "\"Unsupported mod source kind '\\(source.kind)'.\"": "\"不支持模组来源类型「\\(source.kind)」。\"",
+  "\"Aspect ratio catalog could not be decoded: \\(error.localizedDescription)\"": "\"无法读取宽高比模组目录。\\(error.localizedDescription)\"",
+  "\"Unsupported aspect ratio catalog schema version \\(doc.schemaVersion).\"": "\"不支持宽高比模组目录的格式版本 \\(doc.schemaVersion)。\"",
+  "\"Target display resolution must be positive.\"": "\"目标显示分辨率必须大于零。\"",
+  "\"Mod INI file exceeds the 256 KiB safety limit.\"": "\"模组 INI 文件超过 256 KiB 的安全限制。\"",
+  "\"This mod needs \\(conflicts.joined(separator: \", \")) set to native-first, which is currently switched off in Options › Components. Re-enable it there first.\"": "\"此模组要求优先使用原生版 \\(conflicts.joined(separator: \", \"))。请先在「游戏选项 › 组件」中重新开启。\""
+ },
+ "BCDMods/BCDAspectRatioModsLive": {
+  "\"Close the game and Steam for Windows, and wait for Steam downloads and file operations to finish.\"": "\"请关闭游戏和 Windows 版 Steam，等待 Steam 下载及文件操作结束。\"",
+  "\"No aspect ratio mod is available for this installed Steam game.\"": "\"这款已安装的 Steam 游戏暂无可用的宽高比模组。\"",
+  "\"This mod requires manual download from the author's page.\"": "\"请从作者的页面手动下载此模组。\"",
+  "\"Invalid catalog archive URL for '\\(mod.id)'.\"": "\"「\\(mod.id)」的目录压缩包地址无效。\"",
+  "\"Invalid catalog file URL for '\\(rel)'.\"": "\"「\\(rel)」的目录文件地址无效。\"",
+  "\"Unsupported mod source kind '\\(mod.source.kind)'.\"": "\"不支持模组来源类型「\\(mod.source.kind)」。\"",
+  "\"Aspect ratio mod is unavailable for this game.\"": "\"这款游戏没有可用的宽高比模组。\"",
+  "\"This game's display resolution could not be read.\"": "\"无法读取这款游戏的显示分辨率。\"",
+  "\"Remove the game's aspect ratio mod before moving it.\"": "\"请先移除宽高比模组，再移动游戏。\"",
+  "\"Download failed: \\(error.localizedDescription)\"": "\"下载失败。\\(error.localizedDescription)\"",
+  "\"Mod server returned HTTP \\(code).\"": "\"模组服务器返回 HTTP \\(code)。\"",
+  "\"Downloaded mod file is empty or exceeds the size limit.\"": "\"下载的模组文件为空或超过大小限制。\""
+ },
+ "BCDMods/BCDModsLive": {
+  "\"Close the game and Steam for Windows, and wait for Steam downloads and file operations to finish.\"": "\"请关闭游戏和 Windows 版 Steam，等待 Steam 下载及文件操作结束。\"",
+  "\"This Steam install folder could not be verified on this device.\"": "\"无法在此设备上验证 Steam 游戏安装文件夹。\"",
+  "\"Disable the game's local mods before moving it.\"": "\"请先停用本地模组，再移动这款游戏。\""
+ },
+ "BCDMods/BCDModImport": {
+  "\"The selected mod is unavailable or is a link.\"": "\"所选模组不可用或是链接。\"",
+  "\"The selected mod could not be read.\"": "\"无法读取所选模组。\"",
+  "\"This mod has no files.\"": "\"此模组不包含文件。\"",
+  "\"Extract the mod first, then import an ordinary file, folder or ZIP.\"": "\"请先解压模组，再导入普通文件、文件夹或 ZIP 压缩包。\"",
+  "\"This item is a link, special file, or exceeds the import limit.\"": "\"此项是链接、特殊文件，或已超过导入限制。\"",
+  "\"Cannot read the mod file.\"": "\"无法读取模组文件。\"",
+  "\"Cannot stage the mod file.\"": "\"无法暂存模组文件。\"",
+  "\"This mod exceeds the import limit.\"": "\"此模组超过导入限制。\"",
+  "\"Unable to synchronize the mod files.\"": "\"无法同步模组文件。\"",
+  "\"This mod requires a FOMOD installer. Import the files you have selected and extracted instead.\"": "\"此模组需要 FOMOD 安装器。请选择所需文件并解压后再导入。\"",
+  "\"A mod has conflicting file names or too many entries.\"": "\"模组内的文件名有冲突或文件数量过多。\"",
+  "\"A mod file is unavailable or is a link.\"": "\"有模组文件不可用或是链接。\"",
+  "\"Cannot inspect a mod file.\"": "\"无法检查模组文件。\"",
+  "\"Cannot verify the extracted mod.\"": "\"无法验证解压后的模组。\"",
+  "\"Cannot inspect an extracted mod file.\"": "\"无法检查解压后的模组文件。\"",
+  "\"An extracted item is a link, special file, or exceeds the import limit.\"": "\"解压后的项目是链接、特殊文件或超过导入限制。\"",
+  "\"This mod exceeds the 4 GiB import limit.\"": "\"模组超过 4 GiB 的导入上限。\"",
+  "\"The mod's files could not be verified.\"": "\"无法验证此模组的文件。\"",
+  "\"Unable to synchronize the mod folder.\"": "\"无法同步模组文件夹。\"",
+  "\"Choose an ordinary ZIP under 4 GiB, with up to 1 GiB per file and 4 GiB of extracted files.\"": "\"请选择小于 4 GiB 的普通 ZIP 压缩包。单个文件不能超过 1 GiB，解压后合计不能超过 4 GiB。\"",
+  "\"This ZIP contains duplicate paths.\"": "\"此 ZIP 中有重复路径。\"",
+  "\"This ZIP contains a link or special file.\"": "\"此 ZIP 中包含链接或特殊文件。\""
+ },
+ "BCDGameSetup/BCDRegistryEdit": {
+  "\"\\(name) is not in the prefix\"": "\"「\\(name)」不在当前 Windows 环境中\"",
+  "\"\\(name) cannot be read as text\"": "\"无法以文本方式读取「\\(name)」\"",
+  "\"\\(name) could not be written: \\(error.localizedDescription)\"": "\"无法写入「\\(name)」。\\(error.localizedDescription)\""
+ },
+ "BCDSteamWorkshop/BCDWorkshopLive": {
+  "\"The Workshop is switched off.\"": "\"创意工坊已关闭。\""
+ },
+ "BCDSteamWorkshop/SteamWorkshopModel": {
+  "\"Steam gave no usable download address for this item.\"": "\"Steam 未提供可用的下载地址。\"",
+  "\"Steam returned HTTP \\((response as? HTTPURLResponse)?.statusCode ?? 0) for this item.\"": "\"Steam 为此项目返回 HTTP \\((response as? HTTPURLResponse)?.statusCode ?? 0)。\"",
+  "\"Steam could not do this right now (generic failure). Try again later.\"": "\"Steam 暂时无法完成此操作，请稍后重试。\"",
+  "\"Steam does not know this item. It may have been removed.\"": "\"Steam 找不到此项目，可能已被移除。\"",
+  "\"Steam refused: this item is not available to this account.\"": "\"此账户无权访问该项目，Steam 已拒绝请求。\"",
+  "\"Steam's subscription limit was reached.\"": "\"已达到 Steam 订阅数量上限。\"",
+  "\"Steam is limiting requests. Wait a minute and try again.\"": "\"Steam 正在限制请求频率，请稍候一分钟再试。\"",
+  "\"Steam refused the request (error \\(eresult)).\"": "\"Steam 拒绝了请求（错误 \\(eresult)）。\""
+ },
+ "BCDStore": {
+  "\"just now\"": "\"刚刚\"",
+  "\"\\(Int(seconds / 60)) min ago\"": "\"\\(Int(seconds / 60)) 分钟前\"",
+  "\"\\(Int(seconds / 3600)) h ago\"": "\"\\(Int(seconds / 3600)) 小时前\"",
+  "\"\\(Int(seconds / 86400)) d ago\"": "\"\\(Int(seconds / 86400)) 天前\"",
+  "\"Today\"": "\"今天\"",
+  "\"Yesterday\"": "\"昨天\""
+ },
+ "BCDTouchLook": {
+  "\"Xbox letters\"": "\"Xbox 字母\"",
+  "\"PlayStation symbols\"": "\"PlayStation 符号\""
+ },
+ "BCDTouchControls": {
+  "\"Hide touch controls\"": "\"隐藏触控按键\"",
+  "\"Show touch controls\"": "\"显示触控按键\""
+ },
+ "BCDHUDLive": {
+  "\"MetalFX to the screen\"": "\"MetalFX 放大至屏幕分辨率\""
+ },
+ "BCDControllerHub": {
+  "\"Left shoulder\"": "\"左肩键\"",
+  "\"Right shoulder\"": "\"右肩键\"",
+  "\"Left trigger\"": "\"左扳机\"",
+  "\"Right trigger\"": "\"右扳机\"",
+  "\"Left stick click\"": "\"按下左摇杆\"",
+  "\"Right stick click\"": "\"按下右摇杆\"",
+  "\"PS button\"": "\"PS 键\"",
+  "\"Xbox button\"": "\"Xbox 键\"",
+  "\"D-pad\"": "\"方向键\"",
+  "\"Left stick\"": "\"左摇杆\"",
+  "\"Right stick\"": "\"右摇杆\"",
+  "\"Cross\"": "\"叉号键\"",
+  "\"Circle\"": "\"圆圈键\"",
+  "\"Square\"": "\"方块键\"",
+  "\"Triangle\"": "\"三角键\"",
+  "\"Create\"": "\"创建键\"",
+  "\"Menu\"": "\"菜单键\"",
+  "\"Home\"": "\"主页键\"",
+  "\"Options\"": "\"选项键\"",
+  "\"Select\"": "\"选择键\"",
+  "\"View\"": "\"视图键\"",
+  "\"D-pad\\(way) · x \\(number(x)) y \\(number(y))\"": "\"方向键\\(way) · X \\(number(x)) Y \\(number(y))\"",
+  "\"Left click\"": "\"左键\"",
+  "\"Right click\"": "\"右键\"",
+  "\"Controller\"": "\"手柄\""
+ }
+}

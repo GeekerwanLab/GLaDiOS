@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Test harness only. Never loaded into a device or included by the host build.
+#if IDECK_PREVIEW
+import SwiftUI
+
+@MainActor enum DeckFocusWalk {
+    static var cpuWrites=[String]()
+    private struct Step:Encodable {
+        var cpuWrites:[String]
+        var key:String
+        var id:String
+        var active:Bool
+        var editing:Bool
+        var playBar:Bool
+        var favorites:Int
+        var prompt:String
+        var frame:[Int]
+        var hints:[String]
+    }
+    private struct Walk:Encodable {
+        var steps=[Step]()
+        var actions=[String]()
+        var frames=[String:[Int]]()
+        var initial=[String:[Int]]()
+        var viewport=[Int]()
+        var shellWidth=0
+        var done=false
+    }
+
+    static func start(_ focus:BCDFocus,store:BCDStore) {
+        let settings=UserDefaults.standard
+        guard let keys=settings.string(forKey:"DeckWalk") else {return}
+        let seed=settings.string(forKey:"DeckSeed")
+        let gap=max(45,min(1200,settings.integer(forKey:"DeckGap")))
+        func rect(_ f:CGRect?) -> [Int] {
+            guard let f, f.minX.isFinite,f.minY.isFinite else {return []}
+            return [f.minX,f.minY,f.width,f.height].map {Int($0.rounded())}
+        }
+        let file=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("IDeckWalk.json")
+        Task { @MainActor in
+            var log=Walk()
+            @MainActor func capture(_ key:String) {
+                log.actions=focus.testActions
+                log.frames=focus.testFrames.mapValues(rect)
+                let now=focus.focused ?? ""
+                let window=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.first?.keyWindow
+                log.viewport=rect(window?.bounds)
+                if let window {
+                    // The shell's named coordinate space starts at the safe
+                    // leading edge even when its art extends under the cutout.
+                    let insets=window.safeAreaInsets
+                    log.shellWidth=Int((window.bounds.width-insets.left-insets.right).rounded())
+                }
+                log.steps.append(.init(cpuWrites:cpuWrites,key:key,id:now,active:focus.controllerActive,editing:focus.deckAdjusting != nil,
+                    playBar:DeckPlayVisibility.global,favorites:store.deck.collections.favorites.count,prompt:DeckJITNetwork.shared.quickPrompt.title,
+                    frame:rect(focus.frame(of:now)),hints:focus.hints.map(\.title)))
+                try? JSONEncoder().encode(log).write(to:file,options:.atomic)
+            }
+            try? await Task.sleep(for:.milliseconds(1250))
+            if let seed {focus.preview(focused:seed=="current" ? focus.focused : seed)}
+            try? await Task.sleep(for:.milliseconds(260))
+            log.initial=focus.testFrames.mapValues(rect)
+            capture("initial")
+            for key in keys.split(separator:",").prefix(160) {
+                switch key {
+                case "up":focus.move(.up)
+                case "down":focus.move(.down)
+                case "left":focus.move(.left)
+                case "right":focus.move(.right)
+                case "a":focus.press(.a)
+                case "b":focus.press(.b)
+                case "x":focus.press(.x)
+                case "y":focus.press(.y)
+                case "lb":focus.press(.leftShoulder)
+                case "rb":focus.press(.rightShoulder)
+                case "menu":focus.press(.menu)
+                case "touch":focus.touched()
+                case "wait":try? await Task.sleep(for:.milliseconds(500))
+                default:break
+                }
+                try? await Task.sleep(for:.milliseconds(gap))
+                capture(String(key))
+            }
+            try? await Task.sleep(for:.milliseconds(525))
+            log.done=true
+            capture("settled")
+        }
+    }
+}
+#endif

@@ -1,0 +1,859 @@
+diff --git a/madeira-d3d12/src/pe/madeira_d3d12.c b/madeira-d3d12/src/pe/madeira_d3d12.c
+index a105688..f5cbae2 100644
+--- a/madeira-d3d12/src/pe/madeira_d3d12.c
++++ b/madeira-d3d12/src/pe/madeira_d3d12.c
+@@ -553,6 +553,18 @@ struct mad_device {
+     volatile LONG mtl4_batches_ok;
+     volatile LONG mtl4_batches_fb;
+     volatile LONG mtl4_handoffs;
++    volatile LONG mtl4_faulted;
++    volatile LONG mtl4_fault_dumped;
++    volatile LONG mtl4_rec_ok;
++    volatile LONG mtl4_rec_fail;
++    volatile LONG mtl4_sw_ts;
++    volatile LONG mtl4_sw_fx;
++    volatile LONG mtl4_sw_gstess;
++    volatile LONG mtl4_sw_abort;
++    volatile LONG mtl4_sw_other;
++    volatile LONG64 mtl4_sw_wait_ns;
++    struct mad_m4_trace { UINT64 ts_ns, serial, wait_val, sig_val; UINT32 q_type, is_m4; } mtl4_trace[256];
++    unsigned mtl4_trace_head, mtl4_trace_n;
+     int mtl4_fx_temporal_avail;
+     /* Wave 7: small committed buffer slab suballocator (buf_sub_lock is a leaf lock) */
+     CRITICAL_SECTION buf_sub_lock;
+@@ -1151,6 +1163,7 @@ enum {
+     MAD_MTL4_CTL_FX_TEMPORAL      = 60u,
+     MAD_MTL4_CTL_PREPARE_WMT_BATCH = 61u,
+     MAD_MTL4_CTL_COMMIT_PREPARED   = 62u,
++    MAD_MTL4_CTL_GET_FEEDBACK      = 63u,
+ };
+ #define MAD_MTL4_SEG_FX_TEMPORAL 4u
+ struct mad_mtl4_caps {
+@@ -1210,6 +1223,27 @@ _Static_assert(sizeof(struct mad_mtl4_wmt_batch) == 88, "mad_mtl4_wmt_batch ABI"
+ _Static_assert(sizeof(struct mad_mtl4_commit_prepared_req) == 48, "mad_mtl4_commit_prepared_req ABI");
+ _Static_assert(sizeof(struct mad_mtl4_fx_query_req) == 32, "mad_mtl4_fx_query_req ABI");
+ _Static_assert(sizeof(struct mad_mtl4_fx_temporal_seg) == 120, "mad_mtl4_fx_temporal_seg ABI");
++struct mad_mtl4_feedback_req {
++    UINT64 queue_handle;
++    UINT64 lookup_serial;
++    UINT32 dump_ring;
++    UINT32 reserved0;
++    UINT64 batches_completed;
++    UINT64 batches_gpu_errors;
++    UINT64 batches_gpu_timeouts;
++    UINT64 batches_gpu_revoked;
++    UINT64 batches_gpu_timed;
++    UINT64 total_gpu_ns;
++    UINT64 last_error_serial;
++    INT32  last_error_code;
++    UINT32 faulted;
++    UINT32 lookup_found;
++    INT32  lookup_error_code;
++    double lookup_gpu_start_s;
++    double lookup_gpu_end_s;
++    UINT64 batches_silent_stalls;
++};
++_Static_assert(sizeof(struct mad_mtl4_feedback_req) == 120, "mad_mtl4_feedback_req ABI");
+ 
+ struct mad_mtl4_chunk {
+     struct mad_mtl4_chunk *next;
+@@ -1223,6 +1257,7 @@ struct mad_mtl4_rec_seg {
+ struct mad_mtl4_rec {
+     int recording;
+     int aborted;
++    int pending_barrier;
+     unsigned cur_seg;
+     struct mad_mtl4_rec_seg *segs; unsigned nseg, seg_cap;
+     struct WMTRenderPassInfo *rps; unsigned nrp, rp_cap;
+@@ -1547,6 +1582,7 @@ static void mad_mtl4_rec_reset(struct mad_mtl4_rec *r) {
+     struct mad_mtl4_chunk *ch;
+     r->recording = 0;
+     r->aborted = 0;
++    r->pending_barrier = 0;
+     r->cur_seg = ~0u;
+     r->nseg = 0;
+     r->nrp = 0;
+@@ -1811,7 +1847,10 @@ static obj_handle_t mad_es_renc(obj_handle_t cb, struct WMTRenderPassInfo *i) {
+     if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
+         cb == MAD_MTL4_VCB_HANDLE) {
+         struct mad_eb *b = mad_eb_cur();
+-        if (b && b->mtl4_rec.recording) return mad_mtl4_rec_open(&b->mtl4_rec, 0u, 0u, i);
++        if (b && b->mtl4_rec.recording) {
++            b->mtl4_rec.pending_barrier = 0;
++            return mad_mtl4_rec_open(&b->mtl4_rec, 0u, 0u, i);
++        }
+     }
+     mad_eb_flush_cur(EBF_ENCODER);
+     t = mad_tick(); r = (MTLCommandBuffer_renderCommandEncoder)(cb, i);
+@@ -1822,7 +1861,11 @@ static obj_handle_t mad_es_cenc(obj_handle_t cb, bool concurrent) {
+     if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
+         cb == MAD_MTL4_VCB_HANDLE) {
+         struct mad_eb *b = mad_eb_cur();
+-        if (b && b->mtl4_rec.recording) return mad_mtl4_rec_open(&b->mtl4_rec, 1u, concurrent ? 2u : 0u, NULL);
++        if (b && b->mtl4_rec.recording) {
++            UINT32 bf = b->mtl4_rec.pending_barrier ? 1u : 0u;
++            b->mtl4_rec.pending_barrier = 0;
++            return mad_mtl4_rec_open(&b->mtl4_rec, 1u, (concurrent ? 2u : 0u) | bf, NULL);
++        }
+     }
+     mad_eb_flush_cur(EBF_ENCODER);
+     t = mad_tick(); r = (MTLCommandBuffer_computeCommandEncoder)(cb, concurrent);
+@@ -1833,7 +1876,11 @@ static obj_handle_t mad_es_benc(obj_handle_t cb) {
+     if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
+         cb == MAD_MTL4_VCB_HANDLE) {
+         struct mad_eb *b = mad_eb_cur();
+-        if (b && b->mtl4_rec.recording) return mad_mtl4_rec_open(&b->mtl4_rec, 2u, 0u, NULL);
++        if (b && b->mtl4_rec.recording) {
++            UINT32 bf = b->mtl4_rec.pending_barrier ? 1u : 0u;
++            b->mtl4_rec.pending_barrier = 0;
++            return mad_mtl4_rec_open(&b->mtl4_rec, 2u, bf, NULL);
++        }
+     }
+     mad_eb_flush_cur(EBF_ENCODER);
+     t = mad_tick(); r = (MTLCommandBuffer_blitCommandEncoder)(cb);
+@@ -3295,6 +3342,7 @@ struct mad_queue {
+     unsigned nring_parked, ring_parked_cap;
+     unsigned open_lists;
+     UINT64 open_cmds;              /* #642: commands encoded into open_cb, for slow-buffer diagnostics */
++    LONG64 open_cb_waited_mtl4;    /* wave13: M4 serial encoded on open_cb (published on commit) */
+     UINT64 batches;
+     /* ml1021: SUBMISSION LOCK.
+      *
+@@ -5263,7 +5311,7 @@ static int mad_m4_rp_carry_on(void) {
+     static int on = -1;
+     int v = __atomic_load_n(&on, __ATOMIC_ACQUIRE);
+     if (v < 0) {
+-        v = mad_deep_env_cfg_on("MADEIRA_M4_RP_CARRY", "m4-rp-carry", 1, &g_m4_rp_carry_cache);
++        v = mad_deep_env_cfg_on("MADEIRA_M4_RP_CARRY", "m4-rp-carry", 0, &g_m4_rp_carry_cache);
+         __atomic_store_n(&on, v, __ATOMIC_RELEASE);
+         d3d12_log("[madeira-d3d12] m4-rp-carry = %d (%s)\n", v,
+                   v ? "M3->M4 boundary truncation + M4 multi-list rp_carry enabled"
+@@ -13194,39 +13242,226 @@ static void ideck_benchmark_boundary(struct mad_exec *e) {
+ }
+ 
+ /* ---- madeira-mtl4: D3D12 integration & safe Metal 3 fallback ------------ */
+-static void mad_mtl4_sync_before_mtl3(struct mad_device *d, obj_handle_t cb) {
+-    LONG64 m4s, waited;
+-    if (!d || !d->mtl4_active || !cb || !d->gpu_event) return;
++static void mad_mtl4_set_ts_lookup(UINT64 (*fn)(struct mad_device *, UINT64));
++static UINT64 mad_mtl4_now_ns_pe(void) {
++    UINT64 f = mad_tick_freq();
++    return f ? (UINT64)(((__uint128_t)mad_tick() * 1000000000ull) / f) : 0;
++}
++static int mad_mtl4_ts_native_on(void) {
++    static int c = -1;
++    return mad_deep_env_cfg_on("MADEIRA_MTL4_TS_NATIVE", "mtl4-ts-native", 1, &c);
++}
++static void mad_m4_trace_push_locked(struct mad_device *d, UINT32 is_m4, UINT32 q_type,
++                                     UINT64 serial, UINT64 wait_val, UINT64 sig_val) {
++    unsigned idx;
++    if (!d) return;
++    idx = d->mtl4_trace_head & 255u;
++    d->mtl4_trace_head++;
++    if (d->mtl4_trace_n < 256u) d->mtl4_trace_n++;
++    d->mtl4_trace[idx].ts_ns = mad_mtl4_now_ns_pe();
++    d->mtl4_trace[idx].serial = serial;
++    d->mtl4_trace[idx].wait_val = wait_val;
++    d->mtl4_trace[idx].sig_val = sig_val;
++    d->mtl4_trace[idx].q_type = q_type;
++    d->mtl4_trace[idx].is_m4 = is_m4;
++}
++static void mad_m4_trace_dump_locked(struct mad_device *d, const char *reason) {
++    UINT64 now_ns = mad_mtl4_now_ns_pe();
++    unsigned k, shown = 0;
++    if (!d) return;
++    d3d12_log("[mtl4-pe-ring] reason=%s completed=%llu m3_last=%lld m4_last=%lld m3_w_m4=%lld m4_w_m3=%lld\n",
++              reason ? reason : "diag",
++              (unsigned long long)mad_gpu_completed(d),
++              (long long)__atomic_load_n(&d->mtl3_last_serial, __ATOMIC_ACQUIRE),
++              (long long)__atomic_load_n(&d->mtl4_last_serial, __ATOMIC_ACQUIRE),
++              (long long)__atomic_load_n(&d->mtl3_waited_mtl4, __ATOMIC_ACQUIRE),
++              (long long)__atomic_load_n(&d->mtl4_waited_mtl3, __ATOMIC_ACQUIRE));
++    for (k = 0; k < d->mtl4_trace_n && shown < 32u; k++) {
++        unsigned idx = (d->mtl4_trace_head - 1u - k) & 255u;
++        const struct mad_m4_trace *e = &d->mtl4_trace[idx];
++        if (now_ns > e->ts_ns && (now_ns - e->ts_ns) > 10000000000ULL) break;
++        d3d12_log("[mtl4-pe-ring]   -%.1fms %s q=%u serial=%llu wait=%llu sig=%llu\n",
++                  now_ns >= e->ts_ns ? (double)(now_ns - e->ts_ns) / 1e6 : 0.0,
++                  e->is_m4 ? "M4" : "M3", e->q_type,
++                  (unsigned long long)e->serial,
++                  (unsigned long long)e->wait_val,
++                  (unsigned long long)e->sig_val);
++        shown++;
++    }
++}
++static void mad_mtl4_trip_fault(struct mad_device *d, INT32 code, UINT64 serial, const char *src) {
++    if (!d) return;
++    if (InterlockedExchange(&d->mtl4_faulted, 1) == 0) {
++        d3d12_log("[madeira-d3d12] mtl4-backend FAULT CIRCUIT-BREAKER TRIPPED (src=%s code=%d serial=%llu); routing subsequent work to Metal 3\n",
++                  src ? src : "?", (int)code, (unsigned long long)serial);
++    }
++    if (InterlockedExchange(&d->mtl4_fault_dumped, 1) == 0) {
++        EnterCriticalSection(&d->fence_lock);
++        mad_m4_trace_dump_locked(d, src ? src : "fault");
++        LeaveCriticalSection(&d->fence_lock);
++        if (d->mtl4_queue) {
++            struct mad_mtl4_feedback_req fq;
++            struct madeira_ctl_args a;
++            memset(&fq, 0, sizeof fq);
++            fq.queue_handle = d->mtl4_queue;
++            fq.dump_ring = 1u;
++            memset(&a, 0, sizeof a);
++            a.op = MAD_MTL4_CTL_GET_FEEDBACK; a.ptr = (UINT64)(ULONG_PTR)&fq; a.len = sizeof fq;
++            MadeiraCtl(&a);
++        }
++    }
++}
++static int mad_mtl4_query_feedback(struct mad_device *d, struct mad_mtl4_feedback_req *fq, UINT64 lookup_serial) {
++    struct madeira_ctl_args a;
++    if (!d || !d->mtl4_queue || !fq) return 0;
++    memset(fq, 0, sizeof *fq);
++    fq->queue_handle = d->mtl4_queue;
++    fq->lookup_serial = lookup_serial;
++    memset(&a, 0, sizeof a);
++    a.op = MAD_MTL4_CTL_GET_FEEDBACK; a.ptr = (UINT64)(ULONG_PTR)fq; a.len = sizeof *fq;
++    MadeiraCtl(&a);
++    return a.ret ? 1 : 0;
++}
++static UINT64 mad_mtl4_lookup_end_ns(struct mad_device *d, UINT64 serial) {
++    struct mad_mtl4_feedback_req fq;
++    DWORD t0;
++    if (!d || !d->mtl4_queue || !serial) return 0;
++    t0 = mad_tick_ms();
++    for (;;) {
++        if (!mad_mtl4_query_feedback(d, &fq, serial)) return 0;
++        if (fq.faulted) mad_mtl4_trip_fault(d, fq.last_error_code, fq.last_error_serial, "ts-lookup");
++        if (fq.lookup_found) {
++            if (fq.lookup_error_code == 0 && isfinite(fq.lookup_gpu_start_s) &&
++                isfinite(fq.lookup_gpu_end_s) && fq.lookup_gpu_start_s > 0.0 &&
++                fq.lookup_gpu_end_s >= fq.lookup_gpu_start_s &&
++                fq.lookup_gpu_end_s * 1e9 < 0x1p64)
++                return (UINT64)(fq.lookup_gpu_end_s * 1e9);
++            return 0;
++        }
++        if ((DWORD)(mad_tick_ms() - t0) >= 50u) return 0;
++        Sleep(1);
++    }
++}
++static void mad_mtl4_log_telemetry(struct mad_device *d, const char *tag) {
++    struct mad_mtl4_feedback_req fq;
++    LONG ok, fb, rok, rfb, ho;
++    int qok;
++    double timed_pct = 0.0;
++    if (!d || !d->mtl4_queue) return;
++    memset(&fq, 0, sizeof fq);
++    qok = mad_mtl4_query_feedback(d, &fq, 0);
++    ok = d->mtl4_batches_ok; fb = d->mtl4_batches_fb;
++    rok = d->mtl4_rec_ok; rfb = d->mtl4_rec_fail; ho = d->mtl4_handoffs;
++    if (!qok) {
++        d3d12_log("[perf] mtl4(%s): rec_ok=%ld rec_fail=%ld submitted=%ld fb=%ld query_ok=0 (feedback ctl unavailable) handoffs=%ld (ts=%ld fx=%ld gstess=%ld abort=%ld other=%ld wait_ms=%.2f)\n",
++                  tag ? tag : "tick", (long)rok, (long)rfb, (long)ok, (long)fb, (long)ho,
++                  (long)d->mtl4_sw_ts, (long)d->mtl4_sw_fx, (long)d->mtl4_sw_gstess,
++                  (long)d->mtl4_sw_abort, (long)d->mtl4_sw_other,
++                  (double)d->mtl4_sw_wait_ns / 1e6);
++        return;
++    }
++    if (fq.batches_completed) timed_pct = 100.0 * (double)fq.batches_gpu_timed / (double)fq.batches_completed;
++    d3d12_log("[perf] mtl4(%s): rec_ok=%ld rec_fail=%ld submitted=%ld fb=%ld query_ok=1 completed=%llu gpu_err=%llu timeout=%llu revoked=%llu silent_stall_batches=%llu faulted=%ld timed=%.1f%% gpu_ms=%.2f handoffs=%ld (ts=%ld fx=%ld gstess=%ld abort=%ld other=%ld wait_ms=%.2f)\n",
++              tag ? tag : "tick", (long)rok, (long)rfb, (long)ok, (long)fb,
++              (unsigned long long)fq.batches_completed,
++              (unsigned long long)fq.batches_gpu_errors,
++              (unsigned long long)fq.batches_gpu_timeouts,
++              (unsigned long long)fq.batches_gpu_revoked,
++              (unsigned long long)fq.batches_silent_stalls,
++              (long)(d->mtl4_faulted || fq.faulted),
++              timed_pct, (double)fq.total_gpu_ns / 1e6, (long)ho,
++              (long)d->mtl4_sw_ts, (long)d->mtl4_sw_fx, (long)d->mtl4_sw_gstess,
++              (long)d->mtl4_sw_abort, (long)d->mtl4_sw_other,
++              (double)d->mtl4_sw_wait_ns / 1e6);
++}
++/* Two-phase M4->M3 sync: record-time wait never publishes mtl3_waited_mtl4.
++ * Commit-time recheck under fence_lock inserts a tiny ordering CB if a newer
++ * M4 batch landed after open, and publishes mtl3_waited_mtl4 only after commit. */
++static LONG64 mad_mtl4_sync_open_mtl3(struct mad_device *d, obj_handle_t cb) {
++    LONG64 m4s, waited, rec = 0;
++    if (!d || !d->mtl4_queue || !cb || !d->gpu_event) return 0;
++    if (__atomic_load_n(&d->mtl4_last_serial, __ATOMIC_ACQUIRE) == 0) return 0;
++    EnterCriticalSection(&d->fence_lock);
+     m4s = __atomic_load_n(&d->mtl4_last_serial, __ATOMIC_ACQUIRE);
+     waited = __atomic_load_n(&d->mtl3_waited_mtl4, __ATOMIC_RELAXED);
+     if (m4s > waited) {
+         MTLCommandBuffer_encodeWaitForEvent(cb, d->gpu_event, (UINT64)m4s);
+-        __atomic_store_n(&d->mtl3_waited_mtl4, m4s, __ATOMIC_RELEASE);
++        rec = m4s;
++    } else {
++        rec = waited;
++    }
++    LeaveCriticalSection(&d->fence_lock);
++    return rec;
++}
++static LONG64 mad_mtl4_sync_commit_mtl3_locked(struct mad_device *d, LONG64 recorded_m4) {
++    LONG64 m4_now, w_now, covered;
++    if (!d || !d->mtl4_queue || !d->gpu_event) return 0;
++    m4_now = __atomic_load_n(&d->mtl4_last_serial, __ATOMIC_ACQUIRE);
++    w_now = __atomic_load_n(&d->mtl3_waited_mtl4, __ATOMIC_RELAXED);
++    covered = recorded_m4 > w_now ? recorded_m4 : w_now;
++    if (m4_now > covered && d->mtl_queue) {
++        obj_handle_t wcb = MTLCommandQueue_commandBuffer(d->mtl_queue);
++        if (wcb) {
++            MTLCommandBuffer_encodeWaitForEvent(wcb, d->gpu_event, (UINT64)m4_now);
++            MTLCommandBuffer_commit(wcb);
++            covered = m4_now;
++        }
++    }
++    return covered;
++}
++static void mad_mtl4_sync_publish_mtl3_locked(struct mad_device *d, LONG64 covered) {
++    if (!d || covered <= 0) return;
++    if (covered > __atomic_load_n(&d->mtl3_waited_mtl4, __ATOMIC_RELAXED))
++        __atomic_store_n(&d->mtl3_waited_mtl4, covered, __ATOMIC_RELEASE);
++}
++static void mad_mtl4_sync_publish_mtl3_atomic(struct mad_device *d, LONG64 covered) {
++    LONG64 cur;
++    if (!d || covered <= 0) return;
++    cur = __atomic_load_n(&d->mtl3_waited_mtl4, __ATOMIC_RELAXED);
++    while (covered > cur) {
++        if (__atomic_compare_exchange_n(&d->mtl3_waited_mtl4, &cur, covered, 0,
++                                        __ATOMIC_RELEASE, __ATOMIC_RELAXED))
++            break;
+     }
+ }
++static int mad_mtl4_ieq_len(const char *s, size_t n, const char *lit) {
++    size_t i;
++    for (i = 0; i < n; i++) {
++        char c = s[i];
++        if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
++        if (!lit[i] || c != lit[i]) return 0;
++    }
++    return lit[n] == '\0';
++}
+ static int mad_mtl4_parse_mode_pe(const char *s, int def) {
+-    if (!s || !*s) return def;
+-    if (s[0] == '0' && !s[1]) return 0;
+-    if (s[0] == '1' && !s[1]) return 1;
+-    if ((s[0] == 'o' || s[0] == 'O') && (s[1] == 'f' || s[1] == 'F') && (s[2] == 'f' || s[2] == 'F') && !s[3]) return 0;
+-    if ((s[0] == 'o' || s[0] == 'O') && (s[1] == 'n' || s[1] == 'N') && !s[2]) return 1;
+-    if ((s[0] == 'a' || s[0] == 'A') && (s[1] == 'u' || s[1] == 'U') && (s[2] == 't' || s[2] == 'T') && (s[3] == 'o' || s[3] == 'O') && !s[4]) return 2;
++    size_t len;
++    if (!s) return def;
++    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
++    len = strlen(s);
++    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n'))
++        len--;
++    if (!len) return def;
++    if (len == 1 && s[0] == '0') return 0;
++    if (len == 1 && s[0] == '1') return 1;
++    if (mad_mtl4_ieq_len(s, len, "off") || mad_mtl4_ieq_len(s, len, "false") || mad_mtl4_ieq_len(s, len, "no")) return 0;
++    if (mad_mtl4_ieq_len(s, len, "on") || mad_mtl4_ieq_len(s, len, "true") || mad_mtl4_ieq_len(s, len, "yes")) return 1;
++    if (mad_mtl4_ieq_len(s, len, "auto")) return 2;
+     return def;
+ }
+ static void mad_mtl4_init(struct mad_device *d) {
+     char envv[32] = {0}, cfgv[64] = {0};
+-    int mode = 2; /* auto */
++    int mode = 0; /* wave13: opt-in default (Metal 3 until commercial-game regression passes) */
+     struct madeira_ctl_args a;
+     struct mad_mtl4_caps caps;
+     struct mad_mtl4_qcreate qc;
+     if (!d || !d->mtl_device || !d->gpu_event || !d->resset) return;
+     if (GetEnvironmentVariableA("MADEIRA_MTL4", envv, sizeof envv) > 0)
+-        mode = mad_mtl4_parse_mode_pe(envv, 2);
++        mode = mad_mtl4_parse_mode_pe(envv, 0);
+     else if (mad_cfg_str_pe("mtl4-backend", cfgv, sizeof cfgv))
+-        mode = mad_mtl4_parse_mode_pe(cfgv, 2);
++        mode = mad_mtl4_parse_mode_pe(cfgv, 0);
+     d->mtl4_mode = mode;
+     if (mode == 0) {
+-        d3d12_log("[madeira-d3d12] mtl4-backend = 0: Metal 4 execution backend disabled (Metal 3 path)\n");
++        d3d12_log("[madeira-d3d12] mtl4-backend = 0 (opt-in default): Metal 4 execution backend disabled (Metal 3 path)\n");
+         return;
+     }
+     memset(&caps, 0, sizeof caps);
+@@ -13261,12 +13496,13 @@ static void mad_mtl4_init(struct mad_device *d) {
+         MadeiraCtl(&a);
+         d->mtl4_fx_temporal_avail = (a.ret && fq.out_available && fq.out_temporal && fq.out_compiler) ? 1 : 0;
+     }
++    mad_mtl4_set_ts_lookup(mad_mtl4_lookup_end_ns);
+     d->mtl4_active = 1;
+     InterlockedIncrement(&g_mtl4_any_active);
+-    d3d12_log("[madeira-d3d12] mtl4-backend = %s ACTIVE (pool=%u allocators, argBuf=%u tex=%u smp=%u, fx_temporal=%d, indirect+occlusion+resolve+rectclear+segmented MTL4<->MTL3 handoff)\n",
++    d3d12_log("[madeira-d3d12] mtl4-backend = %s ACTIVE (pool=%u allocators, argBuf=%u tex=%u smp=%u, fx_temporal=%d, ts_native=%d, m4_rp_carry=%d)\n",
+               mode == 1 ? "on" : "auto", caps.allocator_pool_size,
+               caps.max_arg_buffers, caps.max_arg_textures, caps.max_arg_samplers,
+-              d->mtl4_fx_temporal_avail);
++              d->mtl4_fx_temporal_avail, mad_mtl4_ts_native_on(), mad_m4_rp_carry_on());
+ }
+ static void mad_mtl4_shutdown(struct mad_device *d) {
+     struct madeira_ctl_args a;
+@@ -13275,11 +13511,12 @@ static void mad_mtl4_shutdown(struct mad_device *d) {
+         d->mtl4_active = 0;
+         InterlockedDecrement(&g_mtl4_any_active);
+     }
++    mad_mtl4_log_telemetry(d, "shutdown");
+     memset(&a, 0, sizeof a);
+     a.op = MAD_MTL4_CTL_QUEUE_DESTROY; a.ptr = d->mtl4_queue;
+     MadeiraCtl(&a);
+-    d3d12_log("[madeira-d3d12] mtl4-backend destroyed (batches_ok=%ld, batches_fallback=%ld, handoffs=%ld)\n",
+-              (long)d->mtl4_batches_ok, (long)d->mtl4_batches_fb, (long)d->mtl4_handoffs);
++    d3d12_log("[madeira-d3d12] mtl4-backend destroyed (batches_ok=%ld, batches_fallback=%ld, handoffs=%ld, faulted=%ld)\n",
++              (long)d->mtl4_batches_ok, (long)d->mtl4_batches_fb, (long)d->mtl4_handoffs, (long)d->mtl4_faulted);
+     d->mtl4_queue = 0;
+ }
+ static int mad_mtl4_pso_is_gsemu_or_tess(const struct mad_pso *p) {
+@@ -13315,6 +13552,10 @@ static int mad_mtl4_fx_frame_supported(const struct mad_device *d, const struct
+     if ((p->mask && !p->mask->bcd_fx_2d) || (p->exposure && !p->exposure->bcd_fx_2d)) return 0;
+     if (!bcd_fx_color_format(p->color->tex_pf) || !bcd_fx_color_format(p->output->tex_pf)) return 0;
+     if (!p->color->width || !p->color->height || !p->out_w || !p->out_h) return 0;
++    /* Inline M4 FX ABI has no subrect offsets; keep offset crops on M3 bcd_fx_encode. */
++    if (p->props.cx | p->props.cy | p->props.dx | p->props.dy |
++        p->props.mx | p->props.my | p->props.ox | p->props.oy |
++        p->props.rx | p->props.ry) return 0;
+     return 1;
+ }
+ static void mad_mtl4_rec_retain_def(struct mad_mtl4_rec *r, obj_handle_t o) {
+@@ -13436,7 +13677,7 @@ static int mad_mtl4_cmd_needs_mtl3_state_d(const struct mad_device *d, const str
+         return 1;
+     case MC_QUERY_END:
+     case MC_QUERY_RESOLVE:
+-        return c->u.query.type == D3D12_QUERY_TYPE_TIMESTAMP;
++        return c->u.query.type == D3D12_QUERY_TYPE_TIMESTAMP && !mad_mtl4_ts_native_on();
+     case MC_DRAW:
+     case MC_DRAW_INDEXED:
+     case MC_DRAW_INDIRECT:
+@@ -13454,7 +13695,8 @@ static int mad_mtl4_list_eligible(struct mad_queue *q, const struct mad_list *l)
+     unsigned i;
+     if (!q || !l || !l->ncmds) return 0;
+     d = q->device;
+-    if (!d || !d->mtl4_active || !d->mtl4_queue || !d->gpu_event || !d->resset) return 0;
++    if (!d || !d->mtl4_active || __atomic_load_n(&d->mtl4_faulted, __ATOMIC_ACQUIRE) ||
++        !d->mtl4_queue || !d->gpu_event || !d->resset) return 0;
+     if (g_capture_on || g_fault_diag || g_sd_state > 0 || g_census_on || g_vt_on > 0 || q->xess.motion)
+         return 0;
+     /* Wave 10 F4-1: O(1) summary fast-paths maintained during recording/ExecuteBundle. */
+@@ -13496,7 +13738,7 @@ static obj_handle_t mad_mtl4_open_mtl3_cb(struct mad_queue *q) {
+         if (q->open_cb) {
+             q->open_cmds = 0;
+             NSObject_retain(q->open_cb);
+-            mad_mtl4_sync_before_mtl3(q->device, q->open_cb);
++            q->open_cb_waited_mtl4 = mad_mtl4_sync_open_mtl3(q->device, q->open_cb);
+         }
+     }
+     return q->open_cb;
+@@ -13556,11 +13798,7 @@ static void mad_mtl4_replay_to_mtl3(struct mad_queue *q, struct mad_mtl4_rec *re
+                 if (ns) { if (fc->scaler) (NSObject_release)(fc->scaler); fc->scaler = ns; fc->descriptor = desc; fc->has_frame = 0; }
+             }
+             if (fc->scaler) {
+-                if (fx->mask_tex) {
+-                    static volatile LONG said_fx_mask;
+-                    if (InterlockedIncrement(&said_fx_mask) <= 4)
+-                        d3d12_log("[fx-temporal-m4] WARNING: M3 fallback replay cannot bind reactive mask_tex (ABI lacks mask parameter); encoding without mask\n");
+-                }
++                data.mask = fx->mask_tex;
+                 MTLCommandBuffer_encodeTemporalScale(q->open_cb, fc->scaler,
+                     (obj_handle_t)fx->color_tex, (obj_handle_t)fx->output_tex,
+                     (obj_handle_t)fx->depth_tex, (obj_handle_t)fx->motion_tex,
+@@ -13581,7 +13819,11 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
+     UINT64 wait_s = 0, sig_s = 0;
+     unsigned i;
+     int ok = 0;
+-    if (!rec || rec->aborted || !rec->nseg || !sd->mtl4_queue) return 0;
++    if (!rec || rec->aborted || !rec->nseg || !sd->mtl4_queue ||
++        __atomic_load_n(&sd->mtl4_faulted, __ATOMIC_ACQUIRE)) {
++        if (rec && rec->aborted) InterlockedIncrement(&sd->mtl4_rec_fail);
++        return 0;
++    }
+     if (rec->nseg > 64) {
+         wsegs = (struct mad_mtl4_wmt_seg *)malloc((size_t)rec->nseg * sizeof(*wsegs));
+         if (!wsegs) return 0;
+@@ -13600,12 +13842,15 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
+     breq.segments_ptr = (UINT64)(ULONG_PTR)wsegs;
+     breq.segment_count = rec->nseg;
+     breq.flags = 0x50u; /* DECK_MTL4_BATCH_FLAG_COALESCE_CS | DECK_MTL4_BATCH_FLAG_PREVALIDATED */
++    UINT64 sub_p0_ns = 0, sub_p1_ns = 0;
+     if (mad_mtl4_split_submit_on()) {
++        sub_p0_ns = mad_mtl4_now_ns_pe();
+         /* OptD3D12Deep: encode outside sd->fence_lock via op 61, commit+signal under short lock via op 62 */
+         memset(&a, 0, sizeof a);
+         a.op = MAD_MTL4_CTL_PREPARE_WMT_BATCH; a.ptr = (UINT64)(ULONG_PTR)&breq; a.len = sizeof breq;
+         MadeiraCtl(&a);
+         if (a.ret) {
++            sub_p1_ns = mad_mtl4_now_ns_pe();
+             UINT32 token = (UINT32)a.ret;
+             struct mad_mtl4_commit_prepared_req creq;
+             EnterCriticalSection(&sd->fence_lock);
+@@ -13632,6 +13877,7 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
+                 InterlockedExchange64(&sd->gpu_serial_committed, (LONG64)sig_s);
+                 __atomic_store_n(&sd->mtl4_last_serial, (LONG64)sig_s, __ATOMIC_RELEASE);
+                 if (wait_s) __atomic_store_n(&sd->mtl4_waited_mtl3, (LONG64)wait_s, __ATOMIC_RELEASE);
++                mad_m4_trace_push_locked(sd, 1u, (UINT32)q->type, sig_s, wait_s, sig_s);
+                 mad_vis_flush_mtl4(q, sig_s);
+             } else {
+                 struct mad_mtl4_commit_prepared_req cancel_req;
+@@ -13644,10 +13890,22 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
+                 MadeiraCtl(&a);
+             }
+             LeaveCriticalSection(&sd->fence_lock);
++            {
++                double prep_ms = sub_p0_ns ? (double)(sub_p1_ns - sub_p0_ns) / 1e6 : 0.0;
++                double cmt_ms = sub_p1_ns ? (double)(mad_mtl4_now_ns_pe() - sub_p1_ns) / 1e6 : 0.0;
++                if (prep_ms + cmt_ms >= 1500.0) {
++                    static volatile LONG said_sub_stall;
++                    if (InterlockedIncrement(&said_sub_stall) <= 8)
++                        d3d12_log("[mtl4-submit-stall] q=%u sig=%llu wait=%llu prep_ms=%.1f commit_ms=%.1f completed=%llu\n",
++                                  (unsigned)q->type, (unsigned long long)sig_s, (unsigned long long)wait_s,
++                                  prep_ms, cmt_ms, (unsigned long long)mad_gpu_completed(sd));
++                }
++            }
+             goto mtl4_submit_done;
+         }
+         /* op 61 returned 0 (unsupported or pool full): fall back cleanly to op 58 */
+     }
++    sub_p1_ns = mad_mtl4_now_ns_pe();
+     EnterCriticalSection(&sd->fence_lock);
+     {
+         LONG64 m3s = __atomic_load_n(&sd->mtl3_last_serial, __ATOMIC_ACQUIRE);
+@@ -13668,20 +13926,44 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
+         InterlockedExchange64(&sd->gpu_serial_committed, (LONG64)sig_s);
+         __atomic_store_n(&sd->mtl4_last_serial, (LONG64)sig_s, __ATOMIC_RELEASE);
+         if (wait_s) __atomic_store_n(&sd->mtl4_waited_mtl3, (LONG64)wait_s, __ATOMIC_RELEASE);
++        mad_m4_trace_push_locked(sd, 1u, (UINT32)q->type, sig_s, wait_s, sig_s);
+         mad_vis_flush_mtl4(q, sig_s);
+     }
+     LeaveCriticalSection(&sd->fence_lock);
++    if (sub_p1_ns) {
++        double cmt_ms = (double)(mad_mtl4_now_ns_pe() - sub_p1_ns) / 1e6;
++        if (cmt_ms >= 1500.0) {
++            static volatile LONG said_sub_stall;
++            if (InterlockedIncrement(&said_sub_stall) <= 8)
++                d3d12_log("[mtl4-submit-stall] q=%u sig=%llu wait=%llu prep_ms=0.0 commit_ms=%.1f completed=%llu\n",
++                          (unsigned)q->type, (unsigned long long)sig_s, (unsigned long long)wait_s,
++                          cmt_ms, (unsigned long long)mad_gpu_completed(sd));
++        }
++    }
+ mtl4_submit_done:
+     if (wsegs != stack_segs) free(wsegs);
+     if (ok) {
++        LONG n_ok;
++        /* Safe: submit_lock is held and gpu_event >= sig_s supersedes every encoder in rec.
++         * On failure/fallback to M3 replay, q->f6_npend stays intact for f6_join. */
++        q->f6_npend = 0;
+         q->batch_serial[(q->batches + 1) & 63] = sig_s;
+         if (q->nring_parked) mad_ring_unpark(q, sig_s);
+         __atomic_store_n(&q->batches, q->batches + 1, __ATOMIC_RELEASE);
+         if (!q->open_cb) q->wbi_flush = 0;
+-        InterlockedIncrement(&sd->mtl4_batches_ok);
++        InterlockedIncrement(&sd->mtl4_rec_ok);
++        n_ok = InterlockedIncrement(&sd->mtl4_batches_ok);
+         if (sd->nvis_pending) mad_vis_retire_serial(sd, mad_gpu_completed(sd), 0);
++        if ((n_ok & 63) == 0) {
++            struct mad_mtl4_feedback_req fq;
++            if (mad_mtl4_query_feedback(sd, &fq, 0) && fq.faulted)
++                mad_mtl4_trip_fault(sd, fq.last_error_code, fq.last_error_serial, "unix-feedback-poll");
++        }
+     } else {
++        struct mad_mtl4_feedback_req fq;
+         InterlockedIncrement(&sd->mtl4_batches_fb);
++        if (mad_mtl4_query_feedback(sd, &fq, 0) && fq.faulted)
++            mad_mtl4_trip_fault(sd, fq.last_error_code, fq.last_error_serial, "unix-feedback-reject");
+     }
+     return ok;
+ }
+@@ -13720,7 +14002,13 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
+         e.cur = i;   /* ml1137 */
+         if (m4_mode && m4_eb) {
+             if (!m4_in_mtl3 && (m4_eb->mtl4_rec.aborted || mad_mtl4_cmd_needs_mtl3_state_d(q->device, c, e.pso, e.topo))) {
+-                /* Segmented Metal 4 -> Metal 3 handoff (e.g. MC_BCD_FX / GS / tess / timestamp) */
++                UINT64 sw_t0 = mad_mtl4_now_ns_pe();
++                /* Segmented Metal 4 -> Metal 3 handoff (reason-counted) */
++                if (m4_eb->mtl4_rec.aborted) InterlockedIncrement(&q->device->mtl4_sw_abort);
++                else if ((c->kind == MC_QUERY_END || c->kind == MC_QUERY_RESOLVE) && c->u.query.type == D3D12_QUERY_TYPE_TIMESTAMP) InterlockedIncrement(&q->device->mtl4_sw_ts);
++                else if (c->kind == MC_BCD_FX) InterlockedIncrement(&q->device->mtl4_sw_fx);
++                else if (c->kind == MC_DRAW || c->kind == MC_DRAW_INDEXED || c->kind == MC_DRAW_INDIRECT || c->kind == MC_DRAW_INDEXED_INDIRECT) InterlockedIncrement(&q->device->mtl4_sw_gstess);
++                else InterlockedIncrement(&q->device->mtl4_sw_other);
+                 exec_end(&e);
+                 while (e.npend) exec_flush_clear(&e, 0);
+                 exec_end(&e);
+@@ -13746,7 +14034,9 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
+                 m4_in_mtl3 = 1;
+                 m4_handoffs++;
+                 InterlockedIncrement(&q->device->mtl4_handoffs);
++                InterlockedExchangeAdd64(&q->device->mtl4_sw_wait_ns, (LONG64)(mad_mtl4_now_ns_pe() - sw_t0));
+             } else if (m4_in_mtl3 && m4_handoffs < 8 && !(q->vis && q->vis->active) &&
++                       !__atomic_load_n(&q->device->mtl4_faulted, __ATOMIC_ACQUIRE) &&
+                        mad_mtl4_cmd_is_gpu_work(c) && !mad_mtl4_cmd_needs_mtl3_state_d(q->device, c, e.pso, e.topo)) {
+                 /* Seamless Metal 3 -> Metal 4 resume via GPU shared event */
+                 exec_end(&e);
+@@ -13850,9 +14140,16 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
+             if (e.mode == 6) {   /* ml1134: see f6_begin */
+                 f7_census_barrier(&e, c);   /* ml1137: counts only */
+                 if (f6_rar_only(c)) { InterlockedIncrement(&g_f6_rar_passed); break; }   /* madeira-bcd f6-rar */
+-                if (g_f6_compute_open < 0) g_f6_compute_open = mad_cfg_int_pe("f6-compute-open", 0) ? 1 : 0;
++                if (g_f6_compute_open < 0) g_f6_compute_open = mad_cfg_int_pe("f6-compute-open", 1) ? 1 : 0;
+                 e.f6_sync_needed = 1;
+-                if (e.cenc && e.f6_enc_synced && !q->f6_npend && g_f6_compute_open) InterlockedIncrement(&g_f6_kept_open);
++                if (e.cb == MAD_MTL4_VCB_HANDLE) {
++                    /* Metal 4 compute encoders are concurrent: end virtual segment and emit
++                     * an explicit intra-encoder barrier on the next open segment. */
++                    if (e.cenc || e.benc) {
++                        exec_end(&e);
++                        if (m4_eb && m4_eb->mtl4_rec.recording) m4_eb->mtl4_rec.pending_barrier = 1;
++                    }
++                } else if (e.cenc && e.f6_enc_synced && !q->f6_npend && g_f6_compute_open) InterlockedIncrement(&g_f6_kept_open);
+                 else if (e.cenc || e.benc) exec_end(&e);
+                 if (e.renc && (g_barrier_render || (!e.f6_enc_synced && (!mad_barrier_rp_keep_on() || mad_barrier_hits_active_rp(&e, c))))) {
+                     InterlockedIncrement(&g_barrier_renc_closed);
+@@ -13873,7 +14170,26 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
+         case MC_QUERY_END: e.m4_rp_valid = 0; e.m4_rp_barriers = 0; exec_query_end(&e, c); break;
+         case MC_QUERY_RESOLVE: e.m4_rp_valid = 0; e.m4_rp_barriers = 0; exec_query_resolve(&e, c); break;
+         case MC_DRAW: case MC_DRAW_INDEXED:
+-            if (q->vis && q->vis->has_timestamp) ideck_benchmark_boundary(&e);
++            if (m4_mode && !m4_in_mtl3 && m4_eb && q->vis && q->vis->has_timestamp) {
++                if (!q->vis->active && e.pso && !strcmp(e.pso->vs_name, "MainBenchmarkVS")) {
++                    exec_end(&e);
++                    while (e.npend) exec_flush_clear(&e, 0);
++                    exec_end(&e);
++                    m4_eb->mtl4_rec.recording = 0;
++                    if (m4_eb->mtl4_rec.nseg > 0 && !m4_eb->mtl4_rec.aborted && mad_mtl4_submit_rec(q, &m4_eb->mtl4_rec)) {
++                        mad_mtl4_release_deferred(q->device, &m4_eb->mtl4_rec, q->last_serial);
++                    } else if (m4_eb->mtl4_rec.nseg > 0) {
++                        if (mad_mtl4_open_mtl3_cb(q)) mad_mtl4_replay_to_mtl3(q, &m4_eb->mtl4_rec);
++                        mad_mtl4_release_deferred(q->device, &m4_eb->mtl4_rec, (UINT64)__atomic_load_n(&q->device->gpu_serial, __ATOMIC_ACQUIRE) + 1);
++                        mad_queue_flush(q);
++                    } else {
++                        mad_mtl4_release_deferred(q->device, &m4_eb->mtl4_rec, 0);
++                    }
++                    mad_mtl4_rec_reset(&m4_eb->mtl4_rec);
++                    m4_eb->mtl4_rec.recording = 1;
++                    e.fence_needed = e.f6_sync_needed = e.f6_list_start = 1;
++                }
++            } else if (q->vis && q->vis->has_timestamp) ideck_benchmark_boundary(&e);
+             exec_draw(&e, c); if (g_vt_on > 0) mad_vt_draw(&e, c); break;   /* madeira-bcd vis-trace */
+         case MC_DRAW_INDIRECT: case MC_DRAW_INDEXED_INDIRECT: case MC_DISPATCH_INDIRECT: {
+             struct mad_cmd t = *c; UINT k; UINT64 toff = 0;
+@@ -13987,6 +14303,14 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
+                 LONG64 theaps = g_hp_dev ? (LONG64)g_hp_dev->hp_total_bytes : 0, mheaps = g_mheap_bytes;
+                 LONG64 bufs = g_cat_bytes[MAD_CAT_BUF_PRIVATE] + g_cat_bytes[MAD_CAT_BUF_SHARED];
+                 d3d12_log("[madeira-d3d12] ml1150 Metal currentAllocatedSize %llu MB\n", (unsigned long long)(metal >> 20));
++                {
++                    struct madeira_ctl_args a43;
++                    memset(&a43, 0, sizeof a43);
++                    a43.op = 43;
++                    MadeiraCtl(&a43);
++                    if (a43.ret && a43.name[0])
++                        d3d12_log("[madeira-d3d12] ml1150 op43 archive: %s\n", a43.name);
++                }
+                 /* madeira-bcd metal-gap: see g_sa_tex_bytes */
+                 d3d12_log("[madeira-d3d12] metal-gap: Metal %lld MB = standalone textures %ld (%lld MB as Metal sizes them, "
+                           "%lld MB estimated) + texture heaps %lld MB + application heaps %lld MB + buffers %lld MB + "
+@@ -14218,7 +14542,7 @@ static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList
+             /* commandBuffer returns an AUTORELEASED object locally and an interned
+              * one remotely; holding it across calls means taking our own reference. */
+             NSObject_retain(q->open_cb);
+-            mad_mtl4_sync_before_mtl3(q->device, q->open_cb);
++            q->open_cb_waited_mtl4 = mad_mtl4_sync_open_mtl3(q->device, q->open_cb);
+             if (g_sd_state > 0) {   /* madeira-bcd: sync diagnostics */
+                 if (g_fence_strict) mad_strict_cb_wait(q->device, q->open_cb);
+                 if (g_upload_guard || g_desc_guard || g_ic_frames) q->open_ticket = mad_ticket_new();
+@@ -14450,6 +14774,8 @@ static void mad_cb_log_error(struct mad_device *d, obj_handle_t cb) {
+      * on the queue ("Ignored (for causing prior/excessive GPU errors)") -- from then
+      * on nothing renders and the game looks frozen (ph-rdr34: page fault, hang,
+      * then ignored, first story cutscene). The queue is dead; a fresh one is not. */
++    if (d && d->mtl4_active && (strstr(text, "Timeout") || strstr(text, "AccessRevoked")))
++        mad_mtl4_trip_fault(d, strstr(text, "AccessRevoked") ? 4 : 2, (UINT64)d->gpu_serial_committed, "m3-cb-error");
+     if (d && strstr(text, "SubmissionsIgnored")) InterlockedExchange(&d->queue_poisoned, 1);
+     /* madeira-bcd: iOS refuses GPU work while the app is in the background
+      * ("Insufficient Permission (to submit GPU work from background)"). That is
+@@ -14667,6 +14993,7 @@ static void mad_perf_present(void) {
+             d3d12_log("[perf] fence-early: %ld fences advanced when the GPU reached them, %ld the old way (query results, a full ring or no retire thread)\n",
+                       (long)fe, (long)fi);
+         }
++        if (g_hp_dev && g_hp_dev->mtl4_queue) mad_mtl4_log_telemetry(g_hp_dev, "5s");
+         g_perf_t0 = now.QuadPart; g_perf_presents = 0; g_perf_cbs = 0; g_perf_gpu_sum = g_perf_gpu_union = g_perf_wait_s = 0; g_perf_first_start = 0;
+         g_perf_ecl = g_perf_signals = g_perf_waits = g_perf_polls = g_perf_qwait_sleeps = 0; g_perf_wait_ticks = g_perf_sig_lat_ticks = 0; g_perf_sig_lat_n = 0;
+     }
+@@ -14825,12 +15152,18 @@ static void mad_queue_flush(struct mad_queue *q) {
+          * whatever is staged right before the buffer that will use it. */
+         if (sd->resset && InterlockedExchange(&sd->resset_dirty, 0)) MTLResidencySet_commit(sd->resset);
+         EnterCriticalSection(&sd->fence_lock);
+-        if (sd->gpu_event) {
+-            serial = (UINT64)InterlockedIncrement64(&sd->gpu_serial);
+-            MTLCommandBuffer_encodeSignalEvent(q->open_cb, sd->gpu_event, serial);
++        {
++            LONG64 covered_m4 = mad_mtl4_sync_commit_mtl3_locked(sd, q->open_cb_waited_mtl4);
++            if (sd->gpu_event) {
++                serial = (UINT64)InterlockedIncrement64(&sd->gpu_serial);
++                MTLCommandBuffer_encodeSignalEvent(q->open_cb, sd->gpu_event, serial);
++            }
++            mad_vis_flush(q, q->open_cb);            /* ml1099: under fence_lock, so the pending list is in SERIAL order (Astra) */
++            MTLCommandBuffer_commit(q->open_cb);
++            mad_mtl4_sync_publish_mtl3_locked(sd, covered_m4);
++            q->open_cb_waited_mtl4 = 0;
++            if (sd->mtl4_queue) mad_m4_trace_push_locked(sd, 0u, (UINT32)q->type, serial, (UINT64)covered_m4, serial);
+         }
+-        mad_vis_flush(q, q->open_cb);            /* ml1099: under fence_lock, so the pending list is in SERIAL order (Astra) */
+-        MTLCommandBuffer_commit(q->open_cb);
+         if (serial) { q->last_serial = serial; InterlockedExchange64(&sd->gpu_serial_committed, (LONG64)serial); __atomic_store_n(&sd->mtl3_last_serial, (LONG64)serial, __ATOMIC_RELEASE); }
+         if (q->open_ticket) { mad_ticket_commit(q->open_ticket, serial); q->open_ticket = 0; }   /* madeira-bcd: sync diagnostics */
+         LeaveCriticalSection(&sd->fence_lock);
+@@ -15005,7 +15338,7 @@ static DWORD WINAPI mad_fence_worker(void *arg) {
+                 if (failed) {
+                     static LONG said;
+                     if ((LONG64)job.serial > d->gpu_serial_failed) InterlockedExchange64(&d->gpu_serial_failed, (LONG64)job.serial);
+-                    if (g_fence_strict) MTLSharedEvent_signalValue(d->gpu_event, job.serial);   /* madeira-bcd: later batches wait on the GPU for this serial */
++                    if (g_fence_strict || d->mtl4_active) MTLSharedEvent_signalValue(d->gpu_event, job.serial);   /* avoid 4s M4 wait cascade on failed M3 CB */
+                     if (InterlockedIncrement(&said) <= 12)
+                         d3d12_log("[madeira-d3d12] ml1062 batch serial %llu FAILED on the GPU; advancing its fence anyway "
+                                   "(the frame's work is lost, the game keeps running)\n", (unsigned long long)job.serial);
+@@ -18871,7 +19204,7 @@ static void mad_vis_flush(struct mad_queue *q, obj_handle_t cb) {
+ static void mad_vis_flush_mtl4(struct mad_queue *q, UINT64 serial) {
+     struct mad_device *d = q->device;
+     struct mad_vis_batch *v = q->vis;
+-    if (!v || v->active || v->has_timestamp || !serial) return;
++    if (!v || v->active || !serial) return;
+     q->vis = NULL;
+     if (v->dirty) { v->next++; v->dirty = 0; }
+     v->cb = 0; v->mtl4_serial = serial;
+@@ -18903,6 +19236,8 @@ static UINT64 ideck_gpu_end_ns(obj_handle_t cb) {
+     return (UINT64)(t.end * 1e9);
+ }
+ 
++static UINT64 (*g_mtl4_ts_lookup)(struct mad_device *, UINT64);
++static __attribute__((unused)) void mad_mtl4_set_ts_lookup(UINT64 (*fn)(struct mad_device *, UINT64)) { g_mtl4_ts_lookup = fn; }
+ static void mad_vis_complete(struct mad_device *d, struct mad_vis_batch *v, int wait_cb) {
+     unsigned k, j;
+     static unsigned said_nocpu;
+@@ -18910,8 +19245,9 @@ static void mad_vis_complete(struct mad_device *d, struct mad_vis_batch *v, int
+     if (v->cb) {
+         if (wait_cb || v->has_timestamp) MTLCommandBuffer_waitUntilCompleted(v->cb);
+         end_ns = v->has_timestamp ? ideck_gpu_end_ns(v->cb) : 0;
+-    } else if (wait_cb && v->mtl4_serial && d->gpu_event) {
++    } else if ((wait_cb || v->has_timestamp) && v->mtl4_serial && d->gpu_event) {
+         MTLSharedEvent_waitUntilSignaledValue(d->gpu_event, v->mtl4_serial, 10000);
++        if (v->has_timestamp && g_mtl4_ts_lookup) end_ns = g_mtl4_ts_lookup(d, v->mtl4_serial);
+     }
+     /* ml1092: a query's value is PUBLISHED at its End, in program order with
+      * the resolves, so "End Q7 (37) / Resolve / reuse Q7, End (0) / Resolve"
+@@ -28358,7 +28694,7 @@ static UINT mad_lsfg_before(struct mad_swapchain *s, struct mad_resource *src, s
+     lf->size = sizeof *lf; lf->width = src->width; lf->height = src->height; lf->dxgi_format = (UINT)s->desc.Format;
+     if (!g_lsfg.begin(lf)) return 0;
+     cb = MTLCommandQueue_commandBuffer(dv->mtl_queue);
+-    if (cb) mad_mtl4_sync_before_mtl3(dv, cb);
++    LONG64 rec_m4 = cb ? mad_mtl4_sync_open_mtl3(dv, cb) : 0;
+     enc = cb ? MTLCommandBuffer_blitCommandEncoder(cb) : 0;
+     if (!enc) { g_lsfg.abort_(lf); return 0; }
+     g_enc_seq++;
+@@ -28366,7 +28702,13 @@ static UINT mad_lsfg_before(struct mad_swapchain *s, struct mad_resource *src, s
+     mad_blit_texture(enc, src->texture, (obj_handle_t)lf->input_texture, src->width, src->height);
+     MTLCommandEncoder_endEncoding(enc);
+     MTLCommandBuffer_encodeSignalEvent(cb, (obj_handle_t)lf->input_event, lf->input_value);
+-    MTLCommandBuffer_commit(cb);
++    EnterCriticalSection(&dv->fence_lock);
++    {
++        LONG64 covered_m4 = mad_mtl4_sync_commit_mtl3_locked(dv, rec_m4);
++        MTLCommandBuffer_commit(cb);
++        mad_mtl4_sync_publish_mtl3_locked(dv, covered_m4);
++    }
++    LeaveCriticalSection(&dv->fence_lock);
+     return (UINT)g_lsfg.run(lf);
+ }
+ /* The generated pictures go to the screen before the game's own, each from a command buffer of its own (see the Direct3D 11 swap chain: three
+@@ -28869,7 +29211,7 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRStat
+     { LONG64 tc = mad_qpc();   /* ml1128: blit + presentDrawable + commit */
+     tex = MetalDrawable_texture(drawable);
+     cb = MTLCommandQueue_commandBuffer(s->queue->device->mtl_queue);
+-    if (cb) mad_mtl4_sync_before_mtl3(s->queue->device, cb);
++    LONG64 rec_m4 = cb ? mad_mtl4_sync_open_mtl3(s->queue->device, cb) : 0;
+     if (cb && g_sd_state > 0 && g_fence_strict) mad_strict_cb_wait(s->queue->device, cb);   /* madeira-bcd: the copy starts after the frame's batches */
+     if (cb && tex) {
+         obj_handle_t copy_src = src->texture;
+@@ -28907,7 +29249,55 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRStat
+         /* Submitted after the frame's own command buffers on the same queue,
+          * which is what orders the copy after the rendering. */
+         MTLCommandBuffer_presentDrawable(cb, drawable);
+-        MTLCommandBuffer_commit(cb);
++        /* Never hold fence_lock across MTLCommandBuffer_commit(cb): presentDrawable
++         * triggers madeira_pfx_after_commit -> [layer nextDrawable] (up to 1s block). */
++        {
++            struct mad_device *pd = s->queue->device;
++            UINT64 pc0_ns = pd->mtl4_queue ? mad_mtl4_now_ns_pe() : 0;
++            if (pd->mtl4_queue && pd->gpu_event) {
++                EnterCriticalSection(&pd->fence_lock);
++                {
++                    LONG64 m4_now = __atomic_load_n(&pd->mtl4_last_serial, __ATOMIC_ACQUIRE);
++                    LONG64 w_now = __atomic_load_n(&pd->mtl3_waited_mtl4, __ATOMIC_RELAXED);
++                    LONG64 base = rec_m4 > w_now ? rec_m4 : w_now;
++                    if (m4_now > base && pd->mtl_queue) {
++                        obj_handle_t wcb = MTLCommandQueue_commandBuffer(pd->mtl_queue);
++                        if (wcb) {
++                            MTLCommandBuffer_encodeWaitForEvent(wcb, pd->gpu_event, (UINT64)m4_now);
++                            MTLCommandBuffer_commit(wcb);
++                            mad_mtl4_sync_publish_mtl3_locked(pd, m4_now);
++                        }
++                    }
++                }
++                LeaveCriticalSection(&pd->fence_lock);
++            }
++            MTLCommandBuffer_commit(cb);
++            if (rec_m4 > 0) mad_mtl4_sync_publish_mtl3_atomic(pd, rec_m4);
++            if (pd->mtl4_queue && pc0_ns) {
++                double cmt_ms = (double)(mad_mtl4_now_ns_pe() - pc0_ns) / 1e6;
++                if (cmt_ms >= 1500.0) {
++                    static volatile LONG said_pres_stall;
++                    if (InterlockedIncrement(&said_pres_stall) <= 8) {
++                        struct mad_mtl4_feedback_req fq;
++                        struct madeira_ctl_args a;
++                        d3d12_log("[mtl4-present-stall] present=%llu commit_ms=%.1f completed=%llu m3_last=%lld m4_last=%lld\n",
++                                  (unsigned long long)s->presents, cmt_ms,
++                                  (unsigned long long)mad_gpu_completed(pd),
++                                  (long long)__atomic_load_n(&pd->mtl3_last_serial, __ATOMIC_ACQUIRE),
++                                  (long long)__atomic_load_n(&pd->mtl4_last_serial, __ATOMIC_ACQUIRE));
++                        EnterCriticalSection(&pd->fence_lock);
++                        mad_m4_trace_dump_locked(pd, "present-stall");
++                        LeaveCriticalSection(&pd->fence_lock);
++                        memset(&fq, 0, sizeof fq);
++                        fq.queue_handle = pd->mtl4_queue;
++                        fq.dump_ring = 1u;
++                        memset(&a, 0, sizeof a);
++                        a.op = MAD_MTL4_CTL_GET_FEEDBACK; a.ptr = (UINT64)(ULONG_PTR)&fq; a.len = sizeof fq;
++                        MadeiraCtl(&a);
++                    }
++                }
++            }
++        }
+     }
+     InterlockedExchangeAdd64(&g_xp.t_cmt, mad_qpc() - tc); }
+     mad_swd_step(s->queue, 0);
+@@ -29492,9 +29882,30 @@ __declspec(dllexport) void MadeiraD3D12PresenterPresent(void *ph, ID3D12CommandQ
+      * work is already on the queue, so ordering comes from the queue itself. */
+     obj_handle_t cb = MTLCommandQueue_commandBuffer(q->device->mtl_queue);
+     if (!cb) return;
+-    mad_mtl4_sync_before_mtl3(q->device, cb);
+-    MTLCommandBuffer_presentDrawable(cb, p->drawable);
+-    MTLCommandBuffer_commit(cb);
++    {
++        struct mad_device *pd = q->device;
++        LONG64 rec_m4 = mad_mtl4_sync_open_mtl3(pd, cb);
++        MTLCommandBuffer_presentDrawable(cb, p->drawable);
++        if (pd->mtl4_queue && pd->gpu_event) {
++            EnterCriticalSection(&pd->fence_lock);
++            {
++                LONG64 m4_now = __atomic_load_n(&pd->mtl4_last_serial, __ATOMIC_ACQUIRE);
++                LONG64 w_now = __atomic_load_n(&pd->mtl3_waited_mtl4, __ATOMIC_RELAXED);
++                LONG64 base = rec_m4 > w_now ? rec_m4 : w_now;
++                if (m4_now > base && pd->mtl_queue) {
++                    obj_handle_t wcb = MTLCommandQueue_commandBuffer(pd->mtl_queue);
++                    if (wcb) {
++                        MTLCommandBuffer_encodeWaitForEvent(wcb, pd->gpu_event, (UINT64)m4_now);
++                        MTLCommandBuffer_commit(wcb);
++                        mad_mtl4_sync_publish_mtl3_locked(pd, m4_now);
++                    }
++                }
++            }
++            LeaveCriticalSection(&pd->fence_lock);
++        }
++        MTLCommandBuffer_commit(cb);
++        if (rec_m4 > 0) mad_mtl4_sync_publish_mtl3_atomic(pd, rec_m4);
++    }
+     NSObject_release(p->drawable);
+     p->drawable = 0;
+ }

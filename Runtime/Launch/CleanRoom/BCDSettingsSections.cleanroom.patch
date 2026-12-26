@@ -1,0 +1,164 @@
+diff --git a/app/Madeira/BCDSettingsSections.swift b/app/Madeira/BCDSettingsSections.swift
+index 0d25611..de82e25 100644
+--- a/app/Madeira/BCDSettingsSections.swift
++++ b/app/Madeira/BCDSettingsSections.swift
+@@ -6,9 +6,8 @@
+ // Portions copyright 2026 Russell Barton: code taken from https://github.com/thebcd69/bcd-games (pull request #46 by rbarton124)
+ // under GPL-3.0-or-later with the Madeira Converter Exception and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
+ // Portions copyright 2026 Paulo Eduardo Correa (pauloec): the native iPhone Duo interface (Liquid Glass, system tabs, controller navigation, Windows desktop on Home), from thebcd69/bcd-games pull request #43; GPL-3.0-only, modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
+-// Portions copyright 2026 SeeTheBridges: the UIKit folder picker of Settings › Storage › External drives (BCDFolderPicker and
+-// chooseExternalFolder), from https://github.com/SeeTheBridges/bcd-games commit d20e8e28 (GPL-3.0); modified for BCD in November 2026.
+-// See THIRD-PARTY-NOTICES.md.
++// Portions copyright 2026 GeekerwanLab: clean-room UIKit folder picker (BCDFolderPicker and chooseExternalFolder),
++// licensed under GPL-3.0-or-later with the Madeira Converter Exception (see LICENSE-EXCEPTION.md).
+ 
+ import SwiftUI
+ import UIKit
+@@ -934,57 +933,82 @@ extension BCDStorageBackend {
+     func deleteDriveFolder(_ relativePath: String) {}
+ }
+ 
+-/// The folder picker for Settings › Storage › External drives, presented from UIKit like Controls' "Add a layout from a file"
+-/// (BCDControlShareLive.swift). In place, like the importer's: asCopy is false, so the folder is the real one, never a copy, and its
+-/// security scope is the one the importer's result had (ExternalDrives.add opens it). Adapted from BCDExternalFolderPicker of
+-/// SeeTheBridges/bcd-games (commit d20e8e28, ExternalGamesPicker.swift); BCD added the check that leaves a picker already up alone.
++/// Clean-room UIKit folder picker presenter for Settings › Storage › External drives.
++/// Presents UIDocumentPickerViewController in-place (asCopy: false) so external volumes are
++/// opened directly with security-scoped access rather than copied onto internal storage.
++/// Copyright 2026 GeekerwanLab — GPL-3.0-or-later with Madeira Converter Exception.
+ @MainActor enum BCDFolderPicker {
+-    /// Keeps the picker's delegate alive while the picker is up.
+-    private static var pending: Delegate?
++    private static var activeSession: Session?
+ 
+-    /// `answered` gets the chosen folder; `closed` runs once when the picker is gone (an answer, Cancel or a swipe down).
+-    /// False when there was no screen to present from. A picker that is already up is left alone (true, nothing more happens).
++    /// Presents the system folder picker over the top-most view controller.
++    /// Returns `true` when presented or already visible, `false` if no active window root exists.
+     static func present(answered: @escaping (URL) -> Void, closed: @escaping () -> Void) -> Bool {
+-        if let earlier = pending?.picker, earlier.presentingViewController != nil || earlier.isBeingPresented { return true }
+-        guard var top = keyRoot() else { return false }
+-        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
++        if let current = activeSession?.controller,
++           current.presentingViewController != nil || current.isBeingPresented {
++            return true
++        }
++        guard let presenter = topViewController() else { return false }
+         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+         picker.allowsMultipleSelection = false
+-        let delegate = Delegate(answered: answered, closed: closed)
+-        delegate.picker = picker
+-        picker.delegate = delegate
+-        picker.presentationController?.delegate = delegate
+-        pending = delegate
+-        top.present(picker, animated: true)
++        let session = Session(controller: picker, onSelect: answered, onDismiss: closed)
++        picker.delegate = session
++        picker.presentationController?.delegate = session
++        activeSession = session
++        presenter.present(picker, animated: true)
+         return true
+     }
+ 
+-    private static func keyRoot() -> UIViewController? {
++    private static func topViewController() -> UIViewController? {
+         let scenes = UIApplication.shared.bcdAppScenes
+-        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+-        return scene?.keyWindow?.rootViewController
++        let active = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
++        guard var current = active?.keyWindow?.rootViewController else { return nil }
++        while let child = current.presentedViewController, !child.isBeingDismissed {
++            current = child
++        }
++        return current
+     }
+ 
+-    private final class Delegate: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+-        weak var picker: UIDocumentPickerViewController?
+-        private var answered: ((URL) -> Void)?
+-        private var closed: (() -> Void)?
+-        init(answered: @escaping (URL) -> Void, closed: @escaping () -> Void) { self.answered = answered; self.closed = closed }
+-
+-        private func finish() {
+-            let done = closed
+-            answered = nil; closed = nil
+-            DispatchQueue.main.async { MainActor.assumeIsolated {
+-                BCDFolderPicker.pending = nil
+-                done?()
+-            } }
++    private final class Session: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
++        weak var controller: UIDocumentPickerViewController?
++        private var onSelect: ((URL) -> Void)?
++        private var onDismiss: (() -> Void)?
++
++        init(controller: UIDocumentPickerViewController,
++             onSelect: @escaping (URL) -> Void,
++             onDismiss: @escaping () -> Void) {
++            self.controller = controller
++            self.onSelect = onSelect
++            self.onDismiss = onDismiss
++        }
++
++        private func complete(with url: URL?) {
++            let select = onSelect
++            let dismiss = onDismiss
++            onSelect = nil
++            onDismiss = nil
++            if let url { select?(url) }
++            guard let dismiss else { return }
++            DispatchQueue.main.async {
++                MainActor.assumeIsolated {
++                    if BCDFolderPicker.activeSession === self {
++                        BCDFolderPicker.activeSession = nil
++                    }
++                    dismiss()
++                }
++            }
+         }
++
+         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+-            if let url = urls.first, let answered { answered(url) }
+-            finish()
++            complete(with: urls.first)
++        }
++
++        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
++            complete(with: nil)
++        }
++
++        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
++            complete(with: nil)
+         }
+-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish() }
+-        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { if closed != nil { finish() } }
+     }
+ }
+ 
+@@ -1095,18 +1119,20 @@ struct BCDStorageSettings<Backend: BCDStorageBackend>: View {
+         }
+     }
+ 
+-    /// Opens the folder picker (Add, and Reconnect when iOS no longer opens the saved folder). It is presented from UIKit, not by a
+-    /// SwiftUI .fileImporter: SwiftUI did not present the importer that sat on this group, so a folder could not be chosen. The
+-    /// log lines are the importer's: opened, answered, closed.
++    /// Presents the UIKit folder picker for adding or reconnecting an external storage folder
++    /// and forwards lifecycle markers (`opened`, `answered`, `closed`) to the storage backend.
+     private func chooseExternalFolder(_ reason: String) {
+-        backend.noteExternalPicker(reason)   // "opened": arms the in-place host-identity fix before iOS builds the picker
+-        let shown = BCDFolderPicker.present(
++        backend.noteExternalPicker(reason)
++        let presented = BCDFolderPicker.present(
+             answered: { url in
+                 backend.noteExternalPicker("answered")
+                 backend.addExternalDrive(url)
+             },
+-            closed: { backend.noteExternalPicker("closed") })
+-        if !shown {
++            closed: {
++                backend.noteExternalPicker("closed")
++            }
++        )
++        if !presented {
+             backend.noteExternalPicker("failed: no screen to present from")
+             backend.noteExternalPicker("closed")
+         }

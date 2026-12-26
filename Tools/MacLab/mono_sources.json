@@ -1,0 +1,50 @@
+{
+  "unity-mono.tar.gz": [
+    "https://codeload.github.com/Unity-Technologies/mono/tar.gz/4b21e5d607ddff5f77c71f2896d6f6ce61f6ea5f",
+    "ad6652e491a3d064e5325f808013ae1885bb0914759f1918875fb779c03d6688"
+  ],
+  "gc.tar.gz": [
+    "https://codeload.github.com/Unity-Technologies/bdwgc/tar.gz/adbb5d9f63daa742274e67a9c95db3c91d39b1f3",
+    "49a0af83c25f936e9bc5039538f850dba38c528b5bf0316d9508828fdd78955f"
+  ],
+  "atomic.tar.gz": [
+    "https://codeload.github.com/Unity-Technologies/libatomic_ops/tar.gz/7e44a3b8dcf457207d6394e4e52e327189155e4f",
+    "254663acf34e96ee536150aaf400b81ccfe714cafb348ac53f4fbd481f024dc4"
+  ],
+  "m4-1.4.21.tar.xz": [
+    "https://ftpmirror.gnu.org/m4/m4-1.4.21.tar.xz",
+    "f25c6ab51548a73a75558742fb031e0625d6485fe5f9155949d6486a2408ab66"
+  ],
+  "autoconf-2.73.tar.gz": [
+    "https://ftpmirror.gnu.org/autoconf/autoconf-2.73.tar.gz",
+    "259ddfa3bddc799cfb81489cc0f17dfdf1bd6d1505dda53c0f45ff60d6a4f9a7"
+  ],
+  "automake-1.20.tar.xz": [
+    "https://ftpmirror.gnu.org/automake/automake-1.20.tar.xz",
+    "f6f34dad4cbe395715762b0710f7c511e39bd5cf777e6b95818ccbecf7714248"
+  ],
+  "libtool-2.6.2.tar.xz": [
+    "https://ftpmirror.gnu.org/libtool/libtool-2.6.2.tar.xz",
+    "2ef1067c16c97db930fd740cc9bc3d3ba9a583804ae5ac42cc3e8719e49e191e"
+  ],
+  "corefx-5b4edb9.tar.gz": [
+    "https://codeload.github.com/mono/corefx/tar.gz/5b4edb9b0a721aed60c9c8ddeed441bdd7451e42",
+    "ef255449406f343466769cce5346e052fab5df645a8f1e28ddf6a6469cd90eaa"
+  ],
+  "corert-11136ad.tar.gz": [
+    "https://codeload.github.com/mono/corert/tar.gz/11136ad55767485063226be08cfbd32ed574ca43",
+    "c54fa79ac16186ea84cbaef25e210d9b82517f8192ece4f76cca69034b4d5fce"
+  ],
+  "dotnet-sdk-10.0.405-osx-arm64.tar.gz": [
+    "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-arm64.tar.gz",
+    "e9a9245d260d7d1b988906d5758749454d2b1448fd3cabee219cf753eedcec32"
+  ],
+  "mono.cecil.0.11.6.nupkg": [
+    "https://api.nuget.org/v3-flatcontainer/mono.cecil/0.11.6/mono.cecil.0.11.6.nupkg",
+    "d2a23832aaa948ba9a01acc42b5726e34c5f995958f1b30d45c0e7c70b3a72d5"
+  ],
+  "ilasm-osx-arm64.11.0.1.nupkg": [
+    "https://api.nuget.org/v3-flatcontainer/runtime.osx-arm64.microsoft.netcore.ilasm/11.0.1/runtime.osx-arm64.microsoft.netcore.ilasm.11.0.1.nupkg",
+    "c86d97e5ab0597e4d4c90375d89a4f9a541123bc5a6fbe0b5e7564428f34c275"
+  ]
+}

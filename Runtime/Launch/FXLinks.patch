@@ -1,0 +1,60 @@
+--- a/app/Madeira/WineProcessBridge.m
++++ b/app/Madeira/WineProcessBridge.m
+@@ -3528,16 +3528,46 @@
+                 const char *route = getenv("BCD_FX_PATH");
+                 BOOL want = route && strcmp(route, "ngx") == 0 && fx64Session;
+                 NSString *bridge = [bundlePath stringByAppendingPathComponent:@"BCDMetalFX/nvngx.dll"];
+-                for (NSString *leaf in @[@"nvngx.dll", @"_nvngx.dll"]) {
+-                    NSString *dst = [sys32Dir stringByAppendingPathComponent:leaf];
+-                    NSString *link = [fm destinationOfSymbolicLinkAtPath:dst error:nil];
+-                    if (link && [link hasSuffix:@"/Madeira.app/BCDMetalFX/nvngx.dll"]) {
+-                        if (want && [link isEqualToString:bridge]) continue;
+-                        if (unlink(dst.fileSystemRepresentation) != 0) continue;
+-                    }
+-                    if (!want || ![fm isReadableFileAtPath:bridge]) continue;
+-                    // symlink fails with EEXIST in case of an existing user file.
+-                    int made = symlink(bridge.fileSystemRepresentation, dst.fileSystemRepresentation);
+-                    dprintf(STDERR_FILENO, "[fx-bridge] %s %s\n", leaf.UTF8String, made ? "unavailable" : "ready");
++                // Native explorer can start a mixed-architecture x64 child.
++                // Its DLL lookup may go directly through the sysx64 farm.
++                NSString *x64 = [sys32Dir.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"sysx64"];
++                BOOL readable = want && [fm isReadableFileAtPath:bridge];
++                unsigned systemLinks = 0;
++                for (NSString *dir in @[sys32Dir, x64]) {
++                    for (NSString *leaf in @[@"nvngx.dll", @"_nvngx.dll"]) {
++                        NSString *dst = [dir stringByAppendingPathComponent:leaf];
++                        NSString *link = [fm destinationOfSymbolicLinkAtPath:dst error:nil];
++                        BOOL owned = [link hasSuffix:@"/Madeira.app/BCDMetalFX/nvngx.dll"];
++                        BOOL current = owned && [link isEqualToString:bridge] && readable;
++                        if (owned && !current && unlink(dst.fileSystemRepresentation) != 0) {
++                            dprintf(STDERR_FILENO, "[fx-bridge] %s/%s stale link retained\n",
++                                    dir.lastPathComponent.UTF8String, leaf.UTF8String);
++                            continue;
++                        }
++                        if (!want) continue;
++                        const char *state = "missing provider";
++                        if (current) state = "ready";
++                        else if (readable) {
++                            // EEXIST includes user-supplied regular files and links.
++                            int made = symlink(bridge.fileSystemRepresentation, dst.fileSystemRepresentation);
++                            state = !made ? "ready" : errno == EEXIST ? "existing file retained" : "unavailable";
++                        }
++                        if (dir == sys32Dir && !strcmp(state, "ready")) ++systemLinks;
++                        dprintf(STDERR_FILENO, "[fx-bridge] %s/%s %s\n",
++                                dir.lastPathComponent.UTF8String, leaf.UTF8String, state);
++                    }
++                }
++                // Proton also provides an absolute Unix directory for NGX
++                // clients that cannot resolve their adapter's DriverStore.
++                // Publish only our own pair, never change a caller override.
++                static NSString *publishedDirectory;
++                const char *hint = getenv("NVIDIA_WINE_DLL_DIR");
++                if (publishedDirectory && hint && !strcmp(hint, publishedDirectory.fileSystemRepresentation))
++                    unsetenv("NVIDIA_WINE_DLL_DIR");
++                publishedDirectory = nil;
++                if (systemLinks == 2 && !getenv("NVIDIA_WINE_DLL_DIR") &&
++                    !setenv("NVIDIA_WINE_DLL_DIR", sys32Dir.fileSystemRepresentation, 0)) {
++                    publishedDirectory = [sys32Dir copy];
++                    dprintf(STDERR_FILENO, "[fx-bridge] Wine NGX fallback directory ready\n");
+                 }
+             }

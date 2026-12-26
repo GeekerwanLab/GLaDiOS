@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// GLaDiOS 2026-12-22. The framework sees the game before library layout.
+// Keep only the no-access mappings we obtained until the first pool census.
+import Foundation
+
+final class DeckSpaceLease: @unchecked Sendable {
+    private let tail, upper, lower: EarlySpace
+    private let lock = NSLock()
+    private var observer: NSObjectProtocol?
+    private var returned = false
+    private let automatic: Bool
+    let requested: Int
+    let amount: Int
+    let split: Bool
+    private(set) var summary: String
+    private var fallback: EarlySpace?
+    private var phantomUpper: EarlySpace?
+    private var phantomLargeTail = false
+    private var pending: WukongCheck.Result?
+    private var recoveredHead, recoveredRun: EarlySpace?
+
+    // Steam's default PBZ entry is a folder. Its launcher can relocate, but
+    // the actual 64-bit image needs a distinct fixed window, rounded to 16 MiB.
+    static let phantomPath = "wine/drive_c/Program Files (x86)/Steam/steamapps/common/PBZ/platform/steam/PBZ.exe"
+    static let phantomProfile = "GameConfigs/7b3de8e67afb1127.cfg"
+
+    static func phantomState(documents: URL, support: URL) -> WukongCheck.Result? {
+        guard let file = try? FileHandle(forReadingFrom: documents.appendingPathComponent(phantomPath)) else { return nil }
+        defer { try? file.close() }
+        let size = DeckPoolLayout.phantomWindow
+        guard let header = try? file.read(upToCount: 4096),
+              WukongCheck.sameImageLayout(header, imageMiB: size, step: 16),
+              DeckPoolLayout.permitsDefaults(documents.appendingPathComponent("bcd.cfg")),
+              DeckPoolLayout.permitsDefaults(support.appendingPathComponent(phantomProfile)) else { return nil }
+        return WukongCheck.probe(imageMiB: size)
+    }
+
+    // Measure both images before reserving any ranges. Share the same lower
+    // run. Never mistake the other title's upper hold for an obstruction.
+    func includePhantom(_ state: WukongCheck.Result?, base: Int = WukongCheck.base) {
+        guard let state, pending == nil, fallback == nil, phantomUpper == nil, !returned, observer == nil else { return }
+        if state.status == .blocked, !state.stackOverlap, amount == 0, tail.amount == 0 {
+            // One more census on the first main queue turn. The launcher's
+            // starting receipt has no final PBZ verdict while this is pending.
+            pending = state
+            summary += "pbzInitialHeldMiB=\(state.held)\npbzInitialReserves=\(state.shapes)\n"
+            return
+        }
+        stagePhantom(state, base: base)
+    }
+
+    // The constructor might have lost a race with a temporary startup mapping.
+    // Never move or unmap it. Only acquire free pages, then require a fresh
+    // census of the full image and lead before staging the lower and upper runs.
+    func recheckPhantom(base: Int = WukongCheck.base, probe: () -> WukongCheck.Result = {
+        WukongCheck.probe(imageMiB: DeckPoolLayout.phantomWindow)
+    }) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let initial = pending else { return }
+        pending = nil
+        var verdict = initial
+        defer { stagePhantom(verdict, base: base) }
+        guard !returned else { return }
+        var state = probe()
+        summary += "pbzRecheckFit=\(state.status.rawValue)\npbzRecheckReserves=\(state.shapes)\n"
+        guard state.status != .blocked else { return }
+        var head, run: EarlySpace?
+        if state.held == 0 {
+            // A detached second constructor mapping only counts after the
+            // missing 128 MiB head has really been claimed and remeasured.
+            head = EarlySpace.phantomExtension(from: 0, through: 128, base: base)
+            guard head != nil else { return }
+            state = probe()
+        }
+        guard state.status == .room || state.status == .tight, state.held >= 128,
+              let second = DeckPoolLayout.phantomTail(lead: state.leadingUpper, following: state.followingUpper)
+        else { return }
+        let target = DeckPoolLayout.phantomWindow + DeckPoolLayout.phantomMain - second
+        let have = state.held + state.prefix
+        if have < target {
+            run = EarlySpace.phantomExtension(from: have, through: target, base: base)
+            guard run != nil else { return }
+            state = probe()
+        }
+        guard state.status == .room || state.status == .tight,
+              state.held == DeckPoolLayout.phantomWindow, state.held + state.prefix >= target,
+              DeckPoolLayout.phantomTail(lead: state.leadingUpper, following: state.followingUpper) == second
+        else { return }
+        recoveredHead = head
+        recoveredRun = run
+        verdict = state
+        summary += "pbzRecoveredMiB=\((head?.amount ?? 0) + (run?.amount ?? 0))\n"
+    }
+
+    private func stagePhantom(_ state: WukongCheck.Result, base: Int) {
+        summary += "pbzFit=\(state.status.rawValue)\npbzHeldMiB=\(state.held)\npbzStack=\(state.stackOverlap)\n"
+        guard state.status == .room || state.status == .tight else { return }
+        let usable = state.upper + (state.secondUpper >= 64 ? state.secondUpper : 0)
+        if amount == 0, state.held == DeckPoolLayout.phantomWindow, usable >= DeckPoolLayout.phantomMain {
+            fallback = EarlySpace.below(592, available: state.lower, top: base - state.lowerSkip)
+        }
+        let staged = amount > 0 ? amount : (fallback?.amount ?? 0)
+        summary += "pbzLowerMiB=\(state.lower)\npbzStagedMiB=\(staged)\n"
+            + "pbzUpperMiB=\(usable)\npbzLeadMiB=\(state.leadingUpper)\n"
+        // The constructor holds the lead, but a second run above the stack
+        // can fill up while the library is open. Share Wukong's reservation
+        // when it ends at the same address. Only lease otherwise free pages.
+        guard staged >= 400, state.held == DeckPoolLayout.phantomWindow,
+              let second = DeckPoolLayout.phantomTail(lead: state.leadingUpper, following: state.followingUpper),
+              state.prefix >= DeckPoolLayout.phantomMain - second else { return }
+        let top = base + 1024 * WukongCheck.m - state.followingSkip
+        let shared = upper.end == top ? min(upper.amount, second) : 0
+        if shared < second {
+            // Wukong may already own the last 252 MiB. Keep that lease
+            // intact and acquire only the adjacent 20 MiB as a separate hold.
+            let missing = second - shared
+            phantomUpper = EarlySpace.exact(missing, top: top - shared * WukongCheck.m)
+            guard phantomUpper?.amount == missing else { return }
+            if shared > 0 { summary += "pbzTailExtensionMiB=\(missing)\n" }
+        }
+        phantomLargeTail = second == DeckPoolLayout.phantomLarge
+        summary += "pbzPairTailMiB=\(second)\n"
+    }
+
+    // Old installs already have a measured per-title profile. On a fresh
+    // install offer the same geometry only for the known, non-relocatable PE.
+    static func prepare(documents: URL, support: URL, state: WukongCheck.Result) -> DeckSpaceLease {
+        if state.status == .skipped, canUseDefaults(documents: documents, support: support) {
+            return DeckSpaceLease(state: WukongCheck.probe(), size: 592, automatic: true)
+        }
+        let eligible = state.status == .room || state.status == .tight
+        let amount = eligible ? EarlySpace.readSetting(support: support) : 0
+        return DeckSpaceLease(state: state, size: amount)
+    }
+
+    static func canUseDefaults(documents: URL, support: URL) -> Bool {
+        let program = documents.appendingPathComponent(WukongCheck.path)
+        guard let file = try? FileHandle(forReadingFrom: program) else { return false }
+        defer { try? file.close() }
+        guard let header = try? file.read(upToCount: 4096), WukongCheck.sameImageLayout(header) else { return false }
+        return DeckPoolLayout.permitsDefaults(documents.appendingPathComponent("bcd.cfg"))
+            && DeckPoolLayout.permitsDefaults(support.appendingPathComponent(WukongCheck.profilePath))
+    }
+
+    init(state original: WukongCheck.Result, size: Int, automatic: Bool = false,
+         base: Int = WukongCheck.base, high: Int = WukongCheck.high) {
+        self.automatic = automatic
+        var state = original
+        let eligible = EarlySpace.choices.contains(size) && (state.status == .room || state.status == .tight)
+        requested = eligible ? size : 0
+        // A 16 MiB step can leave a free 4 MiB sliver. Claim it only at
+        // the exact hint. Never assume that an empty-looking span is ours.
+        let missing = eligible && state.held == 704 ? 4 : 0
+        tail = EarlySpace.exact(missing, top: base + WukongCheck.needed * WukongCheck.m)
+        state.held += tail.amount
+        let target = DeckPoolLayout.upper(held: state.held, extra: state.prefix,
+                                          top: state.upper, allowPair: eligible) ?? 0
+        // Use the end of the measured range. A small native allocation can
+        // separate a large lower run from the executable window.
+        lower = EarlySpace.best(requested, state: state, top: base - state.lowerSkip, upperMiB: target)
+        upper = EarlySpace.exact(lower.amount > 0 ? target : 0, top: high)
+        if upper.amount == 0 { lower.release() }
+        amount = lower.amount
+        split = amount > 0 && upper.amount == DeckPoolLayout.suffix
+        let prefix = split ? DeckPoolLayout.prefix : 0
+        summary = original.summary + "inputMiB=\(requested)\nstagedMiB=\(amount)\nupperHoldMiB=\(upper.amount)\n"
+            + "upperPrefixMiB=\(prefix)\ntailHoldMiB=\(tail.amount)\nafterWindowMiB=\(state.held)\n"
+            + "stackOverlap=\(original.stackOverlap)\nlease=until-pool\n"
+    }
+
+    // Register exactly once, before the UI can request a pool. A different
+    // title must also return all ranges, without opting into the pair.
+    func arm() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !returned, observer == nil, automatic || amount > 0 || tail.amount > 0 || pending != nil
+            || recoveredHead != nil || recoveredRun != nil || (fallback?.amount ?? 0) > 0 else { return }
+        observer = NotificationCenter.default.addObserver(forName: DeckPoolLayout.handoff,
+                                                           object: nil, queue: nil) { [self] note in
+            guard let reply = note.object as? NSMutableDictionary else { return }
+            if reply["query"] as? Bool == true {
+                reply["default"] = automatic
+                return
+            }
+            if giveBack() {
+                if split { reply["split"] = true }
+                if phantomLargeTail { reply["phantomLargeTail"] = true }
+            }
+        }
+    }
+
+    @discardableResult func giveBack() -> Bool {
+        lock.lock()
+        guard !returned else { lock.unlock(); return false }
+        let token = observer
+        observer = nil
+        returned = true
+        lock.unlock()
+        if let token { NotificationCenter.default.removeObserver(token) }
+        let lo = lower.release(), hi = upper.release(), last = tail.release()
+        let extra = fallback?.release() ?? true
+        let pbz = phantomUpper?.release() ?? true
+        let run = recoveredRun?.release() ?? true
+        let head = recoveredHead?.release() ?? true
+        return lo && hi && last && extra && pbz && run && head
+    }
+}

@@ -1,0 +1,754 @@
+"""Show Mac editions in the library and keep Steam installs and launches on the same platform."""
+
+
+def integrate_library(replace, read):
+    # A platform change alone must invalidate the store's snapshot. Keep this
+    # independent of the selected download, installed OS and iOS launch support.
+    replace("BCDStore", '    var thirtyTwoBit = false', '''    var thirtyTwoBit = false
+    var hasMacVersion = false''')
+    replace("BCDStore", 'a.thirtyTwoBit == b.thirtyTwoBit',
+            'a.thirtyTwoBit == b.thirtyTwoBit && a.hasMacVersion == b.hasMacVersion')
+    replace("BCDLiveStore", '        game.thirtyTwoBit = entry?.bits == 32',
+            '''        game.thirtyTwoBit = entry?.bits == 32
+        game.hasMacVersion = DeckMacPorts.canInstall(item.owned)''')
+
+    # GOG and Epic already return platform metadata for the current account.
+    # Keep the fields optional for older offline caches. Their Windows-only
+    # library admission and download rules stay intact.
+    gog = "BCDGOG/BCDGOGCatalog"
+    replace(gog, '    var artChecked: Date?', '''    var artChecked: Date?
+    var hasMacVersion: Bool?''')
+    replace(gog, 'let windows = ((item["worksOn"] as? [String: Any])?["Windows"] as? Bool) ?? false',
+            '''let platforms = item["worksOn"] as? [String: Any]
+            let windows = platforms?["Windows"] as? Bool == true''')
+    replace(gog, 'image: imageBase(item["image"] as? String)))',
+            '''image: imageBase(item["image"] as? String),
+                                          hasMacVersion: platforms?["Mac"] as? Bool == true))''')
+    replace("BCDGOG/BCDGOG", '        updated = cache.updated',
+            '        updated = products.contains { $0.hasMacVersion == nil } ? nil : cache.updated')
+
+    epic = "BCDEpic/BCDEpicCatalog"
+    replace(epic, '    var kind: Kind = .unknown', '''    var kind: Kind = .unknown
+    var hasMacVersion: Bool?''')
+    replace(epic, '    static let revision = 2', '    static let revision = 3  // Keep Mac platform availability.')
+    replace(epic, '        var kind: BCDEpicItem.Kind', '''        var kind: BCDEpicItem.Kind
+        var hasMacVersion: Bool''')
+    # Share Epic's existing parser for both array and single-string releases.
+    source = read(epic)
+    start = source.index('        let releases = entry["releaseInfo"]')
+    end = source.index('        if !platforms.isEmpty,', start)
+    parser = source[start:end]
+    replace(epic, 'static func kind(_ entry: [String: Any]) -> BCDEpicItem.Kind {',
+            'static func kind(_ entry: [String: Any], platforms: [String]? = nil) -> BCDEpicItem.Kind {')
+    replace(epic, parser, '        let platforms = platforms ?? releasePlatforms(entry)\n')
+    entry = '    private static func details(_ entry: [String: Any]) -> Details? {'
+    replace(epic, entry, '    private static func releasePlatforms(_ entry: [String: Any]) -> [String] {\n'
+            + parser + '        return platforms\n    }\n\n' + entry)
+    replace(epic, 'return Details(kind: kind(entry), title:', '''let platforms = releasePlatforms(entry)
+        let mac = platforms.contains { ["mac", "macos", "osx"].contains($0.lowercased()) }
+        return Details(kind: kind(entry, platforms: platforms), hasMacVersion: mac, title:''')
+    replace(epic, '                item.kind = details.kind', '''                item.kind = details.kind
+                item.hasMacVersion = details.hasMacVersion''')
+    replace("BCDEpic/BCDEpic", '        updated = cache.updated',
+            '        updated = items.contains { $0.kind == .game && $0.hasMacVersion == nil } ? nil : cache.updated')
+
+    # Include owned, queued and installed rows without scanning the entire
+    # account again per game or matching titles across stores.
+    for store, rows, key in (("GOG", "gog.products", "productID"), ("Epic", "epic.games", "app")):
+        live = f"BCD{store}/BCDLiveStore{store}"
+        records = f'        var byEntry: [String: BCD{store}InstallRecord] = [:]'
+        replace(live, records, f'''        let catalog = {rows}
+        let macIDs = Set(catalog.lazy.filter {{ $0.hasMacVersion == true }}.map(\\.id))
+''' + records)
+        replace(live, f'in {rows} where', 'in catalog where')
+        replace(live, '            game.title = record.title',
+                f'            game.hasMacVersion = macIDs.contains(record.{key})\n            game.title = record.title')
+        replace(live, '            games.append(game)',
+                '            game.hasMacVersion = macIDs.contains(id)\n            games.append(game)')
+
+
+def integrate_duo_library(replace, read):
+    # The optional Duo shell keeps BCD's own filter row, counts and sort menu.
+    unit = "BCDLibraryView"
+    replace(unit, 'case all, installed, store(BCDStoreFront)',
+            'case all, installed, pinned, nativeMac, store(BCDStoreFront)')
+    replace(unit, '[.all, .installed] + BCDStoreFront', '[.all, .installed, .pinned, .nativeMac] + BCDStoreFront')
+    for key, value in (('rawValue', 'installed'), ('title', 'Installed')):
+        anchor = f'        case .installed: return "{value}"'
+        replace(unit, anchor, anchor + f'''
+        case .pinned: return DeckScope.pinned.{key}
+        case .nativeMac: return DeckScope.nativeMac.{key}''')
+    # Both upstream layouts switch over the shared filter enum.
+    for old, new in (
+        ('case .all, .installed: return true', 'case .all, .installed, .pinned, .nativeMac: return true'),
+        ('        case .launcher: return 0', '''        case .pinned: return store.games.lazy.filter { !$0.isWindowsDesktop && store.deck.collections.favorites.contains($0.id) }.count
+        case .nativeMac: return store.games.lazy.filter(\\.hasMacVersion).count
+        case .launcher: return 0'''),
+        ('            case .installed: return game.state.isInstalled', '''            case .installed: return game.state.isInstalled
+            case .pinned: return store.deck.collections.favorites.contains(game.id)
+            case .nativeMac: return game.hasMacVersion'''),
+        ('                    savesNotice\n', '''                    savesNotice
+                    if filter == .nativeMac && query.isEmpty {
+                        Text(verbatim: shown.isEmpty ? DeckLibrary.macEmpty : DeckLibrary.macNote)
+                            .font(BCDStyle.body(14)).foregroundStyle(BCDStyle.textSoft)
+                    }
+'''),
+    ):
+        source = read(unit)
+        if source.count(old) != 2:
+            raise ValueError(("Expected both BCD library layouts", old))
+        replace(unit, source, source.replace(old, new))
+
+
+def integrate(replace, read):
+    info = "SwiftSteam/Library/SteamAppInfo"
+    owned = "SteamOwnedLibrary"
+    download = "SwiftSteam/Content/DepotDownloader"
+    manifest = "SwiftSteam/Content/DepotManifest"
+    acf = "SwiftSteam/Install/AppManifestWriter"
+    fetch = "SwiftSteam/Library/SteamLibraryFetcher"
+    dlc = "BCDSteamDLC/BCDSteamDLC"
+    service = dlc + "Service"
+    replace(info, '    var simplifiedName: String?', '''    var deckOSExtended = ""
+    var simplifiedName: String?''')
+    replace(info, 'info.oslist = common["oslist"] as? String ?? ""',
+            '''info.oslist = common["oslist"] as? String ?? ""
+            info.deckOSExtended = common["osextended"] as? String ?? ""''')
+
+    # Cache optional facts, never a permission to launch. Old catalogs still decode.
+    # Preserve the offline list, but let the ordinary foreground refresh
+    # populate platform offers when upgrading from older builds. Do the
+    # same if the supported builds change. No network request per game.
+    replace(owned, 'var account: String; var games: [SteamOwnedGame] }',
+            'var account: String; var games: [SteamOwnedGame]; var macBuilds: [DeckMacGame.Build]? }')
+    replace(owned, 'owned = cache.games; libraryUpdated = cache.updated',
+            r'''owned = cache.games
+            let current = cache.macBuilds == DeckMacJIT.allCases.map(\.build) &&
+                !cache.games.contains { $0.deckMacOffer != nil && $0.deckMacOffer?.cpu == nil }
+            libraryUpdated = current ? cache.updated : nil''')
+    replace(owned, 'Cache(version: 2, updated: updated, account: account, games: owned)',
+            r'Cache(version: 2, updated: updated, account: account, games: owned, macBuilds: DeckMacJIT.allCases.map(\.build))')
+    replace(owned, '    var workshop: Bool?', '''    var workshop: Bool?
+    var deckMacDepots: [Int]?
+    var deckMacOffer: DeckMacOffer?
+    var deckPort: DeckMacGame.Build?''')
+    replace(owned, 'let depotLanguages = Set(info.depots.map', '''deckMacOffer = DeckMacOffer(info)
+        let macDepots = info.deckMacDepotIDs
+        deckMacDepots = macDepots.isEmpty ? nil : macDepots
+        deckPort = info.deckMacBuild(DeckMacPorts.supported(info))
+        let depotLanguages = Set(info.depots.map''')
+    replace(owned, r'apps.filter(\.installableOnWindows)',
+            'apps.filter { $0.installableOnWindows || $0.deckOffersMac }')
+    replace(owned, 'windows-installable=', 'installable=')
+    integrate_library(replace, read)
+    integrate_duo_library(replace, read)
+    replace("BCDGamePageLive", 'if let id, !game.state.isInstalled, let owned = steam.game(id) {',
+            '''if let id, !game.state.isInstalled, let original = steam.game(id) {
+            let owned = DeckMacPorts.downloadInfo(original, into: &d)
+            d.deckEdition = DeckMacPorts.versionRow(original)
+            d.deckMacCheckAvailable = DeckMacProbe.available(original)''')
+    replace("BCDGamePageLive", "        var settings = [languageSetting(appID, owned)]", '''        var settings = [languageSetting(appID, owned)]
+        if let version = DeckMacPorts.versionRow(owned) { settings.insert(version, at: 0) }''')
+    replace("BCDGamePageLive", 'headline: SteamLanguage.name(SteamLanguage.download(for: UInt32(appID)))',
+            'headline: settings.first(where: { $0.id == "edition" })?.summary ?? SteamLanguage.name(SteamLanguage.download(for: UInt32(appID)))')
+    # The storage warning can offer the existing Edition action. Keep
+    # selection and download separate so the network cost is visible first.
+    replace("BCDGamePageLive", '''                if settings {
+                    d.groups = [downloadGroup(id, owned)]''', '''                if !settings, let version = d.deckEdition {
+                    d.groups = [editionGroup(version)]
+                }
+                if settings {
+                    d.groups = [downloadGroup(id, owned)]''')
+    # Keep the install button, space check, details and per-game options on
+    # the same platform. BCDGame.size can still contain the Windows estimate.
+    replace("BCDGamePage", 'let size = game.size ?? details.installBytes',
+            'let size = details.deckEdition == nil ? game.size ?? details.installBytes : details.installBytes')
+    replace("BCDGamePage", 'let estimate = game.size == nil && details.installBytes != nil',
+            'let estimate = (details.deckEdition != nil || game.size == nil) && details.installBytes != nil')
+    group = '    private func downloadGroup(_ appID: Int, _ owned: SteamOwnedGame) -> BCDGameSettingGroup {'
+    replace("BCDGamePageLive", group, '''    private func editionGroup(_ version: BCDGameSetting) -> BCDGameSettingGroup {
+        BCDGameSettingGroup(id: "download", title: "下载", symbol: "arrow.down.circle",
+                            settings: [version], headline: version.summary)
+    }
+
+''' + group)
+    warning = '            if let warning = details.installWarning { notes.append(Note(text: warning, warning: false)) }'
+    replace("BCDGamePage", warning, '''            if !external, let size, let free = system.freeDeviceBytes, size > free, free >= DeckMacPacks.suggestedFree,
+               let edition = details.deckEdition, details.deckMacInstall,
+               edition.isDefault || edition.value == "macos",
+               edition.choices.contains(where: { $0.value == DeckMacPacks.edition }), !notes.isEmpty {
+                notes[notes.count - 1].fix = Choice(action: .set("edition", DeckMacPacks.edition),
+                                                    title: "改为按需下载", symbol: "arrow.down.circle")
+            }
+''' + warning)
+    replace("BCDGamePageLive", '        case "language":', '''        case "edition":
+            if let id = appID(game) { DeckMacPorts.setEdition(value, appID: id) }
+        case "language":''')
+    replace("BCDGamePage", '    var canRepair = false', '''    var deckMacInstall = false
+    var deckMacAttempt = false
+    var deckEdition: BCDGameSetting?
+    var deckMacCheckAvailable = false
+    var canRepair = false''')
+    # A failed initial install maps to .notInstalled, a failed update to
+    # .broken. Both have a resumable transfer until explicitly cancelled.
+    replace("BCDGamePage", '''        var playable = false
+        switch game.state {''', '''        var playable = false
+        let retry = details.deckMacInstall && details.installBlocker == nil && download?.failed != nil
+        switch retry ? .queued : game.state {''')
+    replace("BCDGamePage", '        if playable {', '''        if playable && details.deckMacInstall {
+            notes += details.blockers.map { Note(text: $0, warning: true) }
+            if let note = details.storeNote { notes.append(Note(text: note, warning: false)) }
+            if !details.blockers.isEmpty, main?.action == .play {
+                main = others.isEmpty ? nil : others.removeFirst()
+            }
+        } else if playable {''')
+
+    # Resolve again after fetching current PICS and applying the user's branch.
+    replace("SteamInstall", "private static func record(appID: Int, steamApps: URL)",
+            "static func record(appID: Int, steamApps: URL)")
+    replace("SteamInstall", '        return size\n    }\n\n    /// Removes an app',
+            '''        if appID == Int(DeckMacPacks.build.appID),
+           let allocated = DeckMacStorage.allocated(state, apps: steamApps) { return allocated }
+        return size
+    }
+
+    /// Removes an app''')
+    replace(owned, 'fetcher.fetchInstallInfo(appID: UInt32(appID))',
+            'fetcher.fetchInstallInfo(appID: UInt32(appID), steamApps: try ExternalDrives.nativeURL(library))')
+    replace(fetch, 'func fetchInstallInfo(appID: UInt32)', 'func fetchInstallInfo(appID: UInt32, steamApps: URL? = nil)')
+    replace(fetch, '        func eligible(_ d: SteamAppInfo.DepotInfo) -> Bool {',
+            '''        let os = steamApps.map { DeckMacInstall.preferred(app, steamApps: $0).rawValue } ?? "windows"
+        func eligible(_ d: SteamAppInfo.DepotInfo) -> Bool {''')
+    replace(fetch, 'd.dlcAppID == nil && d.supports(os: "windows")', 'd.dlcAppID == nil && d.supports(os: os)')
+    replace(fetch, r'Set(app.installDepots().compactMap(\.fromApp))',
+            r'Set((os == "macos" ? app.deckMacProduct : app).installDepots(os: os).compactMap(\.fromApp))')
+
+    # Use the same product, platform and language for the DLC page, the
+    # license check, the install plan and DLC-only updates.
+    replace(fetch, 'func dlcReport(appID: UInt32)', 'func dlcReport(appID: UInt32, steamApps: URL)')
+    replace(fetch, 'let lacking = SteamDLC.needingOwnInfo(app: app, candidates: ownedDLC)',
+            '''let os = DeckMacInstall.preferred(app, steamApps: steamApps).rawValue
+        let product = os == "macos" ? app.deckMacWithDLC : app
+        let lacking = SteamDLC.needingOwnInfo(app: product, candidates: ownedDLC, os: os)''')
+    replace(fetch, 'SteamDLC.report(for: app.addingDLCDepots(own), ownedApps: owned, names: dlcNames)',
+            'SteamDLC.report(for: product.addingDLCDepots(own), ownedApps: owned, names: dlcNames, os: os, language: os == "macos" ? product.deckMacProduct.depotLanguage : nil)')
+    replace(service, 'self.fetcher.dlcReport(appID: UInt32(appID))',
+            'self.fetcher.dlcReport(appID: UInt32(appID), steamApps: self.steamApps(appID))')
+    replace(service, 'fetcher.dlcReport(appID: UInt32(id))',
+            'fetcher.dlcReport(appID: UInt32(id), steamApps: steamApps(id))')
+    replace(service, 'func request(for info: SteamAppInfo, steamApps: URL)',
+            'func request(for info: SteamAppInfo, steamApps: URL, os: String = "windows")')
+    replace(service, 'candidates: wish.filter { owned?.contains($0) ?? true })',
+            'candidates: wish.filter { owned?.contains($0) ?? true }, os: os)')
+    replace(service, 'removalOnly: only, ownDepots: own)', 'removalOnly: only, ownDepots: own, os: os)')
+    replace(dlc, 'ownDepots: [SteamAppInfo.DepotInfo] = [])',
+            'ownDepots: [SteamAppInfo.DepotInfo] = [], os: String = "windows")')
+    replace(dlc, 'func needingOwnInfo(app: SteamAppInfo, candidates: Set<UInt32>)',
+            'func needingOwnInfo(app: SteamAppInfo, candidates: Set<UInt32>, os: String = "windows")')
+    for variable in ("plannable", "listed"):
+        replace(dlc, f'let {variable} = app.dlcDepots()',
+                f'let {variable} = app.dlcDepots(os: os, language: os == "macos" ? app.deckMacProduct.depotLanguage : nil)')
+    replace(dlc, 'var betaKey = "public"', 'var betaKey = "public"\n        var deckMac = false')
+    replace(dlc, 'betaKey: SteamInstallFiles.betaKey(in: record) ?? "public")',
+            'betaKey: SteamInstallFiles.betaKey(in: record) ?? "public", deckMac: record["iDeckPlatform"]?.string == "macos")')
+    replace(dlc, 'customExecutables: state.customExecutables, betaKey: state.betaKey)',
+            'customExecutables: state.customExecutables, betaKey: state.betaKey, deckMac: state.deckMac)')
+    replace(owned, 'let dlcRequest = await dlc.request(for: info, steamApps: steamApps)',
+            '''let macChannel = try DeckMacInstall.choose(info, steamApps: steamApps)
+            let product = macChannel == nil ? info : info.deckMacWithDLC
+            let dlcRequest = await dlc.request(for: product, steamApps: steamApps, os: macChannel == nil ? "windows" : "macos")''')
+    replace(owned, 'dlc: dlcRequest) { [weak self] progress in',
+            '''dlc: dlcRequest, macChannel: macChannel,
+                                                      refreshServers: account != nil && recovery.canRefresh,
+                                                      onDemand: onDemand) { [weak self] progress in''')
+    # A brief loss of connectivity at the end of a large Mac install used
+    # to strand its last chunk. Re-enter the normal installer so the server
+    # list and journal are refreshed without trusting a stale byte count.
+    replace(owned, '            let folder = try await downloader.install(info, steamApps: steamApps,',
+            '''            let folder: URL
+            let account = cachedAccount
+            let onDemand = try macChannel.map { channel in
+                guard channel.appID == DeckMacPacks.build.appID else { return false }
+                return try DeckMacStorage.choice(in: steamApps)
+            } ?? false
+            if onDemand, library != SteamInstallPaths.libraryRelative {
+                throw SteamFileError.invalid("按需安装仅支持 GLaDiOS 的本机游戏库。")
+            }
+            if macChannel != nil { ChunkDigestCheck.shared.enforce = true }
+            var recovery = DeckSteamRecovery()
+            while true {
+                do {
+                    folder = try await downloader.install(info, steamApps: steamApps,''')
+    replace(owned, '''                self?.downloads[appID]?.progress = progress
+                SteamDownloadBackground.shared.progress(progress)
+            }
+            downloads[appID] = nil''', r'''                        self?.downloads[appID]?.progress = progress
+                        SteamDownloadBackground.shared.progress(progress)
+                    }
+                    break
+                } catch {
+                    try Task.checkCancellation()
+                    guard let channel = macChannel, let account,
+                          let delay = recovery.delay(for: error, received: downloads[appID]?.progress.doneBytes ?? 0)
+                    else { throw error }
+                    SteamLog.event("[steam-depot] resuming Mac download app=\(appID) delay=\(delay)")
+                    try await Task.sleep(nanoseconds: delay * 1_000_000_000)
+                    guard sameLibrary(account), downloads[appID]?.state == .active,
+                          self.library(for: appID) == library else { throw CancellationError() }
+                    guard try ExternalDrives.nativeURL(library, write: true) == steamApps,
+                          try DeckMacInstall.choose(info, steamApps: steamApps) == channel
+                    else { throw SteamFileError.invalid(DeckMacInstall.incomplete) }
+                }
+            }
+            downloads[appID] = nil''')
+    failed = r'''                downloads[appID]?.state = .failed(SteamSignIn.message(error))
+                SteamLog.event("[steam-depot] failed app=\(appID) reason=\(Self.reason(error))")
+                outcome = .failed(SteamSignIn.message(error))'''
+    replace(owned, failed, r'''                let retained = DeckSteamRecovery.transient(error) &&
+                    DeckMacInstall.pending(UInt32(appID), steamApps: steamApps(for: appID)) == .macos
+                let message = retained ? "连接 Steam 时网络中断。已保留 Mac 版下载进度，恢复联网后点「重试」继续。" :
+                    SteamSignIn.message(error)
+                downloads[appID]?.state = .failed(message)
+                SteamLog.event("[steam-depot] failed app=\(appID) reason=\(Self.reason(error))")
+                outcome = .failed(message)''')
+    replace(download, 'let retryAttempts = attemptsPerChunk',
+            'let retryAttempts = macChannel == nil ? attemptsPerChunk : max(attemptsPerChunk, pool.count)')
+    replace(download, '                 dlc: SteamDLCRequest = .none,', '''                 dlc: SteamDLCRequest = .none,
+                 macChannel: DeckMacChannel? = nil, refreshServers: Bool = false, onDemand: Bool = false,''')
+    # Use the existing host lock and accounting windows. End the pass at
+    # a journal boundary so the group cancels outstanding requests and the
+    # normal pause/resume path reopens the same app and manifest selection.
+    replace(download, '    private var windowStart = 0.0', '''    private var deckPace = DeckSteamPace()
+    var deckNeedsRefresh: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return rotates && deckPace.needsRefresh
+    }
+    private var windowStart = 0.0''')
+    replace(download, '''    init(rotates: Bool = true) {
+        self.rotates = rotates''', '''    init(rotates: Bool = true, backupOnly: Bool = false) {
+        self.rotates = rotates
+        deckPace.backupOnly = backupOnly''')
+    replace(download, '''        let health = ContentHostHealth(rotates: rotatesContentServers)
+        defer { health.finish() }''', '''        let health = ContentHostHealth(rotates: rotatesContentServers,
+            backupOnly: refreshServers && contentHosts == nil && hosts == ["https://steampipe.akamaized.net"])
+        defer { health.finish() }''')
+    replace(download, '    func recordFailure(_ host: String, reason: String) {\n        lock.lock()',
+            '''    func recordFailure(_ host: String, reason: String, transient: Bool = false) {
+        lock.lock()
+        deckPace.failed(transient: transient)''')
+    replace(download, 'plan.health.recordFailure(host, reason: failureReason(error))',
+            '''plan.health.recordFailure(host, reason: failureReason(error),
+                                          transient: DeckSteamRecovery.transient(error))''')
+    replace(download, '        completed = 0; transferred = 0; retries = 0',
+            '''        deckPace.sample(bytes: transferred, completed: completed, seconds: now - windowStart)
+        completed = 0; transferred = 0; retries = 0''')
+    replace(download, 'maxConcurrentChunks: maxChunks, attemptsPerChunk: retryAttempts,',
+            '''maxConcurrentChunks: maxChunks, attemptsPerChunk: retryAttempts,
+            refreshServers: refreshServers && macChannel != nil && peer == nil,''')
+    replace(download, '        attemptsPerChunk: Int,\n        journalDir: URL,',
+            '''        attemptsPerChunk: Int,
+        refreshServers: Bool,
+        journalDir: URL,''')
+    replace(download, '''                    if reused { state.reusedBytes += bytes }
+                    enqueue()''', '''                    if reused { state.reusedBytes += bytes }
+                    if refreshServers, state.totalBytes > state.doneBytes,
+                       state.totalBytes - state.doneBytes > 256 << 20, plan.health.deckNeedsRefresh {
+                        try Task.checkCancellation()
+                        await onProgress(state)
+                        throw DeckSteamRecovery.RefreshServers()
+                    }
+                    enqueue()''')
+    replace(download, '        if dlc.removalOnly {', '''        if let macChannel, app.deckMacChannel != macChannel {
+            throw SteamFileError.invalid(DeckMacInstall.incomplete)
+        }
+        let os = macChannel == nil ? "windows" : "macos"
+        let macBuild = macChannel == nil ? nil : app.deckMacBuild(DeckMacPorts.supported(app))
+        if onDemand, macBuild != DeckMacPacks.build || dlc.removalOnly { throw DeckMacStorage.invalid }
+        if dlc.removalOnly {''')
+    replace(download, 'let app = app.addingDLCDepots(dlc.extraDepots)',
+            '''let combined = app.addingDLCDepots(dlc.extraDepots)
+        let app = macChannel == nil ? combined : combined.deckMacWithDLC''')
+    replace(download, 'app.installDepots(including: dlc.selected)',
+            'app.installDepots(including: dlc.selected, os: os, language: macChannel == nil ? nil : app.deckMacProduct.depotLanguage)')
+    replace(download, 'app.depotSelectionSummary()', 'app.depotSelectionSummary(os: os)')
+
+    # ContentManifestPayload.FileMapping.linktarget (field 7) uses the
+    # same filename encoding. The Windows install still skips links.
+    replace(manifest, '        var chunks: [ChunkEntry]\n', '''        var linkTarget: String?
+        var chunks: [ChunkEntry]
+''')
+    replace(manifest, '        var filename = ""', '''        var filename = ""
+        var linkTarget: String?''')
+    replace(manifest, '            case 6: // ChunkData', '''            case 7:
+                let target = try decoder.readString()
+                if !target.isEmpty { linkTarget = decryptFilename(target, depotKey: depotKey) }
+            case 6: // ChunkData''')
+    replace(manifest, 'size: size, flags: flags, chunks: chunks)',
+            r'size: size, flags: flags, linkTarget: linkTarget?.replacingOccurrences(of: "\\", with: "/"), chunks: chunks)')
+    create = "        try FileManager.default.createDirectory(at: installURL, withIntermediateDirectories: true)"
+    replace(download, create, '''        if macChannel != nil {
+            try DeckMacFiles.checkRoot(installURL)
+            try DeckMacFiles.checkRoot(journalDir)
+        }
+''' + create)
+    replace(download, 'try Self.prepare(plans: plans, installURL: installURL, journalDir: journalDir)',
+            'try Self.prepare(plans: plans, installURL: installURL, journalDir: journalDir, mac: macChannel != nil, onDemand: onDemand)')
+    replace(download, 'struct Prepared: Sendable {', '''struct Prepared: Sendable {
+        var macFiles: DeckMacFiles?''')
+    replace(download, 'journalDir: URL) throws -> Prepared {',
+            'journalDir: URL, mac: Bool = false, onDemand: Bool = false) throws -> Prepared {')
+    replace(download, 'var result = Prepared()', r'''var result = Prepared()
+        if mac { result.macFiles = try DeckMacFiles(plans.map(\.manifest), in: installURL) }
+        if onDemand {
+            guard mac, try installURL.resourceValues(forKeys: [.volumeSupportsSparseFilesKey]).volumeSupportsSparseFiles == true
+            else { throw SteamFileError.invalid("按需安装需要支持稀疏文件的本机存储。") }
+            _ = try DeckMacStorage.validate(plans.map(\.manifest))
+        }
+        func key(_ name: String) -> String { mac ? name : Self.overlapKey(name) }''')
+    replace(download, '                result.totalUncompressed += file.size',
+            '''                let deferred = onDemand && DeckMacPacks.files[file.filename] == file.size
+                if !deferred { result.totalUncompressed += file.size }''')
+    replace(download, '                    let item = WorkItem(file: fileIndex, chunk: chunkIndex)',
+            '''                    if deferred {
+                        if !DeckMacPacks.preload(file.filename, offset: chunk.offset, length: chunk.uncompressedSize) { continue }
+                        result.totalUncompressed += UInt64(chunk.uncompressedSize)
+                    }
+                    let item = WorkItem(file: fileIndex, chunk: chunkIndex)''')
+    # A sparse file can already have its final logical length, even if a
+    # canceled download never wrote a single byte. Use the verified work
+    # list for the space check. Keep the same reserve as the runtime.
+    existing = '        try await checkExisting(plans: plans, prepared: prepared, work: &work, state: &state, report: report)'
+    replace(download, existing, existing + '''
+        if onDemand, let free = installURL.freeSpace {
+            var missing: UInt64 = 0
+            for (i, items) in work.enumerated() {
+                let files = plans[i].manifest.files
+                for item in items {
+                    missing += UInt64(files[item.file].chunks[item.chunk].uncompressedSize)
+                }
+            }
+            let needed = missing + DeckMacPacks.reserve
+            let available = UInt64(clamping: free)
+            if missing > 0 && available < needed {
+                throw SteamError.insufficientDiskSpace(needed: needed, available: available)
+            }
+        }''')
+    replace(download, 'if SteamLANSetting.enabled, !work.allSatisfy', 'if !onDemand, SteamLANSetting.enabled, !work.allSatisfy')
+    replace(download, 'lastOwner[Self.overlapKey(file.filename)] = index', 'lastOwner[key(file.filename)] = index')
+    replace(download, 'let owner = lastOwner[Self.overlapKey(file.filename)]', 'let owner = lastOwner[key(file.filename)]')
+    replace(download, 'let relative = SteamInstallFiles.safeRelativePath(file.filename, folded:',
+            'let relative = mac ? Optional(file.filename) : SteamInstallFiles.safeRelativePath(file.filename, folded:')
+    replace(download, '        // BCD DLC: DLC the player took away goes now',
+            '''        try prepared.macFiles?.finish(in: installURL)
+        // BCD DLC: DLC the player took away goes now''')
+    replace(download, '        // 2. Prepare files and load journals off the main actor.',
+            '''        if let macChannel {
+            guard macChannel.accepts(plans.map { ($0.depotID, $0.manifestGID) },
+                                     excluding: Set(licenseSkipped), pinned: macBuild != nil || onDemand),
+                  !plans.contains(where: { $0.manifest.files.contains { $0.flags & DepotManifest.customExecutableFlag != 0 } })
+            else { throw SteamFileError.invalid(DeckMacInstall.incomplete) }
+            let mode = onDemand ? Data(DeckMacPacks.marker.utf8) : Data()
+            try mode.write(to: journalDir.appendingPathComponent(DeckMacInstall.marker), options: .atomic)
+        }
+        // 2. Prepare files and load journals off the main actor.''')
+    replace(download, 'where !journalNames.contains(name) {',
+            'where name != DeckMacInstall.marker && !journalNames.contains(name) {')
+    replace(download, '        // 4. Install record. Sizes come from the manifests; no tree walk.',
+            '''        if let macChannel { try DeckMacInstall.validate(macChannel, at: installURL, files: prepared.macFiles) }
+        if let macBuild { try DeckMacInstall.validate(macBuild, at: installURL) }
+        // 4. Install record. Sizes come from the manifests; no tree walk.''')
+    replace(download, 'customExecutables: custom, language: app.gameLanguage, betaKey: app.branch)',
+            'customExecutables: custom, language: app.gameLanguage, betaKey: app.branch, deckMac: macChannel != nil, deckMacOnDemand: onDemand)')
+    replace(acf, '        betaKey: String = "public"', '''        betaKey: String = "public",
+        deckMac: Bool = false, deckMacOnDemand: Bool = false''')
+    replace(acf, '        // Lowercase \'universe\', as Steam writes it.',
+            r'''        if deckMac { lines.append("\t\"iDeckPlatform\"\t\t\"macos\"") }
+        if deckMac && deckMacOnDemand { lines.append("\t\"\(DeckMacPacks.field)\"\t\t\"\(DeckMacPacks.marker)\"") }
+        // Lowercase 'universe', as Steam writes it.''')
+    # Keep the result with this exact install, including external libraries.
+    # The updater's shared build cache only knows about managed installations.
+    replace("MadeiraDock", '    let customExecutables: Bool', '''    var deckMac = false
+    var deckMacReady = false
+    var deckMacBuildID: UInt32 = 0
+    var deckMacArchitecture: DeckMacBundle.Architecture? = nil
+    var deckMacOnDemand = false
+    var deckMacDiskBytes: Int64?
+    var deckDepotIDs = Set<Int>()
+    let customExecutables: Bool''')
+    # Include the bytes cached during previous play sessions. Use the ACF
+    # already parsed in the background install scan, never stat the archives
+    # on each SwiftUI refresh. The saved library row can predate the cache.
+    replace("MadeiraDock", 'static func game(manifest data: Data, library: String)',
+            'static func game(manifest data: Data, library: String, apps: URL? = nil)')
+    replace("MadeiraDock", 'guard let game = game(manifest: data, library: library),',
+            'guard let game = game(manifest: data, library: library, apps: folder),')
+    replace("MadeiraDock", 'installed: flags & 4 != 0, customExecutables:',
+            '''installed: flags & 4 != 0, deckMac: state["iDeckPlatform"]?.string == "macos",
+                        deckMacReady: DeckMacPorts.matches(state, appID: appID, folder: folder),
+                        deckMacBuildID: state["buildid"]?.string.flatMap(UInt32.init) ?? 0,
+                        deckMacArchitecture: flags & 4 != 0 && state["iDeckPlatform"]?.string == "macos" ?
+                            apps.flatMap { DeckMacInstall.scan(state, in: $0.appendingPathComponent("common")
+                                .appendingPathComponent(folder)) } : nil,
+                        deckMacOnDemand: state[DeckMacPacks.field] != nil,
+                        deckMacDiskBytes: appID == Int(DeckMacPacks.build.appID) ?
+                            apps.flatMap { DeckMacStorage.allocated(state, apps: $0) } : nil,
+                        deckDepotIDs: Set((state["InstalledDepots"]?.fields ?? [:]).keys.compactMap { Int($0) }),
+                        customExecutables:''')
+    replace("BCDLiveStore", '        var size = entry?.folderBytes',
+            '        var size = installed?.deckMacDiskBytes ?? entry?.folderBytes')
+    save = "            LibraryModel.shared.upsertSteam(DockGame(id: appID, name: info.name, installDir: folder.lastPathComponent,"
+    replace(owned, save, """            let installedArchitecture: DeckMacBundle.Architecture?
+            if macChannel != nil {
+                installedArchitecture = await Task.detached(priority: .utility) {
+                    DeckMacBundle.installedArchitecture(in: folder)
+                }.value
+                if info.branch == SteamAppInfo.publicBranch {
+                    DeckMacInstall.remember(installedArchitecture, id: info.appID, build: info.buildID)
+                }
+            } else {
+                installedArchitecture = nil
+            }
+""" + save)
+    replace(owned, 'library: library, installed: true,\n                                                     customExecutables: false)',
+            '''library: library, installed: true, deckMac: macChannel != nil,
+                                                     deckMacReady: macChannel != nil && info.deckMacBuild(DeckMacPorts.supported(info)) != nil,
+                                                     deckMacBuildID: info.branchBuildID,
+                                                     deckMacArchitecture: installedArchitecture,
+                                                     deckMacOnDemand: onDemand,
+                                                     customExecutables: false)''')
+    integrate_pack_source(replace, owned, download)
+    # The store and classic library use the same ContentView Play closure.
+    # A Mac install never passes through SteamPlayCheck, Wine or the Dock.
+    blocker = '            if let blocker = SteamPlayCheck.blocker(entry) {'
+    replace("BCDLiveStore", blocker, '''            if DeckMacPorts.installed(installed, owned: SteamOwnedLibrary.shared.game(appID)) {
+                launch(entry)
+                return
+            }
+''' + blocker)
+    entry = "    private func launchLibraryEntry(_ entry: LibraryEntry) {"
+    replace("ContentView", entry, '''    private func startMac(_ install: DeckMacPlayer.Install) {
+        guard launchAfterJIT == nil, !DeckJITNetwork.shared.busy, !DeckPartnerInstaller.shared.busy else { return }
+        guard !Self.wineSequenceStarted, LibraryModel.sessionsThisRun == 0 else {
+            library.restartNotice = LibraryModel.restartMessage
+            return
+        }
+        DeckMacPlayer.check(install) { prepared in
+            let play = {
+                DeckMacPlayer.play(install, prepared: prepared) { Self.wineSequenceStarted = true }
+            }
+            if jitReadyForLaunch(entry: install.entry.id, then: play) { play() }
+        }
+    }
+
+''' + entry + '''
+        guard !DeckMacPlayer.busy else { return }
+        if let id = entry.steamAppID, let game = SteamGamesModel.shared.games.first(where: { $0.id == id }),
+           DeckMacPorts.handle(game, launch: startMac) { return }''')
+    dock = '        let dockTitle = SteamOwnedLibrary.shared.game(game.id)?.catalogName ?? BCDSteamNames.title(game.id,game.name,nil)'
+    replace("ContentView", dock, '''        guard !DeckMacPlayer.busy else { return }
+        if DeckMacPorts.handle(game, launch: startMac) { return }
+''' + dock)
+    session = 'LibraryModel.shared.current != nil || wine_process_is_running() != 0 || wineserver_is_running() != 0'
+    replace(owned, session, 'DeckMacPlayer.running || ' + session)
+    details = '        guard game.state.isInstalled, let entry = entry(for: game) else { return d }'
+    replace("BCDGamePageLive", details, details + '''
+        if let id, let owned = steam.game(id), owned.deckMacOffer?.hasWindows == true,
+           let version = DeckMacPorts.versionRow(owned), version.choices.isEmpty {
+            d.deckEdition = version
+        }
+        if let id, let installed = SteamGamesModel.shared.games.first(where: { $0.id == id }),
+           DeckMacPorts.installed(installed, owned: steam.game(id)) {
+            DeckMacPorts.details(installed, bytes: installed.deckMacDiskBytes ?? entry.folderBytes ?? game.size, into: &d)
+            if settings {
+                d.groups = [libraryGroup(entry, gog: false, native: true)]
+                if let version = d.deckEdition { d.groups.insert(editionGroup(version), at: 0) }
+                if !installed.deckMacOnDemand, let location = locationGroup(game, entry) { d.groups.append(location) }
+            }
+            return d
+        }''')
+    replace("BCDGamePageLive", '            if let id { d.groups.append(steamGroup(entry, id)) }',
+            '''            if let version = d.deckEdition { d.groups.append(editionGroup(version)) }
+            if let id { d.groups.append(steamGroup(entry, id)) }''')
+    replace("BCDGamePageLive", "private func libraryGroup(_ entry: LibraryEntry, gog: Bool)",
+            "private func libraryGroup(_ entry: LibraryEntry, gog: Bool, native: Bool = false)")
+    icon = '        if !gog { settings += exeIconRows(entry) }'
+    replace("BCDGamePageLive", icon, '''        if native {
+            return BCDGameSettingGroup(id: "library", title: "游戏库", symbol: "books.vertical",
+                                       settings: settings, headline: entry.title)
+        }
+''' + icon)
+    update = '            } else if account.updateAvailable(appID: item.id, installedBuild:'
+    replace("BCDLiveStore", update, '''            } else if (!DeckMacPorts.installed(installed, owned: item.owned) || DeckMacPorts.canInstall(item.owned)),
+                      account.updateAvailable(appID: item.id, installedBuild:''')
+
+
+def integrate_pack_source(replace, owned, download):
+    """Use Steam's active library and normal depot, manifest and chunk requests."""
+    entry = '    func install(_ appID: Int, library: String? = nil) {'
+    replace(owned, entry, '''    var deckMacOwner: String? {
+        guard signedIn, let cachedAccount, Self.accountKey(SteamSignIn.accountName) == cachedAccount else { return nil }
+        return cachedAccount
+    }
+
+    func deckCheckMac(_ id: Int) async throws -> DeckMacBundle.Architecture {
+        guard let owner = deckMacOwner, let game = game(id), DeckMacProbe.available(game),
+              let app = UInt32(exactly: id), let build = UInt32(exactly: game.buildID)
+        else { throw DeckMacProbe.Failure.stale }
+        func current() throws {
+            try Task.checkCancellation()
+            guard sameLibrary(owner), self.game(id)?.buildID == game.buildID,
+                  branchToDownload(id) == SteamAppInfo.publicBranch, downloads[id] == nil,
+                  !SteamGamesModel.shared.games.contains(where: { $0.id == id }),
+                  DeckMacInstall.pending(app, steamApps: steamApps(for: id)) == nil
+            else { throw DeckMacProbe.Failure.stale }
+        }
+        try current()
+        guard let info = try await fetcher.fetchAppInfo(appID: app), info.appID == app, info.buildID == build
+        else { throw DeckMacProbe.Failure.stale }
+        try current()
+        guard let entry = info.deckTrialEntry, let channel = info.deckMacChannel else { throw DeckMacProbe.Failure.unknown }
+        let base = info.deckMacProduct.installDepots(os: "macos").filter { $0.language.isEmpty }
+        guard (1...8).contains(base.count) else { throw DeckMacProbe.Failure.unknown }
+        let hosts = try await downloader.contentServers(appID: app).filter { $0.hasPrefix("https://") }
+        guard !hosts.isEmpty else { throw DeckMacProbe.Failure.offline }
+        var plans = [UInt32: DepotDownloader.DepotPlan]()
+        var skipped = Set<UInt32>()
+        for depot in base {
+            try current()
+            let id = depot.depotID
+            guard let gid = channel.manifests[id], gid == depot.publicManifestID,
+                  depot.fromApp == nil, !depot.isSharedInstall else { throw DeckMacProbe.Failure.unknown }
+            let key: Data
+            do {
+                key = try await downloader.depotKey(depotID: id, appID: app, refresh: true)
+            } catch SteamError.depotKeyNotFound(let refused) {
+                guard refused == id, channel.macBase.contains(id) else { throw DeckMacProbe.Failure.unknown }
+                let owned = try await fetcher.ownedDepotIDs()
+                guard !owned.contains(id), !channel.macBase.isDisjoint(with: owned)
+                else { throw DeckMacProbe.Failure.unknown }
+                skipped.insert(id)
+                continue
+            }
+            try current()
+            plans[id] = try await downloader.deckProbePlan(app: app, depot: id, gid: gid, key: key, hosts: hosts)
+        }
+        try current()
+        guard !plans.isEmpty, skipped.isEmpty || !channel.macBase.isDisjoint(with: plans.keys)
+        else { throw DeckMacProbe.Failure.unknown }
+        let selected = plans
+        let architecture = try await DeckMacProbe.inspect(entry, manifests: selected.values.map { $0.manifest }) { id, chunk in
+            guard let plan = selected[id] else { throw DeckMacProbe.Failure.unknown }
+            return try await DepotDownloader.fetchCDNChunk(chunk, plan: plan, path: nil, attempts: 2, seed: 0)
+        }
+        try current()
+        DeckMacInstall.remember(architecture, id: app, build: build)
+        dlc.load(id, force: true)
+        return architecture
+    }
+
+    func deckTrialSource(_ record: DeckMacTrial.Record, owner: String) async throws -> (DeckMacTrial.Source, [DepotManifest]) {
+        let app = record.appID
+        func checkAccount() throws {
+            try Task.checkCancellation()
+            guard sameLibrary(owner), game(Int(app)) != nil, downloads[Int(app)] == nil else {
+                throw DeckMacTrial.Failure.changed
+            }
+        }
+        try checkAccount()
+        guard let info = try await fetcher.fetchAppInfo(appID: app) else { throw DeckMacTrial.Failure.source }
+        try checkAccount()
+        var licenses: Set<UInt32>?
+        if let channel = info.deckMacChannel, !channel.macBase.isSubset(of: record.depots.keys) {
+            licenses = try await fetcher.ownedDepotIDs()
+            try checkAccount()
+        }
+        let source = try record.source(info, licenses: licenses)
+        let servers = try await downloader.contentServers(appID: app).filter { $0.hasPrefix("https://") }
+        guard !servers.isEmpty else { throw DeckMacTrial.Failure.source }
+        var result = [DepotManifest]()
+        for (id, gid) in source.depots.sorted(by: { $0.key < $1.key }) {
+            try checkAccount()
+            let key = try await downloader.depotKey(depotID: id, appID: app, refresh: true)
+            try checkAccount()
+            result.append(try await downloader.fetchManifest(depotID: id, appID: app, manifestGID: gid,
+                                                             key: key, hosts: servers, requireRequestCode: true))
+        }
+        try checkAccount()
+        return (source, result)
+    }
+
+    func deckPackSource() async throws -> DepotDownloader.DepotPlan {
+        let id = Int(DeckMacPacks.build.appID)
+        guard let account = cachedAccount, sameLibrary(account), signedIn, game(id) != nil,
+              downloads[id] == nil, !inSession else { throw DeckMacStorage.invalid }
+        downloader.directoryFallback = SteamSignIn.flag("MADEIRA_STEAM_CDN_FALLBACK", default: true)
+        let plan = try await downloader.deckPackPlan()
+        guard sameLibrary(account), signedIn, !inSession, downloads[id] == nil else { throw CancellationError() }
+        return plan
+    }
+
+''' + entry)
+    entry = '    private func chunkHosts(_ hosts: [String]) -> [String] {'
+    replace(download, entry, r'''    func deckProbePlan(app: UInt32, depot: UInt32, gid: UInt64, key: Data, hosts: [String]) async throws -> DepotPlan {
+        let owner = session.steamID
+        guard owner != 0, !hosts.isEmpty, hosts.allSatisfy({ $0.hasPrefix("https://") })
+        else { throw DeckMacProbe.Failure.offline }
+        let manifest = try await fetchManifest(depotID: depot, appID: app, manifestGID: gid,
+                                               key: key, hosts: hosts, requireRequestCode: true)
+        guard manifest.depotID == depot, manifest.manifestGID == gid, session.steamID == owner
+        else { throw DeckMacProbe.Failure.stale }
+        let candidates = chunkHosts(hosts)
+        let auth = try await authorize(candidates, depotID: depot, appID: app)
+        let pool = DeckMacStorage.chunkHosts(candidates, auth: auth, regional: [])
+        guard !pool.isEmpty, session.steamID == owner else { throw DeckMacProbe.Failure.offline }
+        return DepotPlan(depotID: depot, manifestGID: gid, key: key, manifest: manifest, hosts: pool, auth: auth,
+                         declaredSize: manifest.totalUncompressedSize, health: ContentHostHealth(rotates: rotatesContentServers))
+    }
+
+    func deckPackPlan() async throws -> DepotPlan {
+        let build = DeckMacPacks.build
+        try await session.ensureConnected()
+        let owner = session.steamID
+        guard owner != 0 else { throw DeckMacStorage.invalid }
+        let hosts = try await contentServers(appID: build.appID)
+        let secure = hosts.filter { $0.hasPrefix("https://") }
+        guard !secure.isEmpty else { throw DeckMacStorage.invalid }
+        let key = try await depotKey(depotID: build.depotID, appID: build.appID, refresh: true)
+        let manifest = try await fetchManifest(depotID: build.depotID, appID: build.appID,
+                                                manifestGID: build.manifestID, key: key, hosts: secure)
+        let candidates = chunkHosts(hosts)
+        let auth = try await authorize(candidates, depotID: build.depotID, appID: build.appID)
+        let pool = DeckMacStorage.chunkHosts(candidates, auth: auth, regional: directoryFallback ? Self.plainHTTPHosts : [])
+        guard !pool.isEmpty else { throw DeckMacStorage.invalid }
+        guard session.steamID == owner else { throw CancellationError() }
+        let https = pool.filter { $0.hasPrefix("https://") }.count
+        SteamLog.event("[ideck-packs] nodes=\(pool.count) secure=\(https)")
+        return DepotPlan(depotID: build.depotID, manifestGID: build.manifestID, key: key,
+                         manifest: manifest, hosts: pool, auth: auth,
+                         declaredSize: manifest.totalUncompressedSize, health: ContentHostHealth(rotates: rotatesContentServers))
+    }
+
+''' + entry)
+    # Return verified bytes to the archive reader. Only the normal installer
+    # writes by pathname. A guest always uses the already validated FD.
+    start = '''        var lastError: Error = SteamError.chunkDownloadFailed("None of Steam's content servers answered.")'''
+    replace(download, start, '''        _ = try await fetchCDNChunk(chunk, plan: plan, path: path, attempts: attempts, seed: seed)
+    }
+
+    nonisolated static func fetchCDNChunk(_ chunk: DepotManifest.ChunkEntry, plan: DepotPlan,
+                                           path: String?, attempts: Int, seed: Int) async throws -> Data {
+''' + start)
+    replace(download, 'func download(_ urlString: String, timeout: TimeInterval = 30) async throws -> Data {',
+            '''func download(_ urlString: String, timeout: TimeInterval = 30,
+                                               onDemand: Bool = false) async throws -> Data {''')
+    replace(download, 'let (data, response) = try await http.data(for: request)',
+            '''let (data, response) = try await http.data(for: request, delegate: onDemand ? DeckMacStorage.NoRedirect.shared : nil)''')
+    replace(download, 'let encrypted = try await download(url, timeout: plan.hosts.count > 1 && attempt < 2 ? 12 : 30)',
+            '''let encrypted = try await download(url, timeout: path == nil ? 10 : (plan.hosts.count > 1 && attempt < 2 ? 12 : 30),
+                                                    onDemand: path == nil)''')
+    replace(download, '            try write(data, to: path, offset: chunk.offset)\n            let written =',
+            '''            if let path { try write(data, to: path, offset: chunk.offset) }
+            let written =''')
+    replace(download, '            return\n        }\n        throw lastError\n    }\n\n    /// One chunk from the PC',
+            '            return data\n        }\n        throw lastError\n    }\n\n    /// One chunk from the PC')

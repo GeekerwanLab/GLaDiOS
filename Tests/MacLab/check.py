@@ -1,0 +1,151 @@
+"""Native arm64 host tests using only synthetic data and pinned MIT fixtures."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "Tools/MacLab"))
+import prepare
+from run import WORK
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        source = folder / "src"
+        prepare.sources(WORK / "archives", source)
+
+        def execute(binary, *arguments):
+            # None of these fixtures launch a guest or wait for a device.
+            # A blocked read or a loader failure must not hang the test suite.
+            subprocess.run(["./" + binary, *arguments], cwd=source, check=True, timeout=30)
+
+        common = ["xcrun", "--sdk", "macosx", "clang", "-arch", "arm64", "-Wall", "-Wextra",
+                  "-Werror", "-O1", "-Iruntime", "-I" + str(prepare.LAB)]
+        subprocess.run(common + [str(ROOT / "Tests/MacLab/ZeroFill.c"), "-o", "zero-fill"], cwd=source, check=True)
+        execute("zero-fill")
+        subprocess.run(common + [str(ROOT / "Tests/MacLab/GLBuffer.c"), "-o", "gl-buffer"], cwd=source, check=True)
+        execute("gl-buffer")
+        for test in ("tests/test_fixups.c", str(ROOT / "Tests/MacLab/ClassicRebases.c"),
+                     str(ROOT / "Tests/MacLab/BundleImage.c")):
+            subprocess.run(common + ["runtime/GuestMemory.c", "runtime/GuestImage.c",
+                           "runtime/GuestFixups.c", test, "-o", "relocations"], cwd=source, check=True)
+            execute("relocations")
+
+        subprocess.run(common + ["-fobjc-arc", "-framework", "Foundation", "runtime/GuestMemory.c",
+                       "runtime/GuestImage.c", "runtime/GuestLink.c", str(prepare.LAB / "DeckMacInspect.m"),
+                       str(ROOT / "Tests/MacLab/ImageSeal.m"), "-o", "seal"], cwd=source, check=True)
+        for mode in ("valid", "changed", "replaced", "link", "hardlink", "parent", "standalone"):
+            execute("seal", mode)
+        print("PASS: Mac loader root alias, file binding, changes and links")
+
+        bundle = source / "graph/Demo.app/Contents"
+        libs = bundle / "Frameworks"
+        libs.mkdir(parents=True)
+        (bundle / "MacOS").mkdir()
+        (source / "main.c").write_text("int main(void) { return 1; }")
+        (source / "support.c").write_text("int support(void) { return 2; }")
+        (source / "player.c").write_text("extern int support(void); int player(void) { return support(); }")
+        subprocess.run(common + ["main.c", "-o", bundle / "MacOS/Example"], cwd=source, check=True)
+        subprocess.run(common + ["-dynamiclib", "support.c", "-install_name", "@loader_path/Support.dylib",
+                                  "-o", libs / "Support.dylib"], cwd=source, check=True)
+        subprocess.run(common + ["-dynamiclib", "player.c", libs / "Support.dylib",
+                                  "-install_name", "@rpath/Player.dylib", "-o", libs / "Player.dylib"],
+                       cwd=source, check=True)
+        plugins = bundle / "PlugIns"
+        plugins.mkdir()
+        subprocess.run(common + ["-dynamiclib", "support.c", "-install_name", "@rpath/libNeighbor.dylib",
+                                  "-o", plugins / "libNeighbor.dylib"], cwd=source, check=True)
+        subprocess.run(common + ["-dynamiclib", "player.c", plugins / "libNeighbor.dylib",
+                                  "-o", plugins / "libFilters.dylib"], cwd=source, check=True)
+        execute("seal", "graph")
+        print("PASS: supplemental Mach-O graph, transitive dependencies and out-of-bundle links")
+
+        # Use the reference project's synthetic callers against our own
+        # adapter. The reference tests also check the unrecognized cases.
+        prepare.unpack(prepare.fetch(WORK / "archives", "macref.tar.gz"), source, ("tools/test_reservations.m",))
+        original = (source / "tools/test_reservations.m").read_text()
+        fixture = original[original.index("#include <assert.h>"):].replace("ShimTestMmap", "DeckGuestMap")
+        (source / "spans.m").write_text("""#import <Foundation/Foundation.h>
+#include <mach/mach.h>
+#include <errno.h>
+#include <sys/mman.h>
+#include <stdbool.h>
+static bool enabledForFixture;
+static bool inside(void *base, size_t length) { return enabledForFixture && base && length == 84; }
+static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
+#define guest_mmap ShimRealMmap
+#define LOG(...) ((void)0)
+#define ShimBoundedReservations() enabledForFixture
+#include "DeckReservations.inc"
+""" + fixture.replace("assert(ShimBoundedReservations() == enabled);", "enabledForFixture = enabled;"))
+        subprocess.run(common + ["-Wno-unused-parameter", "-fobjc-arc", "-framework", "Foundation",
+                       "spans.m", "-o", "spans"], cwd=source, check=True)
+        for mode in ("enabled", "disabled"):
+            execute("spans", mode)
+
+        prepare.configure_bg3(source)
+        subprocess.run(common + ["-fobjc-arc", "-Itranslation/Metal", "-framework", "Foundation",
+                       "-framework", "Metal", "translation/Metal/LibraryContainer.m",
+                       str(ROOT / "Tests/MacLab/ShaderFiles.m"), "-Wl,-export_dynamic", "-o", "shaders"],
+                       cwd=source, check=True)
+        execute("shaders")
+        subprocess.run(common + ["-fobjc-arc", "-framework", "Foundation", "-framework", "Metal",
+                       str(ROOT / "Tests/MacLab/SharedBuffers.m"), "-o", "buffers"], cwd=source, check=True)
+        execute("buffers")
+        textures = (source / "translation/Metal/BCTextures.m").read_text()
+        hooks = textures[textures.index("typedef struct { Class cls; SEL selector; IMP original; } Hook;"):
+                         textures.index("static MTLTextureDescriptor *storedDescriptor(")]
+        (source / "DepthHooks.inc").write_text(hooks)
+        (source / "ReadbackHooks.inc").write_text(hooks[:hooks.index('#include "DeckDepth.inc"')])
+        subprocess.run(common + ["-fobjc-arc", "-I.", "-Itranslation/Metal", "-framework", "Foundation",
+                       "-framework", "Metal", str(ROOT / "Tests/MacLab/DepthFormats.m"), "-o", "depth"],
+                       cwd=source, check=True)
+        execute("depth")
+        tasks = (source / "translation/AKSupport/Tasks.m").read_text()
+        # Include the preparation result without registering any task hooks.
+        (source / "Refusal.inc").write_text(tasks[tasks.index("static const char refusedKey;"):
+                                                tasks.index("static IMP replace(")])
+        subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation",
+                       str(ROOT / "Tests/MacLab/TaskPipes.m"), "-o", "pipes"], cwd=source, check=True)
+        execute("pipes")
+        views = (source / "translation/AppKit/DeckViews.m").read_text()
+        (source / "ViewLogic.inc").write_text(views.removeprefix('#import "DeckViews.h"'))
+        subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "CoreGraphics",
+                       str(ROOT / "Tests/MacLab/WindowViews.m"), "-o", "views"], cwd=source, check=True)
+        execute("views")
+        cocoa = (source / "translation/AppKit/DeckCocoa.m").read_text()
+        (source / "PlayerMenu.inc").write_text(cocoa[cocoa.index("static BOOL playerMenu("):
+                                                     cocoa.index("int DeckApplicationMain(")])
+        entry = (prepare.LAB / "DeckRuntime.m").read_text()
+        (source / "LaunchIssue.inc").write_text(entry[entry.index("static char missingImport["):
+                                                      entry.index("static BOOL hades;")])
+        (source / "ObservedException.inc").write_text(entry[entry.index("static bool observingStartup;"):
+                                                           entry.index("extern bool DeckMacSeal")])
+        (source / "PrepareMetal.inc").write_text(entry[entry.index("static void prepareUnityMetal("):
+                                                      entry.index("static int start(")])
+        subprocess.run(common + ["-fobjc-arc", "-DTEST_METAL_FACTORY=1", "-dynamiclib", "-framework", "Foundation",
+                       str(ROOT / "Tests/MacLab/MetalStartup.m"), "-o", "akMetal.dylib"], cwd=source, check=True)
+        viewport = (prepare.LAB / "Adapters/DeckViewport.inc").read_text()
+        (source / "DirectTouch.inc").write_text(viewport[:viewport.index("- (void)layoutTouchControlsIn:")])
+        for test in ("DirectTouch", "PlayerStartup", "PowerPort", "ManagedEntry", "ManagedNative", "SteamStatus", "MonoLibraries", "ManagedHost", "MetalStartup", "Readback", "DesktopSession", "CppOperators", "AudioFrames", "ImageList"):
+            subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation",
+                           str(ROOT / f"Tests/MacLab/{test}.m"), "-o", test], cwd=source, check=True)
+            execute(test)
+        subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios18.0",
+                        "-fsyntax-only", "-fobjc-arc", "-Itranslation/AppKit", "-Itranslation/AKSupport",
+                        "-Wall", "-Werror", "-Wno-deprecated-declarations", "translation/AppKit/DeckCocoa.m",
+                        "translation/AppKit/DeckMacDisplay.m", "translation/AppKit/DeckMacWebView.m",
+                        "translation/AppKit/DeckDesktopEvents.m", "translation/AppKit/DeckDisplayLink.m",
+                        "translation/AppKit/DeckDesktopGL.m", "translation/AppKit/DeckDesktopOptions.m",
+                        "translation/AppKit/DeckDesktopAccessibility.m",
+                        "translation/AppKit/DeckViews.m", "translation/AppKit/Controls.m"],
+                       cwd=source, check=True)
+        subprocess.run(common + ["runtime/GuestMemory.c", "runtime/GuestImage.c", "runtime/GuestFixups.c",
+                       str(ROOT / "Tests/MacLab/PackedRebases.c"), "-o", "packed"], cwd=source, check=True)
+        execute("packed")
+
+
+if __name__ == "__main__":
+    main()

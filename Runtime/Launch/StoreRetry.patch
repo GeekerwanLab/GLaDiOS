@@ -1,0 +1,166 @@
+--- a/build/ntdll-unix/signal_arm64_ios.c
++++ b/build/ntdll-unix/signal_arm64_ios.c
+@@ -305,7 +305,16 @@
+  * and the retry on the 4th fault is emulated as usual. */
+ static int ios_anon_store_flush = -1;
+ static volatile unsigned ios_anon_store_handed;
+-static struct { thread_t thread; unsigned long long addr; unsigned n; } ios_anon_store_last[64];
++/* iDeck: one handler services all Wine threads. Reuse its exact registry
++ * index, keeping the old fallback separate for unregistered ports. Otherwise
++ * two peers in the same hash bucket can reset one another indefinitely. */
++#define IOS_MAX_WINE_THREADS 512
++static struct ios_store_retry {
++    unsigned long long addr;
++    uintptr_t teb;
++    thread_t thread;
++    unsigned n;
++} ios_anon_store_last[IOS_MAX_WINE_THREADS + 64];
+
+ static int ios_anon_store_flush_on( void )
+ {
+@@ -346,23 +355,21 @@
+ }
+
+ /* 1: hand this fault to FEX; 0: 4th arrival of the handed store on this thread, emulate it. */
+-static int ios_anon_store_should_hand( thread_t thread, unsigned long long addr )
+-{
+-    unsigned slot = ((unsigned)thread * 2654435761u) >> 26;   /* 64 slots */
+-
+-    if (ios_anon_store_last[slot].thread == thread && ios_anon_store_last[slot].addr == addr &&
+-        ++ios_anon_store_last[slot].n < 4)
+-        return 1;
+-    if (ios_anon_store_last[slot].thread == thread && ios_anon_store_last[slot].addr == addr)
+-    {
+-        ios_anon_store_last[slot].addr = 0;
++static int ios_anon_store_should_hand( thread_t thread, unsigned long long addr, int index, uintptr_t teb )
++{
++    unsigned slot = (unsigned)index < IOS_MAX_WINE_THREADS ? (unsigned)index :
++                    IOS_MAX_WINE_THREADS + (((unsigned)thread * 2654435761u) >> 26);
++    struct ios_store_retry *last = &ios_anon_store_last[slot];
++
++    if (last->n && last->thread == thread && last->teb == teb && last->addr == addr)
++    {
++        if (++last->n < 4) return 1;
++        last->n = 0;
+         if (ios_anon_store_page_say( addr ))
+             dprintf( STDERR_FILENO, "[anon-store] retry thread=0x%x addr=%llx emulated after the hand-off\n", (unsigned)thread, addr );
+         return 0;
+     }
+-    ios_anon_store_last[slot].thread = thread;
+-    ios_anon_store_last[slot].addr = addr;
+-    ios_anon_store_last[slot].n = 1;
++    *last = (struct ios_store_retry){ .thread = thread, .teb = teb, .addr = addr, .n = 1 };
+     return 1;
+ }
+ #endif
+@@ -781,7 +788,6 @@
+  * ntdll pool copy — services.exe died in LdrShutdownThread with wm=NULL that
+  * way (ml383). The lookup also iterated to ios_thread_count (92+), reading
+  * past the 64-entry array. */
+-#define IOS_MAX_WINE_THREADS 512
+
+ struct ios_thread_entry {
+     thread_t mach_thread;
+@@ -962,14 +968,16 @@
+     return -1;
+ }
+
+-static int ios_lookup_thread(thread_t mach_thread, uintptr_t *teb_out, void **tramp_out)
+-{
++static int ios_lookup_thread_slot(thread_t mach_thread, uintptr_t *teb_out, void **tramp_out, int *slot)
++{
++    if (slot) *slot = -1;
+     int count = __sync_fetch_and_add(&ios_thread_count, 0);
+     if (count > IOS_MAX_WINE_THREADS) count = IOS_MAX_WINE_THREADS;
+     for (int i = 0; i < count; i++)
+     {
+         if (ios_thread_registry[i].mach_thread == mach_thread)
+         {
++            if (slot) *slot = i;
+             *teb_out = ios_thread_registry[i].teb;
+             *tramp_out = ios_thread_registry[i].trampoline;
+             return 1;
+@@ -999,6 +1007,11 @@
+     *teb_out = 0;
+     *tramp_out = NULL;
+     return 0;
++}
++
++static int ios_lookup_thread(thread_t mach_thread, uintptr_t *teb_out, void **tramp_out)
++{
++    return ios_lookup_thread_slot(mach_thread, teb_out, tramp_out, NULL);
+ }
+
+ /* ml398 (task #60): the webhelper chrome_ipc pump thread wakes ONCE on
+@@ -3904,7 +3917,8 @@
+         /* Look up per-thread TEB and trampoline for the faulting thread */
+         uintptr_t thread_teb = 0;
+         void *thread_trampoline = NULL;
+-        ios_lookup_thread( thread, &thread_teb, &thread_trampoline );
++        int store_slot;
++        ios_lookup_thread_slot( thread, &thread_teb, &thread_trampoline, &store_slot );
+
+         /* Get faulting thread's register state */
+         arm_thread_state64_t state;
+@@ -5494,7 +5508,7 @@
+                             ios_jit_anon_alias_lookup( fault_addr ) == rw_addr &&
+                             ((insn & 0x0a000000u) == 0x08000000u) &&
+                             ios_anon_store_is_write( thread ) &&
+-                            ios_anon_store_should_hand( thread, (unsigned long long)fault_addr ))
++                            ios_anon_store_should_hand( thread, (unsigned long long)fault_addr, store_slot, thread_teb ))
+                         {
+                             unsigned n = __sync_add_and_fetch( &ios_anon_store_handed, 1 );
+                             anon_cas_handoff = 1;
+--- a/tests/host/check-anon-store-flush.py
++++ b/tests/host/check-anon-store-flush.py
+@@ -28,7 +28,7 @@
+       and "int aliased = (ios_alias_honor_prot_on() || ios_anon_store_flush_on()) && ios_addr_in_exec_alias( (uintptr_t)siginfo->si_addr );" in src)
+
+ say_start = src.index("static int ios_anon_store_page_say( unsigned long long addr )")
+-should_start = src.index("static int ios_anon_store_should_hand( thread_t thread, unsigned long long addr )")
++should_start = src.index("static int ios_anon_store_should_hand( thread_t thread, unsigned long long addr, int index, uintptr_t teb )")
+ say_fn = src[say_start:src.index("static int ios_anon_store_is_write(")]
+ should_fn = src[should_start:src.index("#endif", should_start)]
+
+@@ -52,10 +52,12 @@
+ static int ios_anon_store_is_write(thread_t t) { (void)t; return g_is_write; }
+ static uintptr_t ios_jit_anon_alias_lookup(uintptr_t a) { return g_alias_match ? (a + 0x100000ull) : 0; }
+ static volatile unsigned ios_anon_store_handed;
+-static struct { thread_t thread; unsigned long long addr; unsigned n; } ios_anon_store_last[64];
++''' + src[src.index('#define IOS_MAX_WINE_THREADS '):src.index('static int ios_anon_store_flush_on(')] + r'''
+ ''' + say_fn + "\n" + should_fn + r'''
+ static int run_step(thread_t thread, int in_jit, uintptr_t fault_pc, uint64_t fault_addr, uint32_t insn, int *handed_out)
+ {
++    int store_slot = (int)(thread % IOS_MAX_WINE_THREADS);
++    uintptr_t thread_teb = (uintptr_t)thread << 12;
+     uintptr_t rx = 0x160000000ull, sz = 0x1000000ull;
+     uintptr_t rw_addr = (uintptr_t)(fault_addr + 0x100000ull);
+     int anon_cas_handoff = 0, fell_through_to_emulate = 0;
+@@ -103,6 +105,27 @@
+
+     emu = run_step(0x55, 1, 0x160001000ull, 0x702eb20050ull, 0xb9000000u, &handed);
+     CHECK(emu == 1 && handed == 0, "on: in_jit pool writes are excluded");
++    /* Two synthetic Mach names landing in the same legacy hash bucket. */
++    thread_t a = 1, b = 2;
++    while ((a*2654435761u >> 26) != (b*2654435761u >> 26)) ++b;
++    int valid = a % IOS_MAX_WINE_THREADS != b % IOS_MAX_WINE_THREADS;
++    for (int i = 0; i < 4096; ++i) {
++        int fourth = (i & 3) == 3;
++        valid &= run_step(a,0,0x160001000ull,0x702eb20014ull,0xb9000000u,&handed) == fourth;
++        valid &= run_step(b,0,0x160001000ull,0x702eb30014ull,0xb9000000u,&handed) == fourth;
++    }
++    CHECK(valid, "colliding threads both advance on every fourth arrival");
++    valid = 1;
++    for (int turn=1; turn<=4; turn++) {
++        for (int i=0; i<IOS_MAX_WINE_THREADS; i++)
++            valid &= ios_anon_store_should_hand(i+1,0x2000,i,i+1) == (turn < 4);
++        valid &= ios_anon_store_should_hand(55,0x2000,-1,1) == (turn < 4);
++    }
++    CHECK(valid, "all slots including zero and the fallback stay independent");
++    for (int i=0; i<3; i++) ios_anon_store_should_hand(1,0x5000,1,1);
++    CHECK(ios_anon_store_should_hand(1,0x5000,1,2), "reused name with new TEB starts a new attempt");
++    for (int i=0; i<2; i++) ios_anon_store_should_hand(1,0x5000,1,2);
++    CHECK(ios_anon_store_should_hand(2,0x5000,1,2), "a replacement thread does not inherit retries");
+     return fail ? 1 : 0;
+ }
+ '''

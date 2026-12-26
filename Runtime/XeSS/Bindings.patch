@@ -1,0 +1,183 @@
+--- a/madeira-d3d12/src/pe/madeira_d3d12.c
++++ b/madeira-d3d12/src/pe/madeira_d3d12.c
+@@ -396,7 +396,9 @@
+     struct mad_resource *motion, *depth;
+     UINT64 frame, view;
+ };
++#include "fx_xess_bindings.h"
+ struct ideck_xess_stats {
++    UINT reflected, filtered_slots, checked_tails;
+     UINT execute, encoded, absent, expired, wrong, bad_depth, encode_failed;
+     UINT candidates, bound, incomplete, bad_table, no_motion, no_depth, no_velocity, ambiguous, retired;
+     UINT writes, unknown, replaced, presented, reset;
+@@ -495,7 +497,7 @@
+     struct bcd_fx_cache bcd_fx;
+     LONG64 xess_gpu_frame;
+     LONG xess_recorded;
+-    int xess_on;
++    int xess_on, xess_psv;
+     UINT fx_providers; /* first actual encode per provider, under bcd_fx.lock */
+     LONG f5_nonrender;   /* ml1118: a compute/blit encoder ended since the last vertex-stage render wait */
+     CRITICAL_SECTION fence_lock;
+@@ -1632,6 +1634,7 @@
+     _Atomic int lazy;   /* madeira-bcd: plain render pipeline built at its first draw (mad_pso_realize) */
+     _Atomic int lazy_cs;   /* madeira-bcd: compute pipeline built at its first dispatch */
+     UINT64 cs_hash; UINT cs_len;   /* madeira-bcd: FNV-1a of the CS bytecode, for GPU fault reports */
++    struct ideck_xess_layout xess_layout; /* immutable before publishing the PSO */
+     UINT64 vs_hash;                /* madeira-bcd skin-check: FNV-1a of the VS bytecode (0 unless skin-check is on) */
+     char *il_tag; int il_int;      /* madeira-bcd skin-check-trace: the input layout in short; il_int: an integer element (blend indices) */
+     LONG first_used; LONG64 born_present; DWORD born_tick;   /* madeira-bcd: pso-first-use */
+@@ -21594,6 +21597,21 @@
+             if ((dump_on || mad_cs_dump_on()) && ndump++ < 400) { snprintf(fn, sizeof fn, "cs_%p_%u.dxil", (void *)p, (unsigned)desc->CS.BytecodeLength); mad_dump_blob(fn, desc->CS.pShaderBytecode, desc->CS.BytecodeLength); }
+         }
+         snprintf(p->vs_name, sizeof p->vs_name, "%s", entry[0] ? entry : g_last_entry);   /* ml880 */
++        /* Capture only declarations, not descriptor contents. The incoming
++         * DXIL is also available on a warm pipeline-cache hit. */
++        if (d->xess_psv && p->vs_fn && air.backend != MADEIRA_IR_BACKEND_AIRCONV &&
++            !strcmp(p->vs_name, "MainCS")) {
++            const unsigned char *bc = desc->CS.pShaderBytecode;
++            const SIZE_T n = desc->CS.BytecodeLength;
++            UINT32 plen = 0, flen = 0;
++            const char *stage;
++            mad_dxil_stage_vis(bc, n, &stage);
++            if (!strcmp(stage, "CS")) {
++                const unsigned char *psv = mad_dxbc_part(bc, n, "PSV0", &plen);
++                const unsigned char *flags = mad_dxbc_part(bc, n, "SFI0", &flen);
++                p->xess_layout = ideck_xess_layout_read(psv, plen, flags, flen);
++            }
++        }
+         /* ml1008: the reflected top-level layout is the DXIL converter's, and
+          * means nothing to the DXBC backend, which reports its own tables. */
+         if (p->vs_fn && air.backend != MADEIRA_IR_BACKEND_AIRCONV)
+@@ -23968,7 +23986,9 @@
+         return E_FAIL;
+     }
+     mad_quiet_log_init();   /* madeira-bcd quiet-log */
+     deck_prepare_reset();
++    d->xess_psv = mad_cfg_int_pe("xess-psv", 0) == 1;
++    if (d->xess_psv) d3d12_log("[fx-xess-psv] declared motion-producer bindings enabled\n");
+     HRESULT hr = device_QI((ID3D12Device *)d, riid, device);
+     device_Release((ID3D12Device *)d);
+     if (SUCCEEDED(hr)) d3d12_log("[madeira-d3d12] device created: %s\n", MadeiraD3D12GetBuildMarker());
+--- a/madeira-d3d12/src/pe/fx_record.h
++++ b/madeira-d3d12/src/pe/fx_record.h
+@@ -22,9 +22,12 @@
+  * UE can populate a volatile table after list_Dispatch returns. */
+ struct ideck_xess_bindings {
+     UINT64 srv[64], uav[64];
+-    unsigned ns, nu;
++    unsigned ns, nu, filtered, short_srv;
+ };
+-static int ideck_xess_tables(const struct mad_exec *e, int graphics, struct ideck_xess_bindings *b) {
++static int ideck_xess_tables(const struct mad_exec *e, int graphics, struct ideck_xess_bindings *b,
++                             const struct ideck_xess_layout *layout, int verify_writes) {
++    UINT64 seen = 0;
++    int wrote = 0;
+     const struct mad_rootsig *rs = graphics ? e->rs : e->crs;
+     const UINT64 *tab = graphics ? e->root : e->croot;
+     const struct mad_heap *heap = e->srv;
+@@ -43,12 +46,38 @@
+             UINT64 off=rg->table_offset == ~0u ? run : rg->table_offset;
+             run=off+rg->num_descriptors;
+             if (rg->range_type != MADEIRA_IR_RANGE_SRV && rg->range_type != MADEIRA_IR_RANGE_UAV) continue;
+-            if (rg->num_descriptors > 64 || base+run > heap->count) return 0;
++            if (rg->num_descriptors > 64 || base > heap->count) return 0;
++            if (!layout && run > heap->count - base) {
++                b->short_srv = rg->range_type == MADEIRA_IR_RANGE_SRV;
++                return 0;
++            }
+             int write=rg->range_type == MADEIRA_IR_RANGE_UAV;
+             UINT64 *views=write ? b->uav : b->srv;
+             unsigned *count=write ? &b->nu : &b->ns;
+             for (UINT k=0; k<rg->num_descriptors; ++k) {
++                int declared = 0;
++                if (layout) {
++                    /* Resolve by shader register and space, never by slot order.
++                     * APPEND always advances by the full physical range. */
++                    const UINT64 reg = (UINT64)rg->base_register + k;
++                    declared = rg->register_space == layout->space && reg < 64 &&
++                               (write ? reg == layout->write : !!(layout->reads & ((UINT64)1 << reg)));
++                    if (!declared && !(verify_writes && write)) {
++                        ++b->filtered;
++                        continue;
++                    }
++                    if (off+k >= heap->count - base) return 0;
++                    if (write && declared) {
++                        if (wrote) return 0;
++                        wrote = 1;
++                    } else if (!write) {
++                        const UINT64 bit = (UINT64)1 << reg;
++                        if (seen & bit) return 0;
++                        seen |= bit;
++                    }
++                }
+                 const struct mad_descriptor *de=&heap->cpu[base+off+k];
++                if (declared && (!de->texture_view_id || de->gpu_va || (de->metadata >> 63))) return 0;
+                 if (!de->texture_view_id || de->gpu_va || (de->metadata >> 63)) continue;
+                 unsigned n=0;
+                 while (n < *count && views[n] != de->texture_view_id) ++n;
+@@ -58,7 +87,7 @@
+             }
+         }
+     }
+-    return 1;
++    return !layout || (wrote && seen == layout->reads);
+ }
+
+ static void ideck_xess_drop(struct mad_queue *q) {
+@@ -181,12 +210,12 @@
+     const struct ideck_xess_stats *s=&q->xess_stats;
+     d3d12_log("[fx-xess-stats] %s q=%p frame=%llu recorded=%u execute=%u encoded=%u absent=%u expired=%u wrong=%u invalidDepth=%u encodeFailed=%u "
+               "candidates=%u bound=%u incomplete=%u table=%u noMotion=%u noDepth=%u noVelocity=%u ambiguous=%u retired=%u "
+-              "writes=%u unknown=%u replaced=%u presentDrop=%u ignored1x1=%u only1x1=%u multiVelocity=%u last=%s\n",
++              "writes=%u unknown=%u replaced=%u presentDrop=%u ignored1x1=%u only1x1=%u multiVelocity=%u psv=%u filtered=%u checkedTails=%u last=%s\n",
+               event,(void *)q,(unsigned long long)frame,(UINT)InterlockedCompareExchange(&q->device->xess_recorded,0,0),
+               s->execute,s->encoded,s->absent,s->expired,s->wrong,s->bad_depth,s->encode_failed,
+               s->candidates,s->bound,s->incomplete,s->bad_table,s->no_motion,s->no_depth,s->no_velocity,s->ambiguous,s->retired,
+               s->writes,s->unknown,s->replaced,s->presented,s->ignored_constants,s->constant_only,s->multiple_velocity,
+-              s->last ? s->last : "-");
++              s->reflected,s->filtered_slots,s->checked_tails,s->last ? s->last : "-");
+ }
+
+ static void ideck_xess_dispatched(struct mad_exec *e, const struct mad_cmd *c) {
+@@ -206,7 +235,10 @@
+     struct ideck_xess_stats *s=&q->xess_stats;
+     struct ideck_xess_pair candidate={0};
+     ++s->candidates;
+-    if (!ideck_xess_tables(e,0,&b)) { why="table-bounds"; ++s->bad_table; }
++    const struct ideck_xess_layout *layout = &e->cpso->xess_layout;
++    if (!layout->reads) layout = NULL;
++    if (layout) ++s->reflected;
++    if (!ideck_xess_tables(e,0,&b,layout,0)) { why="table-bounds"; ++s->bad_table; }
+     else if (!b.nu || b.ns<2) { why="binding-count"; ++s->incomplete; }
+     else {
+         why=ideck_xess_pair_views(q,&b,w,h,&serial,&vpf,&candidate);
+@@ -223,6 +255,10 @@
+             if (!strcmp(why,"multiple-velocity")) ++s->multiple_velocity;
+         }
+     }
++    s->filtered_slots += b.filtered;
++    if (s->candidates == 1 && layout)
++        d3d12_log("[fx-xess-psv] space=%u reads=%llx write=%u srv=%u uav=%u filtered=%u\n",
++                  layout->space,(unsigned long long)layout->reads,layout->write,b.ns,b.nu,b.filtered);
+     if (!why || !q->xess.motion) s->last=why ? why : "bound";
+     if (InterlockedIncrement(why ? &misses : &hits) <= (why ? 8 : 4))
+         d3d12_log("[fx-xess-producer] replay=%s q=%p type=%u cmd=%u frame=%llu groups=%ux%u srv=%u uav=%u serial=%u view=%llx depth=%ux%u/pf%u velocity=%u\n",
+@@ -246,7 +282,16 @@
+         if (draw && e->depth == z) goto overwrite;
+         for (UINT i=0; draw && i<e->nrt && i<8; ++i)
+             if (e->rt[i] == m || e->rt[i] == z) goto overwrite;
+-        if (!ideck_xess_tables(e,draw,&b)) goto unknown;
++        /* Keep the original write check. Only a short, read-only table
++         * in a direct compute pass can be retried. Discard partial results,
++         * prove every declared input fits, and still scan ALL UAV slots. */
++        if (!ideck_xess_tables(e,draw,&b,NULL,1)) {
++            if (!b.short_srv || draw || !e->cpso || !e->cpso->is_compute ||
++                !e->cpso->xess_layout.reads) goto unknown;
++            b=(struct ideck_xess_bindings){0};
++            if (!ideck_xess_tables(e,0,&b,&e->cpso->xess_layout,1)) goto unknown;
++            ++s->checked_tails;
++        }
+         int writes=0;
+         EnterCriticalSection(&q->device->view_lock);
+         for (UINT i=0; i<b.nu; ++i)

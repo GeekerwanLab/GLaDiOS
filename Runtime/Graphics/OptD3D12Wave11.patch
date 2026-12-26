@@ -1,0 +1,38 @@
+--- a/madeira-d3d12/src/pe/madeira_d3d12.c
++++ b/madeira-d3d12/src/pe/madeira_d3d12.c
+@@ -10833,12 +10833,7 @@
+     return &b->cdd;
+ }
+ static void mad_cdd_end(struct mad_cdd *d, obj_handle_t cenc) { d->enc = cenc; }
+-static int mad_cdd_pso(struct mad_cdd *d, obj_handle_t pso) {
+-    d->sets++;
+-    if (pso && d->cpso == pso) { d->elided++; return 0; }
+-    d->cpso = pso;
+-    return 1;
+-}
++/* winemetal_unix.c zeroes stack-local threadgroup_size on every encodeCommands(); always keep SetPSO. */
+ static struct wmtcmd_base *mad_cdd_buf(struct mad_cdd *d, struct wmtcmd_compute_setbuffer *s, struct wmtcmd_compute_setbufferoffset *o) {
+     d->sets++;
+     if (s->type != WMTComputeCommandSetBuffer || s->index >= 31) return (struct wmtcmd_base *)s;
+@@ -12815,7 +12810,6 @@
+     memset(&c_pso, 0, sizeof c_pso);
+     c_pso.type = WMTComputeCommandSetPSO; c_pso.pso = e->cpso->cps;
+     c_pso.threadgroup_size.width = e->cpso->tg[0]; c_pso.threadgroup_size.height = e->cpso->tg[1]; c_pso.threadgroup_size.depth = e->cpso->tg[2];
+-    if (cdd && !mad_cdd_pso(cdd, c_pso.pso)) c_pso.type = WMTComputeCommandNop;
+     tail = (struct wmtcmd_base *)&c_pso;
+ #define MAD_APPEND(node) do { tail->next.ptr = (node); tail = (struct wmtcmd_base *)(node); } while (0)
+ #define MAD_CSETBUF(buf_, off_, idx_) do { struct wmtcmd_base *sbn_; memset(&sb[nsb], 0, sizeof sb[nsb]); sb[nsb].type = WMTComputeCommandSetBuffer; sb[nsb].buffer = (buf_); \
+@@ -12865,12 +12859,7 @@
+     }
+     tail->next.ptr = NULL;
+ #undef MAD_APPEND
+-    {
+-        struct wmtcmd_base *head = (c_pso.type == WMTComputeCommandNop && c_pso.next.ptr)
+-                                   ? (struct wmtcmd_base *)c_pso.next.ptr
+-                                   : (struct wmtcmd_base *)&c_pso;
+-        MTLComputeCommandEncoder_encodeCommands(e->cenc, head);
+-    }
++    MTLComputeCommandEncoder_encodeCommands(e->cenc, (const struct wmtcmd_base *)&c_pso);
+     if (cdd) mad_cdd_end(cdd, e->cenc);
+     if (ml1302_chold) {   /* ml1302: held until the batch is encoded, see exec_draw */
+         mad_eb_flush_cur(EBF_OTHER);

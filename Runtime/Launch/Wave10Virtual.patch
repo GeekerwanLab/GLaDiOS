@@ -1,0 +1,268 @@
+diff --git a/build/ntdll-unix/virtual_ios.c b/build/ntdll-unix/virtual_ios.c
+index 27a074b..c368689 100644
+--- a/build/ntdll-unix/virtual_ios.c
++++ b/build/ntdll-unix/virtual_ios.c
+@@ -1121,23 +1121,28 @@ static int ios_lean_diag_virtual( void )
+ static int ios_ca_shmem_probe_enabled( void )
+ {
+     static int v = -1;
+-    if (v < 0)
++    int cur = __atomic_load_n( &v, __ATOMIC_ACQUIRE );
++    if (cur < 0)
+     {
+         const char *e = getenv( "MADEIRA_CA_SHMEM_PROBE" );
+-        v = e && *e && strcmp( e, "0" ) != 0;
++        cur = e && *e && strcmp( e, "0" ) != 0;
++        __atomic_store_n( &v, cur, __ATOMIC_RELEASE );
+     }
+-    return v;
++    return cur;
+ }
+ 
+-/* Wave 8: check whether footprint is within 20%% of the Jetsam limit (cached briefly). */
++/* Wave 8/10: check whether footprint is within 20%% of the Jetsam limit. */
+ static int ios_footprint_near_limit( unsigned long long mb )
+ {
+     extern size_t os_proc_available_memory( void );
++    size_t left_bytes;
+     unsigned long long left, limit;
+     if (!mb) return 0;
+-    left = (unsigned long long)os_proc_available_memory() >> 20;
++    left_bytes = os_proc_available_memory();
++    if (left_bytes == 0 || left_bytes < (1u << 20)) return 1;
++    left = (unsigned long long)left_bytes >> 20;
+     limit = mb + left;
+-    if (!left || limit < 512) return mb >= 2400;
++    if (limit < 512) return mb >= 2400;
+     return mb * 5 >= limit * 4;
+ }
+ 
+@@ -3588,7 +3593,7 @@ static int ios_jit_anon_alias_may_overlap(uintptr_t lo, uintptr_t hi)
+ 
+ static void ios_jit_anon_alias_recompute_bounds(void)
+ {
+-    int n = ios_jit_anon_alias_count, i;
++    int n = __atomic_load_n( &ios_jit_anon_alias_count, __ATOMIC_ACQUIRE ), i;
+     uintptr_t mn = UINTPTR_MAX, mx = 0;
+     for (i = 0; i < n; i++)
+     {
+@@ -4068,10 +4073,10 @@ static size_t ios_pool_alloc_range_ex( size_t alloc_size, size_t pool_limit,
+                             (void *)ios_jit_anon_aliases[i].user_va, (void *)a_start,
+                             (unsigned long)(a_end - a_start),
+                             (unsigned long)off, (unsigned long)alloc_size);
+-                    ios_jit_anon_aliases[i].user_va_end = 0;
++                    __atomic_store_n( &ios_jit_anon_aliases[i].user_va_end, 0, __ATOMIC_RELEASE );
+                     __sync_synchronize();
+                     ios_mono_alias_retire( ios_jit_anon_aliases[i].user_va );  /* ml648: unmap/teardown */
+-                    ios_jit_anon_aliases[i].user_va = 0;
++                    __atomic_store_n( &ios_jit_anon_aliases[i].user_va, 0, __ATOMIC_RELEASE );
+                     purged_any = 1;
+                 }
+             }
+@@ -5973,6 +5978,12 @@ int ios_jit_anon_alias_add(void *user_va, size_t size, void *jit_rw_alias)
+      * Write user_va LAST — it's the match key for the lock-free readers. */
+     pthread_mutex_lock( &ios_pool_lock );
+ 
++    if (!size || (uintptr_t)user_va > UINTPTR_MAX - size)
++    {
++        pthread_mutex_unlock( &ios_pool_lock );
++        return 0;
++    }
++
+     /* iOS-Madeira ml625: AN OVERLAPPING LIVE ENTRY IS STALE BY CONSTRUCTION.
+      *
+      * Two live mappings cannot own the same guest VA, but this table used to
+@@ -6027,20 +6038,22 @@ int ios_jit_anon_alias_add(void *user_va, size_t size, void *jit_rw_alias)
+         if (size && new_lo < cur_min) __atomic_store_n( &ios_jit_anon_alias_min_va, new_lo, __ATOMIC_RELEASE );
+         if (size && new_hi > cur_max) __atomic_store_n( &ios_jit_anon_alias_max_va, new_hi, __ATOMIC_RELEASE );
+     }
+-    ios_jit_anon_aliases[idx].user_va_end = (uintptr_t)user_va + size;
++    __atomic_store_n( &ios_jit_anon_aliases[idx].user_va_end, (uintptr_t)user_va + size, __ATOMIC_RELEASE );
+     ios_jit_anon_aliases[idx].jit_rw_alias = (uintptr_t)jit_rw_alias;
+     ios_jit_anon_aliases[idx].jit_rx_alias = 0;  /* set via _set_rx */
+     __sync_synchronize();
+     /* ml648: retire the slot's previous occupant before it is overwritten, or a
+      * stale guest_rx would keep resolving to an RW alias that no longer backs it. */
+     {
+-        uintptr_t prev_va = ios_jit_anon_aliases[idx].user_va;
++        uintptr_t prev_va = __atomic_load_n( &ios_jit_anon_aliases[idx].user_va, __ATOMIC_ACQUIRE );
+         if (prev_va && prev_va != (uintptr_t)user_va)
+             ios_mono_alias_retire( prev_va );
+-        ios_jit_anon_aliases[idx].user_va = (uintptr_t)user_va;
++        __atomic_store_n( &ios_jit_anon_aliases[idx].user_va, (uintptr_t)user_va, __ATOMIC_RELEASE );
+         ios_mono_alias_publish( (uintptr_t)user_va, (uintptr_t)jit_rw_alias, size );
+-        if (idx == ios_jit_anon_alias_count) ios_jit_anon_alias_count = idx + 1;
+-        else ios_jit_anon_alias_tombstones++;   /* reclaimed a retired slot */
++        if (idx == ios_jit_anon_alias_count)
++            __atomic_store_n( &ios_jit_anon_alias_count, idx + 1, __ATOMIC_RELEASE );
++        else if (!prev_va)
++            ios_jit_anon_alias_tombstones++;   /* reclaimed a retired slot */
+         if (prev_va) {
+             __sync_synchronize();
+             ios_jit_anon_alias_recompute_bounds();
+@@ -6137,15 +6150,16 @@ NTSTATUS unixcall_ios_jit_alias_probe( void *args )
+  * PARTIAL overlap, so it needs its own test. Returns 1 and reports the entry. */
+ int ios_jit_anon_alias_overlaps(void *user_va, size_t size, uintptr_t *base_out, uintptr_t *end_out)
+ {
+-    uintptr_t lo = (uintptr_t)user_va, hi = lo + size;
++    uintptr_t lo = (uintptr_t)user_va;
++    uintptr_t hi = (size > UINTPTR_MAX - lo) ? UINTPTR_MAX : lo + size;
+     int n, i;
+-    if (!ios_jit_anon_alias_may_overlap( lo, hi )) return 0;
+-    n = ios_jit_anon_alias_count;
++    if (!size || !ios_jit_anon_alias_may_overlap( lo, hi )) return 0;
++    n = __atomic_load_n( &ios_jit_anon_alias_count, __ATOMIC_ACQUIRE );
+     for (i = 0; i < n; i++)
+     {
+-        uintptr_t b = ios_jit_anon_aliases[i].user_va, e;
++        uintptr_t b = __atomic_load_n( &ios_jit_anon_aliases[i].user_va, __ATOMIC_ACQUIRE ), e;
+         if (!b) continue;
+-        e = ios_jit_anon_aliases[i].user_va_end;
++        e = __atomic_load_n( &ios_jit_anon_aliases[i].user_va_end, __ATOMIC_ACQUIRE );
+         if (lo < e && b < hi)
+         {
+             if (base_out) *base_out = b;
+@@ -6158,8 +6172,9 @@ int ios_jit_anon_alias_overlaps(void *user_va, size_t size, uintptr_t *base_out,
+ 
+ int ios_jit_anon_alias_find_cover(void *user_va, size_t size, void **rw_out, void **rx_out)
+ {
+-    uintptr_t lo = (uintptr_t)user_va, hi = lo + size, cur = lo;
+-    int n = ios_jit_anon_alias_count;
++    uintptr_t lo = (uintptr_t)user_va;
++    uintptr_t hi = (size > UINTPTR_MAX - lo) ? lo : lo + size, cur = lo;
++    int n = __atomic_load_n( &ios_jit_anon_alias_count, __ATOMIC_ACQUIRE );
+     int i;
+ 
+     if (hi <= lo) return 0;
+@@ -6168,8 +6183,8 @@ int ios_jit_anon_alias_find_cover(void *user_va, size_t size, void **rw_out, voi
+         int found = 0;
+         for (i = 0; i < n; i++)
+         {
+-            uintptr_t base = ios_jit_anon_aliases[i].user_va;
+-            uintptr_t end  = ios_jit_anon_aliases[i].user_va_end;
++            uintptr_t base = __atomic_load_n( &ios_jit_anon_aliases[i].user_va, __ATOMIC_ACQUIRE );
++            uintptr_t end  = __atomic_load_n( &ios_jit_anon_aliases[i].user_va_end, __ATOMIC_ACQUIRE );
+             if (!base || cur < base || cur >= end) continue;
+             if (!ios_jit_anon_aliases[i].jit_rx_alias) continue; /* incomplete registration */
+             if (cur == lo)
+@@ -6204,10 +6219,10 @@ static int ios_jit_anon_alias_lookup_span(uintptr_t fault_addr, uintptr_t *end_o
+     uintptr_t mx = __atomic_load_n( &ios_jit_anon_alias_max_va, __ATOMIC_ACQUIRE );
+     int n, i;
+     if (mn >= mx || fault_addr < mn || fault_addr >= mx) return 0;
+-    n = ios_jit_anon_alias_count;
++    n = __atomic_load_n( &ios_jit_anon_alias_count, __ATOMIC_ACQUIRE );
+     for (i = 0; i < n; i++) {
+-        uintptr_t b = ios_jit_anon_aliases[i].user_va;
+-        uintptr_t e = ios_jit_anon_aliases[i].user_va_end;
++        uintptr_t b = __atomic_load_n( &ios_jit_anon_aliases[i].user_va, __ATOMIC_ACQUIRE );
++        uintptr_t e = __atomic_load_n( &ios_jit_anon_aliases[i].user_va_end, __ATOMIC_ACQUIRE );
+         if (b && fault_addr >= b && fault_addr < e) {
+             if (end_out) *end_out = e;
+             return 1;
+@@ -6222,11 +6237,11 @@ uintptr_t ios_jit_anon_alias_lookup(uintptr_t fault_addr)
+     uintptr_t mx = __atomic_load_n( &ios_jit_anon_alias_max_va, __ATOMIC_ACQUIRE );
+     int n, i;
+     if (mn >= mx || fault_addr < mn || fault_addr >= mx) return 0;
+-    n = ios_jit_anon_alias_count;
++    n = __atomic_load_n( &ios_jit_anon_alias_count, __ATOMIC_ACQUIRE );
+     for (i = 0; i < n; i++) {
+-        uintptr_t b = ios_jit_anon_aliases[i].user_va;
++        uintptr_t b = __atomic_load_n( &ios_jit_anon_aliases[i].user_va, __ATOMIC_ACQUIRE );
+         if (b && fault_addr >= b &&
+-            fault_addr <  ios_jit_anon_aliases[i].user_va_end) {
++            fault_addr < __atomic_load_n( &ios_jit_anon_aliases[i].user_va_end, __ATOMIC_ACQUIRE )) {
+             return ios_jit_anon_aliases[i].jit_rw_alias +
+                    (fault_addr - b);
+         }
+@@ -6240,11 +6255,11 @@ uintptr_t ios_jit_anon_alias_lookup_rx(uintptr_t fault_addr)
+     uintptr_t mx = __atomic_load_n( &ios_jit_anon_alias_max_va, __ATOMIC_ACQUIRE );
+     int n, i;
+     if (mn >= mx || fault_addr < mn || fault_addr >= mx) return 0;
+-    n = ios_jit_anon_alias_count;
++    n = __atomic_load_n( &ios_jit_anon_alias_count, __ATOMIC_ACQUIRE );
+     for (i = 0; i < n; i++) {
+-        uintptr_t b = ios_jit_anon_aliases[i].user_va;
++        uintptr_t b = __atomic_load_n( &ios_jit_anon_aliases[i].user_va, __ATOMIC_ACQUIRE );
+         if (b && fault_addr >= b &&
+-            fault_addr <  ios_jit_anon_aliases[i].user_va_end) {
++            fault_addr < __atomic_load_n( &ios_jit_anon_aliases[i].user_va_end, __ATOMIC_ACQUIRE )) {
+             if (!ios_jit_anon_aliases[i].jit_rx_alias) return 0;
+             return ios_jit_anon_aliases[i].jit_rx_alias +
+                    (fault_addr - b);
+@@ -15214,10 +15229,10 @@ void ios_jit_reclaim_process( void *peb )
+                 if (!ios_jit_anon_aliases[j].user_va) continue;
+                 if (rx >= (uintptr_t)(rx_base + off) && rx < (uintptr_t)(rx_base + off + size))
+                 {
+-                    ios_jit_anon_aliases[j].user_va_end = 0;
++                    __atomic_store_n( &ios_jit_anon_aliases[j].user_va_end, 0, __ATOMIC_RELEASE );
+                     __sync_synchronize();
+                     ios_mono_alias_retire( ios_jit_anon_aliases[j].user_va );  /* ml648: unmap/teardown */
+-                    ios_jit_anon_aliases[j].user_va = 0;
++                    __atomic_store_n( &ios_jit_anon_aliases[j].user_va, 0, __ATOMIC_RELEASE );
+                     aliases_killed++;
+                     killed_here = 1;
+                 }
+@@ -17183,10 +17198,10 @@ static void ios_alias_release_view( const void *base, size_t size )
+                          base, (unsigned long)size, n_dropped );
+             }
+             /* the order the lock-free readers need: no range first, then no key */
+-            ios_jit_anon_aliases[i].user_va_end = 0;
++            __atomic_store_n( &ios_jit_anon_aliases[i].user_va_end, 0, __ATOMIC_RELEASE );
+             __sync_synchronize();
+             ios_mono_alias_retire( uv );
+-            ios_jit_anon_aliases[i].user_va = 0;
++            __atomic_store_n( &ios_jit_anon_aliases[i].user_va, 0, __ATOMIC_RELEASE );
+         }
+         if (dropped_here) {
+             __sync_synchronize();
+@@ -17393,10 +17408,10 @@ static void ios_jit_purge_window( ULONG_PTR base, ULONG_PTR size )
+         dprintf( 2, "[iOS-xrem] anon RWX alias %p..%p purged: its guest window %p is being "
+                     "released\n", (void *)uv, (void *)ios_jit_anon_aliases[i].user_va_end,
+                  (void *)base );
+-        ios_jit_anon_aliases[i].user_va_end = 0;
++        __atomic_store_n( &ios_jit_anon_aliases[i].user_va_end, 0, __ATOMIC_RELEASE );
+         __sync_synchronize();
+         ios_mono_alias_retire( uv );
+-        ios_jit_anon_aliases[i].user_va = 0;
++        __atomic_store_n( &ios_jit_anon_aliases[i].user_va, 0, __ATOMIC_RELEASE );
+         aliases++;
+     }
+     if (aliases) {
+@@ -37259,8 +37274,8 @@ static NTSTATUS allocate_virtual_memory( void **ret, SIZE_T *size_ptr, ULONG typ
+              * alias — discarding the shared entry pages silently zeroes the
+              * pool RX view too (live FEX code/data). MEM_RESET is advisory,
+              * so skipping it is legal. */
+-            extern uintptr_t ios_jit_anon_alias_lookup(uintptr_t fault_addr);
+-            if (!ios_jit_anon_alias_lookup( (uintptr_t)base ))
++            extern int ios_jit_anon_alias_overlaps(void *user_va, size_t size, uintptr_t *base_out, uintptr_t *end_out);
++            if (!ios_jit_anon_alias_overlaps( base, size, NULL, NULL ))
+                 madvise( base, size, MADV_DONTNEED );
+         }
+     }
+@@ -37269,9 +37284,23 @@ static NTSTATUS allocate_virtual_memory( void **ret, SIZE_T *size_ptr, ULONG typ
+         int was_committed = (get_page_vprot( base ) & VPROT_COMMITTED) != 0;
+         int any_committed = 0;   /* ml1077: only FRESH commits may be file-backed (a hole reads as zero) */
+         size_t fresh_bytes = 0;   /* madeira-bcd: the pages of a mixed commit that were not committed (swap-mb counts them) */
+-        { const char *pg; for (pg = base; pg < (const char *)base + size; pg += page_size) if (get_page_vprot( pg ) & VPROT_COMMITTED) { any_committed = 1; break; } }
+-        if (any_committed && ios_swap_fd >= 0 && ios_swap_n)
+-        { const char *pg; for (pg = base; pg < (const char *)base + size; pg += page_size) if (!(get_page_vprot( pg ) & VPROT_COMMITTED)) fresh_bytes += page_size; }
++        {
++            const int count_fresh = (ios_swap_fd >= 0 && ios_swap_n);
++            const char *pg, *end = (const char *)base + size;
++            for (pg = base; pg < end; pg += page_size)
++            {
++                if (get_page_vprot( pg ) & VPROT_COMMITTED)
++                {
++                    any_committed = 1;
++                    if (!count_fresh) break;
++                }
++                else if (count_fresh)
++                {
++                    fresh_bytes += page_size;
++                }
++            }
++            if (!any_committed) fresh_bytes = 0;
++        }
+         if (!(view = find_view( base, size ))) status = STATUS_NOT_MAPPED_VIEW;
+         else if (view->protect & SEC_FILE)   /* madeira-bcd section-view-grow-v1: a grown view's pages are committed already */
+             status = ios_section_view_grown( view ) ? STATUS_SUCCESS : STATUS_ALREADY_COMMITTED;

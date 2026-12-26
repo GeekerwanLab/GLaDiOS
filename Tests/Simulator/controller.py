@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""Exercise GLaDiOS controller navigation on a booted simulator. No real account or device."""
+import argparse
+import json
+import os
+import plistlib
+import subprocess
+import time
+from pathlib import Path
+
+APP_ID = "local.ideck.preview"
+PAGES = ("accounts dock jit memory graphics appearance controls storage dotnet "
+         "vcruntime gecko logs feedback recommended all developer updates about").split()
+GAME = "steam.2358720"
+PANEL = "game.panel.row."
+
+def menus(add):
+    """Walk actual entry points, including the return from each nested screen."""
+    game = "-DeckOpenID "+GAME
+    def options(name, steps, keys, end, portrait=False):
+        add("options-"+name,"game.main","x wait "+"down "*steps+keys,flags=game,
+            end=PANEL+end,portrait=portrait)
+
+    add("card","home.recent."+GAME,"x wait",end="menu.item.play")
+    add("card-return","home.recent."+GAME,"x wait down down a wait b wait",end="home.recent."+GAME)
+    add("organize","game.organize","a wait down",flags=game,end="ideck.collection.name")
+    add("files","game.main","down",flags=game,end="game.files")
+    add("files-portrait","game.files","noop",flags=game,end="game.files",portrait=True)
+    add("organize-return","game.organize","a wait b wait",flags=game,end="game.organize")
+    options("input",6,"a wait a wait b wait b wait","folder.input")
+    options("compatibility",7,"a wait a wait b wait b wait","folder.compatibility",portrait=True)
+    options("config",7,"a wait "+"down "*5+"a wait b wait","config")
+    options("files",8,"a wait","group.saveplace")
+    options("management",9,"a wait","group.library")
+    options("recommended",5,"a wait","latest")
+    confirm="x wait "+"down "*10+"a wait"
+    add("options-confirm","game.main",confirm,flags=game,end="game.ask.no",portrait=True)
+    # Keep values readable on paper and the title visible on the dark confirmation card.
+    paper=game+" -bcd.interface.edition YES -bcd.interface.arcade.dark NO -bcd.appearance.useEditionPalette YES"
+    add("options-paper","game.main","x wait "+"down "*4+"wait",flags=paper,end=PANEL+"cloud",portrait=True)
+    add("options-confirm-paper","game.main",confirm,flags=paper,end="game.ask.no")
+    options("remove",10,"a wait b wait","remove")
+    add("folder-close","game.main","x wait "+"down "*6+"a wait b wait b wait",flags=game,end="game.main")
+    def extended(name,steps,keys,end):
+        add("extended-"+name,"game.main","x wait "+"down "*steps+keys,
+            flags=game+" -DeckFactSample menus",end=PANEL+end)
+    extended("common",0,"noop","group.display")
+    extended("launch",3,"a wait","group.launch")
+    extended("return",3,"a wait down a wait b wait b wait","folder.launch")
+    extended("compatibility",7,"a wait","group.direct3d")
+    components="a wait down down a wait down a wait b wait"
+    extended("components",7,components,"setup.components")
+    extended("windows-return",7,components+" b wait b wait","folder.compatibility")
+    extended("saves",8,"a wait","group.saveplace")
+    extended("management",9,"a wait","group.library")
+
+    add("quick-pair","current","a wait wait",flags="-DeckQuick YES -DeckJITOff YES -DeckUnpaired YES",end="settings.list.jit")
+    add("quick-return","home.continue."+GAME,"up "+"right "*5+"a wait b wait",end="deck.header.quick")
+    add("library-row","library.game."+GAME,"up up right right a wait b wait","library",end="library.tools")
+    add("collection-new","library.tools","a wait "+"down "*4+"a wait wait b wait","library",end="library.tools")
+    launcher="a wait "+"down "*6+"a wait wait"
+    add("launcher","library.tools",launcher,"library",end="library.launcher.install",portrait=True)
+    add("launcher-return","library.tools",launcher+" b wait","library",end="library.tools")
+    add("library-scope","library.scope.type.installed","a wait down up","library",end="library.scope.type.installed")
+    add("library-mac","library.scope.type.pinned","right a wait down a wait b wait up","library",
+        end="library.scope.type.nativeMac",portrait=True)
+    add("library-mac-list","library.scope.type.nativeMac","a wait down down down down wait","library",
+        "-DeckMacStores YES -ideck.library.list YES")
+    add("library-mac-search","library.scope.type.nativeMac","a wait down","library",
+        "-DeckMacStores YES -DeckSearch 星际探险","library.game.gog.901",portrait=True)
+    add("library-mac-empty","library.scope.type.nativeMac","a wait","library",
+        "-BCDEmpty YES","library.scope.type.nativeMac",portrait=True)
+    add("library-sort","library.filter","a wait down a "+"down "*4+"a "+"down "*12+"a wait",
+        "library",end="deck.filter.sort.title")
+    add("library-search","library.game."+GAME,"y wait b wait","library",end="library.scope.type.all")
+    add("library-search-portrait","library.scope.type.installed","a y wait b wait down up","library",
+        end="library.scope.type.installed",portrait=True)
+    add("library-last","library.scope.type.all","right "*6+"wait","library",
+        end="library.scope.type.needsAttention",portrait=True)
+    add("library-empty","library.search","down down a wait",flags="-DeckSearch nomatch12345",
+        end="library.game."+GAME,portrait=True)
+    add("library-portrait","library.game."+GAME,"up up right a wait b wait","library",end="library.filter",portrait=True)
+    add("shop-return","store.search","b wait","store","-DeckShopSynthetic YES -DeckShopTerm test","store.search")
+    add("shop-categories","store.category.top_sellers","right right right wait","store","-DeckShopSynthetic YES",
+        "store.category.coming_soon",portrait=True)
+    add("download-cancel","downloads.storage","down right a wait b wait","downloads")
+    add("directory","settings.list.memory","rb rb rb rb lb",section="memory",end="settings.list.logs")
+    add("directory-vpn","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery ｖｐｎ",end="settings.list.jit")
+    add("directory-bar","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 悬浮栏",end="settings.list.controls")
+    add("directory-empty","settings.directory.search","down wait",flags="-DeckSettings YES -DeckDirectoryQuery developer",
+        end="settings.directory.advanced")
+    add("directory-advanced","settings.directory.search","down a wait",flags="-DeckSettings YES -DeckDirectoryQuery DXVK",
+        end="settings.all.search")
+    add("directory-search","settings.list.controls","y wait b wait",section="controls",end="settings.list.controls")
+    readout="right "+"down "*5+"a wait "
+    add("directory-readout","settings.list.developer",readout+"down b wait",
+        section="developer",end="settings.developer.readout",portrait=True)
+    add("directory-players","settings.list.developer",readout+"down down wait",
+        section="developer",end="controllers.players.0.assign",portrait=True)
+    add("directory-players-wide","settings.list.developer",readout+"down "*13+"wait up wait",
+        section="developer",end="controllers.players.reset")
+    add("directory-return","settings.list.accounts","rb a wait b wait",flags="-DeckSettings YES",
+        end="settings.list.recommended",portrait=True)
+    add("directory-clear","current","b wait",flags="-DeckSettings YES -DeckDirectoryQuery 帧率",
+        end="settings.list.graphics")
+
+def check_menu(name,report,ids):
+    actions=set(report["actions"])
+    def targets(prefix):
+        return {key[len(prefix):] for key in actions if key.startswith(prefix)}
+
+    if name=="quick":
+        rows=targets("deck.quick.")
+        verify({"jit","import"} <= rows <= {"jit","import","return","desktop","cloud"},rows)
+    elif name=="tools":
+        rows=targets("deck.tools.")
+        verify({"import","refresh","new"} <= rows and not rows & {"view","shop"},rows)
+    elif name=="card":
+        verify(targets("menu.item.")=={"play","page","deck.favorite","deck.arrange"},actions)
+    elif name=="organize":
+        verify("ideck.collection.favorite" not in actions,actions)
+    elif name=="game-options":
+        rows=targets(PANEL)
+        verify(rows=={"group.display","group.controls","group.start","group.sound","cloud","recommended",
+                      "folder.input","folder.compatibility","folder.files","folder.management","remove"},rows)
+    elif name=="options-input":
+        verify(PANEL+"group.aim" in ids and PANEL+"aim-zone" in ids,ids)
+    elif name=="options-compatibility":
+        verify(PANEL+"group.direct3d" in ids and PANEL+"anisotropy" in ids,ids)
+    elif name=="options-files":
+        verify({"backup","restore","repair","mods"} <= targets(PANEL),actions)
+    elif name=="options-management":
+        verify({"compatibility-reports","report","shortcut","group.help"} <= targets(PANEL),actions)
+    elif name=="extended-common":
+        verify("folder.launch" in targets(PANEL) and len(targets(PANEL))==11,actions)
+    elif name=="extended-launch":
+        verify(targets(PANEL)=={"group.launch","group.start"},actions)
+    elif name=="extended-return":
+        verify(ids.count(PANEL+"group.start")>=2 and PANEL+"group.launch" in ids,ids)
+    elif name=="extended-compatibility":
+        verify({"group.windows","group.desktop"} <= targets(PANEL) and "group.components" not in targets(PANEL),actions)
+    elif name in ("extended-components","extended-windows-return"):
+        verify(PANEL+"setup.dll.d3dx" in ids and ids.count(PANEL+"setup.components")>=2,ids)
+        if name=="extended-windows-return":
+            verify(ids.count(PANEL+"group.windows")>=2,ids)
+    elif name=="extended-saves":
+        verify({"group.savebackups","backup","restore"} <= targets(PANEL),actions)
+    elif name=="extended-management":
+        verify({"group.dlc","group.version","group.help"} <= targets(PANEL),actions)
+    elif name=="options-recommended":
+        verify("reset" in targets(PANEL),actions)
+    elif name=="options-config":
+        verify("game.panel.save" in ids,ids)
+    elif name=="options-remove":
+        verify("game.ask.no" in ids and "game.ask.yes" not in ids,ids)
+    elif name=="library-row":
+        verify(ids[1:5]==["library.scope.type.all","library.view","library.filter","library.tools"],ids)
+        verify("library.order" not in actions,actions)
+    elif name=="collection-new":
+        verify("deck.tools.new" in ids and "ideck.collection.name" in ids,ids)
+    elif name in ("launcher","launcher-return"):
+        verify("deck.tools.launcher.battlenet" in ids and "library.launcher.install" in ids,ids)
+    elif name=="library-sort":
+        verify("deck.filter.clear" in ids and "deck.filter.clear" not in actions,ids)
+    elif name=="library-mac":
+        verify(ids[1]=="library.scope.type.nativeMac" and "game.main" in ids,ids)
+        verify(ids[4]==ids[8]=="library.game.steam.620",ids)
+        verify(targets("library.game.")=={"steam.620","steam.367520"},actions)
+    elif name=="library-mac-list":
+        # The lazy list may not have created the fourth row until we scroll.
+        games=[s["id"] for s in report["steps"] if s["key"]=="down"]
+        verify(set(games)=={"library.game."+s for s in ("steam.620","steam.367520","gog.901","epic.Forest")},games)
+    elif name=="library-mac-search":
+        verify(targets("library.game.")=={"gog.901"},actions)
+        x,y,w,h=report["initial"]["deck.header.tab.downloads"]
+        sx,sy,_,sh=report["initial"]["deck.header.search"]
+        verify(x+w<=sx or y>=sy+sh or y+h<=sy,report["initial"])
+        footer=report["frames"]["deck.header.tab.library"][1]
+        _,y,_,h=report["frames"][ids[-1]]
+        verify(footer<=y or y+h<=footer,report["frames"])
+    elif name=="library-mac-empty":
+        verify("library.empty" in actions and not targets("library.game."),actions)
+    elif name=="library-empty":
+        verify("library.empty" in ids,ids)
+    elif name=="shop-return":
+        verify("store.clear" in report["initial"] and not actions & {"store.clear","store.library","store.refresh"},actions)
+    elif name=="download-cancel":
+        verify(ids[2].endswith(".cancel") and ids[3]=="menu.ask.no" and ids[-1]==ids[2],ids)
+    elif name=="directory":
+        verify(ids[1:5]==["settings.list."+k for k in ("recommended","appearance","logs","accounts")],ids)
+        verify(targets("settings.list.")==set(PAGES)-{"developer"},actions)
+    elif name in ("directory-vpn","directory-bar"):
+        verify(targets("settings.list.")=={ids[-1].split(".")[-1]},actions)
+    elif name=="directory-empty":
+        verify(not targets("settings.list."),actions)
+    elif name=="directory-clear":
+        verify(ids[0]=="settings.list.graphics" and "settings.list.accounts" in actions,ids)
+    elif name=="directory-search":
+        verify("settings.directory.search" in ids,ids)
+    elif name=="directory-readout":
+        verify("controllers.done" in ids and "controllers.watch" in ids,ids)
+    elif name=="directory-players-wide":
+        rows=[f"controllers.players.{i}.{key}" for i in range(4) for key in ("assign","rumble")]
+        start=ids.index("controllers.watch")
+        verify(ids[start+1:start+9]==rows and ids[start+9:start+12]==[
+            "controllers.players.touch","controllers.players.reset","controllers.mapping"],ids)
+
+def sim(*args):
+    return subprocess.check_output(["xcrun","simctl",*map(str,args)],text=True,timeout=40).strip()
+
+def verify(test, msg):
+    if not test:
+        raise AssertionError(msg)
+
+def visible(report,bottom=0):
+    _,_,width,height=report["viewport"]
+    last=report["steps"][-1]
+    verify(last["active"] and last["frame"],("missing focus",last))
+    x,y,w,h=last["frame"]
+    verify(min(w,h)>0 and min(x,y)>=-1 and x+w<=width+1 and y+h<=height-bottom+1,
+           ("clipped",last["id"],last["frame"],report["viewport"],bottom))
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app",type=Path,required=True)
+    parser.add_argument("--device",required=True,help="UDID of a booted simulator")
+    parser.add_argument("--out",required=True,type=Path,help="New directory for JSON and optional images")
+    parser.add_argument("--sections",action="store_true",help="Also walk every default settings section")
+    parser.add_argument("--screens",action="store_true")
+    parser.add_argument("--portrait-sections",action="store_true",help="Walk the compact vertical forms and the developer page")
+    parser.add_argument("--system-language",choices=("zh-Hans","en"),default="zh-Hans",
+                        help="Set only the preview process language and locale, never the device.")
+    parser.add_argument("--layouts",action="store_true",help="Include the top and end of settings pages")
+    parser.add_argument("--menus",action="store_true",help="Check shortcuts, grouped options, search, back and cancellation")
+    parser.add_argument("--only",help="Test name or comma-separated names")
+    args=parser.parse_args()
+    device=args.device
+    booted=json.loads(sim("list","devices","booted","-j"))["devices"]
+    verify(any(item['udid']==device for group in booted.values() for item in group),"Choose a booted simulator")
+    verify(plistlib.loads((args.app/"Info.plist").read_bytes())["CFBundleIdentifier"]==APP_ID,"Preview app only")
+    sim("install",device,args.app)
+    file=Path(sim("get_app_container",device,APP_ID,"data"))/"Library/Caches/IDeckWalk.json"
+    args.out.mkdir(mode=0o700,parents=True,exist_ok=False)
+    tests=[]
+    def add(name,seed,keys,tab="home",flags="",end=None,section=None,portrait=False):
+        tests.append((name,tab,seed,keys,flags,end,section,portrait))
+
+    add("home","home.recent."+GAME,"down",end="home.library")
+    add("header","home.continue."+GAME,"up "+"right "*6,end="deck.header.settings")
+    add("downloads","downloads.storage","down","downloads","-DeckNoDownloads YES","downloads.library")
+    add("shop","store.game.1","right down","store","-DeckShopSynthetic YES","store.game.4")
+    add("shop-links","store.game.1","up up right right up","store","-DeckShopSynthetic YES","deck.header.settings")
+    add("shop-timeout","store.retry","right left","store","-DeckShopFailure timeout","store.retry")
+    add("library","library.game."+GAME,"down "*5,"library","-DeckLongName YES")
+    add("tools","library.filter","right a wait down","library",end="deck.tools.refresh")
+    add("quick","current","down "*15,flags="-DeckQuick YES -DeckJITOff YES -DeckConfigured YES",end="deck.quick.import")
+    add("filter","library.filter","a wait "+"down "*5+"a "+"down "*10,"library",end="deck.filter.clear")
+    add("collection","game.main","y y down down down down",flags="-DeckOpenID "+GAME,end="game.organize")
+    add("star","game.main","up right",flags="-DeckOpenID "+GAME,end="game.favorite")
+    for kind in ("download","custom","automatic"):
+        add("facts-"+kind,"game.main","down "*6+"wait",flags="-DeckOpenID "+GAME+" -DeckFactSample "+kind,
+            end="game.store",portrait=True)
+    add("game-options","game.main","x wait "+"down "*11,flags="-DeckOpenID "+GAME)
+    add("cpu","settings.memory.background-sound","up up up down down left",section="memory",end="settings.list.memory")
+    add("edit","settings.memory.background-cpu","a right b left",section="memory",end="settings.list.memory")
+    add("storage","settings.list.storage","right down down",section="storage",end="settings.storage.external-add")
+    add("sidebar","settings.list.memory","down "*18,section="memory",end="settings.list.about")
+    add("advanced","settings.list.all","right "+"down "*32,section="all")
+    add("portrait","current","right "+"down "*13,section="jit",portrait=True)
+    prompts={"auto":("","连接并开启 JIT"),"manual":("-DeckManual YES","连接 VPN 并开启 JIT"),
+             "unpaired":("-DeckUnpaired YES","查看配对步骤"),"conflict":("-DeckConflict YES","检查 VPN 连接")}
+    for mode,(flag,_) in prompts.items():
+        add(mode,"settings.jit.enable","noop",flags="-DeckJITOff YES -DeckConfigured YES "+flag,section="jit")
+    add("cpu-left","settings.memory.background-cpu","left",section="memory",end="settings.list.memory")
+    add("cpu-confirm","settings.memory.background-cpu","a right a left",section="memory",end="settings.list.memory")
+    add("cpu-touch","settings.memory.background-cpu","a touch",section="memory")
+    add("memory-start","current","down down down down a wait",portrait=True,end="ideck.memory.check",
+        flags="-DeckMemoryStartup YES -DeckMemoryProfile unknown -ideck.memoryGuide.shownBuild previous")
+    add("memory-granted","home.recent."+GAME,"down",end="home.library",
+        flags="-DeckMemoryStartup YES -DeckMemoryProfile granted")
+    add("memory-guide","settings.memory.memoryGuide","a wait down a wait",section="memory",
+        flags="-DeckMemoryProfile missing",end="ideck.memory.mac",portrait=True)
+    add("memory-game","game.fix.memory","a wait down down a wait",
+        flags="-DeckOpenID "+GAME+" -DeckMemoryProfile stripped",end="ideck.memory.windows")
+    add("memory-back","settings.memory.memoryGuide","a wait down down down a wait b wait",section="memory",
+        flags="-DeckMemoryProfile unknown",end="settings.memory.memoryGuide")
+    add("memory-quick","deck.quick.memory","a wait wait",flags="-DeckQuick YES -DeckMemoryProfile missing",
+        end="settings.list.memory")
+    add("play-bar","settings.controls.deckBar","a wait a wait down up",section="controls",end="settings.controls.deckBar")
+    add("theme","settings.appearance.profile","noop",section="appearance",end="settings.appearance.profile")
+    add("sleeves","library.game."+GAME,"noop","library","-DeckTestSleeves YES",end="library.game."+GAME)
+    if args.menus:
+        menus(add)
+    if args.sections:
+        for page in PAGES:
+            add("page-"+page,"settings.list."+page,"right "+"down "*10,section=page)
+    if args.portrait_sections:
+        for page in PAGES:
+            add("vertical-"+page,"settings.list."+page,"right "+"down "*15,section=page,portrait=True)
+    if args.layouts:
+        for page in PAGES:
+            add("start-"+page,"settings.list."+page,"right",section=page)
+            if page in {"accounts","dock","jit","graphics","memory","appearance","controls","storage","feedback","logs"}:
+                add("end-"+page,"settings.list."+page,"right "+"down "*24,section=page)
+    if args.only:
+        wanted=set(args.only.split(","))
+        tests=[t for t in tests if t[0] in wanted]
+        verify(len(tests)==len(wanted),"Unrecognized test")
+    errors=[]
+    for name,tab,seed,keys,flags,end,section,portrait in tests:
+        try:
+            # Drop only the previous probe's result. Never accept an old file.
+            file.unlink(missing_ok=True)
+            if section:
+                flags+=" -DeckSection "+section
+            steps=keys.split()
+            sim("launch","--terminate-running-process",device,APP_ID,"-BCDTab",tab,
+                "-AppleLanguages","("+args.system_language+")","-AppleLocale",
+                {"en":"en_US","zh-Hans":"zh_CN"}[args.system_language],"-BCDOrientation",
+                "portrait" if portrait else "landscape","-DeckWalk",",".join(steps),
+                "-DeckSeed",seed,"-DeckGap","144" if len(steps)>14 else "255",*flags.split())
+            until=time.monotonic()+23+len(steps)*.5
+            while time.monotonic()<until:
+                if file.exists():
+                    report=json.loads(file.read_bytes())
+                    if report.get("done"):break
+                time.sleep(.16)
+            else:
+                raise RuntimeError("no completed trace")
+            (args.out/(name+".json")).write_text(json.dumps(report,ensure_ascii=False,indent=2))
+            if args.screens:
+                sim("io",device,"screenshot",args.out/(name+".png"))
+            path=report["steps"]
+            ids=[step["id"] for step in path]
+            last=ids[-1]
+            if end:verify(last==end,(end,ids))
+            check_menu(name,report,ids)
+            if name=="memory-granted":
+                verify(not any(k.startswith("ideck.memory.") for k in report["actions"]),ids)
+            elif name=="memory-back":
+                verify("ideck.memory.phone" in ids,ids)
+            elif name=="header":
+                frames=[report["frames"]["deck.header.tab."+tab] for tab in ("home","library","store","downloads")]
+                width=report["shellWidth"]
+                verify(width>0,"no shell width")
+                verify(abs(frames[0][0]+frames[-1][0]+frames[-1][2]-width)<=3,("off center",frames,width))
+                verify(ids[-4:-1]==["deck.header.search","deck.header.quick","deck.header.settings"],ids)
+            elif name=="shop":
+                verify(ids[1]=="store.game.2",ids)
+                f=[report["initial"]["store.game."+str(i)] for i in (1,2,3)]
+                verify(f[0][1]==f[1][1] and f[1][0]>f[0][0] and f[2][1]>f[1][1],f)
+            elif name=="shop-timeout":
+                verify(ids[1]=="store.browser" and ids[2]=="store.retry",ids)
+            elif name=="collection":
+                n=[p["favorites"] for p in path[:3]]
+                verify(n[0]==n[2] and abs(n[0]-n[1])==1,n)
+                verify(any("收藏" in h for h in path[0]["hints"]),path[0])
+                verify(report["frames"]["game.back"][1]==report["initial"]["game.back"][1],"floating back moved")
+            elif name=="cpu":
+                verify(ids[1:4]==["settings.memory.background-"+k for k in ("cpu","download","game")],ids)
+                verify(not any(s["editing"] for s in path),ids)
+                verify(all(not s["cpuWrites"] for s in path),path)
+            elif name in ("edit","cpu-confirm"):
+                verify([s["editing"] for s in path[:5]]==[False,True,True,False,False],path)
+                verify([s["cpuWrites"] for s in path[:5]]==[[],[],["65"],["65"],["65"]],path)
+            elif name=="play-bar":
+                verify([p["id"] for p in path if p["key"]=="down"]==["settings.controls.touch"],ids)
+                state=[p["playBar"] for p in path if p["key"] in {"initial","wait"}]
+                verify(state[0]==state[2] and state[1]!=state[0] and not any(p["editing"] for p in path),state)
+            elif name=="cpu-left":
+                verify(all(not s["editing"] and not s["cpuWrites"] for s in path),path)
+            elif name=="cpu-touch":
+                verify(path[1]["editing"] and not path[-1]["editing"] and not path[-1]["active"],path)
+                verify(not path[-1]["cpuWrites"],path)
+            elif name=="library":
+                verify(last.startswith("library.game.") and last!=seed and len(set(ids))>=4,ids)
+            elif name=="advanced":
+                verify(last.startswith("settings.all.key.") and len(set(ids))>=30,ids)
+            elif name=="game-options":
+                verify(last.startswith("game.panel.") and len(set(ids))>=9,ids)
+            elif name in prompts:
+                verify(path[0]["prompt"]==prompts[name][1],path[0])
+            if section and (name.startswith(("page-","start-","end-","vertical-")) or name=="portrait"):
+                verify(last.startswith("settings."+section+"."),ids)
+            if section:
+                verify("settings.done" not in report["actions"],report["actions"])
+            if name!="cpu-touch":visible(report,35 if name in {"library","sidebar","advanced","collection"} else 0)
+            print("PASS",name,last,path[-1]["frame"],flush=True)
+        except Exception as e:
+            errors.append(name)
+            print("FAIL",name,str(e)[:260],flush=True)
+    print(len(tests)-len(errors),"passed of",len(tests),flush=True)
+    if errors:raise SystemExit("Failed: "+", ".join(errors))
+
+if __name__=="__main__":
+    os.umask(0o077)
+    main()

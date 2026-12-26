@@ -1,0 +1,404 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Install the GLaDiOS game overlay without replacing session or input services."""
+
+
+def integrate(read, files, replace, section):
+    # The row types and the shared controls still serve other native screens.
+    section('BCDInGameMenu', '// The in-game menu:', '// MARK: - Small controls',
+            '// Session UI lives in GLaDiOS/App/Views/DeckSessionMenu.swift.\n\n')
+    session = 'BCDSession'
+    replace(session, '    var initialTab: BCDSessionTab',
+            '    var openedWithPad = false\n    var initialTab: BCDSessionTab')
+    section(session, '                    // The top right corner,', '                if let menu = hud.menu',
+            '''                    DeckPlayLive(viewport: geo.size, insets: insets, report: {
+                        menuButton = ($0, geo.size)
+                        actions.menuButtonFrame($0)
+                    }, menu: actions.openMenu)
+                    .opacity(hud.menu == nil ? 1 : 0)
+                    .allowsHitTesting(hud.menu == nil)
+                    .accessibilityHidden(hud.menu != nil)
+                }
+''')
+    section(session, '/// A part a finger can move,', '/// The live log over the game:', '')
+    replace(session, 'BCDInGameMenu(model: menu, insets: insets)\n                        .transition(.opacity)',
+            '''BCDInGameMenu(model: menu, insets: insets)
+                        .transition(reduceMotion ? .opacity : .move(edge: geo.size.width < 660 && geo.size.height > geo.size.width ? .bottom : .leading).combined(with: .opacity))''')
+    replace(session, '    @ObservedObject var hud: BCDSessionHUDModel',
+            r'''    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject var hud: BCDSessionHUDModel''')
+    live = 'BCDSessionLive'
+    replace(live, '    private var menuSource: BCDLibraryMenuSource?',
+            '    private var menuSource: BCDLibraryMenuSource?\n    private var fromPad = false')
+    replace(live, '        let menu = BCDSessionMenuModel(source: source)',
+            '''        let menu = BCDSessionMenuModel(source: source)
+        menu.openedWithPad = fromPad
+        fromPad = false''')
+    replace(live, '            if model.menu { model.menu = false } else { model.showMenu() }',
+            '''            fromPad = !model.menu
+            if model.menu { model.menu = false } else { model.showMenu() }''')
+    replace(live, '    func openMenu() { model.showMenu() }',
+            '    func openMenu() { fromPad = false; model.showMenu() }')
+    # A stuck Steam client can stop posting events before its own timeout.
+    # Expose the existing graceful quit path, never interrupt an installer,
+    # a sign-in prompt, licence checks or a game that has already started.
+    start = 'BCDStartingScreen'
+    # The library's restart alert can be behind the full-screen Windows
+    # session. Mirror the existing install-only deadline on the visible screen.
+    section('DockInstallers', '    static func closingCountdown(now: Date = Date()) -> String {',
+            "    /// madeira-bcd: the game's lines a session",
+            r'''    private static var deckEAProgress = DeckEAInstallProgress()
+    private(set) static var waitingForEA = false
+    static func resetInstallProgress() {
+        deckEAProgress = DeckEAInstallProgress()
+        waitingForEA = false
+        finishedAt = nil
+    }
+    static func pendingUpdate(_ results: DockInstallScripts.Results, drive: URL, now: Date) -> String? {
+        if installsOnly, runsEAAppInstaller, results.ended,
+           sessionPrograms.enumerated().contains(where: { index, process in
+               DockInstallScripts.isEAAppInstaller(process.executable) &&
+               results.exits[index + 1].map(DockInstallScripts.Results.succeeded) == true
+           }) {
+            let message = deckEAProgress.pending(drive: drive, now: now, finishedAt: &finishedAt)
+            waitingForEA = message != nil
+            return message
+        }
+        if finishedAt == nil { finishedAt = now }
+        return nil
+    }
+    static func restartDue(now: Date = Date()) -> Bool {
+        guard installsOnly, let done = finishedAt else { return false }
+        return now.timeIntervalSince(done) >= Double(restartOfferDelay)
+    }
+    static func closingCountdown(now: Date = Date()) -> String {
+        guard let done = finishedAt, installsOnly else { return closingWords }
+        if restartDue(now: now) { return "安装流程已结束。请关闭并重新打开 GLaDiOS，再启动游戏。" }
+        let left = restartOfferDelay - Int(max(0, now.timeIntervalSince(done)))
+        return "GLaDiOS 正在保存安装配置。若本次会话没有自动结束，\(left) 秒后可手动关闭 GLaDiOS。"
+    }
+''')
+    replace('DockInstallers',
+            '    nonisolated static let closingWords = "This session is closing now. Wait until BCD asks you to restart it."',
+            '    nonisolated static let closingWords = "正在结束本次安装，请等待 GLaDiOS 提示重启。"')
+    replace('DockInstallers', 'note = nil; finishedAt = nil; logged = []',
+            'note = nil; resetInstallProgress(); logged = []')
+    replace('DockInstallers', '            finishedAt = Date()\n', '')
+    replace('DockInstallers', '        allSucceeded = total > 0 && succeeded == total',
+            '''        if let update = pendingUpdate(results, drive: systemDrive(drive), now: now) {
+            allSucceeded = false
+            return update + failures
+        }
+        allSucceeded = total > 0 && succeeded == total''')
+    replace('DockInstallers', '    static func restartNotice(_ ended: String?) -> String {',
+            '''    static func restartNotice(_ ended: String?) -> String {
+        if waitingForEA {
+            return "本次安装会话已结束，暂时无法确认 EA app 更新完成。请重开 GLaDiOS 检查。如果无法启动，可在游戏详情的「首次安装」中选择下次重新运行。"
+        }''')
+    replace('DockInstallers', r'return "Done with the one-time installs: \(succeeded) of \(total) succeeded." + failures',
+            r'return "首次安装共 \(total) 项，成功 \(succeeded) 项。" + failures')
+    replace('MadeiraDockModel', '''if DockInstallers.installsOnly, running, !offered, let finished = DockInstallers.finishedAt,
+                   Date().timeIntervalSince(finished) >= Double(DockInstallers.restartOfferDelay) {''',
+            '''if offered, DockInstallers.waitingForEA {
+                    offered = false
+                    LibraryModel.shared.restartNotice = nil
+                }
+                if running, !offered, DockInstallers.restartDue() {''')
+    replace('MadeiraDockModel', 'let ended = DockInstallers.poll(drive: MadeiraDock.drive) ?? "已完成首次安装。"',
+            '''let ended = DockInstallers.poll(drive: MadeiraDock.drive) ?? "已完成首次安装。"
+                    guard DockInstallers.restartDue() else { offered = false; continue }''')
+    replace('MadeiraDockModel', 'the session still runs 45 s after the installs ended (a program they started); the restart is offered now',
+            'the installer session is ready for a restart')
+    replace(start, '    var canClose = false',
+            '''    var canClose = false
+    var installRestartDue = false
+    var canRestartInstall: Bool {
+        installRestartDue && step == .installing && failure == nil &&
+            notes.contains { $0.id == "restart" } &&
+            !notes.contains { $0.id == "attention" }
+    }
+    var canStopSignIn: Bool {
+        step == .signingIn && canShowDesktop && failure == nil &&
+            notes.contains { $0.id == "signin-slow" } &&
+            !notes.contains { $0.id == "attention" || $0.id == "offline" }
+    }''')
+    replace(start, 'case toggleLog, showDesktop, showGame, close, skip',
+            'case toggleLog, showDesktop, showGame, close, skip, stopSignIn, restartInstall')
+    replace(start, '    @ObservedObject var feed: BCDStartingFeed',
+            '''    @ObservedObject var feed: BCDStartingFeed
+    @State private var confirmingRestart = false
+    @State private var confirmingStop = false''')
+    replace(start, 'Text(info.step.word)', 'Text(info.canRestartInstall ? "请重开 GLaDiOS" : info.step.word)')
+    replace(start, 'let any = info.canClose ||', 'let any = info.canRestartInstall || info.canClose ||')
+    replace(start, '            if info.canClose { pill("Close session"',
+            '''            if info.canRestartInstall {
+                pill("关闭 GLaDiOS", "power", primary: true) { confirmingRestart = true }
+                    .alert("结束安装会话并关闭 GLaDiOS？", isPresented: $confirmingRestart) {
+                        Button("继续等待", role: .cancel) {}
+                        Button("关闭 GLaDiOS", role: .destructive) { act(.restartInstall) }
+                    } message: {
+                        Text("安装程序已结束。关闭后，请从主屏幕重新打开 GLaDiOS，再启动游戏。")
+                    }
+            }
+            if info.canStopSignIn {
+                pill("取消启动", "xmark.circle") { confirmingStop = true }
+                    .alert("取消本次启动？", isPresented: $confirmingStop) {
+                        Button("继续等待", role: .cancel) {}
+                        Button("请求退出", role: .destructive) { act(.stopSignIn) }
+                    } message: {
+                        Text("将请求关闭这次启动。若 45 秒后仍无响应，可在游戏菜单中选择「立即结束游戏」。")
+                    }
+            }
+            if info.canClose { pill("Close session"''')
+    replace(live, '        startingGame = nil\n', '        startingGame = nil\n        dockSignInSince = nil\n')
+    replace(live, '            if let note = DockInstallers.note { info.notes.append',
+            '''            info.installRestartDue = DockInstallers.restartDue()
+            if DockInstallers.finishedAt == nil, let note = DockInstallers.note { info.notes.append''')
+    replace(live, '        case .showDesktop: dock.showDesktop(model)',
+            '''        case .restartInstall:
+            // A late confirmation must not terminate a new start or a game.
+            guard model.current != nil, model.launching, dock.active, !dock.attention,
+                  hud.starting?.info.canRestartInstall == true,
+                  startingInfo().canRestartInstall else { return }
+            BCDSessionRecorder.closingOnPurpose()
+            exit(0)
+        case .stopSignIn:
+            // Re-check after the confirmation. The client could have answered
+            // while the dialog was open. Never force-end on a timer.
+            guard model.current != nil, model.launching, dock.active, !dock.attention,
+                  hud.starting?.info.canStopSignIn == true, startingInfo().canStopSignIn,
+                  BCDDockStart.signingIn(MadeiraDock.pollReport().fields) else { return }
+            dock.showDesktop(model)
+            if !model.launching { model.requestQuit() }
+        case .showDesktop: dock.showDesktop(model)''')
+    replace(live, 'text: BCDDockStart.signInSlowText, tone: .warm',
+            'text: "Steam 暂未回应，可能是连接较慢或客户端无响应。可继续等待，或取消启动后重试。", tone: .warm')
+    # One guarded removal: there must not be an old tappable bar underneath.
+    controls = 'BCDTouchControls'
+    marker = '// MARK: - The bar over a game outside the library'
+    base = read(controls)
+    if base.count(marker) != 1 or not base.split(marker)[1].strip().endswith('}'):
+        raise ValueError('Unexpected touch play bar')
+    files[controls] = base.split(marker)[0].rstrip() + '\n'
+
+    content = 'ContentView'
+    replace(content, '    @Published var sessionPanel = false',
+            '''    // The picker spans the handoff from play to the editor window.
+    @Published var deckPicking = false
+    var deckBarRect = CGRect.zero
+    @Published var sessionPanel = false''')
+    section(content, '        // Top bar: three 44pt buttons', '        guard visible, !BCDTouchFeel.controlsHidden',
+            '        if topBar && deckBarRect.contains(p) { return true }\n')
+    touch = 'BCDTouchLive'
+    section(touch, "/// TouchControlsOverlay's top bar:", 'struct BCDTouchChromeLive:',
+            '/// Desktop shortcuts plus the shared picker and editor for both session types.\n')
+    replace(touch, '    @State private var picking = false\n', '')
+    replace(touch, 'if model.editing && picking {', 'if model.editing && model.deckPicking {')
+    replace(touch, '                    picking = false\n                    live.endPicking()',
+            '                    model.deckPicking = false\n                    live.endPicking()')
+    replace(touch, '                    picking = false\n                    if !openedEditor',
+            '                    model.deckPicking = false\n                    if !openedEditor')
+    section(touch, '                BCDTouchPlayBar(visible:', '/// The touch controls\' section of an in-game',
+            '''                DeckPlayLive(viewport: geo.size, insets: BCDTouchSafeArea.insets(),
+                             report: { model.deckBarRect = $0 }, menu: { model.sessionPanel = true })
+                    .opacity(model.sessionPanel ? 0 : 1)
+                    .allowsHitTesting(!model.sessionPanel)
+                    .accessibilityHidden(model.sessionPanel)
+            }
+        }
+        .onChange(of: model.editing) { _, editing in
+            if !editing && model.deckPicking { model.deckPicking = false }
+        }
+    }
+}
+
+''')
+    editor = 'BCDTouchEditor'
+    replace(editor, '    private static let barSpace = 60.0', '    private static let barSpace = 72.0')
+    section(editor, '    private var bar: some View {', '    // MARK: Layouts panel',
+            '''    private var bar: some View {
+        DeckEditBar(available: screen.width - insets.leading - insets.trailing,
+                    hasLayouts: state.layouts.enabled, showingLayouts: layoutsOpen && state.selected == nil,
+                    changed: state.changed, add: {
+            layoutsOpen = false
+            actions.add()
+        }, layouts: {
+            actions.select(nil)
+            layoutsOpen.toggle()
+        }, revert: actions.revert, done: actions.done)
+    }
+
+''')
+
+    # Keep the layout list's unsaved-edit and read-only guards. Default to
+    # cancel for replacement, just as for deletion and the session quit sheet.
+    layouts = 'BCDTouchLayouts'
+    replace(layouts, 'focusPrefix + (layouts.readOnly ? ".confirm.replace" : ".confirm.keep")',
+            'focusPrefix + ".confirm.cancel"')
+    replace(layouts, '@MainActor protocol BCDTouchMenuActions: BCDTouchLayoutActions {',
+            '''@MainActor protocol BCDTouchMenuActions: BCDTouchLayoutActions {
+    var menuState: BCDTouchMenuState { get }''')
+    section(layouts, '            Toggle(isOn: Binding(get: { state.visible }', '            if state.visible {',
+            '''            DeckPadToggle(visible: state.visible, prefix: focusPrefix) { actions.setVisible(!actions.menuState.visible) }
+''')
+    replace(layouts, 'private struct BCDTouchStepperModifier: ViewModifier {',
+            '''private struct BCDTouchStepperModifier: ViewModifier {
+    @EnvironmentObject private var focus: BCDFocus''')
+    replace(layouts, '            .bcdFocusable(id, cornerRadius: 14) {}',
+            '''            .bcdFocusable(id, cornerRadius: 12) {
+                focus.deckAdjusting = focus.deckAdjusting == id ? nil : id
+            }''')
+    replace(layouts, '                .tint(BCDStyle.fuchsia)', '                .tint(DeckInk.active)')
+    replace(layouts, '                .frame(minHeight: 40)', '                .frame(minHeight: 44)')
+    replace(layouts, '                BCDTouchPanelButton(title: "Edit controls", symbol: "slider.horizontal.3", prominent: true) { edit() }\n                    .bcdTouchFocus(focusPrefix, "edit", radius: 21) { edit() }',
+            '''                Button(action: edit) {
+                    Label("编辑虚拟手柄", systemImage: "slider.horizontal.3").font(.headline)
+                        .foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 46)
+                        .background(DeckInk.blue, in: RoundedRectangle(cornerRadius: 11))
+                }
+                .buttonStyle(DeckPress())
+                .bcdTouchFocus(focusPrefix, "edit", radius: 11, action: edit)''')
+
+    # Toolbar width changes in place as touch controls are shown/hidden.
+    # An explicit HUD position is still the player's choice.
+    replace('BCDHUDLive', 'Int(model.menuButtonRect.minX), Int(model.menuButtonRect.minY)]',
+            'Int(model.menuButtonRect.minX), Int(model.menuButtonRect.minY), Int(model.menuButtonRect.width)]')
+
+    # Sample the mixer's last completed pass at the report HUD's existing cadence.
+    replace('BCDHUDCore', '    var playSeconds = 0',
+            '    var deckAudio: String?\n    var playSeconds = 0')
+    replace('BCDHUDCore', '        rows.append(.line(tail))',
+            '''        if let audio = d.deckAudio { tail.append(BCDHUDSegment(text: audio)) }
+        rows.append(.line(tail))''')
+    replace('BCDHUDLive', '        d.playSeconds = max(0, Int(Date().timeIntervalSince(model.launchStartedAt)))',
+            '''        if setup.layout == .report { d.deckAudio = DeckMediaLive.audio }
+        d.playSeconds = max(0, Int(Date().timeIntervalSince(model.launchStartedAt)))''')
+
+    # The controls live in a second UIWindow. After Wine exits the original
+    # non-library branch otherwise places a live toolbar over the library.
+    replace('Library', '        current = nil; activeEntry = nil; menu = false; sessionMessage = ""',
+            '''        current = nil; activeEntry = nil; menu = false; sessionMessage = ""
+        controls.deckBarRect = .zero
+        controls.deckPicking = false
+        controls.sessionPanel = false
+        TouchControlsHost.finishSession()''')
+    replace(content, '    private static var window: ControlsWindow?\n\n    static func attach() {',
+            '''    private static var window: ControlsWindow?
+
+    static func finishSession() {
+        guard let old = window else { return }
+        old.isHidden = true
+        old.rootViewController = nil
+        window = nil
+        UIDevice.current.endGeneratingDeviceOrientationNotifications()
+    }
+
+    static func attach() {
+        // A delayed rotation notification may arrive after the game ended.
+        guard LibraryModel.shared.current != nil else { return }''')
+    replace(content, '        if sessionModel.desktopHome || (BCDDuoFeatures.active && sessionModel.current == nil) { return nil }',
+            '        if sessionModel.desktopHome || sessionModel.current == nil { return nil }')
+    replace(content, '                if landscape && !library.desktopHome && (!BCDDuoFeatures.active || session) {',
+            '''                // The Settings editor is hosted without a running game.
+                if landscape && !library.desktopHome && (session || m.editing) {''')
+    replace('BCDMenuMore', '''"What Windows has open: bring one to the front" + (BCDWindowsLive.shared.desktopSession ? "，也可以显示桌面。" : ".")''',
+            '''"查看已打开的窗口并切换到前台" + (BCDWindowsLive.shared.desktopSession ? "，也可以显示桌面。" : "。")''')
+    # Main-pool usage is not FEX capacity. Publish the low-region size once
+    # at the existing handoff without reading logs or sampling VM during play.
+    replace('BCDHUDCore', '    var jitTotalMB: Int?',
+            '    var jitTotalMB: Int?\n    var jitCodeMiB: Int?')
+    replace('BCDHUDCore', r'''        if let used = d.jitUsedMB, let total = d.jitTotalMB, total > 0 { system.append(BCDHUDSegment(text: "JIT \(used)/\(total)")) }''',
+            r'''        if let used = d.jitUsedMB, let total = d.jitTotalMB, total > 0 {
+            if let code = d.jitCodeMiB, code > 0 {
+                rows.append(.line([BCDHUDSegment(text: "JIT 主池 \(used)/\(total)"),
+                                   BCDHUDSegment(text: "FEX 代码区 \(code) MiB")]))
+            } else { system.append(BCDHUDSegment(text: "JIT \(used)/\(total)")) }
+        }''')
+    replace('BCDHUDCore', r'''            return BCDHUDSegment(text: "JIT \(used)/\(total) MB")''',
+            r'''            if let code = d.jitCodeMiB, code > 0 {
+                return BCDHUDSegment(text: "JIT 主池 \(used)/\(total) · FEX \(code) MiB")
+            }
+            return BCDHUDSegment(text: "JIT \(used)/\(total) MB")''')
+    replace('BCDHUDLive', '@MainActor final class BCDHUDLive {',
+            '@MainActor final class BCDHUDLive {\n    static var deckCodeMiB: Int?')
+    replace('BCDHUDLive', '            madeira_hud_jit_pool(&used, &total)',
+            '            madeira_hud_jit_pool(&used, &total)\n            d.jitCodeMiB = Self.deckCodeMiB')
+    replace(content, '                if let low = StikJITHelper.poolLow {',
+            '''                let codeCapacity = StikJITHelper.poolLow.map { $0.size >> 20 }
+                DispatchQueue.main.async { BCDHUDLive.deckCodeMiB = codeCapacity }
+                if let low = StikJITHelper.poolLow {''')
+
+    # Only display copy. The state machine compares the English outcome IDs.
+    replace('BCDGamePageLive', 'words.append(kept ? "kept" : "taken back")',
+            'words.append(kept ? "已保留" : "已撤销")')
+    for code, old, translated in (
+        ('crashed', 'crashed', '发生崩溃'), ('killed','was closed by iOS (memory)','因内存不足被系统关闭'),
+        ('hung', 'froze', '失去响应'), ('exited-early', 'closed before it got going', '启动后提前退出'),
+    ):
+        replace('AutoTune', f'case "{code}": return "{old}"', f'case "{code}": return "{translated}"')
+    replace('AutoTune', 'default: return "ended"', 'default: return "已结束"')
+    replace(editor, '''                .frame(width: 36, height: 36)
+                .background(Circle().fill(BCDStyle.ground.opacity(0.6)))''',
+            '''                .frame(width: 44, height: 44)
+                .background(Circle().fill(DeckInk.inset))''')
+    replace(layouts, '.frame(maxWidth: .infinity, minHeight: 42)', '.frame(maxWidth: .infinity, minHeight: 44)')
+    # One setting for library games, an optional override on each saved entry,
+    # and the same value in the live menu. A legacy entry follows Settings.
+    replace('BCDSettingsSections', '    @ObservedObject var backend: Backend\n    @EnvironmentObject private var model: BCDSettingsModel\n    @State private var editing = false',
+            '''    @ObservedObject var backend: Backend
+    @EnvironmentObject private var model: BCDSettingsModel
+    @AppStorage(DeckPlayVisibility.key) private var deckPlayBar = true
+    @State private var editing = false''')
+    replace('BCDSettingsSections', '                BCDSettingsToggleRow(id: id("touch"), title: "Touch controls"',
+            '''                BCDSettingsToggleRow(id: id("deckBar"), title: "显示游戏悬浮栏",
+                                     note: DeckPlayVisibility.hint, isOn: deckPlayBar) { deckPlayBar = $0 }
+                BCDSettingsToggleRow(id: id("touch"), title: "Touch controls"''')
+    replace('Library', '    var controllerMode: String?\n',
+            '    var controllerMode: String?\n    var deckPlayBar: Bool?\n')
+    replace('Library', '    @Published var current: UUID?\n',
+            '    @Published var current: UUID?\n    @Published var deckBar = DeckPlayVisibility()\n')
+    replace('Library', '        activeEntry = entry; current = entry.id;',
+            '''        menuButtonRect = .zero
+        deckBar = DeckPlayVisibility(fallback: entry.desktop == true || DeckPlayVisibility.global,
+                                     override: entry.deckPlayBar)
+        activeEntry = entry; current = entry.id;''')
+    replace('Library', '            entry.touchControls = controls.visible\n',
+            '            entry.touchControls = controls.visible\n            entry.deckPlayBar = deckBar.override\n')
+    replace('Library', '        controls.deckBarRect = .zero',
+            '        menuButtonRect = .zero\n        controls.deckBarRect = .zero')
+    page = 'BCDGamePageLive'
+    # Do not prefix an already localized "跟随默认" with a second "默认 · ".
+    replace('BCDGamePage', 'if isDefault && !label.localizedCaseInsensitiveContains("default")',
+            'if isDefault && !label.contains("默认") && !label.localizedCaseInsensitiveContains("default")')
+    replace(page, '            Self.toggle("touch", "Touch controls", entry.touchControls,',
+            '''            BCDGameSetting(id: "deckBar", title: "游戏悬浮栏", kind: .choice([
+                BCDGameChoice(value: "", label: entry.desktop == true || DeckPlayVisibility.global ? "跟随默认（显示）" : "跟随默认（隐藏）"),
+                BCDGameChoice(value: "1", label: "显示"),
+                BCDGameChoice(value: "0", label: "隐藏")
+            ]), value: entry.deckPlayBar.map { $0 ? "1" : "0" } ?? "", note: DeckPlayVisibility.hint),
+            Self.toggle("touch", "Touch controls", entry.touchControls,''')
+    replace(page, '        case "touch": change(game) { $0.touchControls = on }',
+            '''        case "deckBar": change(game) { $0.deckPlayBar = value.isEmpty ? nil : on }
+        case "touch": change(game) { $0.touchControls = on }''')
+    replace(live, '            model.$desktopHome.map { _ in () }.eraseToAnyPublisher(),',
+            '''            model.$deckBar.map { _ in () }.eraseToAnyPublisher(),
+            model.$desktopHome.map { _ in () }.eraseToAnyPublisher(),''')
+    replace(live, '        hud.showsMenuButton = running && !model.launching',
+            '''        hud.showsMenuButton = running && !model.launching && model.deckBar.visible
+        if !hud.showsMenuButton { model.menuButtonRect = .zero }''')
+    replace(live, '        model.menuButtonRect = frame',
+            '        model.menuButtonRect = hud.showsMenuButton ? frame : .zero')
+    replace(live, '        var controller: [BCDMenuRow] = []',
+            '''        out.append(BCDMenuSection(id: "deckBar", rows: [
+            BCDMenuRow(id: "deckBar", title: "显示游戏悬浮栏", detail: DeckPlayVisibility.hint,
+                       kind: .toggle(model.deckBar.visible))
+        ]))
+        var controller: [BCDMenuRow] = []''')
+    replace(live, '        case "shot.photos": BCDScreenshotLive.toPhotos = on',
+            '''        case "deckBar":
+            model.deckBar.setVisible(on)
+            if !on { model.menuButtonRect = .zero }
+        case "shot.photos": BCDScreenshotLive.toPhotos = on''')
+    replace(content, 'library.launching || library.menuButtonRect.contains(point)',
+            'library.launching || (library.deckBar.visible && library.menuButtonRect.contains(point))')
+    replace(content, '        FoldTabletop.shared.attach(to: self)',
+            '        DeckMenuHold.install(on: self)\n        FoldTabletop.shared.attach(to: self)')

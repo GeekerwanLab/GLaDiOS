@@ -1,0 +1,35 @@
+--- a/build/win32u-unix/fx_kmt.h
++++ b/build/win32u-unix/fx_kmt.h
+@@ -17,7 +17,8 @@
+     char key[261];
+     UINT i, count, value=0, required=0, result=0;
+     const void *source=word;
+-    if (!route || strcmp(route,"ngx") || id->vendor!=0x10de || id->device!=0x2684) return 0;
++    if (!route || (strcmp(route,"ngx") && strcmp(route,"dual")) ||
++        !id || id->vendor!=0x10de || id->device!=0x2684) return 0;
+     if (!data || size<sizeof q+8) { *status=STATUS_INVALID_PARAMETER;return 1; }
+     memcpy(&q,data,sizeof q);
+     key[0]='\0';
+@@ -31,8 +32,9 @@
+     /* D3DDDI_QUERYREGISTRY_SERVICEKEY asks for the provider directory
+      * relative to the display miniport service. The D3D12 SDK checks this
+      * path before the older global NGXCore/FullPath registry entry. */
+-    if (q.type==0 && q.value_type==1 && !q.index && !q.flags &&
+-        !strcasecmp(key,"NGXCore\\NGXPath"))
++    const int service_string=q.type==0 && q.value_type==1 && !q.index && !q.flags;
++    const int parameters=service_string && !strcasecmp(key,"Parameters\\NGXCore\\NGXPath");
++    if (parameters || (service_string && !strcasecmp(key,"NGXCore\\NGXPath")))
+         text="C:\\Windows\\System32";
+     if (q.type==1 && q.value_type==1 && !q.index && !q.flags) {
+         if (!strcasecmp(key,"DriverVersion")) text=id->driver_version;
+@@ -72,5 +74,10 @@
+     memcpy((unsigned char *)data+offsetof(struct bcd_registry_query,returned),&required,sizeof(required));
+     memcpy((unsigned char *)data+offsetof(struct bcd_registry_query,result),&result,sizeof(result));
+     *status=STATUS_SUCCESS;
++    if (parameters && !result) {
++        static unsigned int reported;
++        if (!__atomic_exchange_n(&reported,1,__ATOMIC_RELAXED))
++            dprintf(2,"[fx-path] NGX service parameters supplied\n");
++    }
+     return 1;
+ }

@@ -1,0 +1,219 @@
+import XCTest
+@testable import DeckCore
+
+final class PoolLayoutTests: XCTestCase {
+    typealias Plan = DeckPoolLayout
+
+    func testPhantomCanKeepTheLargerBlockAfterTheStack() {
+        let m: UInt = 1 << 20
+        let start = 480 * m, end = 1024 * m
+        func useTail(_ runs: [(UInt, UInt)]) -> Bool {
+            Plan.phantomLargeTail(above: start, ceiling: end, runs: runs)
+        }
+        let original = [(start, 240*m), (end - 280*m, 280*m)]
+        XCTAssertTrue(useTail(original))
+        XCTAssertTrue(useTail([(start, 176*m), (end - 272*m, 272*m)]))
+        XCTAssertFalse(useTail([(start, 176*m - 16384), (end - 272*m, 272*m)]))
+        XCTAssertFalse(useTail([(start, 176*m), (end - 272*m, 272*m - 16384)]))
+        XCTAssertFalse(useTail([(start, 240*m), (start+200*m, 280*m)]))
+        XCTAssertFalse(useTail([(start + 16384, 240*m), (end - 280*m, 280*m)]))
+        XCTAssertFalse(useTail([(start, 240*m), (end - 280*m, UInt.max)]))
+        XCTAssertFalse(useTail(original.reversed()))
+        XCTAssertFalse(Plan.phantomLargeTail(above: start, ceiling: end+16384, runs: original))
+        XCTAssertEqual(Plan.phantomTail(lead: 272, following: 252), 176)
+        XCTAssertEqual(Plan.phantomTail(lead: 240, following: 280), 272)
+        XCTAssertNil(Plan.phantomTail(lead: 256, following: 252))
+        for lead in 128...384 {
+            for suffix in 128...320 where lead + suffix < 544 {
+                let actual = useTail([(start, UInt(lead)*m), (end - UInt(suffix)*m, UInt(suffix)*m)])
+                XCTAssertEqual(actual, (176..<272).contains(lead) && suffix >= 272)
+            }
+        }
+    }
+
+    func testPhantomTieBreakDoesNotApplyToStandaloneOrInstallerLaunches() {
+        let app = 4115450
+        XCTAssertEqual(Plan.launchID(app, dockGame: app, installing: false), app)
+        XCTAssertNil(Plan.launchID(app, dockGame: app, installing: true))
+        XCTAssertNil(Plan.launchID(app, dockGame: nil, installing: false))
+        XCTAssertNil(Plan.launchID(app, dockGame: 2358720, installing: false))
+        XCTAssertNil(Plan.launchID(nil, dockGame: app, installing: false))
+        XCTAssertEqual(Plan.launchID(2358720, dockGame: nil, installing: false), 2358720)
+    }
+
+    func testPhantomNeedsTheWholeMeasuredPool() {
+        func choose(id: Int? = 4115450, window: UInt = 480, target: Int = 448,
+                    fit: UInt = 448, below: Bool = true) -> Bool {
+            Plan.preferUpperPair(steamID: id, imageBytes: window << 20,
+                                 requested: target << 20, single: fit << 20, below: below)
+        }
+        XCTAssertTrue(choose())
+        XCTAssertFalse(choose(id: nil))
+        XCTAssertFalse(choose(id: 2358720))
+        XCTAssertFalse(choose(window: 128))
+        XCTAssertFalse(choose(window: 464))
+        XCTAssertFalse(choose(window: 496))
+        XCTAssertFalse(choose(target: 272, fit: 272))
+        XCTAssertFalse(choose(fit: 447))
+        XCTAssertFalse(choose(below: false))
+    }
+
+    func testPhantomOnlyForTheGameAndKeepsUserSettings() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let active = folder.appendingPathComponent("game.cfg")
+        let global = folder.appendingPathComponent("bcd.cfg")
+        let text = "metalfx-upscale = 1.5\nenv.MADEIRA_ANON_STORE_FLUSH = 0"
+        func launch(_ id: Int? = 4115450, dock: Int? = 4115450) -> String? {
+            Plan.settings(text, steamID: id, active: active, global: global, dockGame: dock)
+        }
+        XCTAssertEqual(launch(dock: nil), text)
+        XCTAssertEqual(launch(dock: 1044620), text)
+        XCTAssertEqual(launch(nil), text)
+        XCTAssertEqual(launch(1044620), text)
+        let standard = try XCTUnwrap(launch())
+        XCTAssertTrue(standard.hasPrefix(text + "\n"))
+        XCTAssertTrue(standard.contains("pool-split-retry = 1"))
+        let tuned = try XCTUnwrap(Plan.settings("pool-split-retry = 1", steamID: 4115450,
+                                                active: active, global: global, dockGame: 4115450))
+        XCTAssertTrue(tuned.contains("pool = 448\n") && tuned.contains("pool-low = 1"))
+        XCTAssertEqual(tuned.components(separatedBy:"pool-split-retry").count, 2)
+        try Data("pool-split-retry = 0".utf8).write(to:active)
+        let optOut = try XCTUnwrap(launch())
+        XCTAssertFalse(optOut.contains("pool-split-retry"))
+        XCTAssertTrue(optOut.contains("pool-low = 1"))
+        try FileManager.default.removeItem(at:active)
+        XCTAssertTrue(standard.contains("pool = 448\n"))
+        XCTAssertTrue(standard.contains("pool-low-margin = 32"))
+        XCTAssertTrue(standard.contains("pool-above-window = 1"))
+        XCTAssertTrue(standard.contains("dxil-gs-object-library = 1"))
+        XCTAssertTrue(standard.contains("env.MADEIRA_DOCK_END_AFTER_CLEAN_EXIT = 1"))
+        XCTAssertFalse(standard.contains("env.MADEIRA_ANON_STORE_FLUSH = 1"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: active.path))
+        try Data("\u{feff}pool = 640\nenv.MADEIRA_VCRT_ARM64_KEY = ".utf8).write(to: active)
+        try Data("env.MADEIRA_KUSER_KEEP_REGS=0".utf8).write(to: global)
+        let custom = try XCTUnwrap(launch())
+        for key in ["pool", "MADEIRA_VCRT_ARM64_KEY", "MADEIRA_KUSER_KEEP_REGS", "MADEIRA_POOL_"] {
+            XCTAssertFalse(custom.contains(key))
+        }
+        try Data([0xff]).write(to: active)
+        XCTAssertEqual(launch(), text)
+        try Data("# pool = 896".utf8).write(to: active)
+        try Data("pool-split = 0".utf8).write(to: global)
+        XCTAssertFalse(try XCTUnwrap(launch()).contains("pool = "))
+        XCTAssertTrue(try XCTUnwrap(launch()).contains("dxil-gs-object-library = 1"))
+        try Data(repeating: 0x41, count: 65537).write(to: global)
+        XCTAssertEqual(launch(), text)
+    }
+
+    func testPhantomSessionDefaultsRespectAllSettingSources() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let active = folder.appendingPathComponent("game.cfg")
+        let global = folder.appendingPathComponent("bcd.cfg")
+        func launch(_ text: String? = nil) -> String {
+            Plan.settings(text, steamID: Plan.phantomID, active: active, global: global,
+                          dockGame: Plan.phantomID) ?? ""
+        }
+        let initial = launch()
+        XCTAssertEqual(launch(initial), initial)
+        try Data().write(to: active)
+        try Data().write(to: global)
+        XCTAssertEqual(launch(), initial)
+        XCTAssertTrue(initial.contains("query-timestamps = 2"))
+        XCTAssertFalse(launch("query-timestamps = 0").contains("query-timestamps = 2"))
+        try Data("query-timestamps=1".utf8).write(to: active)
+        XCTAssertFalse(launch().contains("query-timestamps"))
+        try Data("pool=512".utf8).write(to: active)
+        XCTAssertTrue(launch().contains("query-timestamps = 2"))
+        try Data("query-timestamps = ".utf8).write(to: global)
+        XCTAssertFalse(launch().contains("query-timestamps"))
+        try Data().write(to: active)
+        try Data().write(to: global)
+        XCTAssertTrue(Plan.permitsDefaults(active))
+        XCTAssertFalse(Plan.permitsDefaults(folder))
+        for key in ["dxil-gs-object-library", "pso-lazy-libs", "env.MADEIRA_DOCK_END_AFTER_CLEAN_EXIT"] {
+            XCTAssertTrue(launch("# " + key + " = 0").contains(key + " = 1"))
+            XCTAssertFalse(launch(key + " = 0").contains(key + " = 1"))
+            try Data(("\u{feff}" + key + "=0").utf8).write(to: active)
+            XCTAssertFalse(launch().contains(key))
+            try Data().write(to: active)
+            try Data((key + " = ").utf8).write(to: global)
+            XCTAssertFalse(launch().contains(key))
+            XCTAssertTrue(launch().contains("pool = 448"))
+            try Data().write(to: global)
+        }
+    }
+
+    func testNearMissDoesNotCount() {
+        for window in [0, 128, 688, 704, 707, 709] {
+            XCTAssertNil(Plan.upper(held: window, extra: 44, top: 320, allowPair: true))
+        }
+        XCTAssertEqual(Plan.upper(held: 708, extra: 44, top: 280, allowPair: true), 280)
+        XCTAssertEqual(Plan.upper(held: 708, extra: 28, top: 252, allowPair: true), 252)
+        XCTAssertNil(Plan.upper(held: 708, extra: 28, top: 251, allowPair: true))
+        XCTAssertNil(Plan.upper(held: 708, extra: 27, top: 279, allowPair: true))
+        XCTAssertNil(Plan.upper(held: 708, extra: 44, top: 270, allowPair: false))
+    }
+
+    func testPairRequiresTwoFreshDisjointRuns() {
+        let m: UInt = 1 << 20
+        let start = 708*m, limit = 1024*m
+        func fits(_ runs: [(UInt,UInt)]) -> Bool {
+            Plan.pair(above: start, ceiling: limit, runs: runs)
+        }
+        let good = [(start,28*m),(772*m,252*m)]
+        XCTAssertTrue(fits(good))
+        XCTAssertFalse(fits(good.reversed()))
+        XCTAssertFalse(fits([(start,28*m-16384),(772*m,252*m)]))
+        XCTAssertFalse(fits([(start,28*m),(772*m,252*m-16384)]))
+        XCTAssertFalse(fits([(start,28*m),(772*m,252*m+16384)]))
+        XCTAssertFalse(fits([(start+16384,28*m),(772*m,252*m)]))
+        XCTAssertFalse(fits([(start,44*m),(740*m,252*m)]))
+        XCTAssertFalse(fits([(start,28*m),(744*m,280*m)])) // single run preferred
+        XCTAssertFalse(fits([(start,28*m),(736*m,252*m)]))
+        XCTAssertFalse(fits([(start,28*m),(741*m,UInt.max)]))
+        XCTAssertFalse(Plan.pair(above: UInt.max-1, ceiling: .max, runs: good))
+        for head in 0...60 {
+            for tail in 235...284 {
+                let a = UInt(head)*m, b = UInt(tail)*m
+                let expected = head >= 28 && tail >= 252 && tail < 280 && head + tail < 316
+                XCTAssertEqual(fits([(start,a),(limit-b,b)]), expected)
+            }
+        }
+    }
+
+    func testPreflightCountsTheProtectedPrefixOnlyOnce() {
+        let base = """
+        edition=1023-local-ix
+        fit=room
+        lease=until-pool
+        heldMiB=708
+        afterWindowMiB=708
+        tailHoldMiB=0
+        lowMiB=624
+        highMiB=266
+        stagedMiB=624
+        upperHoldMiB=252
+        upperPrefixMiB=28
+        state=ready
+        """
+        let split = DeckLaunchProfile(base)
+        XCTAssertTrue(split.tested && split.leased && split.split)
+        XCTAssertEqual(split.codeMiB, 592)
+        XCTAssertEqual(split.mainMiB, 280)
+        XCTAssertTrue(split.detail.contains("28 + 252"))
+        for line in ["stagedMiB=399", "stagedMiB=625", "highMiB=251", "upperHoldMiB=251",
+                     "upperPrefixMiB=27", "afterWindowMiB=704", "heldMiB=704", "tailHoldMiB=4",
+                     "state=starting", "fit=blocked", "lease=unknown"] {
+            XCTAssertFalse(DeckLaunchProfile(base + "\n" + line).tested, line)
+        }
+        let patched = DeckLaunchProfile(base + "\nheldMiB=704\ntailHoldMiB=4\nupperHoldMiB=280\nupperPrefixMiB=0\nhighMiB=300")
+        XCTAssertTrue(patched.tested && patched.leased && !patched.split)
+        let failed = DeckLaunchProfile(base + "\nfit=blocked\nstackOverlap=true")
+        XCTAssertEqual(failed.image, .busy)
+        XCTAssertTrue(failed.stackOverlap && !failed.tested)
+    }
+}

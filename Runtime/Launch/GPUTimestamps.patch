@@ -1,0 +1,204 @@
+--- a/madeira-d3d12/src/pe/madeira_d3d12.c
++++ b/madeira-d3d12/src/pe/madeira_d3d12.c
+@@ -2689,12 +2689,13 @@
+  * kept every lens flare and light sprite at full strength through walls and in
+  * daylight: their brightness is the occlusion fraction the game reads back. */
+ #define MAD_VIS_SLOTS (MAD_ARG_RING_BYTES / 8u)
+-struct mad_vis_query { struct mad_queryheap *heap; UINT index; UINT64 b, e; UINT64 end_seq; int applied; };
++struct mad_vis_query { struct mad_queryheap *heap; UINT index; UINT64 b, e; UINT64 end_seq; int applied, timestamp; };
+ struct mad_vis_resolve { struct mad_queryheap *heap; UINT type, start, count; struct mad_resource *dst; UINT64 off; UINT64 seq; };
+ struct mad_vis_batch {
+     obj_handle_t cb;
+     struct mad_ringchunk *chunks; unsigned nchunks, ccap;
+     UINT64 next; int dirty; unsigned active;
++    int has_timestamp;
+     UINT64 evseq;   /* ml1092: End and Resolve events keep their program order */
+     struct mad_vis_query *q; unsigned nq, qcap;
+     struct mad_vis_resolve *r; unsigned nr, rcap;
+@@ -11219,6 +11220,37 @@
+ static void mad_ffx_after(struct mad_exec *e, const struct mad_cmd *c);
+ static obj_handle_t mad_fill_pattern(struct mad_device *d, UINT32 v);
+ #include "fx_encode.h"
++/* A Metal timestamp below is the end of a completed batch. Keep a benchmark
++ * marker and the work it times in different batches, even within one list.
++ * Normal rendering keeps the original batching. Never split an open
++ * occlusion measurement. This runs under the queue submission lock. */
++static void ideck_benchmark_boundary(struct mad_exec *e) {
++    struct mad_queue *q = e->q;
++    obj_handle_t next;
++    static LONG logged;
++    if (!q->vis || !q->vis->has_timestamp || q->vis->active ||
++        !e->pso || strcmp(e->pso->vs_name, "MainBenchmarkVS")) return;
++
++    /* Acquire first. If Metal cannot supply a new buffer, continue encoding
++     * all work into the existing one at normal batch granularity. */
++    next = mad_batch_cb(q->device->mtl_queue);
++    if (!next) return;
++    NSObject_retain(next);
++    exec_end(e);
++    while (e->npend) exec_flush_clear(e, 0);
++    mad_queue_flush(q);
++    q->open_cb = e->cb = next;
++    if (g_sd_state > 0) {
++        if (g_fence_strict) mad_strict_cb_wait(q->device, next);
++        if (g_upload_guard || g_desc_guard || g_ic_frames) q->open_ticket = mad_ticket_new();
++    }
++    /* Leave this list's rings with the final batch, which completes last. */
++    e->l->ring_batch = q->batches + 1;
++    e->fence_needed = e->f6_sync_needed = e->f6_list_start = 1;
++    if (InterlockedIncrement(&logged) <= 2)
++        d3d12_log("[madeira-d3d12] query-timestamps: MainBenchmarkVS at a GPU batch boundary\n");
++}
++
+ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t cb) {
+     g_list_seq++;
+     struct mad_exec e;
+@@ -11333,7 +11365,9 @@
+         case MC_QUERY_BEGIN: exec_query_begin(&e, c); break;     /* ml1088 */
+         case MC_QUERY_END: exec_query_end(&e, c); break;
+         case MC_QUERY_RESOLVE: exec_query_resolve(&e, c); break;
+-        case MC_DRAW: case MC_DRAW_INDEXED: exec_draw(&e, c); if (g_vt_on > 0) mad_vt_draw(&e, c); break;   /* madeira-bcd vis-trace */
++        case MC_DRAW: case MC_DRAW_INDEXED:
++            if (q->vis && q->vis->has_timestamp) ideck_benchmark_boundary(&e);
++            exec_draw(&e, c); if (g_vt_on > 0) mad_vt_draw(&e, c); break;   /* madeira-bcd vis-trace */
+         case MC_DRAW_INDIRECT: case MC_DRAW_INDEXED_INDIRECT: case MC_DISPATCH_INDIRECT: {
+             struct mad_cmd t = *c; UINT k; UINT64 toff = 0;
+             int tess = 0;
+@@ -15603,7 +15637,8 @@
+     InterlockedExchange(&q->device->has_query_heaps, 1);
+     d3d12_log("[madeira-d3d12] query heap: type %u, %u queries (%s)\n",
+               (unsigned)desc->Type, desc->Count,
+-              (desc->Type == D3D12_QUERY_HEAP_TYPE_OCCLUSION) ? "ml1088: counted on the GPU" : "results resolve to zero");
++              (desc->Type == D3D12_QUERY_HEAP_TYPE_OCCLUSION) ? "ml1088: counted on the GPU" :
++              (desc->Type == D3D12_QUERY_HEAP_TYPE_TIMESTAMP) ? "timing follows query-timestamps" : "results resolve to zero");
+     hr = qheap_QI((ID3D12QueryHeap *)q, riid, out);
+     qheap_Release((ID3D12QueryHeap *)q);
+     return hr;
+@@ -15620,11 +15655,16 @@
+  * resolve is recorded, plus the query's place in the range, so values are non-zero
+  * and increase; GetClockCalibration's GPU value is the same clock. Nothing is
+  * measured on the GPU: a game's GPU timings come out near zero. */
+-static int g_qts_on = -1;
++/* Mode 2 records EndQuery on the GPU timeline. Keep mode 1 for games
++ * explicitly requesting the older CPU-clock workaround. */
++static _Atomic int g_qts_on = -1;
+ static int mad_qts_on(void) {
+     if (g_qts_on < 0) {
+-        g_qts_on = mad_cfg_int_pe("query-timestamps", 0) ? 1 : 0;   /* madeira-bcd: opt-in; 0 = timestamps resolve to zero */
+-        if (g_qts_on) d3d12_log("[madeira-d3d12] query-timestamps = 1 (opt-in): timestamps resolve to the CPU's monotonic clock in ns (not GPU-measured)\n");
++        long long mode = mad_cfg_int_pe("query-timestamps", 0);
++        g_qts_on = mode == 2 ? 2 : (mode ? 1 : 0);   /* madeira-bcd: opt-in; 0 = timestamps resolve to zero */
++        if (g_qts_on == 2)
++            d3d12_log("[madeira-d3d12] query-timestamps = 2: Metal command-buffer completion times in ns\n");
++        else if (g_qts_on) d3d12_log("[madeira-d3d12] query-timestamps = 1 (opt-in): timestamps resolve to the CPU's monotonic clock in ns (not GPU-measured)\n");
+     }
+     return g_qts_on;
+ }
+@@ -15643,7 +15683,8 @@
+ static void STDMETHODCALLTYPE list_EndQuery(ID3D12GraphicsCommandList *This, ID3D12QueryHeap *heap,
+         D3D12_QUERY_TYPE type, UINT index) {
+     struct mad_cmd *c;
+-    if (!heap || !mad_query_is_occlusion(type)) return;
++    if (!heap || (!mad_query_is_occlusion(type) &&
++                  !(type == D3D12_QUERY_TYPE_TIMESTAMP && mad_qts_on() == 2))) return;
+     if ((c = mad_list_push((struct mad_list *)This, MC_QUERY_END))) { c->u.query.heap = (struct mad_queryheap *)heap; c->u.query.type = type; c->u.query.index = index; }
+ }
+ static void STDMETHODCALLTYPE list_ResolveQueryData(ID3D12GraphicsCommandList *This, ID3D12QueryHeap *heap,
+@@ -15652,7 +15693,7 @@
+     static int said;
+     UINT64 each = (type == D3D12_QUERY_TYPE_PIPELINE_STATISTICS) ? sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS) : 8;
+     if (!r || !heap) return;
+-    if (mad_query_is_occlusion(type)) {   /* ml1088: delivered when the batch completes */
++    if (mad_query_is_occlusion(type) || (type == D3D12_QUERY_TYPE_TIMESTAMP && mad_qts_on() == 2)) {   /* ml1088: delivered when the batch completes */
+         struct mad_cmd *c = mad_list_push((struct mad_list *)This, MC_QUERY_RESOLVE);
+         if (c) { c->u.query.heap = (struct mad_queryheap *)heap; c->u.query.type = type; c->u.query.index = start; c->u.query.count = count; c->u.query.dst = r; c->u.query.off = offset; }
+         return;
+@@ -15707,7 +15748,7 @@
+     if (!v || !mad_grow((void **)&v->q, &v->qcap, v->nq + 1, sizeof *v->q)) return;
+     rec = &v->q[v->nq++];
+     rec->heap = c->u.query.heap; rec->index = c->u.query.index; rec->b = mad_vis_read_off(e, v); rec->e = ~(UINT64)0;
+-    rec->end_seq = ~(UINT64)0; rec->applied = 0;
++    rec->end_seq = ~(UINT64)0; rec->applied = rec->timestamp = 0;
+     qheap_AddRef((ID3D12QueryHeap *)rec->heap);
+     v->active++;
+     InterlockedIncrement(&g_vis_begun);
+@@ -15715,6 +15756,19 @@
+ static void exec_query_end(struct mad_exec *e, const struct mad_cmd *c) {
+     struct mad_vis_batch *v = e->q->vis;
+     unsigned k;
++    if (c->u.query.type == D3D12_QUERY_TYPE_TIMESTAMP) {
++        struct mad_vis_query *rec;
++        v = mad_vis_get(e);
++        if (!v || !mad_grow((void **)&v->q, &v->qcap, v->nq + 1, sizeof *v->q)) return;
++        rec = &v->q[v->nq++];
++        memset(rec, 0, sizeof *rec);
++        rec->heap = c->u.query.heap;
++        rec->index = c->u.query.index;
++        rec->end_seq = ++v->evseq;
++        rec->timestamp = v->has_timestamp = 1;
++        qheap_AddRef((ID3D12QueryHeap *)rec->heap);
++        return;
++    }
+     if (!v) return;
+     for (k = v->nq; k > 0; k--) {
+         struct mad_vis_query *rec = &v->q[k - 1];
+@@ -15752,10 +15806,33 @@
+     LeaveCriticalSection(&d->vis_lock);
+     (void)v;
+ }
++/* MadeiraCtl op 3 reads GPUStartTime and GPUEndTime of a completed Metal
++ * buffer. The clock is in seconds since boot. Query once per timestamped
++ * batch, even with perf-log disabled. Never synthesize missing timestamps. */
++static UINT64 ideck_gpu_end_ns(obj_handle_t cb) {
++    struct { UINT64 cb; double start, end; } t = { (UINT64)cb, 0.0, 0.0 };
++    struct madeira_ctl_args a;
++    static LONG logged, unavailable;
++    memset(&a, 0, sizeof a);
++    a.op = 3; a.ptr = (UINT64)(ULONG_PTR)&t; a.len = sizeof t;
++    MadeiraCtl(&a);
++    if (!a.ret || !isfinite(t.start) || !isfinite(t.end) || t.start <= 0.0 ||
++        t.end < t.start || t.end * 1e9 >= 0x1p64) {
++        if (InterlockedIncrement(&unavailable) <= 2)
++            d3d12_log("[madeira-d3d12] query-timestamps: GPU completion time unavailable\n");
++        return 0;
++    }
++    if (InterlockedIncrement(&logged) <= 2)
++        d3d12_log("[madeira-d3d12] query-timestamps: Metal GPU end %llu ns\n", (unsigned long long)(t.end * 1e9));
++    return (UINT64)(t.end * 1e9);
++}
++
+ static void mad_vis_complete(struct mad_device *d, struct mad_vis_batch *v, int wait_cb) {
+     unsigned k, j;
+     static unsigned said_nocpu;
+-    if (wait_cb) MTLCommandBuffer_waitUntilCompleted(v->cb);
++    UINT64 end_ns;
++    if (wait_cb || v->has_timestamp) MTLCommandBuffer_waitUntilCompleted(v->cb);
++    end_ns = v->has_timestamp ? ideck_gpu_end_ns(v->cb) : 0;
+     /* ml1092: a query's value is PUBLISHED at its End, in program order with
+      * the resolves, so "End Q7 (37) / Resolve / reuse Q7, End (0) / Resolve"
+      * delivers 37 then 0 -- the old two-pass form delivered 0 twice (Astra's
+@@ -15765,8 +15842,9 @@
+         struct mad_vis_query *rq_ = (rec_); UINT64 sum_ = 0, s_, end_ = rq_->e == ~(UINT64)0 ? v->next : rq_->e; \
+         for (s_ = rq_->b; s_ < end_; s_++) { unsigned ix_ = (unsigned)(s_ / MAD_VIS_SLOTS); \
+             if (ix_ < v->nchunks) sum_ += ((const UINT64 *)v->chunks[ix_].cpu)[s_ % MAD_VIS_SLOTS]; } \
++        if (rq_->timestamp) sum_ = end_ns; \
+         if (rq_->index < rq_->heap->desc.Count) { EnterCriticalSection(&rq_->heap->lock); rq_->heap->results[rq_->index] = sum_; LeaveCriticalSection(&rq_->heap->lock); } \
+-        if (sum_) InterlockedIncrement(&g_vis_nonzero); rq_->applied = 1; } while (0)
++        if (sum_ && !rq_->timestamp) InterlockedIncrement(&g_vis_nonzero); rq_->applied = 1; } while (0)
+     for (k = 0; k < v->nr; k++) {
+         struct mad_vis_resolve *r = &v->r[k];
+         for (j = 0; j < v->nq; j++)
+@@ -15776,11 +15854,11 @@
+             EnterCriticalSection(&r->heap->lock);
+             for (j = 0; j < r->count; j++) {
+                 UINT64 val = r->heap->results[r->start + j];
+-                if (g_occlusion_visible > 0) val = (r->type == D3D12_QUERY_TYPE_BINARY_OCCLUSION) ? 1u : (1u << 20);   /* ml1103 */
++                if (g_occlusion_visible > 0 && mad_query_is_occlusion(r->type)) val = (r->type == D3D12_QUERY_TYPE_BINARY_OCCLUSION) ? 1u : (1u << 20);   /* ml1103 */
+                 out[j] = (r->type == D3D12_QUERY_TYPE_BINARY_OCCLUSION) ? (val ? 1u : 0u) : val;
+             }
+             LeaveCriticalSection(&r->heap->lock);
+-            InterlockedExchangeAdd(&g_vis_resolved, (LONG)r->count);
++            if (mad_query_is_occlusion(r->type)) InterlockedExchangeAdd(&g_vis_resolved, (LONG)r->count);
+         } else if (said_nocpu++ < 4)
+             d3d12_log("[madeira-d3d12] ml1088 ResolveQueryData into a buffer the CPU cannot write (%s, %u queries from %u); not delivered\n",
+                       r->dst->cpu ? "range" : "GPU-only", r->count, r->start);

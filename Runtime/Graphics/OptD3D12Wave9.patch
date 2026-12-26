@@ -1,0 +1,736 @@
+--- a/madeira-d3d12/src/pe/madeira_d3d12.c
++++ b/madeira-d3d12/src/pe/madeira_d3d12.c
+@@ -684,9 +684,22 @@
+     return (unsigned)((id * 0x9E3779B97F4A7C15ull) >> 58) & (MAD_VMAP_TLS_N - 1u);
+ }
+ static int mad_pfv_1a_on(void);
++static int mad_pfv_1b_on(void);
++static int mad_m4_rp_carry_on(void);
+ static int mad_memoryless_on(void);
+ static int mad_pf_srgb_pair(enum WMTPixelFormat a, enum WMTPixelFormat b);
++static void mad_resident_now_if_open(struct mad_device *d);
+ static int mad_materialize_memoryless(struct mad_device *d, struct mad_resource *r);
++static void mad_lazy_observe_format(struct mad_device *d, struct mad_resource *r, DXGI_FORMAT fmt);
++static int mad_lazy_materialize(struct mad_device *d, struct mad_resource *r, int for_uav);
++struct mad_list;
++static int mad_mtl4_list_eligible(struct mad_queue *q, const struct mad_list *l);
++static int g_pfv_1b_cache = -1;
++static int g_m4_rp_carry_cache = -1;
++static volatile LONG g_pfv1b_finalized_non_pfv;
++static volatile LONG g_pfv1b_forced_pfv;
++static volatile LONG g_pfv1b_late_incompat;
++static _Thread_local UINT8 t_create_heap_shared;
+ static void mad_vmap_put_locked(struct mad_device *d, UINT64 id, UINT32 a, UINT32 b) {
+     unsigned i, tomb = ~0u;
+     if (!id || id == MAD_VREC_TOMB) return;
+@@ -2190,9 +2203,18 @@
+     struct mad_xview { UINT type, lvl0, nlvl, sl0, nsl, pf, swz; obj_handle_t tex; UINT64 id; } *xview;
+     unsigned nxview, xview_cap, xview_last;
+     UINT8 is_memoryless, ml_disqualified;
++    UINT8 lazy_pfv;              /* Wave 9 PFV-1B: 1 = unmaterialized color *_TYPELESS RT */
++    UINT8 lazy_force_pfv;        /* Wave 9 PFV-1B: 1 = incompatible view seen before finalize */
++    UINT8 lazy_has_pf;           /* Wave 9 PFV-1B: 1 = at least one concrete format observed */
++    UINT8 lazy_is_depth;         /* Wave 9 PFV-1B: initial is_depth from desc (0 for color RT) */
++    UINT8 lazy_was_finalized;    /* Wave 9 PFV-1B: 1 = materialized from lazy state */
++    enum WMTPixelFormat lazy_pf; /* Wave 9 PFV-1B: first observed concrete Metal format */
+     UINT64 reserved_bytes;   /* d3d12-tiled-resources: created by CreateReservedResource (fully backed), its tiles x 64 KB */
+     UINT64 metal_bytes;      /* madeira-bcd metal-gap: a standalone texture, as Metal sizes it (0 = not counted) */
+ };
++static inline int mad_res_is_tex(const struct mad_resource *r) {
++    return r && (r->texture != 0 || __atomic_load_n(&r->lazy_pfv, __ATOMIC_ACQUIRE) != 0);
++}
+ /* srv_res / uav_res membership, O(1) through the resource's slot (the linear
+  * scan it replaces ran over ~15,000 textures on every view creation). */
+ static void mad_view_list_add(struct mad_device *d, int uav, struct mad_resource *r) {
+@@ -5166,8 +5188,22 @@
+     struct mad_resource *rt[8], *depth; struct mad_rtvp rtp[8], dp;
+     int mode, f6_synced, late; unsigned f6_cur, f6_natt; struct mad_resource *f6_att[9];
+     unsigned npend; unsigned char pend[sizeof(((struct mad_exec *)0)->pend)];
++    unsigned m4_rp_seg, m4_rp_valid, m4_rp_barriers;
++    int m4_merged_prev;
+     LONG64 bytes;
+ };
++static int mad_m4_rp_carry_on(void) {
++    static int on = -1;
++    int v = __atomic_load_n(&on, __ATOMIC_ACQUIRE);
++    if (v < 0) {
++        v = mad_deep_env_cfg_on("MADEIRA_M4_RP_CARRY", "m4-rp-carry", 1, &g_m4_rp_carry_cache);
++        __atomic_store_n(&on, v, __ATOMIC_RELEASE);
++        d3d12_log("[madeira-d3d12] m4-rp-carry = %d (%s)\n", v,
++                  v ? "M3->M4 boundary truncation + M4 multi-list rp_carry enabled"
++                    : "legacy M4 rp_carry disabled");
++    }
++    return v;
++}
+ static int mad_rp_carry_on(void) {
+     if (g_rp_carry < 0) {
+         g_rp_carry = mad_cfg_int_pe("rp-carry", 1) ? 1 : 0;   /* OptD3D12Deep: safe default 1; rp-carry = 0 disables */
+@@ -5397,7 +5433,14 @@
+     memcpy(e->f6_att, k->f6_att, sizeof e->f6_att); e->f6_natt = k->f6_natt;
+     memcpy(e->pend, k->pend, sizeof e->pend); e->npend = k->npend;
+     e->rp_late = k->late; e->rp_from = 0;   /* its last draw was in the list before */
++    e->m4_rp_seg = k->m4_rp_seg;
++    e->m4_rp_valid = k->m4_rp_valid;
++    e->m4_rp_barriers = k->m4_rp_barriers;
+     k->renc = 0;
++    k->m4_rp_seg = 0;
++    k->m4_rp_valid = 0;
++    k->m4_rp_barriers = 0;
++    k->m4_merged_prev = 0;
+ }
+ /* At the start of a list: take over a pass the previous list left open, and
+  * count whether a pass the last list of the previous call left open goes on
+@@ -5434,7 +5477,7 @@
+     if (p == 1 || !exec_rp_tail_plain(e)) why = RPM_PREFIX;
+     else if (!k || e->vis_prev != ~(UINT64)0 || e->nic || e->sk || g_capture_on || g_fault_diag || g_census_on || g_sd_state > 0 ||
+              !(e->mode == 0 || e->mode == 1 || e->mode == 5 || (e->mode == 6 && e->f6_enc_synced))) why = RPM_STATE;
+-    else if (!mad_rp_carry_on()) why = RPM_OFF;
++    else if (!mad_rp_carry_on() || (e->cb == MAD_MTL4_VCB_HANDLE && !mad_m4_rp_carry_on())) why = RPM_OFF;
+     else {
+         k->renc = e->renc; k->seq = e->renc_seq; k->draws = e->pass_draws;
+         memcpy(k->rt, e->enc_rt, sizeof k->rt); k->nrt = e->enc_nrt; k->depth = e->enc_depth;
+@@ -5442,8 +5485,13 @@
+         k->vis_buf = e->enc_vis_buf; k->mode = e->mode; k->f6_synced = e->f6_enc_synced; k->f6_cur = e->f6_cur;
+         memcpy(k->f6_att, e->f6_att, sizeof k->f6_att); k->f6_natt = e->f6_natt;
+         memcpy(k->pend, e->pend, sizeof k->pend); k->npend = e->npend; k->bytes = b; k->late = e->rp_late;
++        k->m4_rp_seg = e->m4_rp_seg;
++        k->m4_rp_valid = e->m4_rp_valid;
++        k->m4_rp_barriers = e->m4_rp_barriers;
++        k->m4_merged_prev = ((e->renc & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG) ? 1 : 0;
+         e->renc = 0; e->enc_nrt = 0; e->enc_depth = NULL; e->enc_w = e->enc_h = 0; e->enc_vis_buf = 0;
+         e->f6_natt = 0; e->pass_draws = 0; e->npend = 0; e->rp_late = 0;
++        e->m4_rp_seg = 0; e->m4_rp_valid = 0; e->m4_rp_barriers = 0;
+         InterlockedIncrement(&g_rp_carried); InterlockedExchangeAdd64(&g_rp_carried_b, b);
+         return;
+     }
+@@ -5476,6 +5524,8 @@
+     if (i + 1 >= count || q->open_lists + 1 >= 48) return NULL;
+     n = (const struct mad_list *)lists[i + 1];
+     if (!n || !n->closed || (n->alloc && n->recorded_generation != n->alloc->generation)) return NULL;
++    if (mad_m4_rp_carry_on() && mad_mtl4_list_eligible((struct mad_queue *)q, n) && n->ncmds >= 8)
++        return NULL;   /* Wave 9 M4-4: do not carry M3 encoder into a substantial M4-eligible list */
+     return n;
+ }
+ /* A carried pass that no list took (cannot happen while mad_rp_next and the
+@@ -5492,7 +5542,9 @@
+     d3d12_log("[madeira-d3d12] rp-carry: a carried render pass was not taken by a list; ending it\n");
+     AcquireSRWLockExclusive(&g_rp_close_lock);
+     memset(e, 0, offsetof(struct mad_exec, consts));
+-    e->q = q; e->cb = q->open_cb; e->vis_prev = ~(UINT64)0;
++    e->q = q;
++    e->cb = ((k->renc & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG) ? MAD_MTL4_VCB_HANDLE : q->open_cb;
++    e->vis_prev = ~(UINT64)0;
+     exec_rp_take(e, k);
+     e->pass_draws = 0;   /* no list: no capture of it */
+     exec_end(e);
+@@ -5505,8 +5557,10 @@
+ static void exec_flush_clear(struct mad_exec *e, int i) {
+     struct WMTRenderPassInfo rpi;
+     obj_handle_t enc;
+-    if (i < 0 || !e->pend[i].res || !e->pend[i].res->texture) { exec_drop_pending(e, i); return; }
+-    if (e->pend[i].res->is_memoryless) mad_materialize_memoryless(e->q->device, e->pend[i].res);
++    if (i < 0 || !e->pend[i].res || !mad_res_is_tex(e->pend[i].res)) { exec_drop_pending(e, i); return; }
++    if (e->pend[i].res->lazy_pfv && !mad_lazy_materialize(e->q->device, e->pend[i].res, 0)) { exec_drop_pending(e, i); return; }
++    if (!e->pend[i].res->texture) { exec_drop_pending(e, i); return; }
++    if (e->pend[i].res->is_memoryless && !mad_materialize_memoryless(e->q->device, e->pend[i].res)) { exec_drop_pending(e, i); return; }
+     if (e->renc) InterlockedIncrement(&g_pass_end_clear);
+     InterlockedIncrement(&g_pass_clear_only);
+     exec_end(e);
+@@ -6230,6 +6284,7 @@
+     for (i = 0; i < e->nrt; i++) {
+         struct mad_resource *r = e->rt[i];
+         int p;
++        if (r && r->lazy_pfv && !mad_lazy_materialize(e->q->device, r, 0)) continue;
+         if (!r || !r->texture) continue;
+         p = exec_pending_index(e, r, &e->rtp[i]);
+         rpi.colors[i].texture = r->texture;
+@@ -6244,6 +6299,7 @@
+         }
+         if (!w) { w = r->width >> e->rtp[i].level; h = r->height >> e->rtp[i].level; }
+     }
++    if (e->depth && e->depth->lazy_pfv) mad_lazy_materialize(e->q->device, e->depth, 0);
+     if (e->depth && e->depth->texture) {
+         int p = exec_pending_index(e, e->depth, &e->dp);
+         UINT8 cf = p >= 0 ? e->pend[p].flags : 0;   /* ml904: which aspects the clear named */
+@@ -8046,7 +8102,10 @@
+     float val[4];
+     int i;
+     LONG n;
+-    if (!r || !r->texture) return;
++    if (!r || !mad_res_is_tex(r)) return;
++    if (r->lazy_pfv && !mad_lazy_materialize(d, r, 0)) { MAD_SKIP(e); return; }
++    if (!r->texture) return;
++    if (r->is_memoryless && !mad_materialize_memoryless(d, r)) { MAD_SKIP(e); return; }
+     pso = mad_clear_pso(d, r, is_depth);
+     if (pso && is_depth) dss = mad_clear_dss(d, flags);
+     if (!pso || (is_depth && !dss)) {   /* no clear functions: the whole view, as before */
+@@ -8583,7 +8642,7 @@
+         struct mad_resource **list = pass ? d->uav_res : d->srv_res; unsigned n = pass ? d->nuav : d->nsrv;
+         for (i = 0; i < n && !found; i++) {
+             struct mad_resource *r = list[i];
+-            if (!r || !r->texture) continue;
++            if (!r || !mad_res_is_tex(r) || !r->texture) continue;
+             if (r->gpu_resource_id == id) { found = r; break; }
+             for (k = 0; k < r->nxview; k++) if (r->xview[k].id == id) { *xv = (int)k; found = r; break; }
+         }
+@@ -11905,7 +11964,9 @@
+     }
+     case MC_COPY_B2T: {
+         struct wmtcmd_blit_copy_from_buffer_to_texture k;
+-        if (!c->u.bt.tex->texture || !c->u.bt.buf->buffer) { MAD_SKIP(e); return; }
++        if (!c->u.bt.tex || !c->u.bt.buf || !c->u.bt.buf->buffer) { MAD_SKIP(e); return; }
++        if (c->u.bt.tex->lazy_pfv && !mad_lazy_materialize(e->q->device, c->u.bt.tex, 0)) { MAD_SKIP(e); return; }
++        if (!c->u.bt.tex->texture) { MAD_SKIP(e); return; }
+         if (c->u.bt.tex->is_memoryless) mad_materialize_memoryless(e->q->device, c->u.bt.tex);
+         if (g_sd_state > 0 && g_upload_guard)   /* madeira-bcd: as above, the first rows of a texture upload */
+             mad_ug_note(e, c->u.bt.buf, c->u.bt.off, g_ug_bytes, MAD_UG_COPY, 1, 0, "CopyTextureRegion");
+@@ -11922,11 +11983,13 @@
+         return;
+     }
+     case MC_FILL_TEX: {   /* madeira-bcd: texture UAV clear, copied from a pattern buffer in row bands */
+-        const struct mad_resource *r = c->u.filltex.res;
++        struct mad_resource *r = c->u.filltex.res;
+         struct wmtcmd_blit_copy_from_buffer_to_texture k;
+         UINT w, h, d, row, band, s, z, y, nsl, is3d;
+         obj_handle_t pat = c->u.filltex.pattern, own = 0;
+-        if (!r || !r->texture || (!pat && !c->u.filltex.oneoff)) { MAD_SKIP(e); return; }
++        if (!r || (!pat && !c->u.filltex.oneoff)) { MAD_SKIP(e); return; }
++        if (r->lazy_pfv && !mad_lazy_materialize(e->q->device, r, 0)) { MAD_SKIP(e); return; }
++        if (!r->texture) { MAD_SKIP(e); return; }
+         mad_mip_dims(r, c->u.filltex.level, &w, &h, &d);
+         row = w * c->u.filltex.bpp;
+         if (!row || row > MAD_FILLPAT_BYTES || c->u.filltex.level >= r->tex_mips) { MAD_SKIP(e); return; }
+@@ -11959,7 +12022,9 @@
+     }
+     case MC_COPY_T2B: {
+         struct wmtcmd_blit_copy_from_texture_to_buffer k;
+-        if (!c->u.bt.tex->texture || !c->u.bt.buf->buffer) { MAD_SKIP(e); return; }
++        if (!c->u.bt.tex || !c->u.bt.buf || !c->u.bt.buf->buffer) { MAD_SKIP(e); return; }
++        if (c->u.bt.tex->lazy_pfv && !mad_lazy_materialize(e->q->device, c->u.bt.tex, 0)) { MAD_SKIP(e); return; }
++        if (!c->u.bt.tex->texture) { MAD_SKIP(e); return; }
+         if (c->u.bt.tex->is_memoryless) mad_materialize_memoryless(e->q->device, c->u.bt.tex);
+         if ((g_vt_on > 0 || g_rbf_on > 0) && mad_vt_copy(e, c)) return;   /* madeira-bcd vis-trace / readback-far */
+         memset(&k, 0, sizeof k);
+@@ -11975,6 +12040,9 @@
+     }
+     case MC_COPY_T2T: {
+         struct wmtcmd_blit_copy_from_texture_to_texture k;
++        if (!c->u.tt.dst || !c->u.tt.src) { MAD_SKIP(e); return; }
++        if (c->u.tt.src->lazy_pfv && !mad_lazy_materialize(e->q->device, c->u.tt.src, 0)) { MAD_SKIP(e); return; }
++        if (c->u.tt.dst->lazy_pfv && !mad_lazy_materialize(e->q->device, c->u.tt.dst, 0)) { MAD_SKIP(e); return; }
+         if (!c->u.tt.dst->texture || !c->u.tt.src->texture) { MAD_SKIP(e); return; }
+         if (c->u.tt.src->is_memoryless) mad_materialize_memoryless(e->q->device, c->u.tt.src);
+         if (c->u.tt.dst->is_memoryless) mad_materialize_memoryless(e->q->device, c->u.tt.dst);
+@@ -12251,7 +12319,7 @@
+     uint64_t id = 0;
+     sw.r = (enum WMTTextureSwizzle)2; sw.g = (enum WMTTextureSwizzle)3;   /* identity, as MAD_SWZ_IDENTITY */
+     sw.b = (enum WMTTextureSwizzle)4; sw.a = (enum WMTTextureSwizzle)5;
+-    if (r->fixed_rt_layout && pf != r->tex_pf && !(mad_pfv_1a_on() && mad_pf_srgb_pair(r->tex_pf, pf))) return 0;
++    if (r->fixed_rt_layout && pf != r->tex_pf && !((mad_pfv_1a_on() || mad_pfv_1b_on()) && mad_pf_srgb_pair(r->tex_pf, pf))) return 0;
+     return MTLTexture_newTextureView(r->texture, pf, WMTTextureType2D, (uint16_t)level, 1, (uint16_t)slice, 1, sw, &id);
+ }
+ 
+@@ -12375,16 +12443,25 @@
+ static void exec_resolve(struct mad_exec *e, const struct mad_cmd *c) {
+     struct mad_resource *src = c->u.tt.src, *dst = c->u.tt.dst;
+     struct WMTRenderPassInfo rpi;
+-    obj_handle_t enc, target = dst->texture, dview = 0;
+-    enum WMTPixelFormat spf = src->tex_pf;
+-    UINT w = src->width >> c->u.tt.slevel, h = src->height >> c->u.tt.slevel;
++    obj_handle_t enc, target, dview = 0;
++    enum WMTPixelFormat spf;
++    UINT w, h;
+     UINT dlevel = c->u.tt.dlevel, dslice = c->u.tt.dslice;
+-    int direct = dst->borrowed || (dst->desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
++    int direct;
+     int src_dead;
+     static unsigned said_pf;
++    if (!src || !dst || src->is_depth || dst->is_depth) { MAD_SKIP(e); return; }
++    if (src->lazy_pfv && !mad_lazy_materialize(e->q->device, src, 0)) { MAD_SKIP(e); return; }
++    if (dst->lazy_pfv && !mad_lazy_materialize(e->q->device, dst, 0)) { MAD_SKIP(e); return; }
++    if (!src->texture || !dst->texture) { MAD_SKIP(e); return; }
++    /* Wave 9 P0: materialize dst BEFORE capturing target = dst->texture or creating dview */
++    if (dst->is_memoryless && !mad_materialize_memoryless(e->q->device, dst)) { MAD_SKIP(e); return; }
++    target = dst->texture;
++    spf = src->tex_pf;
++    w = src->width >> c->u.tt.slevel; h = src->height >> c->u.tt.slevel;
++    direct = dst->borrowed || (dst->desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+     if (!w) w = 1;
+     if (!h) h = 1;
+-    if (!src->texture || !dst->texture || src->is_depth || dst->is_depth) { MAD_SKIP(e); return; }
+     src_dead = (src->samples > 1 && mad_resolve_discard_on())
+              ? mad_resolve_src_dead(e, src, c->u.tt.slevel, c->u.tt.sslice) : 0;
+     if (dst->tex_pf != spf) {
+@@ -12417,7 +12494,6 @@
+         target = dst->resolve_tmp;
+     }
+     exec_end(e);
+-    if (dst->is_memoryless) mad_materialize_memoryless(e->q->device, dst);
+     if (mad_resolve_try_fuse_mtl4(e, c, src, dst, target, w, h, dlevel, dslice, direct, src_dead)) {
+         if (dview) NSObject_release(dview);
+         return;
+@@ -13456,6 +13532,7 @@
+                 e.cb = mad_mtl4_open_mtl3_cb(q);
+                 e.fence_needed = 1; e.f6_sync_needed = 1; e.f6_list_start = 1; e.f6_enc_synced = 0;
+                 e.vis_prev = ~(UINT64)0;
++                q->rp_next = NULL;
+                 m4_in_mtl3 = 1;
+                 m4_handoffs++;
+                 InterlockedIncrement(&q->device->mtl4_handoffs);
+@@ -13703,6 +13780,9 @@
+                           (long long)(metal >> 20), g_sa_tex_n, (long long)(sa >> 20), (long long)(g_sa_tex_logical >> 20),
+                           (long long)(theaps >> 20), (long long)(mheaps >> 20), (long long)(bufs >> 20), g_ring_chunks,
+                           (long long)(rings >> 20), (long long)((metal - sa - theaps - mheaps - bufs - rings) >> 20), md->nmhret);
++                if (g_pfv_1b_cache > 0 || g_pfv1b_finalized_non_pfv || g_pfv1b_forced_pfv || g_pfv1b_late_incompat)
++                    d3d12_log("[madeira-d3d12] pfv-1b telemetry: lazy_finalized_non_pfv=%ld lazy_forced_pfv_before_finalize=%ld lazy_late_incompatible_after_finalize=%ld\n",
++                              (long)g_pfv1b_finalized_non_pfv, (long)g_pfv1b_forced_pfv, (long)g_pfv1b_late_incompat);
+             }
+         }
+     }
+@@ -13765,8 +13845,12 @@
+             q->rejected++;
+             continue;
+         }
+-        if (eb && !rp_k.renc && mad_mtl4_list_eligible(q, l)) {
++        if (eb && (!rp_k.renc || ((rp_k.renc & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG && mad_m4_rp_carry_on())) &&
++            mad_mtl4_list_eligible(q, l)) {
+             unsigned saved_nseg;
++            int m4_merged_prev;
++            if (rp_k.renc && l != rp_want) mad_rp_close(q);
++            if (!m4_open && rp_k.renc) mad_rp_close(q);
+             if (q->open_cb) mad_queue_flush(q);
+             if (!m4_open) {
+                 mad_mtl4_rec_reset(&eb->mtl4_rec);
+@@ -13775,11 +13859,28 @@
+                 m4_lists = 0;
+             }
+             saved_nseg = eb->mtl4_rec.nseg;
++            m4_merged_prev = (rp_k.renc && (rp_k.renc & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG) ? 1 : 0;
+             q->rp_next = NULL; rp_want = NULL; q->rp_idx = i;
++            if (m4_multi && mad_m4_rp_carry_on() &&
++                m4_lists + 1 < MAD_MTL4_MULTI_LIST_MAX &&
++                eb->mtl4_rec.nseg < MAD_MTL4_MULTI_SEG_MAX &&
++                i + 1 < count) {
++                const struct mad_list *nx = (const struct mad_list *)lists[i + 1];
++                if (nx && nx->closed && (!nx->alloc || nx->recorded_generation == nx->alloc->generation) &&
++                    mad_mtl4_list_eligible(q, nx)) {
++                    q->rp_next = nx;
++                    rp_want = nx;
++                }
++            }
+             mad_exec_list(q, l, MAD_MTL4_VCB_HANDLE);
+             if (eb->mtl4_rec.aborted) {
+                 unsigned full_nseg = eb->mtl4_rec.nseg;
+                 eb->mtl4_rec.recording = 0;
++                if (m4_merged_prev) {
++                    eb->mtl4_rec.cur_seg = ~0u;
++                    if (saved_nseg > 0) saved_nseg--;
++                }
++                rp_k.renc = 0; rp_k.m4_rp_seg = 0; rp_k.m4_rp_valid = 0; rp_k.m4_rp_barriers = 0; rp_k.m4_merged_prev = 0;
+                 if (saved_nseg > 0 && saved_nseg <= full_nseg) {
+                     /* OptD3D12Deep: commit previously accumulated valid segments before M3 replay of aborted list */
+                     eb->mtl4_rec.nseg = saved_nseg;
+@@ -13836,6 +13937,7 @@
+             }
+             m4_lists = (eb->mtl4_rec.nseg < saved_nseg) ? 1u : (m4_lists + 1u);
+             if (!m4_multi || m4_lists >= MAD_MTL4_MULTI_LIST_MAX || eb->mtl4_rec.nseg >= MAD_MTL4_MULTI_SEG_MAX) {
++                if (rp_k.renc) mad_rp_close(q);
+                 eb->mtl4_rec.recording = 0;
+                 if (eb->mtl4_rec.nseg > 0 && mad_mtl4_submit_rec(q, &eb->mtl4_rec)) {
+                     mad_mtl4_release_deferred(q->device, &eb->mtl4_rec, q->last_serial);
+@@ -13864,6 +13966,7 @@
+             continue;
+         }
+         if (m4_open && eb) {
++            if (rp_k.renc) mad_rp_close(q);
+             eb->mtl4_rec.recording = 0;
+             if (!eb->mtl4_rec.aborted && eb->mtl4_rec.nseg > 0 && mad_mtl4_submit_rec(q, &eb->mtl4_rec)) {
+                 mad_mtl4_release_deferred(q->device, &eb->mtl4_rec, q->last_serial);
+@@ -13907,6 +14010,7 @@
+         }
+     }
+     if (m4_open && eb) {
++        if (rp_k.renc) mad_rp_close(q);
+         eb->mtl4_rec.recording = 0;
+         if (!eb->mtl4_rec.aborted && eb->mtl4_rec.nseg > 0 && mad_mtl4_submit_rec(q, &eb->mtl4_rec)) {
+             mad_mtl4_release_deferred(q->device, &eb->mtl4_rec, q->last_serial);
+@@ -17501,7 +17605,7 @@
+     if (!r->texture) return 0;
+     if (!swz) swz = MAD_SWZ_IDENTITY;
+     if (!pf || (r->is_depth && pf != WMTPixelFormatX32_Stencil8)) pf = r->tex_pf;   /* depth textures keep their format: sampled as depth; ml1101: unless a stencil view */
+-    if (r->fixed_rt_layout && pf != r->tex_pf && !(mad_pfv_1a_on() && mad_pf_srgb_pair(r->tex_pf, pf))) {
++    if (r->fixed_rt_layout && pf != r->tex_pf && !((mad_pfv_1a_on() || mad_pfv_1b_on()) && mad_pf_srgb_pair(r->tex_pf, pf))) {
+         /* Do not pass an invalid fully typed cast to Metal validation. */
+         static LONG warned;
+         if (InterlockedIncrement(&warned) <= 4)
+@@ -18207,7 +18311,15 @@
+         return;
+     }
+     mad_view_list_add((struct mad_device *)This, 1, r);
+-    if (r->texture) {
++    if (mad_res_is_tex(r)) {
++        if (desc && desc->Format != DXGI_FORMAT_UNKNOWN)
++            mad_lazy_observe_format((struct mad_device *)This, r, desc->Format);
++        if (r->lazy_pfv && !mad_lazy_materialize((struct mad_device *)This, r, 1)) {
++            memset(e, 0, sizeof *e);
++            return;
++        }
++        if (!r->texture) { memset(e, 0, sizeof *e); return; }
++        if (r->is_memoryless) mad_materialize_memoryless((struct mad_device *)This, r);
+         UINT64 view_id = r->gpu_resource_id;
+         UINT clr_level = 0, clr_sl0 = 0, clr_nsl = ~0u;   /* for texture UAV clears (mad_uavtex) */
+         DXGI_FORMAT clr_fmt = (desc && desc->Format != DXGI_FORMAT_UNKNOWN) ? desc->Format : r->desc.Format;
+@@ -19347,6 +19459,18 @@
+     }
+     return v;
+ }
++static int mad_pfv_1b_on(void) {
++    static int on = -1;
++    int v = __atomic_load_n(&on, __ATOMIC_ACQUIRE);
++    if (v < 0) {
++        v = mad_deep_env_cfg_on("MADEIRA_D3D12_PFV_1B", "pfv-1b", 0, &g_pfv_1b_cache);
++        __atomic_store_n(&on, v, __ATOMIC_RELEASE);
++        d3d12_log("[madeira-d3d12] pfv-1b = %d (%s)\n", v,
++                  v ? "lazy-create color *_TYPELESS RT to drop PixelFormatView when single-layout"
++                    : "disabled (all color *_TYPELESS RTs keep PixelFormatView)");
++    }
++    return v;
++}
+ static int mad_memoryless_on(void) {
+     static int on = -1;
+     int v = __atomic_load_n(&on, __ATOMIC_ACQUIRE);
+@@ -19356,6 +19480,12 @@
+         d3d12_log("[madeira-d3d12] d3d12-memoryless = %d\n", v);
+     }
+     return v;
++}
++static void mad_resident_now_if_open(struct mad_device *d) {
++    if (!d || !d->resset) return;
++    if (mad_mtl4_recording_cur()) return;
++    if (InterlockedExchange(&d->resset_dirty, 0))
++        MTLResidencySet_commit(d->resset);
+ }
+ static int mad_pf_srgb_pair(enum WMTPixelFormat a, enum WMTPixelFormat b) {
+     if (a == b) return 1;
+@@ -19591,12 +19721,117 @@
+ static HRESULT mad_create_resource_at(struct mad_device *d, D3D12_HEAP_TYPE heap_type,
+                                       const D3D12_RESOURCE_DESC *desc, REFIID riid, void **out,
+                                       struct mad_memheap *ph, UINT64 poff);
++static int mad_lazy_pfv_eligible(const D3D12_RESOURCE_DESC *desc, int is_depth) {
++    if (!desc || is_depth) return 0;
++    if (desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
++        desc->Layout != D3D12_TEXTURE_LAYOUT_UNKNOWN ||
++        desc->SampleDesc.Quality != 0 ||
++        desc->DepthOrArraySize == 0)
++        return 0;
++    if (desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS |
++                       D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL |
++                       D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))
++        return 0;
++    if (!(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET))
++        return 0;
++    switch (desc->Format) {
++    case DXGI_FORMAT_R16G16B16A16_TYPELESS:
++    case DXGI_FORMAT_R8G8B8A8_TYPELESS:
++    case DXGI_FORMAT_B8G8R8A8_TYPELESS:
++    case DXGI_FORMAT_B8G8R8X8_TYPELESS:
++    case DXGI_FORMAT_R10G10B10A2_TYPELESS:
++        return 1;
++    default:
++        return 0;
++    }
++}
++static void mad_lazy_observe_format(struct mad_device *d, struct mad_resource *r, DXGI_FORMAT fmt) {
++    enum WMTPixelFormat vpf = 0;
++    int vd = 0;
++    static volatile LONG said_late;
++    if (!d || !r || fmt == DXGI_FORMAT_UNKNOWN) return;
++    if (!mad_map_texture_format(fmt, 0, &vpf, &vd) || vd) return;
++    if (!__atomic_load_n(&r->lazy_pfv, __ATOMIC_ACQUIRE)) {
++        if (r->lazy_was_finalized && r->fixed_rt_layout && vpf != r->tex_pf && !mad_pf_srgb_pair(r->tex_pf, vpf)) {
++            InterlockedIncrement(&g_pfv1b_late_incompat);
++            if (InterlockedIncrement(&said_late) <= 8)
++                d3d12_log("[madeira-d3d12] pfv-1b late incompatible view r#%u %ux%u: finalized pf=%u, later view fmt=%u (pf=%u)\n",
++                          r->serial, r->width, r->height, (unsigned)r->tex_pf, (unsigned)fmt, (unsigned)vpf);
++        }
++        return;
++    }
++    EnterCriticalSection(&d->view_lock);
++    if (!r->lazy_pfv) {
++        int late = (r->lazy_was_finalized && r->fixed_rt_layout && vpf != r->tex_pf && !mad_pf_srgb_pair(r->tex_pf, vpf));
++        LeaveCriticalSection(&d->view_lock);
++        if (late) {
++            InterlockedIncrement(&g_pfv1b_late_incompat);
++            if (InterlockedIncrement(&said_late) <= 8)
++                d3d12_log("[madeira-d3d12] pfv-1b late incompatible view r#%u %ux%u: finalized pf=%u, later view fmt=%u (pf=%u)\n",
++                          r->serial, r->width, r->height, (unsigned)r->tex_pf, (unsigned)fmt, (unsigned)vpf);
++        }
++        return;
++    }
++    if (!r->lazy_has_pf) {
++        r->lazy_pf = vpf;
++        r->lazy_has_pf = 1;
++    } else if (vpf != r->lazy_pf && !mad_pf_srgb_pair(r->lazy_pf, vpf)) {
++        r->lazy_force_pfv = 1;
++    }
++    LeaveCriticalSection(&d->view_lock);
++}
++static int mad_lazy_materialize(struct mad_device *d, struct mad_resource *r, int for_uav) {
++    struct WMTTextureInfo ti;
++    enum WMTPixelFormat pf = 0, target_pf;
++    int is_depth = 0, want_pfv;
++    obj_handle_t tex;
++    UINT64 msz = 0, mal = 0;
++    if (!d || !r) return 0;
++    if (!__atomic_load_n(&r->lazy_pfv, __ATOMIC_ACQUIRE)) return r->texture != 0;
++    EnterCriticalSection(&d->view_lock);
++    if (!r->lazy_pfv) {
++        int ok = (r->texture != 0);
++        LeaveCriticalSection(&d->view_lock);
++        return ok;
++    }
++    if (!mad_texinfo_from_desc(d, &r->desc, &ti, &pf, &is_depth)) {
++        LeaveCriticalSection(&d->view_lock);
++        return 0;
++    }
++    target_pf = r->lazy_has_pf ? r->lazy_pf : pf;
++    ti.pixel_format = target_pf;
++    want_pfv = (r->lazy_force_pfv || for_uav || !mad_rt_compression_target(d)) ? 1 : 0;
++    if (want_pfv) ti.usage = (enum WMTTextureUsage)(ti.usage | WMTTextureUsagePixelFormatView);
++    else ti.usage = (enum WMTTextureUsage)(ti.usage & ~WMTTextureUsagePixelFormatView);
++    tex = MTLDevice_newTexture(d->mtl_device, &ti);
++    if (!tex) { LeaveCriticalSection(&d->view_lock); return 0; }
++    mad_resident(d, tex);
++    r->texture = tex;
++    r->gpu_resource_id = ti.gpu_resource_id;
++    r->tex_pf = target_pf;
++    r->fixed_rt_layout = want_pfv ? 0 : 1;
++    r->lazy_was_finalized = 1;
++    mad_vmap_put_locked(d, r->gpu_resource_id, r->tex_layers ? r->tex_layers : 1, 0);
++    MTLDevice_heapTextureSizeAndAlign(d->mtl_device, &ti, &msz, &mal);
++    if (msz) {
++        r->metal_bytes = msz;
++        InterlockedExchangeAdd64(&g_sa_tex_bytes, (LONG64)msz);
++        InterlockedExchangeAdd64(&g_sa_tex_logical, (LONG64)r->acct_bytes);
++        InterlockedIncrement(&g_sa_tex_n);
++    }
++    if (want_pfv) InterlockedIncrement(&g_pfv1b_forced_pfv);
++    else InterlockedIncrement(&g_pfv1b_finalized_non_pfv);
++    __atomic_store_n(&r->lazy_pfv, 0, __ATOMIC_RELEASE);
++    LeaveCriticalSection(&d->view_lock);
++    mad_resident_now_if_open(d);
++    return 1;
++}
+ static int mad_materialize_memoryless(struct mad_device *d, struct mad_resource *r) {
+     struct WMTTextureInfo ti;
+     enum WMTPixelFormat pf;
+     int is_depth = 0;
+     obj_handle_t new_tex, old_tex;
+-    UINT64 old_id;
++    UINT64 old_id, msz = 0, mal = 0;
+     static volatile LONG said;
+     if (!d || !r) return 0;
+     if (!__atomic_load_n(&r->is_memoryless, __ATOMIC_ACQUIRE)) return 1;
+@@ -19615,14 +19850,47 @@
+     r->texture = new_tex;
+     r->gpu_resource_id = ti.gpu_resource_id;
+     r->ml_disqualified = 1;
++    MTLDevice_heapTextureSizeAndAlign(d->mtl_device, &ti, &msz, &mal);
++    if (msz) {
++        r->metal_bytes = msz;
++        InterlockedExchangeAdd64(&g_sa_tex_bytes, (LONG64)msz);
++        InterlockedExchangeAdd64(&g_sa_tex_logical, (LONG64)r->acct_bytes);
++        InterlockedIncrement(&g_sa_tex_n);
++    }
+     __atomic_store_n(&r->is_memoryless, 0, __ATOMIC_RELEASE);
+     mad_vmap_del_locked(d, old_id);
+     mad_vmap_put_locked(d, r->gpu_resource_id, r->tex_layers ? r->tex_layers : 1, 0);
+     LeaveCriticalSection(&d->view_lock);
+-    if (old_tex) mad_mtl4_defer_free(d, old_tex, 0, (UINT64)d->gpu_serial);
++    mad_resident_now_if_open(d);
++    if (old_tex) {
++        struct mad_eb *b = __atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) ? mad_eb_cur() : NULL;
++        if (b && b->mtl4_rec.recording) {
++            struct mad_mtl4_rec *rec = &b->mtl4_rec;
++            int pushed = 0;
++            if (rec->ndef_rel >= rec->def_rel_cap) {
++                unsigned ncap = rec->def_rel_cap ? rec->def_rel_cap * 2 : 16;
++                obj_handle_t *nr = (obj_handle_t *)realloc(rec->def_rel, (size_t)ncap * sizeof(*nr));
++                UINT8 *nu = nr ? (UINT8 *)realloc(rec->def_rel_unres, (size_t)ncap * sizeof(*nu)) : NULL;
++                if (nr) rec->def_rel = nr;
++                if (nu) rec->def_rel_unres = nu;
++                if (nr && nu) rec->def_rel_cap = ncap;
++            }
++            if (rec->ndef_rel < rec->def_rel_cap) {
++                rec->def_rel_unres[rec->ndef_rel] = 0;
++                rec->def_rel[rec->ndef_rel++] = old_tex;
++                pushed = 1;
++            }
++            if (!pushed) {
++                rec->aborted = 1;
++                mad_mtl4_defer_free(d, old_tex, 0, (UINT64)__atomic_load_n(&d->gpu_serial, __ATOMIC_ACQUIRE) + 1);
++            }
++        } else {
++            mad_mtl4_defer_free(d, old_tex, 0, (UINT64)__atomic_load_n(&d->gpu_serial, __ATOMIC_ACQUIRE) + 1);
++        }
++    }
+     if (InterlockedIncrement(&said) <= 8)
+-        d3d12_log("[madeira-d3d12] memoryless materialized r#%u %ux%u %s -> Private\n",
+-                  r->serial, r->width, r->height, r->name ? r->name : "?");
++        d3d12_log("[madeira-d3d12] memoryless materialized r#%u %ux%u %s -> Private (%llu B)\n",
++                  r->serial, r->width, r->height, r->name ? r->name : "?", (unsigned long long)msz);
+     return 1;
+ }
+ static HRESULT mad_create_resource(struct mad_device *d, D3D12_HEAP_TYPE heap_type,
+@@ -19697,12 +19965,22 @@
+                 r->is_memoryless = 1;
+             }
+         }
+-        if (!r->texture) r->texture = MTLDevice_newTexture(d->mtl_device, &ti);
+-        if (!r->texture) { free(r); return mad_creation_failure(d, "newTexture"); }
+-        if (!r->hp_used && !r->placed_heap && !r->is_memoryless) mad_resident(d, r->texture);   /* ml1145: placed is resident via heap; MTLResidencySet rejects memoryless */
++        if (!r->texture && !ph && !r->hp_used && !r->is_memoryless && !t_create_heap_shared &&
++            mad_pfv_1b_on() && mad_rt_compression_target(d) && mad_lazy_pfv_eligible(desc, is_depth)) {
++            r->lazy_is_depth = (UINT8)(is_depth ? 1 : 0);
++            r->lazy_has_pf = 0;
++            r->lazy_force_pfv = 0;
++            r->lazy_was_finalized = 0;
++            r->lazy_pf = pf;
++            __atomic_store_n(&r->lazy_pfv, 1, __ATOMIC_RELEASE);
++        } else {
++            if (!r->texture) r->texture = MTLDevice_newTexture(d->mtl_device, &ti);
++            if (!r->texture) { free(r); return mad_creation_failure(d, "newTexture"); }
++            if (!r->hp_used && !r->placed_heap && !r->is_memoryless) mad_resident(d, r->texture);   /* ml1145: placed is resident via heap; MTLResidencySet rejects memoryless */
++        }
+         r->width = ti.width; r->height = ti.height;
+-        r->gpu_resource_id = ti.gpu_resource_id;
+-        r->fixed_rt_layout = (ti.usage & WMTTextureUsagePixelFormatView) == 0;
++        r->gpu_resource_id = r->lazy_pfv ? 0 : ti.gpu_resource_id;
++        r->fixed_rt_layout = r->lazy_pfv ? 0 : ((ti.usage & WMTTextureUsagePixelFormatView) == 0);
+         r->tex_type = ti.type; r->tex_pf = pf; r->tex_mips = ti.mipmap_level_count;   /* ml913 */
+         r->tex_layers = ti.type == WMTTextureType3D ? 1 : ti.array_length;
+         r->tex_depth = ti.type == WMTTextureType3D ? ti.depth : 1;   /* ml924 */
+@@ -19711,9 +19989,11 @@
+          * walk of every SRV'd resource and every view of each, per range, per
+          * draw. With the JIT no longer thrashing it was 34 of 36 samples taken
+          * inside this DLL. */
+-        EnterCriticalSection(&d->view_lock);
+-        mad_vmap_put_locked(d, r->gpu_resource_id, r->tex_layers ? r->tex_layers : 1, 0);
+-        LeaveCriticalSection(&d->view_lock);
++        if (!r->lazy_pfv) {
++            EnterCriticalSection(&d->view_lock);
++            mad_vmap_put_locked(d, r->gpu_resource_id, r->tex_layers ? r->tex_layers : 1, 0);
++            LeaveCriticalSection(&d->view_lock);
++        }
+         r->name = is_depth ? "DepthTarget" : (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) ? "RenderTarget" : "Texture";
+         r->is_depth = is_depth;
+         r->has_stencil = (pf == WMTPixelFormatDepth32Float_Stencil8);
+@@ -19729,7 +20009,7 @@
+             mad_acct(r, ti.sample_count > 1 ? MAD_CAT_TEX_MSAA : is_depth ? MAD_CAT_TEX_DS
+                         : (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) ? MAD_CAT_TEX_RT
+                         : (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) ? MAD_CAT_TEX_UAV : MAD_CAT_TEX_PLAIN, bytes, +1);
+-            if (!r->hp_used && !r->is_memoryless) {   /* madeira-bcd metal-gap: memoryless occupies 0 bytes */
++            if (!r->hp_used && !r->is_memoryless && !r->lazy_pfv) {   /* madeira-bcd metal-gap: memoryless/lazy occupies 0 bytes until materialized */
+                 UINT64 msz = 0, mal = 0;
+                 MTLDevice_heapTextureSizeAndAlign(d->mtl_device, &ti, &msz, &mal);
+                 if (msz) {
+@@ -19875,11 +20155,15 @@
+         const D3D12_HEAP_PROPERTIES *heap, D3D12_HEAP_FLAGS heap_flags,
+         const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES state,
+         const D3D12_CLEAR_VALUE *clear, REFIID riid, void **out) {
+-    (void)heap_flags; (void)state; (void)clear;
++    (void)state; (void)clear;
+     HRESULT hr;
++    UINT8 prev_shared;
+     static unsigned said;
+     if (!heap || !desc || !out) { if (said++ < 8) d3d12_log("[madeira-d3d12] CreateCommittedResource: null props/desc/out\n"); return E_INVALIDARG; }
++    prev_shared = t_create_heap_shared;
++    t_create_heap_shared = (heap_flags & D3D12_HEAP_FLAG_SHARED) ? 1 : 0;
+     hr = mad_create_resource((struct mad_device *)This, heap->Type, desc, riid, out);
++    t_create_heap_shared = prev_shared;
+     if (desc->Width >= (32u << 20) && desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && said++ < 64)
+         d3d12_log("[madeira-d3d12] committed: %llu MB flags %#x heap-type %u -> hr %#lx\n",
+                   (unsigned long long)(desc->Width >> 20), (unsigned)desc->Flags, (unsigned)heap->Type, (unsigned long)hr);
+@@ -21016,10 +21300,11 @@
+         D3D12_CPU_DESCRIPTOR_HANDLE h) {
+     struct mad_rtv *v = (struct mad_rtv *)h.ptr; struct mad_resource *r = (struct mad_resource *)res;
+     static unsigned said;
+-    (void)This;
+     if (!v) return;
+     v->res = r; v->p.level = 0; v->p.slice = 0; v->p.plane = 0; v->p.layers = 1;
+     if (!r) return;
++    if (desc && desc->Format != DXGI_FORMAT_UNKNOWN)
++        mad_lazy_observe_format((struct mad_device *)This, r, desc->Format);
+     if (!desc) { mad_view_all(r, &v->p, 0, (UINT)-1, 0); }
+     else switch (desc->ViewDimension) {   /* ml925 */
+     case D3D12_DSV_DIMENSION_TEXTURE1D: v->p.level = (UINT16)desc->Texture1D.MipSlice; break;
+@@ -21046,10 +21331,11 @@
+         D3D12_CPU_DESCRIPTOR_HANDLE h) {
+     struct mad_rtv *v = (struct mad_rtv *)h.ptr; struct mad_resource *r = (struct mad_resource *)res;
+     static unsigned said;
+-    (void)This;
+     if (!v) return;
+     v->res = r; v->p.level = 0; v->p.slice = 0; v->p.plane = 0; v->p.layers = 1;
+     if (!r) return;
++    if (desc && desc->Format != DXGI_FORMAT_UNKNOWN)
++        mad_lazy_observe_format((struct mad_device *)This, r, desc->Format);
+     if (!desc) { mad_view_all(r, &v->p, 0, (UINT)-1, r->tex_type == WMTTextureType3D); }
+     else switch (desc->ViewDimension) {   /* ml925 */
+     case D3D12_RTV_DIMENSION_TEXTURE1D: v->p.level = (UINT16)desc->Texture1D.MipSlice; break;
+@@ -21104,12 +21390,19 @@
+         mad_set_buffer_descriptor(e, r->gpu_address + first * stride, num * stride);
+         return;
+     }
+-    if (!r->texture) {
++    if (!mad_res_is_tex(r)) {
+         static int said;
+         if (!said++) d3d12_log("[madeira-d3d12] CreateShaderResourceView: resource has no backend object; descriptor left empty\n");
+         memset(e, 0, sizeof *e);
+         return;
+     }
++    if (desc && desc->Format != DXGI_FORMAT_UNKNOWN)
++        mad_lazy_observe_format((struct mad_device *)This, r, desc->Format);
++    if (r->lazy_pfv && !mad_lazy_materialize((struct mad_device *)This, r, 0)) {
++        memset(e, 0, sizeof *e);
++        return;
++    }
++    if (!r->texture) { memset(e, 0, sizeof *e); return; }
+     float min_lod = 0.0f;
+     UINT32 lod_bits;
+     UINT64 view_id;
+@@ -26060,7 +26353,7 @@
+     if (!dst || !src) return;
+     d = (struct mad_resource *)dst->pResource; s = (struct mad_resource *)src->pResource;
+     if (!d || !s) return;
+-    if (d->texture && !s->texture) {           /* upload: buffer -> texture */
++    if (mad_res_is_tex(d) && !mad_res_is_tex(s)) {           /* upload: buffer -> texture */
+         const D3D12_PLACED_SUBRESOURCE_FOOTPRINT *f = &src->PlacedFootprint;
+         UINT w, h, dd;
+         c = mad_list_push(l, MC_COPY_B2T);
+@@ -26104,7 +26397,7 @@
+         }
+         return;
+     }
+-    if (s->texture && !d->texture) {           /* readback: texture -> buffer */
++    if (mad_res_is_tex(s) && !mad_res_is_tex(d)) {           /* readback: texture -> buffer */
+         const D3D12_PLACED_SUBRESOURCE_FOOTPRINT *f = &dst->PlacedFootprint;
+         UINT w, h, dd;
+         c = mad_list_push(l, MC_COPY_T2B);
+@@ -26125,7 +26418,7 @@
+         }
+         return;
+     }
+-    if (s->texture && d->texture) {            /* texture -> texture */
++    if (mad_res_is_tex(s) && mad_res_is_tex(d)) {            /* texture -> texture */
+         UINT w, h, dd;
+         c = mad_list_push(l, MC_COPY_T2T);
+         if (!c) return;
+@@ -26151,7 +26444,7 @@
+     struct mad_resource *d = (struct mad_resource *)dst, *s = (struct mad_resource *)src;
+     struct mad_cmd *c;
+     static unsigned said;
+-    if (!d || !s || !d->texture || !s->texture) return;
++    if (!d || !s || !mad_res_is_tex(d) || !mad_res_is_tex(s)) return;
+     if (said++ < 4)
+         d3d12_log("[madeira-d3d12] ResolveSubresource: %ux%u x%u samples, format %u -> %ux%u x%u, format %u (as %u)\n",
+                   (unsigned)s->width, (unsigned)s->height, (unsigned)s->samples, (unsigned)s->desc.Format,

@@ -1,0 +1,277 @@
+"""Compile the same GLaDiOS views against local, offline BCD simulator adapters."""
+import argparse, json, os, plistlib, runpy, shutil, subprocess, sys
+from pathlib import Path
+
+source = Path(__file__).resolve().parents[2]
+root = source.parent
+p = argparse.ArgumentParser()
+p.add_argument('--engine', type=Path, default=root/'work/bcd/r18/native')
+p.add_argument('--out', type=Path, default=root/'work/bcd/r18/private/sim')
+p.add_argument('--incremental', action='store_true',help='For local iterations only. Use a full build after changing shared SwiftUI modifiers.')
+opt = p.parse_args()
+engine, out = opt.engine.resolve(), opt.out.resolve()
+app = engine/'app/Madeira'
+sample = engine/'app/BCDPreview'
+preview = runpy.run_path(str(engine/'tools/ui-preview.py'))
+out.mkdir(exist_ok=True, parents=True)
+obj = out/'obj'
+obj.mkdir(exist_ok=True)
+dist = out/'GLaDiOSPreview.app'
+dist.mkdir(exist_ok=True)
+binary = dist/'GLaDiOSPreview'
+name = 'local.ideck.preview'
+def write(p, data):
+    if not p.exists() or p.read_bytes() != data: p.write_bytes(data)
+def invoke(*cmd):
+    subprocess.run([str(s) for s in cmd],check=True)
+
+sources = sorted(f for f in app.glob("BCD*.swift") if f.name not in preview["ENGINE_BOUND"])
+sources += sorted(sample.glob("*.swift"))
+# Use the actual 1023 engine catalog. The upstream preview models older
+# options, including one no longer shipped. Keep its in-memory backend.
+sources += [app/'ConfigCatalog.swift',app/'ConfigCatalog.generated.swift',app/'GuestDisplay.swift']
+previewSettings=sample/'BCDSettingsPreviewData.swift'
+for source_name,old,new in (
+    # In a portrait phone preview there may be no rotation after launch.
+    # Mount the session layer with the requested menu already populated.
+    ('BCDPreviewSession','    @StateObject private var hud = BCDSessionHUDModel()',
+     '''    @StateObject private var hud = BCDSessionHUDModel()
+    @State private var stageReady = false'''),
+    ('BCDPreviewSession','                BCDSessionLayer(hud: hud, actions: actions)',
+     '                if stageReady { BCDSessionLayer(hud: hud, actions: actions) }'),
+    ('BCDPreviewSession','.onAppear(perform: setUp)', '''.onAppear {
+            setUp()
+            stageReady = true
+        }'''),
+    ('BCDTouchPreview','BCDTouchPlayBar(visible: true, showsLayouts: true,',
+     'DeckPlayBar(viewport: screen, insets: insets, visible: true, showsLayouts: true, report: { _ in },'),
+    ('BCDTouchPreview','func done() { select(nil) }',
+     '@Published var deckEditing = false\n    func done() { select(nil); deckEditing = false }'),
+    ('BCDPreviewSession','BCDTouchMenuSection(state: touch.menuState, actions: touch, opened: {})',
+     '''BCDTouchMenuSection(state: touch.menuState, actions: touch, opened: {})
+            .onAppear {
+                touch.configure(keys: false, screen: UIScreen.main.bounds.size)
+                touch.layouts.unsaved = UserDefaults.standard.bool(forKey: "DeckUnsaved")
+            }'''),
+    ('BCDPreviewSession','    private var eco = false, padMode = "keys", padAPI = "xinput"',
+     '    private var bar = DeckPlayVisibility()\n    private var eco = false, padMode = "keys", padAPI = "xinput"'),
+    ('BCDPreviewSession','                out.append(BCDMenuSection(id: "controller", title: "Controller", rows: [',
+     """                out.append(BCDMenuSection(id: "deckBar", rows: [
+                    BCDMenuRow(id: "deckBar", title: "显示游戏悬浮栏", detail: DeckPlayVisibility.hint,
+                               kind: .toggle(bar.visible))
+                ]))
+                out.append(BCDMenuSection(id: "controller", title: "Controller", rows: ["""),
+    ('BCDPreviewSession','        case "eco": eco = on',
+     '        case "deckBar": bar.setVisible(on)\n        case "eco": eco = on'),
+    ('BCDPreviewSession','    private var fps = "1", scale = "fit", overlay = true',
+     '''    private var frames = DeckFrameMode.off
+    private var fps = "1", scale = "fit", overlay = true'''),
+    ('BCDPreviewSession','            out.append(BCDMenuSection(id: "scale", title: "Picture", rows: [',
+     '''            if !desk, let section = DeckFramePicker.preview.section(saved: frames, running: .off, session: .locked) {
+                out.append(section)
+            }
+            out.append(BCDMenuSection(id: "scale", title: "Picture", rows: ['''),
+    ('BCDPreviewSession','        case "fps": fps = value',
+     '''        case "mm.frames": frames = DeckFrameMode(rawValue: value) ?? .off
+        case "fps": fps = value'''),
+    ('BCDTouchPreview','name: "Full controller"', 'name: "完整手柄"'),
+    ('BCDTouchPreview','name: "Custom Layout 1"', 'name: "自定义布局 1"'),
+    ('BCDTouchPreview','name: "Racing"', 'name: "赛车手柄"'),
+    ('BCDTouchPreview','nextName: "Custom Layout 2"', 'nextName: "自定义布局 2"'),
+    ('BCDPreviewSession','Drag to move the pointer, as on a trackpad. A tap clicks.',
+     'Drag to move the pointer, as on a trackpad. A tap clicks. A game that looks around or aims with the mouse needs Mouse-look.'),
+    ('BCDPreviewSession','Type into the game; Esc, Ctrl, Alt and the arrows are above the keys.',
+     'Type into the game; Esc, Ctrl, Alt and the arrows are above the keys. Fn there has F1 to F12, Win and Alt+Tab.'),
+    # The preview does not load BCDHUDLive. Supply its two types of obstacles
+    # from the real overlay geometry in the preview driver.
+    ('BCDSession','DeckPlayLive(viewport: geo.size, insets: insets, report:',
+     'DeckPlayLive(viewport: geo.size, insets: insets, performance: hud.performance, report:'),
+    ('BCDPreviewSession','            source.menu = menu\n            menu.custom["touch"]',
+     '''            source.menu = menu
+            source.onClose = { [weak hud] in hud?.menu = nil }
+            menu.openedWithPad = UserDefaults.standard.bool(forKey: "DeckSessionPad")
+            menu.custom["touch"]'''),
+    ('BCDGamePageSample', "Fit shows the whole picture, with bars where its shape differs from the screen's. Fill covers the screen and crops.",
+     "适应会保留完整画面。比例不同时会有黑边。填充会裁切画面，拉伸会改变画面比例。"),
+    ('BCDGamePageSample', "Direct3D 11 and 12 games draw at the resolution above, and Apple's MetalFX enlarges the picture by this much.",
+     "Direct3D 11 和 12 游戏按上方分辨率绘制，再由 MetalFX 放大。"),
+    ('BCDGamePageSample','guard game.state.isInstalled else { return d }',
+     'guard game.state.isInstalled else { DeckFixtures.facts(&d, game:game); return d }'),
+    ('BCDGamePageSample','        return d\n    }\n\n    func opened',
+     '        DeckFixtures.facts(&d, game:game)\n        return d\n    }\n\n    func opened'),
+    ('BCDControllerHubSample','reading.noteLast("Cross", .a)','reading.noteLast(BCDPadControl.a.title(.playStation), .a)'),
+    ('BCDPreviewDock','s.lastResult = "BCD Dock ended without errors."','s.lastResult = "GLaDiOS Dock 已正常退出。"'),
+    ('BCDPreviewJIT','            s.message = "The built-in helper has attached."', '''            s.message = "内置辅助进程已附加。"
+            if UserDefaults.standard.bool(forKey:"DeckJITOff") {
+                s.now = .off
+                s.message = nil
+                s.probe = .notRun
+                s.shortcutOn = false
+                s.localRouteDetected=DeckJITNetwork.shared.connected
+                s.embeddedVPN=true
+                if UserDefaults.standard.bool(forKey:"DeckUnpaired") { s.pairingFile = .none }
+            }'''),
+    ('BCDFocus','    private var frames: [String: CGRect] = [:]','''    private var frames: [String: CGRect] = [:]
+    var testFrames:[String:CGRect] { frames.filter { reachable($0.key) } }
+    var testActions:[String] { actions.keys.filter { reachable($0) }.sorted() }'''),
+):
+    i=next(i for i,f in enumerate(sources) if f.stem==source_name)
+    original=sources[i].read_text()
+    assert original.count(old)==1
+    sources[i]=obj/(source_name+'.swift')
+    write(sources[i],original.replace(old,new).encode())
+# Exercise the same display picker as on device, including its physical panel.
+i = next(i for i,f in enumerate(sources) if f.stem == 'BCDGamePageSample')
+data = sources[i].read_text()
+a = data.index('        var resolution = BCDGameSetting(id: "resolution"')
+b = data.index('        let fps = choice(', a)
+data = data[:a]+'''        let resolution = DeckResolutionPicker.setting(
+            value(game, "resolution", DeckDisplayPolicy.followPanel), metalFX: false)
+        let size = resolution.value == DeckDisplayPolicy.followPanel ? ResolutionChoices.defaultValue : resolution.value
+'''+data[b:]
+data = data.replace('headline: resolution.value.replacingOccurrences', 'headline: size.replacingOccurrences')
+a = data.index('                toggle("framegen",')
+b = data.index('            ], headline: size.', a)
+data = data[:a]+data[b:]
+data = data.replace('                fps,', '''                fps,
+                DeckFramePicker.preview.setting(DeckFrameMode(rawValue: value(game, "framegen", "")) ?? .off),''')
+data = data.replace('case "resolution", "fps",', 'case "resolution", "fps", "framegen",')
+a = data.index('    static let resolutions: [BCDGameChoice] = {')
+b = data.index('    }()', a) + len('    }()')
+write(sources[i], (data[:a]+data[b:]).encode())
+if previewSettings in sources:
+    i=sources.index(previewSettings)
+    data=previewSettings.read_text()
+    memory = 'let status = BCDMemoryStatus(limitBytes: 6_379_000_000, deviceBytes: 8_589_934_592, increasedLimit: true,'
+    assert data.count(memory) == 1
+    data = data.replace(memory, '''let status = BCDMemoryStatus(
+        limitBytes: DeckMemoryAccess.current().limitMiB.map { Int64($0) << 20 }, deviceBytes: 8_589_934_592,
+        increasedLimit: DeckMemoryAccess.current().granted,''')
+    # Capture actual writes to the simulated backend, independently of the
+    # highlighted row. No code in this block is part of the device build.
+    handler='func setBackgroundCPU(_ percent: String) { backgroundCPU = percent }'
+    assert data.count(handler)==1
+    data=data.replace(handler,'func setBackgroundCPU(_ percent: String) { DeckFocusWalk.cpuWrites.append(percent); backgroundCPU = percent }')
+    readout='["Last: Cross (A)", "Left stick   x +0.00  y +0.00", "Right stick  x +0.31  y -0.12", "Triggers     L 0.00  R 0.84"]'
+    assert data.count(readout)==1
+    data=data.replace(readout,'BCDPadReading(rightX: 0.31, rightY: -0.12, rightTrigger: 0.84, last: BCDPadControl.a.title(.playStation)).deckTestLines')
+    # Align the offline preview with the current host. Exercise the up-to-date
+    # result using its own version on both sides of the mock update check.
+    for old,new in [('0.1.570','0.1.1023'),('"570"','"1023"'),('0.1.580','0.1.1023')]:
+        assert data.count(old)==2,old
+        data=data.replace(old,new)
+    # These are sample records only. Never rewrite users’ feedback or legal notices.
+    for en,zh in {
+        'Xbox controller':'完整手柄',
+        "The helper's memory stayed outside BCD's limit (sample).":'助手内存未计入 GLaDiOS 的内存上限（示例）。',
+        'Custom Layout 1':'自定义布局 1',
+        'Custom Layout 2':'自定义布局 2',
+        'Sample Wine 12 registry copy in Files › BCD › Wine 12 Copies.':'示例注册表副本位于「文件 › GLaDiOS › Wine 12 Copies」。',
+        'Copy made: 312 files, 14.2 MB, in Files › BCD › Prefix Copies › 2026-10-25 14.32.07.':'副本已保存，312 个文件，14.2 MB，位于「文件 › GLaDiOS › Prefix Copies › 2026-10-25 14.32.07」。',
+        'A button to hide the touch controls for a while':'希望增加临时隐藏触控按键的按钮',
+        'Hollow Knight shows a black screen after the logo':'空洞骑士在显示标志后出现黑屏',
+        'Built 18 Oct 2026, 18:20 (sample)':'构建于 2026 年 12 月 22 日（示例）',
+        'Text("BCD").font(.body.weight(.semibold))':'Text(verbatim:"上游项目").font(.body.weight(.semibold))',
+        'A fork of Madeira by Will Faust and its contributors, below.':'基于 Will Faust 和其他贡献者开发的 Madeira，详见下方。'
+    }.items():
+        assert data.count(en)==1,en
+        data=data.replace(en,zh)
+    a=data.index('    let entries: [BCDConfigEntry] = [',data.index('class BCDPreviewAllSettings'))
+    b=data.index('    var catalogKeys: Set<String>',a)
+    live=(app/'BCDSettingsLive.swift').read_text()
+    c=live.index('    private static func entry(_ option: ConfigOption)')
+    d=live.index('    func set(_ key:',c)
+    content=data[:a]+'    let entries = ConfigCatalog.generated.map(BCDPreviewAllSettings.entry)\n    let categories = ConfigCatalog.categories\n'+live[c:d]+data[b:]
+    sources[i]=obj/previewSettings.name
+    write(sources[i],content.encode())
+for folder in ('Core','App','Tests/Simulator'):
+    sources += sorted((source/folder).rglob('*.swift'))
+# The upstream simulator skips the first-run wizard. Exercise the actual
+# pages against the offline services in Tests/Simulator/SetupPreview.swift.
+wizard = (app/'BCDSetupView.swift').read_text()
+rules = (app/'Onboarding.swift').read_text().split('// MARK: - Setup model')[0]
+rules = rules.replace('MadeiraConfig.flag("MADEIRA_ONBOARDING")', 'true')
+initial = '    @State private var jitPath: JITSetupPath?'
+assert wizard.count(initial) == 1 and 'enum OnboardingRules' in rules
+wizard = wizard.replace(initial, initial + ' = JITSetupPath(rawValue: UserDefaults.standard.string(forKey: "DeckSetupPath") ?? "")')
+write(obj/'DeckWizard.swift', (rules + '\n' + wizard).encode())
+sources.append(obj/'DeckWizard.swift')
+menu = source/'App/Views/DeckSessionMenu.swift'
+i = sources.index(menu)
+register = '            source.pageShown(pages.last)'
+text = menu.read_text()
+assert text.count(register) == 1
+sources[i] = obj/menu.name
+write(sources[i], text.replace(register, register+'\n            DeckSessionWalk.start(model, focus)').encode())
+if (source/'Tests/Simulator/PreviewData.swift').exists():
+    f = sample/'BCDPreviewApp.swift'
+    idx = sources.index(f)
+    sources[idx]=obj/f.name
+    text=f.read_text()
+    root_tab = '        if tab == "settings" {'
+    assert text.count(root_tab) == 1
+    text = text.replace(root_tab, '''        if tab == "setup" {
+            OnboardingView().allowsHitTesting(false)
+        } else if tab == "settings" {''')
+    key='let sample = BCDStore.preview(empty: defaults.bool(forKey: "BCDEmpty"), actions: actions)'
+    assert text.count(key)==1
+    wrapper = 'BCDPreviewSettingsSection.over(root, focus: focus)'
+    assert text.count(wrapper) == 1
+    text = text.replace(wrapper, wrapper + '''
+                .modifier(DeckMemoryStartup(focus: focus,
+                    ready: UserDefaults.standard.bool(forKey: "DeckMemoryStartup"),
+                    granted: store.system.increasedMemoryLimit))''')
+    text=text.replace('                    lockOrientation()', '                    DeckFocusWalk.start(focus, store:store)\n                    lockOrientation()')
+    write(sources[idx], text.replace(key,key+'\n        DeckFixtures.prepare(sample)').encode())
+assert len({f.name for f in sources}) == len(sources)
+outputs = {str(f):{'object':str(obj/(f.stem+'.o')), 'dependencies':str(obj/(f.stem+'.d')),
+                  'swift-dependencies':str(obj/(f.stem+'.swiftdeps'))} for f in sources}
+outputs[""] = {"swift-dependencies": str(obj/"main.swiftdeps")}
+files = obj/'map.json'
+write(files,json.dumps(outputs,indent=2).encode())
+sdk=subprocess.check_output(['xcrun','--sdk','iphonesimulator','--show-sdk-path'], text=True).strip()
+arch=os.uname().machine
+common=['-target',f'{arch}-apple-ios18.0-simulator','-sdk',sdk,'-module-name','BCDPreview',
+        '-I',source/'Runtime/Files/DeckCompression',
+        '-module-cache-path',out/'modules']
+invoke('xcrun','--sdk','iphonesimulator','swiftc',*common, '-swift-version','5','-enable-batch-mode','-j','8','-Onone',
+       '-parse-as-library','-D','BCD_PREVIEW','-D','IDECK_PREVIEW','-c',*(['-incremental'] if opt.incremental else []),
+       '-output-file-map',files,'-emit-dependencies',*sources)
+invoke('xcrun','--sdk','iphonesimulator','swiftc',*common,*[outputs[str(f)]['object'] for f in sources],'-larchive','-llzma',
+       '-Xlinker','-headerpad','-Xlinker','0x800','-Xlinker','-rpath','-Xlinker','@executable_path/Frameworks','-o',binary)
+info={
+ 'CFBundleIdentifier':name, 'CFBundleName':'GLaDiOS Preview', 'CFBundleDisplayName':'GLaDiOS',
+ 'CFBundleVersion':'1','CFBundleShortVersionString':'1.0','CFBundleExecutable':binary.name,
+ 'CFBundlePackageType':'APPL','MinimumOSVersion':'18.0','UIDeviceFamily':[1,2],
+ 'CFBundleDevelopmentRegion':'zh-Hans','CFBundleSupportedPlatforms':['iPhoneSimulator'],
+ 'UISupportedInterfaceOrientations':['UIInterfaceOrientationPortrait','UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight'],
+ 'UIApplicationSceneManifest':{'UIApplicationSupportsMultipleScenes':False},'UILaunchScreen':{},
+ 'UIRequiresFullScreen':True
+}
+info['UISupportedInterfaceOrientations~ipad']=info['UISupportedInterfaceOrientations']+['UIInterfaceOrientationPortraitUpsideDown']
+from options import compile_options
+import game_files
+game_files.documents(info)
+compile_options(dist,app/'ConfigCatalog.generated.swift',preview=True)
+assets=app/'Assets.xcassets'
+stamp=max(f.stat().st_mtime for f in assets.rglob('*') if f.is_file())
+partial=out/'assets-info.plist'
+if not partial.is_file() or not (dist/'Assets.car').is_file() or (dist/'Assets.car').stat().st_mtime<stamp:
+    invoke('xcrun','actool',assets,'--compile',dist,'--platform','iphonesimulator','--minimum-deployment-target','18.0',
+           '--app-icon','AppIcon','--output-partial-info-plist',partial,'--target-device','ipad','--target-device','iphone')
+info.update(plistlib.loads(partial.read_bytes()))
+info['CFBundleLocalizations']=['zh-Hans']
+write(dist/'Info.plist',plistlib.dumps(info))
+from locale_resources import build_preview
+build_preview(dist,sdk,arch,invoke)
+shutil.copy2(app/'BCDThemes.json',dist/'BCDThemes.json')
+(dist/'BCDLogo.png').unlink(missing_ok=True)
+shutil.copy2(app/'Assets.xcassets/GLaDiOSMark.imageset/GLaDiOSMark.png',dist/'GLaDiOSMark.png')
+for f in (out.parent/'preview-art').glob('*/*'):
+    if not f.parent.name.isdecimal() or f.name not in preview['ART_FILES']:continue
+    target = dist/'PreviewArt'/f.parent.name/f.name
+    target.parent.mkdir(exist_ok=True,parents=True)
+    write(target,f.read_bytes())
+invoke('codesign','--force','--sign','-','--timestamp=none',dist)
+print('Simulator',len(sources),'Swift sources, bundle',name, 'executable',binary.stat().st_size)
+

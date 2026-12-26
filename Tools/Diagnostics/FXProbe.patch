@@ -1,0 +1,50 @@
+--- a/app/Madeira/ContentView.swift
++++ b/app/Madeira/ContentView.swift
+@@ -1266,5 +1266,39 @@
+
+     @ViewBuilder var body: some View {
+-        regularBody
++        regularBody.overlay(alignment: .bottomTrailing) {
++            if library.current == nil && library.startingJIT == nil {
++                VStack {
++                    ForEach(["ngx", "xess"], id: \.self) { source in
++                        if FileManager.default.fileExists(atPath: LibraryModel.drive.appendingPathComponent(Self.fxProbePath(source)).path) {
++                            HStack {
++                                Button("仅查询") { runFXProbe(source, query: true) }
++                                Button(source == "xess" ? "XeSS 时域测试" : "NGX 时域测试") { runFXProbe(source, query: false) }
++                            }
++                        }
++                    }
++                }.buttonStyle(.borderedProminent).padding()
++            }
++        }
++    }
++
++    // Manual tests only, with dedicated profiles. Don't remember them as games.
++    private static func fxProbePath(_ source:String) -> String {
++        source == "xess" ? "iDeckFXTest/FXReceiptXeSS.exe" : "iDeckFXTest/FXReceipt.exe"
++    }
++    private static let fxProbeID = UUID()
++    private func runFXProbe(_ source:String, query: Bool) {
++        let path = Self.fxProbePath(source)
++        guard library.current == nil, library.startingJIT == nil,
++              !library.entries.contains(where: { $0.relativePath.caseInsensitiveCompare(path) == .orderedSame }),
++              BCDLocalFXLive.capability.temporal,
++              case .success(let p?) = BCDLocalFX.plan([BCDLocalFX.key:"speed"], resolution:ResolutionChoices.defaultValue,
++                                                       screen:BCDLocalFXLive.pixels) else { return }
++        var probe = LibraryEntry(title:"MetalFX 时域测试",relativePath:path,bits:64)
++        probe.id = Self.fxProbeID
++        probe.resolution = p.middle.dimensions
++        probe.reportNVIDIA = source == "ngx"
++        probe.arguments = query ? "--query-only" : ""
++        probe.config = "bcd-fx-plan = \(p.encoded)\nbcd-fx-backend = \(source)"
++        launchLibraryEntry(probe)
+     }
+
+@@ -1755,5 +1789,5 @@
+         // begin() records Last Played by persisting the entire entry.
+         // Leave the temporary display, launch flags and FX plan out of the library.
+-        library.begin(savedEntry, remember: !BCDLaunchersLive.isSetup(savedEntry))   // madeira-bcd: a launcher's installer run (BCDLaunchersLive) is not added to the library
++        library.begin(savedEntry, remember: savedEntry.id != Self.fxProbeID && !BCDLaunchersLive.isSetup(savedEntry))   // madeira-bcd: a launcher's installer run (BCDLaunchersLive) is not added to the library
+         submitted = true
+         runWineFullSequence(profile: entry)

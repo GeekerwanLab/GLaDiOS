@@ -1,0 +1,197 @@
+diff --git a/dxmt/src/d3d11/d3d11_context_def.cpp b/dxmt/src/d3d11/d3d11_context_def.cpp
+--- a/dxmt/src/d3d11/d3d11_context_def.cpp
++++ b/dxmt/src/d3d11/d3d11_context_def.cpp
+@@ -426,8 +426,17 @@
+     ctx_state.current_cmdlist->promote_flush = promote_flush;
+     promote_flush = false;
+ 
+-    for (const auto &[_, building_query] : ctx_state.building_visibility_queries) {
+-      End(building_query.first.ptr());
++    while (!ctx_state.building_visibility_queries.empty()) {
++      auto it = ctx_state.building_visibility_queries.begin();
++      void *key = it->first;
++      auto query = it->second.first;
++      const size_t prev_size = ctx_state.building_visibility_queries.size();
++      if (query.ptr()) {
++        End(query.ptr());
++      }
++      if (ctx_state.building_visibility_queries.size() >= prev_size) {
++        ctx_state.building_visibility_queries.erase(key);
++      }
+     }
+     ctx_state.building_visibility_queries.clear();
+     D3D11_ASSERT(
+diff --git a/dxmt/src/dxmt/dxmt_context.cpp b/dxmt/src/dxmt/dxmt_context.cpp
+--- a/dxmt/src/dxmt/dxmt_context.cpp
++++ b/dxmt/src/dxmt/dxmt_context.cpp
+@@ -787,7 +787,15 @@
+       }
+       info.render_target_width = tex->width();
+       info.render_target_height = tex->height();
+-      info.render_target_array_length = tex->arrayLength();
++      const auto type = tex->textureType();
++      const bool is_layered = (type == WMTTextureType2DArray || type == WMTTextureType2DMultisampleArray ||
++                               type == WMTTextureTypeCube || type == WMTTextureTypeCubeArray ||
++                               type == WMTTextureType3D);
++      info.render_target_array_length = !is_layered ? 0
++          : (type == WMTTextureType3D ? tex->depth()
++             : ((type == WMTTextureTypeCube || type == WMTTextureTypeCubeArray)
++                    ? tex->arrayLength(Texture::fullView)
++                    : tex->arrayLength()));
+       auto encoder = cmdbuf.renderCommandEncoder(info);
+       encoder.setLabel(WMT::String::string("MemorylessFallbackZeroInit", WMTUTF8StringEncoding));
+       encoder.endEncoding();
+@@ -1908,7 +1916,8 @@
+       if (latter->type == EncoderType::Clear) {
+         auto *clr = reinterpret_cast<ClearEncoderData *>(latter);
+         auto *desc = res->src->allocation->descriptor;
+-        if (!clr->clear_dsv && clr->attachment && clr->attachment->allocation == res->src->allocation && desc &&
++        if (!clr->clear_dsv && clr->attachment && clr->attachment == res->src &&
++            clr->attachment->allocation == res->src->allocation && desc &&
+             !res->src_read_after && clr->width == desc->width(res->src->key) &&
+             clr->height == desc->height(res->src->key) && clr->array_length == desc->arrayLength()) {
+           res->discard_src = true;
+@@ -2494,6 +2503,9 @@
+       resolve->resolve_size.depth <= 1 &&
+       ((resolve->resolve_size.width == 0 && resolve->resolve_size.height == 0) ||
+        (resolve->resolve_size.width == src_w && resolve->resolve_size.height == src_h));
++
++  if (render->render_target_array_length > 1)
++    return ret;
+ 
+   bool dst_aliases = false;
+   for (unsigned k = 0; k < render->render_target_count; k++) {
+@@ -2512,6 +2524,8 @@
+     auto &color = render->colors[i];
+     if (!color.attachment || !color.attachment->allocation)
+       continue;
++    if (color.level || color.slice || color.depth_plane)
++      continue;
+     opt::ResolveFuseCandidate cand{};
+     cand.fuse_enabled = true;
+     cand.has_custom_pso = bool(resolve->pso);
+@@ -2528,11 +2542,15 @@
+ 
+     if (cand.same_allocation) {
+       if (color.attachment->key == resolve->src->key) {
+-        cand.view_matched = true;
+-        if (opt::CanFuseRenderResolve(cand)) {
+-          ret.src = &color;
+-          ret.dst = resolve->dst;
+-          break;
++        const auto src_fmt = descriptor_src->pixelFormat(color.attachment->key);
++        const auto dst_fmt = descriptor_dst->pixelFormat(resolve->dst->key);
++        if (src_fmt == dst_fmt) {
++          cand.view_matched = true;
++          if (opt::CanFuseRenderResolve(cand)) {
++            ret.src = &color;
++            ret.dst = resolve->dst;
++            break;
++          }
+         }
+       } else {
+         auto color_format = descriptor_src->pixelFormat(color.attachment->key);
+diff --git a/dxmt/src/dxmt/dxmt_texture.hpp b/dxmt/src/dxmt/dxmt_texture.hpp
+--- a/dxmt/src/dxmt/dxmt_texture.hpp
++++ b/dxmt/src/dxmt/dxmt_texture.hpp
+@@ -346,7 +346,7 @@
+ public:
+   void incRef();
+   void decRef();
+-  Rc<TextureAllocation> getNext(uint64_t frame_);
++  Rc<TextureAllocation> getNext(uint64_t seq_id);
+   size_t trim(uint64_t coherent_seq_id, opt::MemoryPressureTier pressure);
+   static size_t trimAll(uint64_t coherent_seq_id, opt::MemoryPressureTier pressure);
+ 
+diff --git a/dxmt/src/dxmt/dxmt_texture.cpp b/dxmt/src/dxmt/dxmt_texture.cpp
+--- a/dxmt/src/dxmt/dxmt_texture.cpp
++++ b/dxmt/src/dxmt/dxmt_texture.cpp
+@@ -455,10 +455,10 @@
+ };
+ 
+ Rc<TextureAllocation>
+-RenamableTexturePool::getNext(uint64_t frame) {
++RenamableTexturePool::getNext(uint64_t seq_id) {
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+-  if (frame > last_frame_) {
+-    last_frame_ = frame;
++  if (seq_id > last_frame_) {
++    last_frame_ = seq_id;
+     current_index_ = 0;
+   }
+   if (allocation_flags_.test(TextureAllocationFlag::Memoryless) && texture_->isMemorylessDisqualified()) {
+@@ -475,7 +475,7 @@
+     else
+       allocations_[current_index] = texture_->allocate(allocation_flags_);
+   }
+-  last_used_seq_[current_index] = std::max(last_frame_, frame);
++  last_used_seq_[current_index] = std::max(last_frame_, seq_id);
+   active_ = allocations_[current_index].ptr();
+   return allocations_[current_index];
+ }
+@@ -494,6 +494,9 @@
+     if (!slot.ptr())
+       continue;
+     const uint64_t alloc_seq = slot->lastRetainedSeqId();
++    // Protect initial getNext(0) slots before the main queue retains them.
++    if (last_used_seq_[i] == 0 && alloc_seq == 0)
++      continue;
+     const bool is_active = (slot.ptr() == active_);
+     if (opt::ShouldEvictRenamableSlot(last_used_seq_[i], alloc_seq, coherent_seq_id, is_active, pressure)) {
+       evictable.emplace_back(std::max(last_used_seq_[i], alloc_seq), i);
+diff --git a/dxmt/src/dxmt/dxmt_command.cpp b/dxmt/src/dxmt/dxmt_command.cpp
+--- a/dxmt/src/dxmt/dxmt_command.cpp
++++ b/dxmt/src/dxmt/dxmt_command.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "dxmt_command.h"
+ 
++#include <atomic>
+ #include <cfloat>
+ #define CREATE_PIPELINE(name)                                                                                          \
+   auto name##_function = library.newFunction(#name);           \
+@@ -13,16 +14,34 @@
+ 
+ namespace dxmt {
+ 
++namespace {
++std::atomic<bool> g_clear_tg_fallback_32{false};
++
++// winemetal.h does not expose per-PSO maxTotalThreadsPerThreadgroup; check
++// device family support (Apple4/Mac1/Common2 guarantee >= 1024) as a zero-ABI
++// safeguard against < 256 threadgroup limits.
++void
++CheckClearThreadgroupSupport(WMT::Device device) noexcept {
++  if (!device)
++    return;
++  if (!device.supportsFamily(WMTGPUFamilyApple4) && !device.supportsFamily(WMTGPUFamilyMac1) &&
++      !device.supportsFamily(WMTGPUFamilyCommon2)) {
++    g_clear_tg_fallback_32.store(true, std::memory_order_relaxed);
++  }
++}
++} // namespace
++
+ bool
+ UseLegacyClearThreadgroup32() noexcept {
+   static const bool legacy = [] {
+     const std::string v = env::getEnvVar("DXMT_OPT_CLEAR_TG");
+     return v == "32";
+   }();
+-  return legacy;
++  return legacy || g_clear_tg_fallback_32.load(std::memory_order_relaxed);
+ }
+ 
+ InternalCommandLibrary::InternalCommandLibrary(WMT::Device device) {
++  CheckClearThreadgroupSupport(device);
+   WMT::Reference<WMT::Error> error;
+   library_ = device.newLibrary(dxmt_command, dxmt_command_len, error);
+ 
+@@ -632,7 +651,7 @@
+       setbuf.buffer = dst_->buffer();
+       setbuf.index = 0;
+       setbuf.offset = 0;
+-      meta_temp_.offset[0] += dst_sub_offset;
++      meta_temp_.offset[0] += static_cast<uint32_t>(dst_sub_offset >> 2);
+     }
+   } else {
+     return;

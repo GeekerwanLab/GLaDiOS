@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLaDiOS 设备部署"
+  short_description: "自签和部署 GLaDiOS，排查本机 JIT、国区 AmneziaWG 与 WireGuard 连接"
+  default_prompt: "请用 $gladios-deploy 协助我使用 GLaDiOS。只排查 JIT 时保留安装、配对和 VPN。安装或更新时用 auto 匹配原身份，首次签名就为主程序申请提高内存上限，装完确认两个助手和 memoryLimit=true。仅修复时用 auto --repair-memory 预检。登录和授权由我完成。"

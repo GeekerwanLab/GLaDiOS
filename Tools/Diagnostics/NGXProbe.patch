@@ -1,0 +1,52 @@
+--- a/wine/dlls/ntdll/unix/file.c
++++ b/wine/dlls/ntdll/unix/file.c
+@@ -129,4 +129,36 @@
+ WINE_DEFAULT_DEBUG_CHANNEL(file);
+ WINE_DECLARE_DEBUG_CHANNEL(winediag);
++
++/* Local diagnostic only. Report two fixed names, then confirm the backing
++ * file at the actual read. Windows can reuse a closed handle immediately.
++ * Do not log guest paths, file data, or inspect unrelated PE headers. */
++static void ideck_fx_open( HANDLE h, const char *name )
++{
++    static unsigned int count;
++    const char *leaf = strrchr( name, '/' );
++    if (!leaf) return;
++    if (strcasecmp( ++leaf, "nvngx.dll" ) && strcasecmp( leaf, "_nvngx.dll" )) return;
++    if (__atomic_fetch_add( &count, 1, __ATOMIC_RELAXED ) >= 64) return;
++    dprintf( 2, "[fx-file] tid=%04x open=%s handle=%p\n",
++             HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ),
++             *leaf == '_' ? "_nvngx.dll" : "nvngx.dll", h );
++}
++
++static void ideck_fx_header( HANDLE h, int fd )
++{
++    static unsigned int count;
++    static const char suffix[] = "/Madeira.app/BCDMetalFX/nvngx.dll";
++    char path[MAXPATHLEN];
++    int saved = errno;
++    if (!fcntl( fd, F_GETPATH, path ))
++    {
++        size_t n = strlen( path );
++        if (n >= sizeof(suffix)-1 && !strcmp( path+n-(sizeof(suffix)-1), suffix ) &&
++            __atomic_fetch_add( &count, 1, __ATOMIC_RELAXED ) < 64)
++            dprintf( 2, "[fx-file] tid=%04x header=BCDMetalFX/nvngx.dll handle=%p\n",
++                     HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), h );
++    }
++    errno = saved;
++}
+
+ #define MAX_DOS_DRIVES 26
+@@ -5685,4 +5717,5 @@
+          * checksum exactly those reads — see ios_js_track_add(). */
+         if (!status) ios_js_track_add( *handle, unix_name );
++        if (!status && unix_name) ideck_fx_open( *handle, unix_name );
+ #endif
+     }
+@@ -7650,4 +7683,6 @@
+
+     if (!virtual_check_buffer_for_write( buffer, length )) return STATUS_ACCESS_VIOLATION;
++    if (!status && type == FD_TYPE_FILE && length == sizeof(IMAGE_DOS_HEADER))
++        ideck_fx_header( handle, unix_handle );
+
+ #ifdef WINE_IOS

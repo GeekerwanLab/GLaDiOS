@@ -1,0 +1,214 @@
+diff --git a/dxmt/src/winemetal/unix/winemetal_unix.c b/dxmt/src/winemetal/unix/winemetal_unix.c
+--- a/dxmt/src/winemetal/unix/winemetal_unix.c
++++ b/dxmt/src/winemetal/unix/winemetal_unix.c
+@@ -47,6 +47,7 @@
+ #include "../winemetal_thunks.h"
+ #include "../airconv_thunks.h"
+ #define DECK_MTL4_ENABLE_WMT_TRANSLATOR 1
++#define DECK_MTL4_ENABLE_METALFX 1
+ #include "DeckMetal4Backend.h"
+ 
+ /* iOS-Madeira 2026-05-22 draw-call telemetry. Defined further down with
+@@ -4937,6 +4938,15 @@
+   return 0;
+ }
+ 
++static int madeira_fg_early_drawable_enabled(void) {
++  static int v = -1;
++  if (v < 0) {
++    const char *e = getenv("MADEIRA_FG_EARLY_DRAWABLE");
++    v = (e && (strcmp(e, "0") == 0 || strcasecmp(e, "false") == 0 || strcasecmp(e, "off") == 0)) ? 0 : 1;
++  }
++  return v;
++}
++
+ static void madeira_fg_dispatch(id<MTLComputeCommandEncoder> enc, id<MTLComputePipelineState> p, NSUInteger w, NSUInteger h) {
+   [enc setComputePipelineState:p];
+   [enc dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+@@ -4966,6 +4976,19 @@
+   /* madeira-bcd: frame generation, live control: a frame whose extra drawable is not free, or that the screen cannot show twice, goes out as it is */
+   int fgl_gen = !have_prev || madeira_fgl_may_generate((CAMetalLayer *)drawable.layer,
+                                                       madeira_pfx_proxy((id)drawable) ? 2 : 3, now);   /* madeira-bcd: present-fx: the game's own drawable is taken later */
++  int fg_early_ok = 0;
++  id<CAMetalDrawable> extra = nil;
++  if (have_prev && fgl_gen && !madeira_fgl_measuring() && madeira_fg_early_drawable_enabled()) {
++    if (@available(iOS 26.0, macOS 26.0, *)) {
++      extra = [(CAMetalLayer *)drawable.layer nextDrawable];
++      fg_early_ok = 1;
++      if (!extra || (!madeira_pfx_proxy((id)drawable) &&
++                     (extra.texture.width != g_fg.w || extra.texture.height != g_fg.h))) {
++        fgl_gen = 0;
++        g_fg.no_drawable++;
++      }
++    }
++  }
+   {
+     id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+     [blit copyFromTexture:src toTexture:g_fg.hist[ni]];
+@@ -5011,7 +5034,6 @@
+     return 0;
+   }
+ 
+-  id<CAMetalDrawable> extra = nil;
+   if (@available(iOS 26.0, macOS 26.0, *)) {
+     id<MTLFXFrameInterpolator> fi = (id<MTLFXFrameInterpolator>)g_fg.interp;
+     float mvs = madeira_fg_envf("MADEIRA_FRAMEGEN_MVSCALE", 1.0f);
+@@ -5031,7 +5053,8 @@
+     fi.shouldResetHistory = g_fg.generated == 0 || g_fgl.reset_history;   /* madeira-bcd: frame generation, live control: after another size's set */
+     g_fgl.reset_history = 0;
+     [fi encodeToCommandBuffer:cb];
+-    extra = madeira_fgl_measuring() ? nil : [(CAMetalLayer *)drawable.layer nextDrawable];   /* madeira-bcd: frame generation, live control: measure only */
++    if (!fg_early_ok)
++      extra = madeira_fgl_measuring() ? nil : [(CAMetalLayer *)drawable.layer nextDrawable];   /* madeira-bcd: frame generation, live control: measure only */
+   }
+   g_fg.cur = ni;
+   g_fg.frames++;
+@@ -7348,6 +7371,8 @@
+   return STATUS_SUCCESS;
+ }
+ 
++static void deck_ext_pressure_install_observer(void);
++
+ static NTSTATUS
+ _MetalLayer_setProps(void *obj) {
+   struct unixcall_generic_obj_constptr_noret *params = obj;
+@@ -7361,10 +7386,12 @@
+   }
+   CAMetalLayer *layer = (CAMetalLayer *)params->handle;
+   const struct WMTLayerProps *props = params->arg.ptr;
++  deck_ext_pressure_install_observer();
+   execute_on_main(^{
+     layer.device = (id<MTLDevice>)props->device;
+     layer.opaque = props->opaque;
+-    layer.framebufferOnly = madeira_fg_enabled() ? NO : props->framebuffer_only;   /* frame generation reads the drawable */
++    layer.framebufferOnly = (madeira_fg_enabled() || madeira_fgl_mode() || madeira_postfx_active())
++                            ? NO : props->framebuffer_only;   /* FG/VT-Interp/PresentFX/PostFX read or blit drawable */
+     layer.contentsScale = props->contents_scale;
+ #if !TARGET_OS_IOS
+     layer.displaySyncEnabled = props->display_sync_enabled;
+@@ -10334,7 +10361,7 @@
+ 
+ static os_unfair_lock g_wmt_resset_lock;
+ 
+-/* ---- GLaDiOS Metal 4 execution backend (MadeiraCtl op 50..59) ----------- */
++/* ---- GLaDiOS Metal 4 execution backend (MadeiraCtl op 50..62) ----------- */
+ #define DECK_MTL4_MAX_QUEUES 32u
+ static pthread_mutex_t g_deck_mtl4_tbl_lock = PTHREAD_MUTEX_INITIALIZER;
+ static struct {
+@@ -10527,7 +10554,27 @@
+     DeckMTL4Queue *q = deck_mtl4_lookup_qhandle(req->queue_handle);
+     if (!q) { req->out_fallback_reason = DECK_MTL4_FB_UNAVAILABLE; return 0; }
+     return deck_mtl4_execute_wmt_batch(q, req) ? 1u : 0u;
++  }
++  case DECK_MTL4_CTL_FX_TEMPORAL: {
++    DeckMTL4FXQueryReq *req = (DeckMTL4FXQueryReq *)(uintptr_t)a->ptr;
++    if (!req || a->len < sizeof(*req) || req->action != 0u) return 0;
++    id<MTLDevice> dev = (id<MTLDevice>)(uintptr_t)req->device_handle;
++    return deck_mtl4_query_fx_caps(dev, req) ? 1u : 0u;
+   }
++  case DECK_MTL4_CTL_PREPARE_WMT_BATCH: {
++    DeckMTL4WmtBatchReq *req = (DeckMTL4WmtBatchReq *)(uintptr_t)a->ptr;
++    if (!req || a->len < sizeof(*req)) return 0;
++    DeckMTL4Queue *q = deck_mtl4_lookup_qhandle(req->queue_handle);
++    if (!q) { req->out_fallback_reason = DECK_MTL4_FB_UNAVAILABLE; return 0; }
++    return deck_mtl4_prepare_wmt_batch(q, req);
++  }
++  case DECK_MTL4_CTL_COMMIT_PREPARED: {
++    DeckMTL4CommitPreparedReq *req = (DeckMTL4CommitPreparedReq *)(uintptr_t)a->ptr;
++    if (!req || a->len < sizeof(*req)) return 0;
++    DeckMTL4Queue *q = deck_mtl4_lookup_qhandle(req->queue_handle);
++    if (!q) return 0;
++    return deck_mtl4_commit_prepared(q, req) ? 1u : 0u;
++  }
+   case DECK_MTL4_CTL_RESET_STATS: {
+     uint64_t h = a->ptr;
+     if (h) {
+@@ -10546,6 +10593,51 @@
+   default:
+     return 0;
+   }
++}
++
++/* ---- Cross-package memory pressure notification contract (Wave 8) -------
++ * Listens for @"MadeiraMemoryPressureDidChange" (userInfo[@"level"] = 0..3)
++ * with strictly static linkage (zero new exported symbols). */
++static _Atomic uint32_t g_ext_pressure_tier = 0;
++static _Atomic uint64_t g_ext_pressure_gen = 0;
++static _Atomic int g_ext_flush_inflight = 0;
++static id g_ext_pressure_observer = nil;
++
++static void deck_ext_pressure_install_observer(void) {
++  static dispatch_once_t once;
++  dispatch_once(&once, ^{
++    if (wmtr_enabled()) return;
++    @autoreleasepool {
++      id obs = [[NSNotificationCenter defaultCenter]
++          addObserverForName:@"MadeiraMemoryPressureDidChange"
++                      object:nil
++                       queue:nil
++                  usingBlock:^(NSNotification *note) {
++                    NSNumber *n = note.userInfo[@"level"];
++                    int raw = n ? [n intValue] : 0;
++                    if (raw < 0) raw = 0;
++                    if (raw > 3) raw = 3;
++                    uint32_t tier = (uint32_t)raw;
++                    atomic_store_explicit(&g_ext_pressure_tier, tier, memory_order_release);
++                    atomic_fetch_add_explicit(&g_ext_pressure_gen, 1ull, memory_order_release);
++                    if (tier >= 2u) {
++                      int expected = 0;
++                      if (atomic_compare_exchange_strong_explicit(
++                              &g_ext_flush_inflight, &expected, 1,
++                              memory_order_acq_rel, memory_order_relaxed)) {
++                        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
++                          @autoreleasepool {
++                            uint64_t chunks = 0;
++                            deck_arch_ctl_op41(&chunks);
++                          }
++                          atomic_store_explicit(&g_ext_flush_inflight, 0, memory_order_release);
++                        });
++                      }
++                    }
++                  }];
++      g_ext_pressure_observer = [obs retain];
++    }
++  });
+ }
+ 
+ static NTSTATUS _madeira_ctl(void *args) {
+@@ -10634,13 +10726,26 @@
+     if (a->ptr && !wmtr_enabled()) a->ret = madeira_arch_name((const char *)(uintptr_t)a->ptr);
+     break;
+   case 40:    /* phys_footprint (MiB -> ptr) and memory pressure tier 0..3 (-> len) */
+-    if (!wmtr_enabled()) a->ret = deck_arch_ctl_op40(&a->ptr, &a->len);
++    if (!wmtr_enabled()) {
++      deck_ext_pressure_install_observer();
++      uint32_t ok = deck_arch_ctl_op40(&a->ptr, &a->len);
++      uint32_t ext = atomic_load_explicit(&g_ext_pressure_tier, memory_order_acquire);
++      if (ext > 3u) ext = 3u;
++      if (ext > a->len) {
++        a->len = (uint64_t)ext;
++        ok = 1u;
++      }
++      a->ret = ok;
++    }
+     break;
+   case 41:    /* explicit archive chunk flush + malloc_zone_pressure_relief */
+     if (!wmtr_enabled()) a->ret = deck_arch_ctl_op41(&a->len);
+     break;
+   case 42:    /* auto-init persistent pipeline archive for DXMT (ptr=0,len=0 or explicit dir) */
+-    if (!wmtr_enabled()) a->ret = deck_arch_ctl_op42(a->ptr, a->name);
++    if (!wmtr_enabled()) {
++      deck_ext_pressure_install_observer();
++      a->ret = deck_arch_ctl_op42(a->ptr, a->name);
++    }
+     break;
+   case 43:    /* archive runtime status & stats */
+     if (!wmtr_enabled()) a->ret = deck_arch_ctl_op43(a->ptr, &a->len, a->name, sizeof a->name);
+@@ -10762,6 +10867,7 @@
+     break;
+   case 50: case 51: case 52: case 53: case 54:
+   case 55: case 56: case 57: case 58: case 59:
++  case 60: case 61: case 62: case 63:
+     a->ret = madeira_mtl4_ctl(a);
+     break;
+   default: break;

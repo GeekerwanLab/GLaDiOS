@@ -1,0 +1,239 @@
+"""GLaDiOS's controller scope, physical focus order, scrolling and edit affordances."""
+
+def integrate(read,files,replace,section):
+    unit="BCDFocus"
+    def patch(a,b):replace(unit,a,b)
+    # Views with matching ids can coexist briefly when switching portrait /
+    # landscape. An outgoing view must never overwrite its successor's frame.
+    patch('    static let space = "bcd.focus"','    nonisolated static let space = "bcd.focus"')
+    patch('    func register(_ id: String, frame: CGRect) { frames[id] = frame }','''    private var pendingBounds:[UUID:(id:String,frame:CGRect)]=[:]
+    func register(_ id:String,frame:CGRect,owner:UUID) {
+        if owners[id] == owner { frames[id]=frame }
+        else { pendingBounds[owner]=(id,frame) }
+    }''')
+    patch('        if let owner { owners[id] = owner }','''        if let owner {
+            if let bounds=pendingBounds.removeValue(forKey:owner),bounds.id==id {
+                frames[id]=bounds.frame
+            } else if owners[id] != owner { frames[id]=nil }
+            owners[id]=owner
+        }''')
+    patch('        if let owner, let latest = owners[id], latest != owner { return }','''        if let owner {
+            if pendingBounds[owner]?.id==id { pendingBounds[owner]=nil }
+            if let latest=owners[id],latest != owner {return}
+        }''')
+    patch('    @Published var focused: String?', '''    @Published var focused: String?
+    @Published var deckAdjusting: String?
+    var deckRoute: ((String?,BCDMove) -> Bool)?
+    func visibleControls(_ prefix:String) -> [String] {
+        DeckFocusLayout.visualOrder(frames.filter { actions[$0.key] != nil && reachable($0.key) }, prefix:prefix)
+    }
+    func hasControl(_ id:String)->Bool {
+        reachable(id) && actions[id] != nil && frames[id] != nil
+    }
+    func activate(_ id:String) {
+        if reachable(id) { actions[id]?() }
+    }''')
+    patch('    func touched() { if controllerActive { controllerActive = false } }',
+          '    func touched() { if controllerActive { deckAdjusting=nil;controllerActive=false } }')
+    patch('let route = navigators.first(where: { id.hasPrefix($0.key) })',
+          'let route = navigators.filter({ id.hasPrefix($0.key) }).max(by:{ $0.key.count < $1.key.count })')
+    section(unit,'private struct BCDFocusFrameKey: PreferenceKey {','private struct BCDFocusable: ViewModifier {','''private struct DeckFocusPlacement: Equatable {
+    let id: String
+    let frame: CGRect
+}
+
+''')
+    section(unit,'        let isFocused = focus.controllerActive && focus.focused == id','            .accessibilityAddTraits(.isButton)','''        let isFocused = focus.controllerActive && focus.focused == id
+        let row = id.hasPrefix("settings.") || id.hasPrefix("deck.")
+        let editing = focus.deckAdjusting == id
+        content
+            .overlay {
+                if isFocused {
+                    let edge = editing ? DeckInk.green : Color(red:0.41,green:0.82,blue:1)
+                    RoundedRectangle(cornerRadius:max(0,cornerRadius + (row ? 0 : 3)),style:.continuous)
+                        .strokeBorder(edge,lineWidth:editing ? 3.25 : 2.75)
+                        .padding(row ? 0 : -3)
+                        .shadow(color:edge.opacity(0.28),radius:5)
+                        .background(DeckFocusReveal(key:id,animate:true))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            // Never alter geometry or preference ordering to draw the ring.
+            .onGeometryChange(for:DeckFocusPlacement.self) {
+                DeckFocusPlacement(id:id,frame:$0.frame(in:.named(BCDFocus.space)))
+            } action:{ place in
+                guard place.id==id, !place.frame.isEmpty else {return}
+                focus.register(place.id,frame:place.frame,owner:owner)
+            }
+            .onAppear { focus.setAction(id, action, owner: owner) }
+            .onChange(of:id) { old,new in
+                focus.unregister(old,owner:owner)
+                focus.setAction(new,action,owner:owner)
+            }
+            .onDisappear { focus.unregister(id, owner: owner) }
+''')
+    # Focus is shared by buttons, text fields, switches and sliders. Assigning
+    # .isButton to a parent overrides the native roles of all its descendants.
+    patch('            .accessibilityAddTraits(.isButton)\n','')
+    patch('        return rootPrefix.map { id.hasPrefix($0) } ?? true','''        if deckRoute != nil && id.hasPrefix("deck.header.") {return true}
+        return rootPrefix.map { id.hasPrefix($0) } ?? true''')
+    patch('        if wasActive, let steer, steer(direction) { return }','''        if wasActive, let steer, steer(direction) { return }
+        if !layerOpen, (wasActive || focused == nil), let deckRoute, deckRoute(focused,direction) { return }''')
+    replace("BCDGamePage",'''        if plan.others.contains(where: { $0.action == .update }) {
+            list.append((BCDHint(button: .y, title: "Update"), { model.request(.update) }))
+        }''','''        list.append((BCDHint(button:.y,title:"收藏"), { [weak focus] in focus?.activate("game.favorite") }))''')
+    replace("BCDGamePage",'''title: onMain ? main.title : "Select"), { model.request(main.action) }''',
+            '''title:onMain ? main.title : "选择"), { if onMain { model.request(main.action) } }''')
+    # Give the lazy rows a target SwiftUI can resolve before a row exists.
+    replace("BCDSettingsAll","case .option(let entry, _, _): return entry.key",
+        "case .option(let entry, _, _): return BCDConfigRow.focusID(entry.key)")
+    replace("BCDSettingsAll","            if shown.isEmpty && unlisted.isEmpty {",
+        "            .scrollTargetLayout()\n            if shown.isEmpty && unlisted.isEmpty {")
+    settings(read,files,replace,section)
+
+def settings(read,files,replace,section):
+    unit="BCDSettings"
+    def patch(a,b):replace(unit,a,b)
+    patch('''    var navigator: BCDSettingsNavigator {
+        BCDSettingsNavigator(mode: mode, sections: visibleSections, selected: selected, pushed: pushed, order: order,
+                             adjustable: Set(steppers.keys), hasDone: !retainsDetail)
+    }''','''    // Virtualized pages publish an explicit order including unmaterialized rows.
+    // Ordinary cards use laid-out frames, unaffected by nested subview groups.
+    var navigationOrder:[String] {
+        if selected == .all { return order }
+        let rows=focus?.visibleControls("settings."+selected.rawValue+".") ?? []
+        return rows.isEmpty ? order : rows
+    }
+    var navigator: BCDSettingsNavigator {
+        BCDSettingsNavigator(mode:mode, sections:visibleSections, selected:selected, pushed:pushed,
+            order:navigationOrder, adjustable:[], hasDone:false)
+    }
+    func adjusting(_ id:String?) -> Bool {
+        id != nil && focus?.deckAdjusting == id && steps(id)
+    }
+    func controllerAction(_ id:String, action:() -> Void) {
+        guard let focus,focus.controllerActive,steps(id) else {action();return}
+        focus.deckAdjusting=adjusting(id) ? nil : id
+        installButtons()
+    }''')
+    patch('        self.close = close\n        focus.steer', '''        self.close = close
+        if !retainsDetail { focus.openLayer("settings.") }
+        focus.steer''')
+    patch('        focus.steer = nil\n        focus.setHandlers([])','''        focus.steer = nil
+        focus.deckAdjusting=nil
+        focus.setHandlers([])
+        if !retainsDetail { focus.closeLayer("settings.") }''')
+    patch('''        order = ids
+        guard focusFirst, let first = ids.first else { return }''','''        order = DeckFocusLayout.unique(ids)
+        guard focusFirst, let first = navigationOrder.first else { return }''')
+    patch('        if covered != nil { return coveredLayer == nil }',
+          '''        if coveredLayer == Self.controllersLayer,let focus { return steerControllers(move,focus:focus) }
+        if covered != nil { return coveredLayer == nil }''')
+    patch('''        return apply(navigator.move(move, from: focus?.focused))''','''        if let focus,steerDirectory(move,focus:focus) { return true }
+        if let focus, let id=focus.focused, adjusting(id) {
+            switch move {
+            case .left,.right:
+                steppers[id]?(move == .left ? -1 : 1)
+                return true
+            case .up,.down:
+                focus.deckAdjusting=nil
+                installButtons()
+            }
+        }
+        return apply(navigator.move(move, from: focus?.focused))''')
+    patch('        if let inner = BCDSettingsSectionBack.shared.inner, inner() { return }\n        apply(navigator.back(from: focus?.focused))', '''        if let focus,focus.deckAdjusting != nil {
+            focus.deckAdjusting=nil
+            installButtons()
+            return
+        }
+        if let focus,leaveDirectorySearch(focus:focus) { return }
+        if let inner = BCDSettingsSectionBack.shared.inner, inner() { return }
+        apply(navigator.back(from: focus?.focused))''')
+    patch('    func focusMoved(to id: String?) {','''    func focusMoved(to id: String?) {
+        if focus?.deckAdjusting != id { focus?.deckAdjusting=nil }''')
+    patch('        .bcdFocusable(BCDSettingsID.done, cornerRadius: 22, action: close)\n','')
+    patch('''            .bcdFocusable(id, cornerRadius: cornerRadius, action: action)
+            .id(id)''','''            .bcdFocusable(id, cornerRadius: cornerRadius) { model.controllerAction(id,action:action) }
+            .id(id)''')
+    patch('''        focus.setAction(id, action)
+        model.register(id, step: step, reset: reset)''','''        focus.setAction(id) { model.controllerAction(id, action:action) }
+        model.register(id, step: step, reset: reset)''')
+    patch('''        } else {
+            let onList = id.flatMap(BCDSettingsID.listSection) != nil''','''        } else if adjusting(id) {
+            list=[(BCDHint(button:.a,title:"完成调整"),{}),
+                  (BCDHint(button:.b,title:"退出调整"),{ [weak self] in self?.back() })]
+        } else {
+            let onList = id.flatMap(BCDSettingsID.listSection) != nil''')
+    patch('title: onList ? "Open" : steps(id) ? "Next" : "Choose"', 'title:onList ? "打开" : steps(id) ? "调整" : "选择"')
+    patch('title: navigator.back(from: id) == .close ? "关闭" : "Back"',
+          'title:inDirectory && (!deckQuery.isEmpty || !onList) ? "退出搜索" : navigator.back(from:id) == .close ? "关闭" : "返回"')
+    patch('            if let id, resetters[id] != nil {','''            let inDirectory = onList || id==Self.directorySearch || id==Self.advancedSearch
+            if onList && directoryGroups.count>1 {
+                list.append((BCDHint(button:.leftShoulder,title:"上一组"), { [weak self,weak focus] in
+                    if let focus { self?.jumpDirectory(-1,focus:focus) }
+                }))
+                list.append((BCDHint(button:.rightShoulder,title:"下一组"), { [weak self,weak focus] in
+                    if let focus { self?.jumpDirectory(1,focus:focus) }
+                }))
+            }
+            if onList || id==Self.advancedSearch {
+                list.append((BCDHint(button:.y,title:"搜索"), { [weak self,weak focus] in
+                    focus?.focused=Self.directorySearch
+                    self?.deckSearchRequest += 1
+                }))
+            } else if let id, resetters[id] != nil {''')
+    old_hints='            ForEach(focus.hints.filter { layout != .phonePortrait || $0.button != .menu }) {'
+    # Full-screen and embedded Settings each have a hint bar.
+    assert read(unit).count(old_hints)==2
+    files[unit]=read(unit).replace(old_hints,'''            ForEach(focus.hints.filter { hint in
+                if hint.button == .menu { return layout != .phonePortrait && !focus.hints.contains { $0.button == .b && $0.title == hint.title } }
+                return layout != .phonePortrait || (hint.button != .leftShoulder && hint.button != .rightShoulder)
+            }) {''')
+    patch('        .onChange(of: mode) { _, new in model.layoutChanged(to: new) }','''        .onChange(of: mode) { _, new in model.layoutChanged(to: new) }
+        .onChange(of: model.deckQuery) { _,_ in model.installButtons() }''')
+    patch('            custom().id(section)','''            custom().id(section)
+                .onScrollPhaseChange { _,phase in if phase == .interacting { focus.touched() } }
+                .task(id:section) {
+                    await Task.yield()
+                    guard !Task.isCancelled,model.selected == section else {return}
+                    model.orderChanged([])
+                }''')
+    patch('            .onPreferenceChange(BCDSettingsOrderKey.self) { ids in','''            .onScrollPhaseChange { _,phase in if phase == .interacting { focus.touched() } }
+            .onPreferenceChange(BCDSettingsOrderKey.self) { ids in''')
+    s=read(unit)
+    files[unit]=s.replace('if model.steps(focus.focused) {','if model.adjusting(focus.focused) {').replace('Text("Change").font','Text("调整").font')
+
+
+    # On rotation a new row can register before the outgoing view disappears.
+    # Tie each stepper to its live owner, just like the A button in BCDFocus.
+    patch('    private var steppers: [String: (Int) -> Void] = [:]', '''    private var steppers: [String: (Int) -> Void] = [:]
+    private var rowOwners: [String:UUID] = [:]''')
+    patch('    func register(_ id: String, step: ((Int) -> Void)?, reset: (() -> Void)?) {','''    func register(_ id:String, step: ((Int) -> Void)?,reset:(() -> Void)?,owner:UUID) {
+        rowOwners[id]=owner
+        let couldStep=steps(id)''')
+    patch('if focus?.focused == id && hadReset != (reset != nil)', 'if focus?.focused == id && (hadReset != (reset != nil) || couldStep != steps(id))')
+    patch('    func unregister(_ id: String) {','''    func unregister(_ id:String,owner:UUID) {
+        guard rowOwners[id]==owner else { return }
+        rowOwners[id]=nil''')
+    patch('''    let reset: (() -> Void)?
+    let action: () -> Void
+
+    func body(content: Content)''','''    let reset: (() -> Void)?
+    let action: () -> Void
+    @State private var owner=UUID()
+
+    func body(content: Content)''')
+    patch('            .onDisappear { model.unregister(id) }','''            .onChange(of:id) { old,_ in model.unregister(old,owner:owner);take() }
+            .onDisappear { model.unregister(id,owner:owner) }''')
+    patch('        model.register(id, step: step, reset: reset)','        model.register(id,step:step,reset:reset,owner:owner)')
+    s=read(unit)
+    assert s.count("model.controllerAction(id,action:action)")==1
+    files[unit]=s.replace("model.controllerAction(id,action:action)", "performControllerAction()").replace("focus.setAction(id) { model.controllerAction(id, action:action) }", "focus.setAction(id) { performControllerAction() }")
+    patch('    private func take() {','''    private func performControllerAction() {
+        if step != nil && !model.steps(id) { take() }
+        model.controllerAction(id,action:action)
+    }
+    private func take() {''')
+    patch('step: step, action: cycle)', 'step:enabled ? step : nil, action:cycle)')
+

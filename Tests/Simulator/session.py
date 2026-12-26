@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Drive the in-session menu on a booted GLaDiOS preview simulator."""
+import argparse
+import json
+import plistlib
+import time
+from pathlib import Path
+
+from controller import APP_ID, sim, verify
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app", type=Path, required=True)
+    parser.add_argument("--device", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--screens", action="store_true")
+    args = parser.parse_args()
+    device = args.device
+    booted = json.loads(sim("list", "devices", "booted", "-j"))["devices"]
+    verify(any(d["udid"] == device for group in booted.values() for d in group), "Booted simulator only")
+    info = plistlib.loads((args.app / "Info.plist").read_bytes())
+    verify(info["CFBundleIdentifier"] == APP_ID, "Preview app only")
+    args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    sim("install", device, args.app)
+    file = Path(sim("get_app_container", device, APP_ID, "data")) / "Library/Caches/MenuWalk.json"
+
+    def walk(name, keys, tab="controls", *, rapid=False, unsaved=False, portrait=False):
+        file.unlink(missing_ok=True)
+        sim("launch", "--terminate-running-process", device, APP_ID,
+            "-BCDTab", "ingame-menu" + ("-" + tab if tab else ""),
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-BCDOrientation", "portrait" if portrait else "landscape",
+            "-DeckPreviewMedia", "YES" if name.startswith("media-") else "NO",
+            "-DeckSessionPad", "YES", "-DeckSessionWalk", ",".join(keys.split()),
+            "-DeckUnsaved", "YES" if unsaved else "NO",
+            "-DeckSessionRapid", "YES" if rapid else "NO")
+        until = time.monotonic() + 20 + len(keys.split()) * .5
+        while time.monotonic() < until:
+            if file.exists():
+                events = json.loads(file.read_bytes())
+                if events and events[-1]["done"]:
+                    break
+            time.sleep(.16)
+        else:
+            raise RuntimeError(name + " timed out")
+        (args.out / (name + ".json")).write_text(json.dumps(events, indent=2))
+        if args.screens:
+            sim("io", device, "screenshot", args.out / (name + ".png"))
+        print(name, "→", events[-1]["id"], flush=True)
+        verify(events[-1]["active"], (name, "controller lost"))
+        return events
+
+    bar = walk("bar", "focus=menu.row.deckBar a wait a wait")
+    state = [e["playBar"] for e in bar if e["key"] in {"initial", "wait"}]
+    verify(state in ([1, 0, 1], [0, 1, 0]) and bar[-1]["id"] == "menu.row.deckBar", "bar switches both ways")
+    events = walk("slider", "focus=menu.row.speed right a right right a right wait")
+    verify(events[2]["speed"] == 2 and events[3]["editing"] == "menu.row.speed", "A enters edit mode")
+    verify(abs(events[-1]["speed"] - 2.2) < .001 and not events[-1]["editing"], "A locks slider")
+    nested = walk("nested", "focus=menu.row.binds a wait down a down b b wait")
+    verify(nested[-1]["id"] == "menu.row.binds" and nested[5]["id"] != "menu.row.binds", "B restores focus")
+    tabs = walk("tabs", "up right a down rb lb rb rb lb", "")
+    verify(tabs[2]["id"] == "menu.tab.display" and tabs[-1]["id"] == "menu.touch.visible", "tab switch")
+    stick = "focus=menu.touch.stick a wait "
+    tuned = walk("stick", stick + "focus=menu.touch.stick.reset a focus=menu.touch.stick.swipe a "
+                 "focus=menu.touch.stick.sensitivity a right right a wait")
+    verify(tuned[-1]["stickMode"] == "swipe" and tuned[-1]["stickSpeed"] == 110,
+           "virtual stick mode and sensitivity")
+    reset = walk("stick-reset", stick + "focus=menu.touch.stick.reset a wait", portrait=True)
+    verify(reset[0]["stickMode"] == "swipe" and reset[0]["stickSpeed"] == 110 and
+           reset[-1]["stickMode"] == "stick" and reset[-1]["stickSpeed"] == 100,
+           "profile is saved immediately and can be reset")
+    quick = walk("rapid", "rb rb rb lb lb lb wait down down down a a wait", "", rapid=True)
+    verify(quick[-4]["id"] == "menu.confirm.cancel" and quick[-1]["id"] == "menu.row.quit",
+           "second A must cancel quit")
+    layout = walk("layout", "focus=menu.touch.layout a wait focus=menu.touch.layout.u1 a wait b wait b wait",
+                  rapid=True, unsaved=True)
+    verify(layout[6]["id"] == "menu.touch.confirm.cancel" and layout[-1]["id"] == "menu.touch.layout"
+           and "menu.touch.layout.u1" not in layout[-1]["targets"], "cancel and close layout picker")
+    for portrait in (False, True):
+        last = walk("end-portrait" if portrait else "end", "down " * 24 + "wait", rapid=True, portrait=portrait)[-1]
+        verify(last["id"] == "menu.row.speed" and last["frame"][3] > 0, "end of controls")
+        if args.screens:
+            walk("media-portrait" if portrait else "media-landscape", "wait", "display", portrait=portrait)
+    print("In-session controller tests passed")
+
+
+if __name__ == "__main__":
+    main()

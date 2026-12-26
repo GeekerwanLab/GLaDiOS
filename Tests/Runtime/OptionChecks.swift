@@ -1,0 +1,113 @@
+// Run with ConfigCatalog + BCDConfigEntry/BCDSettingsChoice from this build.
+import Foundation
+
+private extension DeckOptionGuide {
+    func matches(_ entry: BCDConfigEntry, term: String) -> Bool {
+        matches(entry,term: Self.searchKey(term))
+    }
+}
+
+@main enum OptionChecks {
+    static func main() {
+        let page = DeckOptionGuide()
+        var seen = Set<String>()
+        let all = ConfigCatalog.generated.map { spec -> BCDConfigEntry in
+            let kind: BCDConfigEntry.Kind
+            switch spec.kind {
+            case .bool:kind = .toggle
+            case .int:kind = .number
+            case .text:kind = .text
+            case .choice:kind = .choice
+            }
+            return .init(key:spec.key,title:spec.title,kind:kind,defaultValue:spec.defaultValue,
+                         category:spec.category,note:spec.note,choices:spec.choices.map { .init(value:$0.value,label:$0.label) })
+        }
+        let strict = !CommandLine.arguments.contains("--partial")
+        var count = 0
+        for entry in all {
+            precondition(seen.insert(entry.key).inserted)
+            let ui = page.display(entry,technical:false)
+            let original = page.display(entry,technical:true)
+            for translated in [original,ui] {
+                precondition(translated.key == entry.key && translated.category == entry.category)
+                precondition(translated.defaultValue == entry.defaultValue && translated.kind == entry.kind)
+                precondition(translated.choices.map(\.value) == entry.choices.map(\.value))
+            }
+            if !entry.note.isEmpty { precondition(original.note == entry.note) }
+            let label = ui.title.range(of:"[一-龥]",options:.regularExpression) != nil
+            if label { count += 1 }
+            if strict {
+                precondition(label,"Missing title for \(entry.key)")
+                precondition(!ui.title.contains("BCD") && !ui.note.contains("BCD"))
+                if !entry.note.isEmpty { precondition(!ui.note.isEmpty) }
+            }
+            precondition(page.matches(entry,term:entry.key.lowercased()))
+            precondition(page.matches(entry,term:ui.title.lowercased()))
+            precondition(page.matches(entry,term:page.category(entry.category).lowercased()))
+        }
+        precondition(count > 50 && seen == ConfigCatalog.keys)
+        let keys = all.map(\.key)
+        for key in keys where key.hasPrefix("env.BCD_") {
+            let shown = BCDSettingsText.key(key)
+            precondition(!shown.contains("BCD") && shown.hasPrefix("env."))
+            precondition(keys.filter { BCDSettingsText.key($0).lowercased() == shown.lowercased() } == [key])
+            precondition(BCDSettingsText.realKey(shown, known: keys) == key)
+            precondition(BCDSettingsText.realKey(key, known: keys) == key)
+            precondition(page.matches(all.first { $0.key == key }!, term: shown))
+        }
+        precondition(BCDSettingsText.key("env.BCD_CUSTOM_USER_KEY") == "env.BCD_CUSTOM_USER_KEY")
+        let probe = all.first { $0.key == "async-submit" }!
+        for term in ["异步提交","asynchronous submission","async-submit","direct3d 12"] {
+            precondition(page.matches(probe,term:term))
+        }
+        precondition(!page.matches(probe,term:"手柄"))
+        precondition(page.matches(all.first { $0.key=="env.MADEIRA_XINPUT" }!,term:"env.xinput"))
+        let arbitrary=BCDConfigEntry(key:"user.custom",title:"User",kind:.text,defaultValue:"",category:"",note:"自由",choices:[])
+        precondition(page.display(arbitrary,technical:false) == arbitrary)
+        precondition(DeckOptionGuide.searchKey("CAFÉ") == DeckOptionGuide.searchKey("cafe\u{301}"))
+        precondition(page.matches(probe,term:"ASYNC-Submit"))
+        precondition(page.matches(probe,term:""))
+        let sampleTerms = ["异步提交","direct3d 12","env.xinput","手柄","dxmt","线程","steam","_","x86","音量","调试","画质","nvapi"]
+        for pattern in sampleTerms {
+            for entry in all {
+                let ui=page.display(entry,technical:false)
+                let aliases=[entry.key,BCDSettingsText.key(entry.key),entry.title,entry.note,
+                             entry.category,page.category(entry.category),ui.title,ui.note]
+                let expected=aliases.contains { $0.lowercased().contains(pattern) }
+                precondition(page.matches(entry,term:pattern) == expected)
+            }
+        }
+        let captured = all.map { entry in
+            let ui=page.display(entry,technical:false)
+            let alias=entry.key.replacingOccurrences(of:"env.MADEIRA_",with:"env.")
+            return [entry.key,alias,entry.title,entry.note,entry.category,page.category(entry.category),ui.title,ui.note]
+                  .joined(separator:"\n").lowercased()
+        }
+        let terms=["异步提交","direct3d 12","env.xinput","手柄"]
+        let raw = captured.map { Data($0.utf8) }
+        let before=ProcessInfo.processInfo.systemUptime
+        var want=0
+        for _ in 0..<20 { for pattern in terms {
+            want += captured.filter { $0.contains(pattern) }.count
+        }}
+        let pre=ProcessInfo.processInfo.systemUptime
+        var compared=0
+        for _ in 0..<20 { for pattern in terms {
+            let needle=Data(pattern.utf8)
+            compared += raw.filter { $0.range(of:needle) != nil }.count
+        }}
+        let start=ProcessInfo.processInfo.systemUptime
+        var hits=0
+        for _ in 0..<20 {
+            for pattern in ["异步提交","direct3d 12","env.xinput","手柄"] {
+                let term=DeckOptionGuide.searchKey(pattern)
+                hits += all.filter { page.matches($0,term:term) }.count
+            }
+        }
+        let spent=ProcessInfo.processInfo.systemUptime-start
+        precondition(hits==want && hits==compared)
+        print(String(format:"Same data Swift.contains %.3f ms, Data.range %.3f ms",(pre-before)*1000/80,(start-pre)*1000/80))
+        print("Checked \(all.count) settings, \(count) localized, \(all.flatMap(\.choices).count) choice payloads, \(hits) matches")
+        print(String(format:"Host mean for one full warm search %.3f ms",spent*1000/80))
+    }
+}

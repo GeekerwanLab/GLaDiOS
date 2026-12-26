@@ -1,0 +1,127 @@
+// Simulator-only, reproducible UI scenarios. No Steam account or entitlement data.
+#if IDECK_PREVIEW
+import Foundation
+@MainActor enum DeckFixtures {
+    // Exercise BCDGameFact.list with the same English model values the live adapter supplies.
+    static func facts(_ details: inout BCDGameDetails, game: BCDGame) {
+        guard game.id == "steam.2358720" else { return }
+        switch UserDefaults.standard.string(forKey: "DeckFactSample") {
+        case "download":
+            details.downloadBytes = 12_340_000_000
+            details.installBytes = 17_500_000_000
+        case "custom":
+            details.settings = "Your own"
+            details.program = "32-bit · Direct3D 9"
+        case "automatic":
+            details.settings = "Auto-tune on"
+            details.program = "64-bit · Direct3D 12"
+        case "menus":
+            // The live backend may expose these groups together. The standard
+            // sample supplies only Start, so exercise the paired launch pages.
+            for (id,name) in [("launch","启动方式"),("desktop","Wine 桌面"),
+                              ("savebackups","自动备份"),("dlc","DLC"),("version","版本")] {
+                guard !details.groups.contains(where:{ $0.id==id }) else { continue }
+                let item=BCDGameSetting(id:"sample."+id,title:name,kind:.info,value:"示例")
+                details.groups.append(BCDGameSettingGroup(id:id,title:name,symbol:"gearshape",settings:[item]))
+            }
+        default:
+            details.program = "64-bit · Direct3D 12"
+        }
+    }
+
+    // Optional private simulator fixtures exercise UI rendering while a
+    // storefront is unreachable. No fallback to these files in the phone app.
+    static func shop(term:String) throws -> DeckShowcase? {
+        if let reason=UserDefaults.standard.string(forKey:"DeckShopFailure") {
+            switch reason {
+            case "timeout": throw URLError(.timedOut)
+            case "offline": throw URLError(.notConnectedToInternet)
+            case "server": throw DeckShopError.service(503)
+            default: throw DeckShopError.response
+            }
+        }
+        if UserDefaults.standard.bool(forKey:"DeckShopSynthetic") {
+            let items=(1...13).map { index in
+                DeckOffer(id:UInt32(index),title:"测试商品 \(index)",images:[],quote:nil)
+            }
+            return DeckShowcase(groups:[.hot:items])
+        }
+        guard UserDefaults.standard.bool(forKey:"DeckShopFixture") else { return nil }
+        let path=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0]
+            .appendingPathComponent("TestShop")
+        let file=term.isEmpty ? "featured.json" : "search.json"
+        var page=try DeckShowcase.parse(Data(contentsOf:path.appendingPathComponent(file)),search:!term.isEmpty)
+        for (key,items) in page.groups {
+            page.groups[key]=items.map {
+                let art=path.appendingPathComponent(String($0.id)+".jpg")
+                return DeckOffer(id:$0.id,title:$0.title,images:FileManager.default.fileExists(atPath:art.path) ? [art] : [],quote:$0.quote)
+            }
+        }
+        return page
+    }
+    static func prepare(_ sample: BCDStore) {
+        if UserDefaults.standard.string(forKey: "DeckMemoryProfile") != nil {
+            let access = DeckMemoryAccess.current()
+            sample.system.increasedMemoryLimit = access.granted
+            sample.system.memoryLimitBytes = access.limitMiB.map { Int64($0) << 20 }
+        }
+        if UserDefaults.standard.bool(forKey:"DeckArtCheck") { Task {await DeckArtCheck.run()} }
+        guard !sample.games.isEmpty else { return }
+        if UserDefaults.standard.bool(forKey:"DeckJITOff") { sample.system.jit = .off }
+        let now = Date()
+        var others=sample.games
+        func steam(_ id:String, _ zh:String, _ en:String, _ age:Double, _ minutes:Int, mac:Bool = false) -> BCDGame {
+            func file(_ name:String, _ ext:String) -> [URL] {
+                Bundle.main.url(forResource:name,withExtension:ext,subdirectory:"PreviewArt/"+id).map { [$0] } ?? []
+            }
+            return BCDGame(id:"steam."+id,title:zh,searchAliases:[en,id],store:.steam,state:.ready,
+                          lastPlayed:now.addingTimeInterval(-age),minutesPlayed:minutes,
+                          coverArt:file("library_600x900","jpg"),headerArt:file("header","jpg"),
+                          heroArt:file("library_hero","jpg"),logoArt:file("logo","png"),hasMacVersion:mac)
+        }
+        let featured = [
+            steam("2358720","黑神话：悟空","Black Myth: Wukong",162,522),
+            steam("1044620","苍之彼方的四重奏","Aokana - Four Rhythms Across the Blue",310,218),
+            steam("620","传送门 2","Portal 2",443,98,mac:true),
+            steam("367520","空洞骑士","Hollow Knight",510,192,mac:true),
+            steam("271590","Grand Theft Auto V","GTA V",620,392),
+            steam("894020","死亡之门","Death's Door",692,65),
+            steam("4115450","影之刃零","Phantom Blade Zero",2511,25)
+        ]
+        others.removeAll { item in featured.contains { $0.id==item.id } }
+        var shown=featured+others
+        if UserDefaults.standard.bool(forKey:"DeckMacStores") {
+            shown.append(BCDGame(id:"gog.901",title:"星际探险",store:.gog,state:.notInstalled,hasMacVersion:true))
+            shown.append(BCDGame(id:"epic.Forest",title:"森林漫游",store:.epic,state:.notInstalled,hasMacVersion:true))
+            shown.append(BCDGame(id:"epic.Stars",title:"星际探险",store:.epic,state:.notInstalled))
+        }
+        if UserDefaults.standard.bool(forKey:"DeckTestSleeves") {
+            for i in shown.indices {
+                shown[i].coverArt=[]
+                if i%3 != 0 { shown[i].headerArt=[] }
+            }
+        }
+        if UserDefaults.standard.bool(forKey:"DeckLongName") {
+            shown[0].title="黑神话：悟空 · Black Myth: Wukong · 长标题滚动测试"
+        }
+        if UserDefaults.standard.string(forKey:"DeckFactSample") == "download" {
+            shown[0].state = .notInstalled
+            shown[0].size = nil
+            shown[0].lastPlayed = nil
+            shown[0].minutesPlayed = 0
+        }
+        sample.games=shown
+        if UserDefaults.standard.bool(forKey:"DeckNoDownloads") { sample.downloads=[];sample.finishedToday=[] }
+        if UserDefaults.standard.bool(forKey:"DeckMockProgress") {
+            let rate: [Double]=[4,8,15,25,28,32,40,31,38,32,34,32,30,28,31,35,36,36,39,34,31,28,30,32,34,36,30,31,33,37,39]
+            Task { @MainActor [weak sample] in
+                for n in rate {
+                    try? await Task.sleep(for:.seconds(1))
+                    guard let sample,!sample.downloads.isEmpty else { return }
+                    sample.downloads[0].bytesPerSecond=n*1048576
+                }
+            }
+        }
+    }
+}
+#endif

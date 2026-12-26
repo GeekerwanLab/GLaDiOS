@@ -1,0 +1,117 @@
+"""Give back GLaDiOS's exact PROT_NONE leases before the original pool census.
+
+The small lead is never usable on its own. Keep the upstream A/B/C placement,
+hole handling, alias checks and retry, with a full-size B or a full single A.
+"""
+def integrate(read, replace):
+    name = 'StikJITHelper'
+    def edit(old, new):
+        replace(name, old, new)
+    # This value comes from the real game call site. It is nil for a
+    # dependencies-only session, standalone installs and the Windows desktop.
+    replace('ContentView', '                profile.applyEnvironment()',
+            '                profile.applyEnvironment(dockGame: keepInstallScript ? nil : dockGame)')
+    replace('Library', '    func applyEnvironment() {', '    func applyEnvironment(dockGame: Int? = nil) {')
+    replace('Library','            let pairs = try MadeiraConfig.applyGame(gameConfigText)', '''            let applied: String?
+            if steamAppID == 2358720 || (steamAppID == DeckPoolLayout.phantomID && steamAppID == dockGame) {
+                let active = getenv("MADEIRA_CFG_GAME").map { URL(fileURLWithPath: String(cString: $0)) }
+                applied = DeckPoolLayout.settings(gameConfigText, steamID: steamAppID,
+                                                  active: active, global: MadeiraConfig.url, dockGame: dockGame)
+            } else { applied = gameConfigText }
+            let pairs = try MadeiraConfig.applyGame(applied)''')
+    replace('ContentView', 'StikJITHelper.allocatePool(poolSize: poolSizeMB * 1024 * 1024)',
+            '''StikJITHelper.allocatePool(poolSize: poolSizeMB * 1024 * 1024,
+                steamID: DeckPoolLayout.launchID(profile?.steamAppID, dockGame: dockGame, installing: keepInstallScript))''')
+    edit('func allocatePool(poolSize requestedPoolSize: Int = 128 * 1024 * 1024)',
+         'func allocatePool(poolSize requestedPoolSize: Int = 128 * 1024 * 1024, steamID: Int? = nil)')
+    edit('        var windowHeld = false', '''        // With no constructor head, give back any temporary 128 MiB
+        // repair before the original allocator tries the exact base again.
+        let earlyReturn = madeira_early_window_base == 0 ? DeckPoolLayout.handBack() : nil
+        var windowHeld = false''')
+    edit('        let earlyPoolBase = vm_address_t(madeira_early_pool_base)', '''        // Hand back the launcher's reservations even when the player picks another game.
+        let stagedPair = earlyReturn ?? DeckPoolLayout.handBack()
+        var shortLead = false
+        let earlyPoolBase = vm_address_t(madeira_early_pool_base)''')
+    # The default census and its 64 MiB minimum are unchanged. The side scan
+    # inspects only the band above this game's window after its successful widening.
+    edit('            if ["1", "on", "true", "yes"].contains(splitValue) && windowHeld && !pairOff && singleFit < vm_address_t(poolSize) {',
+         '''            let aboveImage = exeWinBase + exeWinSize
+            let lead = vm_address_t(DeckPoolLayout.prefix) << 20
+            let continuation = vm_address_t(DeckPoolLayout.suffix) << 20
+            if stagedPair.split, steamID == 2358720, pageFit, pairHigh, !pairOff, windowHeld, !taggedPool,
+               explicitWindowMB == DeckPoolLayout.window, exeWinSize == (vm_address_t(DeckPoolLayout.window) << 20),
+               requestedPoolSize == DeckPoolLayout.main << 20, singleFit == vm_address_t(requestedPoolSize),
+               MadeiraConfig.gameValue("pool-low") == "1", MadeiraConfig.gameValue("pool-low-margin") == "32" {
+                let upper = freeRuns(aboveImage, ceiling, minSize: lead)
+                shortLead = DeckPoolLayout.pair(above: aboveImage, ceiling: ceiling, runs: upper)
+            }
+            let lowEnabled = pageFit && pairHigh && !taggedPool
+                && MadeiraConfig.gameValue("pool-low") == "1"
+                && MadeiraConfig.gameValue("pool-low-margin") == "32"
+            let considerTie = lowEnabled &&
+                DeckPoolLayout.preferUpperPair(steamID: steamID, imageBytes: exeWinSize,
+                    requested: requestedPoolSize, single: singleFit,
+                    below: holes.contains { $0.base < exeWinBase && $0.size >= singleFit && $0.size <= exeWinBase - $0.base })
+            if ["1", "on", "true", "yes"].contains(splitValue) && windowHeld && !pairOff && (shortLead || considerTie || singleFit < vm_address_t(poolSize)) {''')
+    edit('                        if bFit >= 64 << 20 && aFit + bFit > best {',
+         '''                        let sameTotal = considerTie && pairA == nil && aFit + bFit == singleFit
+                            && s.base < exeWinBase && s.size <= exeWinBase - s.base
+                        if bFit >= 64 << 20 && (aFit + bFit > best || sameTotal) {''')
+    edit('                        pairSingle = Int(singleFit)',
+         '''                        if considerTie {
+                            // As with the small Wukong lead, never publish A on its own.
+                            shortLead = true
+                            LogStore.shared.log("[ideck-space] 完整主池分段置于游戏上方，保留下方代码区")
+                        }
+                        pairSingle = Int(singleFit)''')
+    edit('                    for run in holes where run.base >= exeWinBase + exeWinSize && run.base < ceiling {',
+         '''                    if shortLead {
+                        pairA = (base: aboveImage, size: lead)
+                        best = lead + continuation
+                        LogStore.shared.log("[ideck-space] 28 + 252 MiB planned above the 708 MiB window")
+                    } else if lowEnabled, stagedPair.phantomLargeTail,
+                              DeckPoolLayout.phantomLayout(steamID: steamID, imageBytes: exeWinSize, requested: requestedPoolSize),
+                              DeckPoolLayout.phantomLargeTail(above: aboveImage, ceiling: ceiling, runs: holes) {
+                        // B must be placed in full, with the same alias checks
+                        // and single-run rollback as the original layout.
+                        shortLead = true
+                        pairA = (base: aboveImage, size: vm_address_t(DeckPoolLayout.phantomSmall) << 20)
+                        best = vm_address_t(requestedPoolSize)
+                        LogStore.shared.log("[ideck-space] 176 + 272 MiB planned above the 480 MiB window")
+                    }
+                    for run in holes where !shortLead && run.base >= exeWinBase + exeWinSize && run.base < ceiling {''')
+    source = read(name)
+    start = source.index('                        LogStore.shared.log(String(format: "[pool-split] ml1036 pair above the window:')
+    end = source.index('                        // The debugger allocates first-fit: plug every lower run', start)
+    log = source[start:end]
+    edit(log, '                        if !shortLead {\n' +
+         ''.join('    '+line for line in log.splitlines(keepends=True)) + '                        }\n')
+    edit('                                              exeWindow: (exeWinBase, exeWinSize))\n            }\n            taggedSecond = pairSecond',
+         '''                                              exeWindow: (exeWinBase, exeWinSize), requireFull: shortLead)
+            }
+            taggedSecond = pairSecond''')
+    edit('private static func takeSecondRegion(above aEnd: vm_address_t, want: Int, pageFit: Bool,\n                                         exeWindow: (base: vm_address_t, size: vm_address_t))',
+         'private static func takeSecondRegion(above aEnd: vm_address_t, want: Int, pageFit: Bool,\n                                         exeWindow: (base: vm_address_t, size: vm_address_t), requireFull: Bool = false)')
+    edit('        guard size >= 64 << 20, !gapHitsWindow else {',
+         '        guard size >= 64 << 20, !gapHitsWindow, !requireFull || size == vm_address_t(want) else {')
+    edit('        guard let rxPtr = rxPtrOpt else {',
+         '''        // A leading fragment must never be published alone, even if a
+        // competing allocation also defeated the original single-run retry.
+        if shortLead, pairSecond == nil, poolSize < requestedPoolSize, let rx = rxPtrOpt {
+            _ = releasePoolMapping(vm_address_t(bitPattern: rx), vm_size_t(poolSize))
+            rxPtrOpt = nil
+            poolFailure = "主代码池未能完整分配。请退出并重新打开 GLaDiOS。"
+            return nil
+        }
+        guard let rxPtr = rxPtrOpt else {''')
+    edit('        // madeira-bcd pool-low: C and the one-region pool in one RW reservation (C first)',
+         '''        if shortLead, poolSize < requestedPoolSize {
+            // Alias failure. Upstream has already returned B and any middle run.
+            dropLowRegion("incomplete main pool")
+            _ = releasePoolMapping(rxAddrV, vm_size_t(poolSize))
+            rxPtrOpt = nil
+            poolFailure = "主代码池映射未完成。请退出并重新打开 GLaDiOS。"
+            return nil
+        }
+
+        // madeira-bcd pool-low: C and the one-region pool in one RW reservation (C first)''')

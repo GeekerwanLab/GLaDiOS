@@ -1,0 +1,106 @@
+{
+  "files": {
+    "cmake": {
+      "sha256": "ad697643a00d9ba85179590a383c4f7401169b55ebf4b8b2938daf28c6bdeb6d",
+      "url": "https://files.pythonhosted.org/packages/99/3b/6ed408a99709808df4014bead522e075f0e8d1100e6d886eb5bc30fee04e/cmake-3.31.10-py3-none-macosx_10_10_universal2.whl"
+    },
+    "llvm": {
+      "sha256": "922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888",
+      "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/llvm-project-22.1.8.src.tar.xz"
+    },
+    "mako": {
+      "sha256": "723296007c870bfd6b3f0c3230dba7198096e5269297ebf5e4eff9e7ffa39d4f",
+      "url": "https://files.pythonhosted.org/packages/6d/a0/053d6af3e8f871e0073b4a36732d9e65be77a72e5434c31b94f6af78a6bb/mako-1.4.3-py3-none-any.whl"
+    },
+    "markupsafe": {
+      "sha256": "0930db9bdc62d22944e10b066448bb65dc9abe9112880c7cab8da54db4284d5f",
+      "url": "https://files.pythonhosted.org/packages/a2/f0/d6613774d86fbf6d145751d43c59875e47a6f9f17daee0aef173bd36d90e/markupsafe-3.0.4-cp312-cp312-macosx_11_0_arm64.whl"
+    },
+    "mesa": {
+      "sha256": "1d50da0fbedaec06f182932d01e9c1cde1f391105bfe27b77ff09944fcea3dd6",
+      "url": "https://gitlab.freedesktop.org/mesa/mesa/-/archive/b39d173ca9369c19fda2635be6655d308067e52d/mesa-b39d173ca9369c19fda2635be6655d308067e52d.tar.gz"
+    },
+    "meson": {
+      "sha256": "f824ab770c041a202f532f69e114c971918ed2daff7ea56583d80642564598d0",
+      "url": "https://files.pythonhosted.org/packages/9c/07/b48592d325cb86682829f05216e4efb2dc881762b8f1bafb48b57442307a/meson-1.9.1-py3-none-any.whl"
+    },
+    "ninja": {
+      "sha256": "fd82e26c0706ad4ab88e5fdd26f3fab0a987a90f810160f6c322e752c6af298b",
+      "url": "https://files.pythonhosted.org/packages/b5/b8/90a9518f2264637084d6199bc20c2f3fb97fefc4c474d277720150c3bd6d/ninja-1.13.2-py3-none-macosx_10_9_universal2.whl"
+    },
+    "packaging": {
+      "sha256": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+      "url": "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl"
+    },
+    "pkgconf": {
+      "sha256": "d0cd841bc8e55b9da888106c00dc256d05b7d1d8e5a46f4be4eb4c5125bd2dc4",
+      "url": "https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.11.tar.xz"
+    },
+    "ply": {
+      "sha256": "096f9b8350b65ebd2fd1346b12452efe5b9607f7482813ffca50c22722a807ce",
+      "url": "https://files.pythonhosted.org/packages/a3/58/35da89ee790598a0700ea49b2a66594140f44dec458c07e8e3d4979137fc/ply-3.11-py2.py3-none-any.whl"
+    },
+    "python": {
+      "sha256": "608715a9847420a9928bdf8d2fb8138b85fdd688880a5f957c25513160597255",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz"
+    },
+    "pyyaml": {
+      "sha256": "33484b3c959ab405a3b120f664b0d8eb6aeae302b4e3fe3eab0e558d9eac7b5c",
+      "url": "https://files.pythonhosted.org/packages/b1/7a/7f92e1d4288a0b20e2657a2438b3d1df8a07bc3c65dc16eed469a0e7bf7e/pyyaml-6.0.5-cp312-cp312-macosx_11_0_arm64.whl"
+    }
+  },
+  "khronos": {
+    "SPIRV-Headers": [
+      "496543121ce6419f23d6fa5d7194ba66c36212d2",
+      "cb42dec3830d3ac67fa449ecdc0c0f73d5e74498"
+    ],
+    "SPIRV-LLVM-Translator": [
+      "a2c6155836cfb24e4d6a3fe704fb60122422e5b4"
+    ],
+    "SPIRV-Tools": [
+      "ef96ed763b43b59b33b31b362f09a02b729fa1c9"
+    ]
+  },
+  "patched": {
+    "src/kosmickrisp/bridge/mtl_argument_table.m": "44df10755a93dd65e5545d72498c6229dc48b54fb659c217f38abadfb5721854",
+    "src/kosmickrisp/bridge/mtl_command_queue.m": "a6ebf10347e822ce17e27d80e5728b0c8d0977752e0b6f6128e2be899666e541",
+    "src/kosmickrisp/bridge/mtl_compiler.h": "5dd4697404fd78d7206bfc163345eb4bb26632dc3e91c9a385cbf85290bb68f0",
+    "src/kosmickrisp/bridge/mtl_compiler.m": "2eeb1d15a8a2a3d679d2e3343bff4632ba82b2687a8ba223929c8fb6423e5d6e",
+    "src/kosmickrisp/bridge/mtl_device.h": "1f0bea1649e1755dd1caa777680f6d655d53f24d4d58ec360f26dd38ced6eca7",
+    "src/kosmickrisp/bridge/mtl_device.m": "cbd7ecff84e677521108ef715164b896569286448a7e190e61c0ce2b9fe6fb5e",
+    "src/kosmickrisp/bridge/mtl_encoder.h": "a8ea23aecd073a804a223023926c7c1bc8e1b770c783b36477cd39ab51d62699",
+    "src/kosmickrisp/bridge/mtl_encoder.m": "52a327f1a3dfc9a71d922315fffb8917fe998e76085bea26dca82e787af608bf",
+    "src/kosmickrisp/bridge/mtl_render_state.m": "cca70cfdc8e6d5fa995a0569aed5642fa9261379879fde29c4588c70d31328bf",
+    "src/kosmickrisp/bridge/mtl_residency_set.m": "e7c7afee5b8dfdb54d413c25753c5f5e18f557af78aaa75de89ea807733f9764",
+    "src/kosmickrisp/bridge/mtl_types.h": "560392d5452bcbd27909d8125f6e93770f82a1ae95adc7c861c6babf161ed065",
+    "src/kosmickrisp/bridge/stubs/mtl_compiler.c": "f39580dc42c2081c2e14b3d0869273ee354e51e687ef4878386946cce2b18d54",
+    "src/kosmickrisp/bridge/stubs/mtl_device.c": "6f1180df85c6b889137c48cbc59ae531b39d02e9c5a48c6536507ccff9225071",
+    "src/kosmickrisp/bridge/stubs/mtl_encoder.c": "678978a6260db0d5481080482e8e869fc0f2afc4664d8e6a8180c64346904e67",
+    "src/kosmickrisp/compiler/nir_to_msl.c": "199cbe37693069e5bd66f9e61e849822d550b9da0d9f8358560278aff6c87e34",
+    "src/kosmickrisp/vulkan/kk_bo.c": "86abad1b7f20cbf48faacb87abb0bc313dbaef45e23196e27f8b367a508d350e",
+    "src/kosmickrisp/vulkan/kk_bo.h": "2d1713e4eedb61e0b12b82090bf5669a5f7c634e8ac2c09cde7063db41b540ff",
+    "src/kosmickrisp/vulkan/kk_buffer.c": "130f213733bc718bdffb2b394da9f008ded9c0e77388ce771cd394a43734e830",
+    "src/kosmickrisp/vulkan/kk_cmd_buffer.c": "c7fa7bbf2c0d50ad22fd057784be84e4866a16efeafbffdc4307c1c7455664ae",
+    "src/kosmickrisp/vulkan/kk_cmd_buffer.h": "0bd71726ed9f0fb4c7e165d1baf83a2fd050784501eb403f9561db3606d9d302",
+    "src/kosmickrisp/vulkan/kk_cmd_copy.c": "8d231f96effbecc21b4d0479b1567691fcc78f9391faef3807fba615d5fcc720",
+    "src/kosmickrisp/vulkan/kk_cmd_draw.c": "46f969ef652c6f9c2a463b9d865f267f5fec7164ece92ec9d278a9876576c732",
+    "src/kosmickrisp/vulkan/kk_cmd_pool.c": "ba876e9092dc337953664094764f6955588d830fc9286a0eb43ef3863ebd2c76",
+    "src/kosmickrisp/vulkan/kk_device.c": "0d02d3511e2f7f3f0c433e7191da7dce9c71de0fd8ed1281474d1ae84fab5cf6",
+    "src/kosmickrisp/vulkan/kk_device.h": "59dfe2533d22913b9cdb993d225d49a0bc96ff9d88f6fa44cbc9be797871a425",
+    "src/kosmickrisp/vulkan/kk_device_memory.c": "2af522c6965fb8a63c5d6ca0063a73fb6775a1fa7660d15d23d6fad612a4f152",
+    "src/kosmickrisp/vulkan/kk_event.c": "13818aefcc130924eb228216d37db537b1131e36d6896c54e55544fbe34451f8",
+    "src/kosmickrisp/vulkan/kk_image.c": "e35bea33a1da7c5eeb0f6c58eeec73e51ee04fbfd8fb99c027c885a48ea60b1f",
+    "src/kosmickrisp/vulkan/kk_image.h": "e1c4a6ed1e68347f2ea82ecf365b9d881d5c582880947d8a256271f7d195b8d9",
+    "src/kosmickrisp/vulkan/kk_image_layout.c": "0d20fb8efc6ac47a709f172fabac6688ade9834cba3f686098c1e064db00a5eb",
+    "src/kosmickrisp/vulkan/kk_image_layout.h": "b5a71859072587142dc171028578da0d4ca26caaa6c92e9f94ea5375d89fdc26",
+    "src/kosmickrisp/vulkan/kk_image_view.c": "4fa493edbe948b6cbd3d4633ad0148a40a356df3af6ed80fe7dcc994f6cf0670",
+    "src/kosmickrisp/vulkan/kk_instance.c": "fa81abd6435981f2d723b72047475514c0751f9627a95d4822ecbc68271259ca",
+    "src/kosmickrisp/vulkan/kk_physical_device.c": "aee24bd6c3073cd1fdff228ee8366b1bd4eccfe8b014a29ee7fe3ea036f49d40",
+    "src/kosmickrisp/vulkan/kk_query_pool.c": "78a6e14174e6f1b4e751908401ee0680fddf73b1d4cb4a06897531a7ceae1ac2",
+    "src/kosmickrisp/vulkan/kk_queue.c": "baefeb27bcaa8701c476790092feb0e3866e1de176c9512dd058f8d9d36b2150",
+    "src/kosmickrisp/vulkan/kk_shader.c": "d3f70d79413318eaf6549f1523d4087f593fcd794211ce9a9a8a5b12819c9252",
+    "src/vulkan/runtime/vk_pipeline.c": "2be97fe9a59427b108bb254e78d9c8a89619116bdf41514a14fb9eeb484b137e",
+    "src/vulkan/runtime/vk_pipeline_cache.c": "a993b5888340972a63a6da084763527f4af3c1c8c9a2f1d0d5bdf2e5d57df1db",
+    "src/vulkan/runtime/vk_pipeline_cache.h": "c2635a88a2f17e839d2d8c922b2b4a0021475cb3639aa7e21a05f8153059f73c"
+  }
+}

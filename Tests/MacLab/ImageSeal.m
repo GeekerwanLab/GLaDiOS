@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only synthetic data. No executable mapping, account, game or JIT required.
+#import <Foundation/Foundation.h>
+#import <CommonCrypto/CommonDigest.h>
+#include <assert.h>
+#include <limits.h>
+#include <unistd.h>
+
+extern bool DeckMacSeal(NSString *, NSString *, NSDictionary *);
+extern bool DeckMacCheckImage(const char *, FILE *);
+extern bool DeckMacImagesReady(void);
+
+extern CFDictionaryRef DeckMacInspectLibraries(const char *, CFArrayRef);
+
+static NSDictionary *inspect(NSString *path, NSArray *requests) {
+    return CFBridgingRelease(DeckMacInspectLibraries(path.fileSystemRepresentation, (__bridge CFArrayRef)requests));
+}
+
+// Exercise the real read-only loader with a dynamically opened framework
+// and its own dependency. None of the fixture's functions should run.
+static void testGraph(void) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *folder = [fm.currentDirectoryPath stringByAppendingPathComponent:@"graph"];
+    NSString *alias = [folder stringByAppendingString:@"-alias"];
+    assert(!symlink(folder.fileSystemRepresentation, alias.fileSystemRepresentation));
+    char actual[PATH_MAX];
+    assert(realpath(alias.fileSystemRepresentation, actual));
+    NSString *program = [alias stringByAppendingPathComponent:@"Demo.app/Contents/MacOS/Example"];
+    NSString *libs = [@(actual) stringByAppendingPathComponent:@"Demo.app/Contents/Frameworks"];
+    NSString *plugin = [libs stringByAppendingPathComponent:@"Player.dylib"];
+    NSString *child = [libs stringByAppendingPathComponent:@"Support.dylib"];
+    NSDictionary *plain = inspect(program, @[]);
+    assert(plain && [plain[@"libraries"] count] == 0);
+    // Runtime plug-ins can use a sibling's @rpath name with no LC_RPATH.
+    // Finding a file on disk must not add it to the selected plug-ins.
+    NSString *plugins = [@(actual) stringByAppendingPathComponent:@"Demo.app/Contents/PlugIns"];
+    NSString *first = [plugins stringByAppendingPathComponent:@"libFilters.dylib"];
+    NSString *second = [plugins stringByAppendingPathComponent:@"libNeighbor.dylib"];
+    assert(!inspect(program, @[first]));
+    NSArray *choices = @[first, second];
+    assert([inspect(program, choices)[@"libraries"] isEqual:choices]);
+    NSString *notPlugin = [libs stringByAppendingPathComponent:@"libFilters.dylib"];
+    assert([fm copyItemAtPath:first toPath:notPlugin error:nil]);
+    assert(!inspect(program, @[notPlugin, second]));
+    NSDictionary *loaded = inspect(program, @[plugin]);
+    assert(loaded && [loaded[@"bytes"] unsignedLongLongValue] > [plain[@"bytes"] unsignedLongLongValue]);
+    NSArray *expected = @[plugin, child];
+    assert([loaded[@"libraries"] isEqual:expected]);
+    assert([loaded isEqual:inspect(program, @[plugin, plugin])]);
+    assert(!inspect(program, @[@"Player.dylib"]));
+    assert(!inspect(program, @[@1]));
+    NSString *outside = [folder stringByAppendingPathComponent:@"Support.dylib"];
+    assert([fm moveItemAtPath:child toPath:outside error:nil]);
+    assert(!inspect(program, @[outside]));
+    assert(!inspect(program, @[plugin]));
+    assert(!symlink(outside.fileSystemRepresentation, child.fileSystemRepresentation));
+    assert(!inspect(program, @[plugin]));
+}
+
+static NSString *writeImage(NSString *path, NSString *text) {
+    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    assert([data writeToFile:path atomically:YES]);
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+    NSMutableString *value = [NSMutableString string];
+    for (size_t i = 0; i < sizeof digest; i++) [value appendFormat:@"%02x", digest[i]];
+    return value;
+}
+
+int main(int argc, const char *argv[]) {
+    @autoreleasepool {
+        assert(argc == 2);
+        NSString *mode = @(argv[1]);
+        if ([mode isEqual:@"graph"]) { testGraph(); return 0; }
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSString *root = [fm.currentDirectoryPath stringByAppendingPathComponent:mode];
+        NSString *alias = [root stringByAppendingString:@"-alias"];
+        assert([fm createDirectoryAtPath:root withIntermediateDirectories:NO attributes:nil error:nil]);
+        assert(!symlink(root.fileSystemRepresentation, alias.fileSystemRepresentation));
+        char actual[PATH_MAX];
+        assert(realpath(alias.fileSystemRepresentation, actual));
+        if ([mode isEqual:@"standalone"]) {
+            NSString *program = [@(actual) stringByAppendingPathComponent:@"Example"];
+            NSString *outside = [fm.currentDirectoryPath stringByAppendingPathComponent:@"Extra"];
+            NSString *hidden = [@(actual) stringByAppendingPathComponent:@".hidden"];
+            NSString *wrapped = [@(actual) stringByAppendingPathComponent:@"Fake.app"];
+            NSString *digest = writeImage(program, @"standalone");
+            assert(!DeckMacSeal(hidden, alias, @{hidden:writeImage(hidden, @"hidden")}));
+            assert(!DeckMacSeal(wrapped, alias, @{wrapped:writeImage(wrapped, @"fake")}));
+            assert(!DeckMacSeal(program, alias, @{program:digest, outside:writeImage(outside, @"extra")}));
+            assert(DeckMacSeal(program, alias, @{program:digest}));
+            FILE *stream = fopen(program.fileSystemRepresentation, "rb");
+            assert(stream && DeckMacCheckImage(program.fileSystemRepresentation, stream));
+            assert(ftell(stream) == 0 && DeckMacImagesReady());
+            fclose(stream);
+            return 0;
+        }
+        NSString *base = [@(actual) stringByAppendingPathComponent:@"Demo.app/Contents"];
+        NSString *main = [base stringByAppendingPathComponent:@"MacOS/Game"];
+        NSString *file = [base stringByAppendingPathComponent:@"Frameworks/Demo.dylib"];
+        NSString *info = [base stringByAppendingPathComponent:@"Info.plist"];
+        for (NSString *path in @[main, file]) {
+            assert([fm createDirectoryAtPath:path.stringByDeletingLastPathComponent
+                 withIntermediateDirectories:YES attributes:nil error:nil]);
+        }
+        NSDictionary *images = @{main:writeImage(main, @"main"), file:writeImage(file, @"library"),
+                                 info:writeImage(info, @"metadata")};
+        if ([mode isEqual:@"link"]) {
+            assert(!unlink(file.fileSystemRepresentation));
+            assert(!symlink(main.fileSystemRepresentation, file.fileSystemRepresentation));
+            assert(!DeckMacSeal(main, alias, images));
+            return 0;
+        }
+        assert(DeckMacSeal(main, alias, images));
+        FILE *program = fopen(main.fileSystemRepresentation, "rb");
+        assert(program && DeckMacCheckImage(main.fileSystemRepresentation, program));
+        assert(ftell(program) == 0);
+        fclose(program);
+        assert(!DeckMacImagesReady());
+        if ([mode isEqual:@"changed"]) writeImage(file, @"changed");
+        if ([mode isEqual:@"hardlink"]) {
+            NSString *other = [root stringByAppendingPathComponent:@"another-name"];
+            assert(!link(file.fileSystemRepresentation, other.fileSystemRepresentation));
+        }
+        if ([mode isEqual:@"parent"]) {
+            NSString *frameworks = file.stringByDeletingLastPathComponent;
+            NSString *outside = [root stringByAppendingPathComponent:@"unlisted"];
+            assert([fm moveItemAtPath:frameworks toPath:outside error:nil]);
+            assert(!symlink(outside.fileSystemRepresentation, frameworks.fileSystemRepresentation));
+        }
+        FILE *library = fopen(file.fileSystemRepresentation, "rb");
+        if ([mode isEqual:@"replaced"]) writeImage(file, @"library");
+        bool valid = [mode isEqual:@"valid"];
+        assert(library && DeckMacCheckImage(file.fileSystemRepresentation, library) == valid);
+        fclose(library);
+        assert(DeckMacImagesReady() == valid);
+    }
+    return 0;
+}

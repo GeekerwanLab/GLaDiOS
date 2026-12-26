@@ -1,0 +1,166 @@
+{
+  "FEX/External/rpmalloc/rpmalloc/rpmalloc.c": {
+    "before": "d810c3695daab1c74e92ba971f1f068b44b3d6172e0a69c5a0c6f8a07234f96b",
+    "after": "47bd3f3c02dec840928388d74101e073a8213ecf3b1741e6d6f7312cf3619e21"
+  },
+  "FEX/FEXCore/Source/Interface/Context/Context.h": {
+    "before": "a1a77dd4e8f8a400614fc3cc414e1925492cf0e9409bc4e3bc0e83797d6ad613",
+    "after": "b832cd0640c598b0f9bb09e1c8a169d05af51f92072fa293e094c82f9c2d7075"
+  },
+  "FEX/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp": {
+    "before": "da340be82689788ef8f7b65cbb6f97d5e5d034a7f30c749f2c3b67401cc164c8",
+    "after": "e365abb7d46f59001d64fdd9404e0e96b56da4676544cc5f85b2ca93d4c1c72d"
+  },
+  "FEX/FEXCore/Source/Interface/Core/CPUID.cpp": {
+    "before": "237459e950081d4b9d91054db74671ca07a899641c47c68ae14f1252851377cc",
+    "after": "f9f5b352e860979f17ff37e5ca8f5bb41f672e02160124918ccda0ebf364f829"
+  },
+  "FEX/FEXCore/Source/Interface/Core/Core.cpp": {
+    "before": "8a786d1387b043a87d29743fc751933f6e31cc6bbc266f3562aaa4dedb2966b4",
+    "after": "309a1f6fa52705396210b430ba02140f7b426aa8cae224d21533ae6a1a0e1d79"
+  },
+  "FEX/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp": {
+    "before": "32a4d6c4e1d9800ab4a985920a1ad1d7db04572ef06c7ed022221a140c0e30df",
+    "after": "871d5732120a41335f7e99abcd3affb8fb12bff14b215dce12abb7f0ab016f92"
+  },
+  "FEX/FEXCore/Source/Interface/Core/Frontend.cpp": {
+    "before": "3602ed47ab7dd4700e227b91d0190502757f337e5fbd0be320fa053229cc61a5",
+    "after": "ee21bd12c5bd07bf037bc3d6cb99c877b5b8585d615de1d5570d08c0ac832c50"
+  },
+  "FEX/FEXCore/Source/Interface/Core/Frontend.h": {
+    "before": "882f23739536fd94f4b414334ea1e48829aca27068b18b42013587034b775e21",
+    "after": "badc646e0ee64130954e3095f48a4080473456b6beb903ff0c25edfb08578a1a"
+  },
+  "FEX/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp": {
+    "before": "6bf7473378970e7da8dab14865be234fdeb9b28755ebd30eef16c4ffc8efd5b0",
+    "after": "d80e06ae79ffb20190e7fa8a579782e69a5a8a89f58f409555d75dc0e45d53f0"
+  },
+  "FEX/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp": {
+    "before": "78e2c04af5fe0fa888c445924e8b6b3bceb418ece67bcc8e1e05363d50772680",
+    "after": "328e04c82aa6beaccac98615ba55e077b79b9c27893c772a8c7adf86e9601270"
+  },
+  "FEX/FEXCore/Source/Interface/Core/JIT/JIT.cpp": {
+    "before": "ba2872255380de0abca12d506b6d26eabc31c108f37c91d48d4ef412ff0d51a8",
+    "after": "535b3b10546a3476341cb9a9d9590bf2ba52093a6435656f169b2834723e5bbf"
+  },
+  "FEX/FEXCore/Source/Interface/Core/JIT/JITClass.h": {
+    "before": "de0bffc2714f4d25b092022a86904aa8debe4f8fdf49674922e718a4da1d17a2",
+    "after": "91e26218b7d46a8512c614fb06a2d2a956b2cfcbb06389554dc244de8d758505"
+  },
+  "FEX/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp": {
+    "before": "b098d310044fe7e61af3279f0e08fc09e4c10902241172592b68cd0afc080925",
+    "after": "b2217c7c82a5bd65234f6b00d79510923e6f69dadacad3fb2a4d8724df41cccf"
+  },
+  "FEX/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp": {
+    "before": "579a8bcd30dc1bf0559e329f6bc6f07df1a246c2251a084f3157faad74cd557c",
+    "after": "d0239e60aa008406af10b96dd7c598fe7d3982be6d2ca69fb9126c31403d5788"
+  },
+  "FEX/FEXCore/Source/Interface/Core/LookupCache.cpp": {
+    "before": "ea81cd3738b74b1c428202afd2141525478dc0902a8c04a881d392c953b5c08f",
+    "after": "4f7d0301b917a81b1402c2f5b6a6d773a3417b87d23e7a2390b636b22b227813"
+  },
+  "FEX/FEXCore/Source/Interface/Core/LookupCache.h": {
+    "before": "a5e3cabd6f6365930d8a8ae3f0509c54f54ef2aec5607bbeead9999883ba7401",
+    "after": "181ec09cb6e31a6f90bed3cb8f8a3520d014d37dcfc015487cbea57c604c6950"
+  },
+  "FEX/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp": {
+    "before": "f4475445610d4dc18732f51944b3a795a80d15b381ae6f43477aafedec9778cb",
+    "after": "b66879f3d109addedffcdb1d11865d7dbe60cfe9aca69fb890427d2f84c2416d"
+  },
+  "FEX/FEXCore/Source/Interface/Core/OpcodeDispatcher.h": {
+    "before": "b142bd66ccc5d7ccfd3c33076ae452c63d0c647a2e504214e9063484f99892f2",
+    "after": "98a7e383450aebf582797d2f4995c4e529b1fcaee118c7eb1c88e4ecf68f51f4"
+  },
+  "FEX/FEXCore/Source/Interface/Core/X86Tables/SecondaryTables.cpp": {
+    "before": "1a725931bd60eb2d18ccfd92ad8cdebf87b1eb9b4ac92698f4403335e545fa84",
+    "after": "86a4dff549addfe2b23273bee38f733e9d8fbb69399dc1a2ed030d0b98807972"
+  },
+  "FEX/FEXCore/Source/Interface/IR/IREmitter.h": {
+    "before": "5774af3f0df5a2dc79f0aede29d5af9e5bde85f3d9a3c2efeaa4b1d622c1b0aa",
+    "after": "f37e4cecf8fbb1c7318bd88e7f1a8afb656c4dfaee57b5a6a11eee82aefdb958"
+  },
+  "FEX/FEXCore/Source/Interface/IR/IntrusiveIRList.h": {
+    "before": "00be01520fdc140cdedf2f235146f3c0ffc7d5bf857b51aab2bfef561dcbb046",
+    "after": "ba3f7a3ddd0ac95d9fe12eed5b3d2bff0457a887fc8890443c5cca2981310f4a"
+  },
+  "FEX/FEXCore/Source/Utils/AllocWatch.cpp": {
+    "before": "dd3e9c450ae899389b286fffb018e32ad852907f18fdb27aff83c9a41e2a5c7f",
+    "after": "091b1c392c12e070fea961f2ad6e382d749112c812230da2ea4c5a8934963e89"
+  },
+  "FEX/FEXCore/include/FEXCore/Core/CoreState.h": {
+    "before": "6064e6a9ddb778e5b78cdefb7fed65e322ea7e3883690b014558328b1a9db20a",
+    "after": "25fdfcf1bb7c7966cb30e6e25157893f87dcfbda233ee740f5630fe0fc69d03b"
+  },
+  "FEX/FEXCore/include/FEXCore/Debug/InternalThreadState.h": {
+    "before": "20c70783a10ed428b6a7e4be532ad85e56dc67550af9642203544c449c4a39ef",
+    "after": "36b3641705b77bd972069f1a78cba5796d14ed60770e28f2f9f66a04b5773df5"
+  },
+  "FEX/FEXCore/include/FEXCore/Utils/ThreadPoolAllocator.h": {
+    "before": "61dab1c5b7be3440a8c702b0688fa278a3237a46618e1af54af81f9cc2e85128",
+    "after": "66799f9ebede317cf57478a9c720b7fcb775f63d365289346db33c05e3df9546"
+  },
+  "FEX/Source/Windows/ARM64EC/IosJitAlias.cpp": {
+    "before": "128cf56ab1c8c72bfe37cc8865713b7fd8dc0662097adfa3ef49764e96d3751c",
+    "after": "73c172f97e4aa6c47af7814266e734ea1878d39087b5ce7b071ea0205908c259"
+  },
+  "FEX/Source/Windows/ARM64EC/Module.S": {
+    "before": "36fb6b6e00b34578d3aaf725b5caddcf6c1af05b1a666536e3b47caa96b3afdd",
+    "after": "1da4e39f4e5ab3667247e235a2067160a91173305f771d4b4ff1e6a9cd7598e6"
+  },
+  "FEX/Source/Windows/ARM64EC/Module.cpp": {
+    "before": "8ce792261d5113ba63645cd4e3a667cf5c8b4b99a6df518a759f92fad429b8a7",
+    "after": "0f4e917e958ee22f7d05ec3814114cae8f06567be707d7bb7cb7098ef5e6e260"
+  },
+  "FEX/Source/Windows/Common/CPUFeatures.cpp": {
+    "before": "c4a797add872a32612aacfb3e49af2b5bf4405f9b550c72d25df6e4acf6340e1",
+    "after": "9a84d0c95beb47b634885323537e8d3ef7cba9f13815c7706dd5abfbc56857a1"
+  },
+  "FEX/Source/Windows/Common/CallRetStack.h": {
+    "before": "ebd8c010d5cba5ecec18f11aa1d888d27a7c143cb53c6bc6cdf3c6563b4be53e",
+    "after": "e8ef7e40b654cd477a1b2915d42f3f9ade2c3e91844c220b817317cfc2b12f0b"
+  },
+  "FEX/Source/Windows/Common/InvalidationTracker.cpp": {
+    "before": "9e472adbbc59634db64ca7c50a3a8db0ad49540c6ec1a717a8be8755f1e59c13",
+    "after": "54584eef982122989ad9b7e8098e1748146bd63e2396494bc448022af4e531e4"
+  },
+  "FEX/Source/Windows/Common/InvalidationTracker.h": {
+    "before": "8a1425c459b150143e32c20f857d85f090498f96ece6cda4aa55062755d82f44",
+    "after": "1de33e20d03dcac4e00e6f0b7dce8687fdf5b97c715313047a45014bae186a80"
+  },
+  "madeira-d3d12/src/pe/madeira_d3d12.c": {
+    "before": "d61a11ba6aabc65a52a65c06cb377655b221653a0fcf0f1c0ec8563a9e577e25",
+    "after": "884a63676ec5ac3edf83bf648c70588216a8828fe202e337cc96db818a6fe5bd"
+  },
+  "wine/dlls/kernel32/Makefile.in": {
+    "before": "3e4273107a4bd17caaf2b1ebc161044c236239efa08ef09b94ad0cf9a2eadd1b",
+    "after": "e248390881bbf1ed917e4a96f5004379ffd246d410552e943088721afe31c279"
+  },
+  "wine/dlls/kernel32/kernel32.spec": {
+    "before": "75b890f9830a8a0b125d743ae46f4caf875eec0e835df033a598e6956e82c558",
+    "after": "41379451b27cb7097a398c2ed15127fe8faa2d8a565e76eda6306b3574364b27"
+  },
+  "wine/dlls/kernel32/thread.c": {
+    "before": "7025ae9a4c56cee448248425ba0b16b0d886f952262aa0f34d9dac41a842bd95",
+    "after": "b0e867669f35fe92a9c1fe4f2fa2bb4fc289471d42a1ef1009f5ad88712007c6"
+  },
+  "wine/dlls/kernel32/x64thread.c": {
+    "before": null,
+    "after": "c712c6cf81d25be4be5ab342a9d14bbb3d1be5ce0d88924322b76c752c83d5b3"
+  },
+  "wine/dlls/kernelbase/Makefile.in": {
+    "before": "c4f8aea306af9e86069b916cea99e2800fb1f0aa129e93d19494f4477639ab9f",
+    "after": "2753299597b8fa125a47d8bc99cb37946715ca1e535dd6d8533d07d66299172a"
+  },
+  "wine/dlls/kernelbase/x64thread.c": {
+    "before": null,
+    "after": "85a3ae374cbb55c9eb7a33fe54fe5417f4dbe6089aff677ae719d045cd8450e0"
+  },
+  "wine/dlls/ucrtbase/Makefile.in": {
+    "before": "5b00b02b0a3d330a38439ec05dd875341ff61c531d9542075a89345d3a5db0d6",
+    "after": "04bc6e394af9215b41daa3bb91245381405e2a933b95d0508d39a997ad1983e1"
+  },
+  "wine/dlls/ucrtbase/x64classify.c": {
+    "before": null,
+    "after": "22a3a1cbc0f7396aaef5374280f5cca2ee02ee6f1f1b9bd190f5b18dc9819791"
+  }
+}

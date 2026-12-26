@@ -1,0 +1,210 @@
+--- a/app/Madeira/BCDStartMenu.h
++++ b/app/Madeira/BCDStartMenu.h
+@@ -40,7 +40,9 @@
+ #endif
+
+ /* The start of every description BCD writes: how a later start knows a shortcut is BCD's own. */
+-#define BCD_LNK_MARKER "[BCD] "
++/* GLaDiOS: new descriptions identify the current app. Retain legacy detection. */
++#define BCD_LNK_MARKER "[GLaDiOS] "
++#define GLADIOS_PREVIOUS_MARKER "[BCD] "
+
+ /* A shortcut file as bytes. `target` is the program's Windows path ("C:\\windows\\system32\\explorer.exe");
+  * `arguments` and `working_dir` may be NULL. The description is BCD_LNK_MARKER followed by `description`.
+--- a/app/Madeira/BCDStartMenu.c
++++ b/app/Madeira/BCDStartMenu.c
+@@ -37,9 +37,9 @@
+
+ /* ---------------------------------------------------------------- the entries */
+
+-#define BCD_TESTS "Programs/BCD Tests"
+-#define BCD_TOOLS "Programs/BCD Tools"
+-#define BCD_RUNTIMES "Programs/BCD Runtimes"     /* round 603 */
++#define BCD_TESTS "Programs/GLaDiOS Tests"
++#define BCD_TOOLS "Programs/GLaDiOS Tools"
++#define BCD_RUNTIMES "Programs/GLaDiOS Runtimes"     /* round 603 */
+ #define BCD_7ZIP "Programs/7-Zip"                /* round 603 */
+
+ /* The entries may leave out the last two fields (arguments, flags): they are NULL and 0 then, on purpose. */
+@@ -87,13 +87,13 @@
+
+ const bcd_start_entry bcd_start_system_entries[] = {
+     { BCD_TESTS,  "Run all tests",       SYSTEST,     "Runs the quick system tests one after the other and writes one report", "all" },
+-    { BCD_TESTS,  "System info",         SYSTEST,     "Device, Windows version, graphics, memory and BCD build as a game sees them", "sysinfo" },
++    { BCD_TESTS,  "System info",         SYSTEST,     "Device, Windows version, graphics, memory and GLaDiOS build as a game sees them", "sysinfo" },
+     { BCD_TESTS,  "CPU test",            SYSTEST,     "The processor features a game sees (SSE, AVX, BMI...) and a short speed test", "cpu" },
+-    { BCD_TESTS,  "RAM test 2 GB",       SYSTEST,     "Takes up to 2 GB and stops before iOS would close BCD", "ram 2" },
+-    { BCD_TESTS,  "RAM test 4 GB",       SYSTEST,     "Takes up to 4 GB and stops before iOS would close BCD", "ram 4" },
+-    { BCD_TESTS,  "RAM test 6 GB",       SYSTEST,     "Takes up to 6 GB and stops before iOS would close BCD", "ram 6" },
+-    { BCD_TESTS,  "RAM test 8 GB",       SYSTEST,     "Takes up to 8 GB and stops before iOS would close BCD", "ram 8" },
+-    { BCD_TESTS,  "RAM test 12 GB",      SYSTEST,     "Takes up to 12 GB and stops before iOS would close BCD", "ram 12" },
++    { BCD_TESTS,  "RAM test 2 GB",       SYSTEST,     "Takes up to 2 GB and stops before iOS would close GLaDiOS", "ram 2" },
++    { BCD_TESTS,  "RAM test 4 GB",       SYSTEST,     "Takes up to 4 GB and stops before iOS would close GLaDiOS", "ram 4" },
++    { BCD_TESTS,  "RAM test 6 GB",       SYSTEST,     "Takes up to 6 GB and stops before iOS would close GLaDiOS", "ram 6" },
++    { BCD_TESTS,  "RAM test 8 GB",       SYSTEST,     "Takes up to 8 GB and stops before iOS would close GLaDiOS", "ram 8" },
++    { BCD_TESTS,  "RAM test 12 GB",      SYSTEST,     "Takes up to 12 GB and stops before iOS would close GLaDiOS", "ram 12" },
+     { BCD_TESTS,  "RAM test (32-bit)",   SYSTEST_X86, "How much of its 4 GB address space a 32-bit game gets", "ram32" },
+     { BCD_TESTS,  "JIT pool test",       SYSTEST,     "The size of this session's JIT pool and how full it is", "jit" },
+     { BCD_TESTS,  "VC++ and .NET check", SYSTEST,     "Which Visual C++ runtimes and .NET or Mono parts a game finds", "vcrt" },
+@@ -124,7 +124,7 @@
+     { BCD_RUNTIMES, "XNA Framework 4.0",   RUNTIMES, "Installs Microsoft's XNA Framework 4.0 for XNA games (downloaded from Microsoft when you press the button)", "xna" },
+     { BCD_RUNTIMES, "PhysX (legacy)",      RUNTIMES, "Installs NVIDIA's older PhysX System Software for older games (downloaded from NVIDIA when you press the button)", "physx" },
+     { BCD_RUNTIMES, "OpenAL",              RUNTIMES, "Installs OpenAL for games that expect it in Windows (downloaded from openal.org when you press the button)", "openal" },
+-    { BCD_RUNTIMES, "DirectX June 2010",   RUNTIMES, "Adds the older DirectX files BCD does not carry, never replacing one it has (downloaded from Microsoft when you press the button)", "dx2010" },
++    { BCD_RUNTIMES, "DirectX June 2010",   RUNTIMES, "Adds the older DirectX files GLaDiOS does not carry, never replacing one it has (downloaded from Microsoft when you press the button)", "dx2010" },
+
+     { BCD_7ZIP,     "7-Zip File Manager",  "7zFM.exe", "Opens and makes 7z, zip, tar, iso, cab and many other archives (RAR is not supported)" },
+
+@@ -153,7 +153,7 @@
+ #pragma clang diagnostic pop
+ #endif
+
+-/* Build 601 (the first with a Start menu) put the DirectX tests in "Programs/BCD". They live in "Programs/BCD Tests" now. */
++/* Build 601 (the first with a Start menu) put the DirectX tests in "Programs/BCD". They live in "Programs/GLaDiOS Tests" now. */
+ const bcd_start_retired_entry bcd_start_retired[] = {
+     { "Programs/BCD", "DirectX 9 test" },
+     { "Programs/BCD", "DirectX 10 test" },
+@@ -221,8 +221,8 @@
+     return 1;
+ }
+
+-size_t bcd_lnk_build(const char *target, const char *arguments, const char *working_dir,
+-                     const char *description, uint8_t *out, size_t cap)
++static size_t build_marked_link(const char *marker, const char *target, const char *arguments,
++                                const char *working_dir, const char *description, uint8_t *out, size_t cap)
+ {
+     size_t pos = 0, target_len, info_size, vol_size;
+     uint32_t flags = SLDF_LINK_INFO | SLDF_NAME | SLDF_UNICODE;
+@@ -267,7 +267,7 @@
+     pos += info_size;
+
+     /* StringData */
+-    if (!lnk_put_string(out, cap, &pos, BCD_LNK_MARKER, description)) return 0;
++    if (!lnk_put_string(out, cap, &pos, marker, description)) return 0;
+     if ((flags & SLDF_WORKINGDIR) && !lnk_put_string(out, cap, &pos, "", working_dir)) return 0;
+     if ((flags & SLDF_ARGS) && !lnk_put_string(out, cap, &pos, "", arguments)) return 0;
+
+@@ -276,6 +276,12 @@
+     put32(out + pos, 0);
+     pos += 4;
+     return pos;
++}
++
++size_t bcd_lnk_build(const char *target, const char *arguments, const char *working_dir,
++                     const char *description, uint8_t *out, size_t cap)
++{
++    return build_marked_link(BCD_LNK_MARKER, target, arguments, working_dir, description, out, cap);
+ }
+
+ static size_t lnk_utf8_to_utf16(const char *s, uint16_t *out, size_t cap, int *all_ascii)
+@@ -412,11 +418,11 @@
+     return pos;
+ }
+
+-int bcd_lnk_owner(const uint8_t *data, size_t len)
++static int has_marker(const uint8_t *data, size_t len, const char *marker)
+ {
+     size_t pos = LNK_HEADER_SIZE, i, n;
+     uint32_t flags;
+-    const size_t mlen = strlen(BCD_LNK_MARKER);
++    const size_t mlen = strlen(marker);
+
+     if (!data || len < LNK_HEADER_SIZE) return -1;
+     if (get32(data) != LNK_HEADER_SIZE || memcmp(data + 4, lnk_clsid, 16) != 0) return -1;
+@@ -439,13 +445,19 @@
+         if (pos + 2 * n > len) return -1;
+         if (n < mlen) return 0;
+         for (i = 0; i < mlen; i++)
+-            if (get16(data + pos + 2 * i) != (uint8_t)BCD_LNK_MARKER[i]) return 0;
++            if (get16(data + pos + 2 * i) != (uint8_t)marker[i]) return 0;
+     } else {
+         if (pos + n > len) return -1;
+         if (n < mlen) return 0;
+-        if (memcmp(data + pos, BCD_LNK_MARKER, mlen) != 0) return 0;
++        if (memcmp(data + pos, marker, mlen) != 0) return 0;
+     }
+     return 1;
++}
++
++int bcd_lnk_owner(const uint8_t *data, size_t len)
++{
++    int current = has_marker(data, len, BCD_LNK_MARKER);
++    return current == 0 ? has_marker(data, len, GLADIOS_PREVIOUS_MARKER) : current;
+ }
+
+ /* ---------------------------------------------------------------- the prefix */
+@@ -596,6 +608,43 @@
+     }
+ }
+
++/* GLaDiOS: retire only an unchanged, app-generated 1023 shortcut after
++ * the replacement exists. Keep user edits, even if the marker survives.
++ * Never follow an old category symlink into another directory. */
++static void retire_previous(int programs, const bcd_start_entry *entry, const char *target, bcd_start_result *r)
++{
++    const char *old = !strcmp(entry->folder, BCD_TESTS) ? "BCD Tests" :
++                      !strcmp(entry->folder, BCD_TOOLS) ? "BCD Tools" :
++                      !strcmp(entry->folder, BCD_RUNTIMES) ? "BCD Runtimes" : NULL;
++    if (programs < 0 || !old) return;
++    int dir = openat(programs, old, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++    if (dir < 0) return;
++    char leaf[PATH_MAX], description[1024];
++    const char *text = entry->description, *part = strstr(text, "GLaDiOS");
++    uint8_t legacy[LNK_FILE_MAX], actual[LNK_FILE_MAX];
++    struct stat a, b;
++    int fd = -1;
++    if (snprintf(leaf, sizeof leaf, "%s.lnk", entry->name) >= (int)sizeof leaf) goto done;
++    fd = openat(dir, leaf, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
++    if (fd < 0 || fstat(fd, &a) || !S_ISREG(a.st_mode) || a.st_nlink != 1) goto done;
++    if (part) {
++        if (snprintf(description, sizeof description, "%.*sBCD%s", (int)(part - text), text,
++                     part + strlen("GLaDiOS")) >= (int)sizeof description) goto done;
++        text = description;
++    }
++    size_t size = build_marked_link(GLADIOS_PREVIOUS_MARKER, target, entry->arguments,
++                                    NULL, text, legacy, sizeof legacy);
++    if (size && a.st_size == (off_t)size && read(fd, actual, size) == (ssize_t)size &&
++        !memcmp(actual, legacy, size) && !fstatat(dir, leaf, &b, AT_SYMLINK_NOFOLLOW) &&
++        a.st_ino == b.st_ino && a.st_dev == b.st_dev && !unlinkat(dir, leaf, 0)) {
++        r->retired++;
++        unlinkat(programs, old, AT_REMOVEDIR);  /* only if empty */
++    }
++done:
++    if (fd >= 0) close(fd);
++    close(dir);
++}
++
+ bcd_start_result bcd_startmenu_install(const char *prefix, const char *bundle)
+ {
+     bcd_start_result r = { 0, 0, 0, 0, 0, 0, 0, 0 };
+@@ -608,6 +657,9 @@
+         return r;
+     }
+     retire_old(menu, &r);
++    int root = open(menu, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++    int programs = root < 0 ? -1 : openat(root, "Programs", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++    if (root >= 0) close(root);
+     for (i = 0; i < bcd_start_all_count(); i++) {
+         const bcd_start_entry *e = bcd_start_all_entry(i);
+         size_t size;
+@@ -635,9 +687,17 @@
+         if (lstat(file, &(struct stat){ 0 }) == 0) {
+             have = read_plain(file, current);
+             if (have < 0 || have > LNK_FILE_MAX || bcd_lnk_owner(current, (size_t)have) != 1) { r.foreign++; continue; }
+-            if ((size_t)have == size && memcmp(current, built, size) == 0) { r.current++; continue; }
++            if ((size_t)have == size && memcmp(current, built, size) == 0) {
++                r.current++;
++                retire_previous(programs, e, target, &r);
++                continue;
++            }
+         }
+-        if (write_file(file, built, size)) r.written++; else r.failed++;
+-    }
++        if (write_file(file, built, size)) {
++            r.written++;
++            retire_previous(programs, e, target, &r);
++        } else r.failed++;
++    }
++    if (programs >= 0) close(programs);
+     return r;
+ }

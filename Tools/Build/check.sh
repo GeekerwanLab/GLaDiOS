@@ -1,0 +1,532 @@
+#!/bin/bash
+# Test the public NGX ABI, session hooks, display adapter, receipts and CPU-side recorder.
+set -euo pipefail
+umask 077
+root=$(cd "$(dirname "$0")/../.." && pwd)
+native=$(cd "$1" && pwd)
+tests="$root/Tests/Runtime"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$root"
+swift test --scratch-path "$tmp/SwiftTests" -c release
+xcrun swiftc -parse-as-library Core/DeckPoolLayout.swift \
+    Runtime/Base/LocalChinese/{EarlySpace,WukongCheck}.swift Runtime/Launch/DeckSpaceLease.swift \
+    "$tests/LaunchLease.swift" -o "$tmp/lease"
+"$tmp/lease"
+python3 -B "$native/tests/host/check-anon-store-flush.py"
+python3 -B "$native/tests/host/check-touch-gamepad.py"
+python3 -B "$tests/check_private_release.py" "$native"
+python3 -B "$tests/check_gpu_timestamps.py" "$native"
+python3 -B "$tests/check_xess_depth.py" "$native"
+python3 -B - "$native/build/ntdll-unix/virtual_ios.c" "$tmp/pool_readout.h" <<'PY'
+from pathlib import Path
+import sys
+source, header = map(Path,sys.argv[1:])
+text = source.read_text()
+def extract(signature):
+    start = text.index(signature)
+    return text[start:text.index('\n}',start)+2]
+header.write_text('\n'.join(map(extract, [
+    'static size_t ios_pool_hole_between(', 'static size_t ios_pool_holes_between(',
+    'void madeira_hud_jit_pool(']))+'\n')
+PY
+xcrun clang -std=c11 -O2 -Wall -Werror -I "$tmp" "$tests/PoolReadout.c" -o "$tmp/pool-readout"
+"$tmp/pool-readout"
+app="$native/app/Madeira"
+xcrun clang -std=c11 -O2 -Wall -Werror -I"$app" "$tests/StartMenuBrand.c" -o "$tmp/start-menu-brand"
+"$tmp/start-menu-brand" "$tmp/start-menu-fixture"
+xcrun clang -std=c11 -fshort-wchar -O2 -Wall -Wextra -Werror "$tests/ToolHost.c" -o "$tmp/tool-host"
+"$tmp/tool-host"
+xcrun swiftc -parse-as-library -swift-version 6 -O \
+    Core/{DeckFileRoot,DeckFileBatch,DeckFileChanges,DeckPatchDownload}.swift \
+    "$tests/FileDownload.swift" -o "$tmp/file-download"
+python3 -B "$tests/download_files.py" "$tmp/file-download"
+bash "$tests/windows_session.sh" "$app" "$tmp"
+xcrun swiftc -O -parse-as-library "$app"/{DockReset,BCDGameSetupRules,BCDGameSetup/BCDRegistryEdit}.swift \
+    Core/DeckFileRoot.swift App/Integration/{DeckLauncherFont,DeckWineFonts}.swift \
+    "$tests/LauncherFont.swift" -o "$tmp/launcher-font"
+tar -xzf "$app/prefix-template.tar.gz" -C "$tmp" prefix/system.reg prefix/user.reg prefix/drive_c/windows/Fonts
+font="$HOME/Library/Caches/GeekerwanLab/iDeck/1023/NotoSansCJKsc-Regular.otf"
+if [[ -f "$font" ]]; then
+    "$tmp/launcher-font" "$tmp/prefix" "$font"
+else
+    "$tmp/launcher-font" "$tmp/prefix"
+fi
+# Exercise the staged VC++ selection and Wine's installer with no downloads.
+awk '/^import Foundation$/ { active=1 } /^\/\/ MARK: - Model/ { exit } active' "$app/WineMono.swift" > "$tmp/Mono.swift"
+awk '/^import Foundation$/ { active=1 } /^\/\/ MARK: - Download/ { exit } active' "$app/VCRuntimeDownload.swift" > "$tmp/VC.swift"
+xcrun clang -c -O2 -I "$app" "$app/BCDCab.c" -o "$tmp/BCDCab.o"
+xcrun swiftc -parse-as-library -I "$app" -import-objc-header "$app/BCDCab.h" \
+    "$tmp/Mono.swift" "$tmp/VC.swift" "$tests/SteamRuntime.swift" "$tmp/BCDCab.o" -lz -o "$tmp/vc"
+"$tmp/vc"
+bash Tests/Runtime/mac_games.sh "$app" "$tmp/mac-games"
+# Check the restored settings copy and the actual LAN name without signing in.
+{
+    echo 'import Foundation'
+    sed -n '/^enum BCDSteamLAN {/,/^}/p' "$app/BCDAccounts.swift"
+    sed -n '/^enum SteamLANSetting {/,/^}/p' "$app/SwiftSteam/Content/SteamLANPeer.swift"
+} >"$tmp/LAN.swift"
+xcrun swiftc -parse-as-library "$tmp/LAN.swift" "$tests/SteamLAN.swift" -o "$tmp/lan"
+"$tmp/lan"
+xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" "$tests/StackWatch.c" \
+    "$app/BCDFrameRing.c" "$app/BCDPauseGate.c" -pthread -o "$tmp/stack-watch"
+"$tmp/stack-watch"
+xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" "$tests/PadNotifications.c" \
+    "$app/Winios/WiniosGamepad.c" -pthread -o "$tmp/pad-changes"
+"$tmp/pad-changes"
+xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" "$tests/NFSWindow.c" \
+    -pthread -o "$tmp/nfs-window"
+"$tmp/nfs-window"
+xcrun swiftc -parse-as-library "$app"/{BCDGraphicsScan,BCDReadinessCore}.swift \
+    "$tests/Readiness.swift" -o "$tmp/readiness"
+"$tmp/readiness"
+python3 -B - "$app/BCDStartingScreen.swift" "$tmp/StartStatus.swift" <<'PY'
+from pathlib import Path
+import sys
+source, output = map(Path,sys.argv[1:])
+s = source.read_text()
+output.write_text('import Foundation\n' + s[s.index('enum BCDStartStep:'):s.index('@MainActor final class BCDStartingFeed')] +
+                  s[s.index('enum BCDDockStart {'):s.index('// MARK: - The screen\n')])
+PY
+xcrun swiftc -parse-as-library "$tmp/StartStatus.swift" "$tests/SignInWait.swift" -o "$tmp/sign-in"
+"$tmp/sign-in"
+xcrun swiftc -parse-as-library Core/DeckProductText.swift "$app"/{AutoTuneCore,AutoTuneRules.generated}.swift "$tests/AutoTuneExit.swift" -o "$tmp/ending"
+"$tmp/ending"
+xcrun swiftc -parse-as-library "$app"/{BCDMods,BCDGameSetupTables,BCDAspectRatioMods}.swift \
+    "$app"/BCDMods/{BCDModPackages,BCDModImport,BCDAspectRatioInstaller,DeckModArchive}.swift \
+    "$tests/AspectRatio.swift" -lz -o "$tmp/aspect"
+"$tmp/aspect" "$app/aspect-ratio-catalog.json"
+python3 -B Tests/Deployment/check_display.py "$native/app/Madeira"
+python3 -B Tests/Deployment/check_brand.py "$native/app/Madeira"
+python3 -B Tests/Deployment/check_stores.py "$native"
+python3 -B Tests/Deployment/check_partners.py "$native"
+python3 -B Tests/Deployment/check_ea_pools.py "$native"
+FEX_SRC="$native/FEX" python3 -B "$native/tests/host/check-fex-hot-smc-pages.py"
+python3 -B Tests/Deployment/check_badges.py "$native"
+python3 -B Tests/Deployment/check_pipeline.py "$native"
+python3 -B Tests/Deployment/check_pipeline.py "$native" --trial
+python3 -B -m unittest discover -s Tests/Deployment -p 'test_*.py'
+# Compile the actual persisted fields and setter without linking UIKit or the
+# rest of the library. This exercises Swift's synthesized Codable behaviour.
+python3 -B - "$native/app/Madeira" "$tmp/DisplayEntry.swift" <<'PY'
+import sys
+from pathlib import Path
+host,output=map(Path,sys.argv[1:])
+source=(host/'Library.swift').read_text()
+i=source.index('    var resolution = ResolutionChoices.defaultValue {')
+j=source.index('    /// How the monitor is scaled',i)
+output.write_text('import Foundation\nstruct DisplayEntry: Codable {\n'+source[i:j]+'}\n')
+PY
+xcrun swiftc -parse-as-library Core/DeckDisplayPolicy.swift "$native/app/Madeira/GuestDisplay.swift" "$tmp/DisplayEntry.swift" "$tests/GuestMonitor.swift" -o "$tmp/monitor"
+"$tmp/monitor"
+python3 -B - "$native/app/Madeira" "$tmp" <<'PY'
+import sys
+from pathlib import Path
+host,temp=map(Path,sys.argv[1:])
+s=(host/'BCDPresentFXLive.swift').read_text()
+for name in ['Adapter','Receipt']:
+    i=s.index('enum BCDLocalFX'+name+' {')
+    j=s.index('\n}',i)+2
+    (temp/(('Engine' if name=='Adapter' else '')+name+'.swift')).write_text('import Foundation\n'+s[i:j]+'\n')
+s=(host/'WineProcessBridge.m').read_text()
+i=s.index('/* Steam starts Wine')
+j=s.index('\n            }',s.index('dprintf(STDERR_FILENO, "[fx-bridge]',i))+14
+(temp/'LinkSection.h').write_text(s[i:j]+'\n')
+PY
+xcrun clang -fobjc-arc -Wall -Werror -framework Foundation -I"$tmp" "$tests/FXLinks.m" -o "$tmp/links"
+"$tmp/links"
+bash Tests/Runtime/fx_session.sh "$native"
+xcrun clang -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -pthread \
+    "$tests/FrameProbe.c" -o "$tmp/frame-probe"
+"$tmp/frame-probe"
+for i in NGXMock XeSSMock KMT; do
+  xcrun clang -std=c11 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I"$tests/stub" -IRuntime/Graphics/MetalFX -I"$native/build/win32u-unix" "$tests/$i.c" -o "$tmp/$i"
+  "$tmp/$i"
+done
+xcrun swiftc -parse-as-library Core/DeckMetalFXPlan.swift "$tests/FXInputs.swift" -o "$tmp/plans"
+"$tmp/plans"
+xcrun swiftc -parse-as-library "$tmp/Receipt.swift" "$tests/Receipts.swift" -o "$tmp/receipt-tests"
+"$tmp/receipt-tests"
+xcrun swiftc -parse-as-library "$tmp/EngineAdapter.swift" "$native/app/Madeira/BCDGPUCards.swift" "$tests/Adapter.swift" -o "$tmp/adapter-tests"
+"$tmp/adapter-tests"
+xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all Tests/Graphics/DeckCommands.c -o "$tmp/commands"
+"$tmp/commands"
+mkdir -p "$tmp/d3d12-opt-inc"
+python3 -B - "$native/madeira-d3d12/src/pe/madeira_d3d12.c" "$tmp/d3d12-opt-inc" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+out = Path(sys.argv[2])
+def section(start, stop):
+    index = source.index(start)
+    return source[index:source.index(stop, index)]
+def fn_body(sig):
+    pos = 0
+    while True:
+        start = source.index(sig, pos)
+        eol = source.index('\n', start)
+        if not source[start:eol].rstrip().endswith(';'):
+            return source[start:source.index('\n}', start) + 2]
+        pos = eol + 1
+f6_core = 'enum { F6_RENDER, F6_BLIT, F6_COMPUTE };\n' + section('union f6_op {', '/* ml1137: what a STATE-AWARE rule')
+(out / 'opt_extracted.h').write_text('\n\n'.join([
+    fn_body('static int mad_should_skip_view_lists('),
+    fn_body('static void exec_note_write('),
+    f6_core,
+    fn_body('static int f6_rar_only('),
+    fn_body('static void exec_copy_f6_touch('),
+    fn_body('static void deck_exec_bcd_fx('),
+    fn_body('static int mad_rt_single_layout_policy('),
+]) + '\n')
+if 'mad_ring_release_victims(' in source and 'IDECK_RT_SLOT' in source:
+    (out / 'opt_extracted_wave3.h').write_text('\n\n'.join([
+        fn_body('static unsigned mad_ring_pool_limit_for_pressure('),
+        fn_body('static void mad_ring_release_victims('),
+        fn_body('static int mad_ring_reclaim_retired('),
+        fn_body('static unsigned mad_ring_pool_trim('),
+        fn_body('static void mad_ring_pool_put_chunks('),
+        fn_body('static void mad_ring_release_all('),
+        fn_body('static int mad_ring_chunk_get('),
+        fn_body('static void mad_ring_retire('),
+        fn_body('static void mad_ring_park('),
+        fn_body('static void mad_ring_unpark('),
+        fn_body('static void mad_ring_pool_put('),
+        fn_body('static int mad_pending_cb_ready('),
+        fn_body('static unsigned mad_queue_retire_pending('),
+        fn_body('static int mad_cmdsig_indirect_fast_ok('),
+        fn_body('static int mad_indirect_args_bounds_ok('),
+        fn_body('static int exec_indirect_fast_why('),
+        fn_body('static int mad_cmd_names('),
+        fn_body('static UINT mad_discard_whole('),
+        fn_body('static int mad_rts_has_res('),
+        fn_body('static int mad_rts_matches_targets('),
+        fn_body('static int mad_rp_tbdr_load_dontcare('),
+        fn_body('static int mad_rp_tbdr_store_dead('),
+        fn_body('static void exec_rp_tbdr_apply_stores('),
+    ]) + '\n')
+PY
+xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Werror -pthread \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -DDECK_OPT_EXTRACTED -I "$tmp/d3d12-opt-inc" \
+    Tests/Graphics/DeckD3D12OptTest.c -o "$tmp/d3d12-opt"
+"$tmp/d3d12-opt"
+xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Werror -pthread \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckD3D12DeepTest.c -o "$tmp/d3d12-deep"
+"$tmp/d3d12-deep"
+xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Werror -pthread \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckD3D12Wave9Test.c -o "$tmp/d3d12-w9"
+"$tmp/d3d12-w9"
+xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Werror -pthread \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckD3D12Wave10Test.c -o "$tmp/d3d12-w10-asan"
+"$tmp/d3d12-w10-asan"
+xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Werror -pthread \
+    -fsanitize=thread -fno-sanitize-recover=all \
+    Tests/Graphics/DeckD3D12Wave10Test.c -o "$tmp/d3d12-w10-tsan"
+"$tmp/d3d12-w10-tsan"
+xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Werror -pthread \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckD3D12Wave13Test.c -o "$tmp/d3d12-w13-asan"
+"$tmp/d3d12-w13-asan"
+xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Werror -pthread \
+    -fsanitize=thread -fno-sanitize-recover=all \
+    Tests/Graphics/DeckD3D12Wave13Test.c -o "$tmp/d3d12-w13-tsan"
+"$tmp/d3d12-w13-tsan"
+python3 -B - "$native/madeira-d3d12/src/pe/madeira_d3d12.c" "$native/dxmt/src/winemetal/unix/winemetal_unix.c" "$native/app/Madeira/BCDSettingsSections.swift" "$native/app/Madeira/BCDSettingsAll.swift" "$native/app/Madeira/ConfigCatalog.generated.swift" "$tmp/optcheck" <<'PY'
+from pathlib import Path
+import sys
+d3d = Path(sys.argv[1]).read_text()
+unix = Path(sys.argv[2]).read_text()
+sections = Path(sys.argv[3]).read_text()
+settings_all = Path(sys.argv[4]).read_text()
+catalog = Path(sys.argv[5]).read_text()
+optdir = Path(sys.argv[6])
+optdir.mkdir(parents=True, exist_ok=True)
+assert 'mad_cfg_int_pe("f6-compute-open", 1)' in d3d, "f6-compute-open must default to 1"
+assert 'mad_deep_env_cfg_on("MADEIRA_M4_RP_CARRY", "m4-rp-carry", 0,' in d3d, "m4-rp-carry must default to 0"
+assert 'int mode = 0; /* wave13: opt-in default' in d3d, "mtl4-backend must default to 0 in mad_mtl4_init"
+assert 'data.mask = fx->mask_tex;' in d3d, "FX_TEMPORAL M3 fallback must preserve mask_tex"
+assert 'query_ok=0' in d3d and 'query_ok=1' in d3d, "mad_mtl4_log_telemetry must report query_ok explicitly"
+assert 'silent_stall_batches=%llu' in d3d, "mad_mtl4_log_telemetry must label silent_stall_batches clearly"
+assert 'ml1150 op43 archive:' in d3d, "ml1150 must log op43 archive status"
+assert 'mad_mtl4_sync_publish_mtl3_atomic(pd, rec_m4);' in d3d, "present commit must run outside fence_lock"
+assert 'deck_mtl4_parse_mode_str(v, DECK_MTL4_MODE_OFF)' in unix, "winemetal_unix mtl4-backend must default to OFF"
+assert 'case DECK_MTL4_CTL_GET_FEEDBACK:' in unix, "DECK_MTL4_CTL_GET_FEEDBACK missing in winemetal_unix"
+assert 'case 60: case 61: case 62: case 63:' in unix, "outer madeira_ctl switch must forward op 63"
+assert 'deck_mtl4_queue_drain_feedback(' in unix, "op 52 destroy must drain feedback before retiring counters"
+assert 'DeckMetalBackend.title' in sections, "Graphics experimental toggle must use DeckMetalBackend"
+assert 'DeckMetalBackend.requiresConfirmation' in settings_all, "All Settings must share Metal 4 confirmation"
+assert 'key: "mtl4-backend", title: "Metal 4 graphics backend (experimental, dev only)", kind: .choice,' in catalog, "mtl4-backend must be kind: .choice"
+for k, val in (('fence-chain', '6'), ('f6-rar', '1'), ('indirect-fast', '1'), ('pso-archive', '1'), ('ring-share', '1'), ('rp-carry', '1')):
+    needle = f'ConfigOption(key: "{k}", '
+    line = catalog[catalog.index(needle):catalog.index('\n', catalog.index(needle))]
+    assert f'defaultValue: "{val}"' in line, f"{k} catalog defaultValue must be {val}"
+# Validate Tools/Build/options.py compile_options directly on restored ConfigCatalog
+sys.path.insert(0, str(Path('Tools/Build').resolve()))
+import options as gl_options
+gl_options.compile_options(optdir, Path(sys.argv[5]))
+PY
+# Mode parser parity check: real PE mad_mtl4_parse_mode_pe vs Unix deck_mtl4_parse_mode_str
+python3 -B - "$native/madeira-d3d12/src/pe/madeira_d3d12.c" "$tmp/mtl4_mode_parity.m" <<'PY'
+from pathlib import Path
+import sys
+d3d = Path(sys.argv[1]).read_text()
+start = d3d.index('static int mad_mtl4_ieq_len(')
+end = d3d.index('static void mad_mtl4_init(', start)
+pe_parser = d3d[start:end]
+harness = r'''#import <Foundation/Foundation.h>
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "DeckMetal4Backend.h"
+''' + pe_parser + r'''
+int main(void) {
+    const char *inputs[] = {
+        "", "   ", "0", "1", "2", "off", "OFF", "on", "ON",
+        "auto", "AUTO", " auto ", "true", "True", "false", "yes", "YES", "no", "invalid"
+    };
+    const int expected[] = {
+        0, 0, 0, 1, 0, 0, 0, 1, 1,
+        2, 2, 2, 1, 1, 0, 1, 1, 0, 0
+    };
+    const size_t n = sizeof(inputs) / sizeof(inputs[0]);
+    for (size_t i = 0; i < n; i++) {
+        int u = deck_mtl4_parse_mode_str(inputs[i], DECK_MTL4_MODE_OFF);
+        int p = mad_mtl4_parse_mode_pe(inputs[i], 0);
+        if (u != expected[i] || p != expected[i]) {
+            fprintf(stderr, "Mode parity mismatch on [%s]: unix=%d pe=%d exp=%d\n", inputs[i], u, p, expected[i]);
+            return 1;
+        }
+    }
+    printf("Metal 4 mode parser parity OK (%zu/%zu vectors)\n", n, n);
+    return 0;
+}
+'''
+Path(sys.argv[2]).write_text(harness)
+PY
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O1 -g \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -IRuntime/Graphics "$tmp/mtl4_mode_parity.m" \
+    -framework Foundation -framework Metal -framework MetalFX -o "$tmp/mtl4-mode-parity"
+"$tmp/mtl4-mode-parity"
+# Cross-layer op 52/56/59/63 test using the REAL queue table, madeira_mtl4_ctl,
+# and outer madeira_ctl switch extracted from restored winemetal_unix.c.
+python3 -B - "$native/dxmt/src/winemetal/unix/winemetal_unix.c" "$tmp/mtl4_op63_dispatch.m" <<'PY'
+from pathlib import Path
+import sys
+unix = Path(sys.argv[1]).read_text()
+tbl_start = unix.index('#define DECK_MTL4_MAX_QUEUES')
+tbl_end = unix.index('/* ---- Cross-package memory pressure notification contract')
+real_ctl = unix[tbl_start:tbl_end]
+sw_start = unix.index('  case 50: case 51: case 52: case 53: case 54:')
+sw_end = unix.index('  default: break;', sw_start) + len('  default: break;')
+switch_block = unix[sw_start:sw_end]
+harness = r'''#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <assert.h>
+#include <dispatch/dispatch.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include "DeckMetal4Backend.h"
+struct madeira_ctl_args { uint32_t op; uint32_t ret; uint64_t ptr; uint64_t len; char name[64]; };
+static os_unfair_lock g_wmt_resset_lock = OS_UNFAIR_LOCK_INIT;
+static inline int wmtr_enabled(void) { return 0; }
+static inline int madeira_cfg_get(const char *k, char *buf, size_t n) { (void)k; (void)buf; (void)n; return 0; }
+static inline void *deck_arch_global(void) { return NULL; }
+static inline void deck_arch_maybe_async_warmup(void *a, id<MTLDevice> d) { (void)a; (void)d; }
+static inline int deck_mtl4_execute_wmt_batch(DeckMTL4Queue *q, DeckMTL4WmtBatchReq *r) { (void)q; (void)r; return 0; }
+static inline uint32_t deck_mtl4_prepare_wmt_batch(DeckMTL4Queue *q, DeckMTL4WmtBatchReq *r) { (void)q; (void)r; return 0; }
+''' + real_ctl + r'''
+static void dispatch_outer(struct madeira_ctl_args *a) {
+    a->ret = 0;
+    switch (a->op) {
+''' + switch_block + r'''
+    }
+}
+static uint64_t create_q(id<MTLDevice> dev) {
+    DeckMTL4QueueCreateReq qc = {0};
+    qc.device_handle = DECK_MTL4_OBJ_HANDLE(dev); qc.allocator_count = 4;
+    struct madeira_ctl_args a = { .op = DECK_MTL4_CTL_QUEUE_CREATE, .ptr = (uint64_t)(uintptr_t)&qc, .len = sizeof(qc) };
+    dispatch_outer(&a);
+    assert(a.ret == 1 && qc.out_queue_handle != 0);
+    return qc.out_queue_handle;
+}
+int main(void) {
+    @autoreleasepool {
+        id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+        assert(dev && deck_mtl4_available(dev));
+        deck_mtl4_set_override_mode(DECK_MTL4_MODE_AUTO);
+        struct madeira_ctl_args a = {0};
+        DeckMTL4Caps caps = {0};
+        caps.device_handle = DECK_MTL4_OBJ_HANDLE(dev);
+        a.op = DECK_MTL4_CTL_QUERY_CAPS; a.ptr = (uint64_t)(uintptr_t)&caps; a.len = sizeof(caps);
+        dispatch_outer(&a);
+        assert(a.ret == 1 && caps.available && caps.enabled);
+
+        /* 1. Normal copy + outer switch op 63 */
+        uint64_t qh1 = create_q(dev);
+        id<MTLBuffer> src = [dev newBufferWithLength:256 options:MTLResourceStorageModeShared];
+        id<MTLBuffer> dst = [dev newBufferWithLength:256 options:MTLResourceStorageModeShared];
+        memset(src.contents, 0x5A, 256); memset(dst.contents, 0, 256);
+        DeckMTL4BatchBuilder bb; deck_mtl4_bb_init_heap(&bb, 2048);
+        deck_mtl4_bb_append(&bb, DECK_MTL4_OP_BEGIN_COMPUTE_PASS, sizeof(DeckMTL4CmdBeginComputePass));
+        DeckMTL4CmdCopyB2B *cb = deck_mtl4_bb_append(&bb, DECK_MTL4_OP_COPY_BUFFER_TO_BUFFER, sizeof(*cb));
+        cb->src_buffer = DECK_MTL4_OBJ_HANDLE(src); cb->dst_buffer = DECK_MTL4_OBJ_HANDLE(dst); cb->size = 256;
+        deck_mtl4_bb_append(&bb, DECK_MTL4_OP_END_COMPUTE_PASS, sizeof(DeckMTL4CmdEndPass));
+
+        DeckMTL4BatchReq br = {0};
+        br.queue_handle = qh1;
+        br.cmds_ptr = (uint64_t)(uintptr_t)bb.buf; br.cmds_bytes = (uint64_t)bb.used;
+        br.flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY | DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE;
+        memset(&a, 0, sizeof(a));
+        a.op = DECK_MTL4_CTL_EXECUTE_BATCH; a.ptr = (uint64_t)(uintptr_t)&br; a.len = sizeof(br);
+        dispatch_outer(&a);
+        assert(a.ret == 1 && memcmp(src.contents, dst.contents, 256) == 0);
+
+        DeckMTL4FeedbackQuery fq = {0};
+        for (int i = 0; i < 500; i++) {
+            memset(&fq, 0, sizeof(fq)); fq.queue_handle = qh1;
+            memset(&a, 0, sizeof(a));
+            a.op = DECK_MTL4_CTL_GET_FEEDBACK; a.ptr = (uint64_t)(uintptr_t)&fq; a.len = sizeof(fq);
+            dispatch_outer(&a);
+            assert(a.ret == 1);
+            if (fq.batches_completed >= 1) break;
+            usleep(1000);
+        }
+        assert(fq.batches_completed == 1 && fq.batches_gpu_errors == 0 && fq.batches_silent_stalls == 0);
+
+        /* Reset stats globally before in-flight destroy test */
+        memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_RESET_STATS;
+        dispatch_outer(&a); assert(a.ret == 1);
+        memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_QUEUE_DESTROY; a.ptr = qh1;
+        dispatch_outer(&a); assert(a.ret == 1);
+        /* Destroyed handle must fail lookup */
+        memset(&fq, 0, sizeof(fq)); fq.queue_handle = qh1;
+        memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_GET_FEEDBACK; a.ptr = (uint64_t)(uintptr_t)&fq; a.len = sizeof(fq);
+        dispatch_outer(&a); assert(a.ret == 0);
+        memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_RESET_STATS;
+        dispatch_outer(&a); assert(a.ret == 1);
+
+        /* 2. In-flight op 52 destroy must drain feedback & preserve global completed=1 */
+        uint64_t qh2 = create_q(dev);
+        id<MTLSharedEvent> gate = [dev newSharedEvent];
+        memset(dst.contents, 0, 256);
+        DeckMTL4BatchReq br2 = {0};
+        br2.queue_handle = qh2;
+        br2.cmds_ptr = (uint64_t)(uintptr_t)bb.buf; br2.cmds_bytes = (uint64_t)bb.used;
+        br2.wait_event_handle = DECK_MTL4_OBJ_HANDLE(gate); br2.wait_value = 1;
+        br2.flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY;
+        memset(&a, 0, sizeof(a));
+        a.op = DECK_MTL4_CTL_EXECUTE_BATCH; a.ptr = (uint64_t)(uintptr_t)&br2; a.len = sizeof(br2);
+        dispatch_outer(&a); assert(a.ret == 1);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC),
+                       dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            gate.signaledValue = 1;
+        });
+        memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_QUEUE_DESTROY; a.ptr = qh2;
+        dispatch_outer(&a); assert(a.ret == 1);
+        assert(memcmp(src.contents, dst.contents, 256) == 0);
+        DeckMTL4Stats st = {0};
+        DeckMTL4StatsReq sr = { .out_stats_ptr = (uint64_t)(uintptr_t)&st, .out_stats_size = sizeof(st) };
+        memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_GET_STATS; a.ptr = (uint64_t)(uintptr_t)&sr; a.len = sizeof(sr);
+        dispatch_outer(&a); assert(a.ret == 1 && st.batches_submitted == 1);
+        memset(&fq, 0, sizeof(fq));
+        memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_GET_FEEDBACK; a.ptr = (uint64_t)(uintptr_t)&fq; a.len = sizeof(fq);
+        dispatch_outer(&a); assert(a.ret == 1 && fq.batches_completed == 1 && fq.batches_gpu_errors == 0);
+
+        /* 3. op 59 single-queue and global reset must clear batches_silent_stalls */
+        uint64_t qh3 = create_q(dev);
+        DeckMTL4Queue *q3p = deck_mtl4_lookup_qhandle(qh3);
+        assert(q3p && q3p->fb);
+        atomic_store_explicit(&q3p->fb->batches_silent_stalls, 1ull, memory_order_relaxed);
+        memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_RESET_STATS; a.ptr = qh3;
+        dispatch_outer(&a); assert(a.ret == 1);
+        memset(&fq, 0, sizeof(fq)); fq.queue_handle = qh3;
+        memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_GET_FEEDBACK; a.ptr = (uint64_t)(uintptr_t)&fq; a.len = sizeof(fq);
+        dispatch_outer(&a); assert(a.ret == 1 && fq.batches_silent_stalls == 0);
+
+        atomic_store_explicit(&q3p->fb->batches_silent_stalls, 1ull, memory_order_relaxed);
+        memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_QUEUE_DESTROY; a.ptr = qh3;
+        dispatch_outer(&a); assert(a.ret == 1);
+        memset(&fq, 0, sizeof(fq));
+        memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_GET_FEEDBACK; a.ptr = (uint64_t)(uintptr_t)&fq; a.len = sizeof(fq);
+        dispatch_outer(&a); assert(a.ret == 1 && fq.batches_silent_stalls == 1);
+        memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_RESET_STATS;
+        dispatch_outer(&a); assert(a.ret == 1);
+        memset(&fq, 0, sizeof(fq));
+        memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_GET_FEEDBACK; a.ptr = (uint64_t)(uintptr_t)&fq; a.len = sizeof(fq);
+        dispatch_outer(&a); assert(a.ret == 1 && fq.batches_silent_stalls == 0);
+
+        deck_mtl4_bb_destroy(&bb);
+        printf("Cross-layer real-table op 52/56/59/63 OK (in-flight retired completed=1, silent_stalls reset OK)\n");
+    }
+    return 0;
+}
+'''
+Path(sys.argv[2]).write_text(harness)
+PY
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fno-objc-arc -O1 -g \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -IRuntime/Graphics "$tmp/mtl4_op63_dispatch.m" \
+    -framework Foundation -framework Metal -framework MetalFX -o "$tmp/mtl4-op63-dispatch"
+MTL_DEBUG_LAYER=1 "$tmp/mtl4-op63-dispatch"
+cmp Runtime/Graphics/DeckDXMTOptPolicy.hpp "$native/dxmt/src/dxmt/dxmt_opt_policy.hpp"
+xcrun clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckDXMTOptTest.cpp -o "$tmp/dxmt-opt"
+"$tmp/dxmt-opt"
+xcrun clang++ -std=c++20 -O2 -g -Wall -Wextra -Werror \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckDXMTWave10Test.cpp -o "$tmp/dxmt-w10"
+"$tmp/dxmt-w10"
+xcrun --sdk macosx clang++ -mmacosx-version-min=27.0 -std=c++20 -ObjC++ -fobjc-arc \
+    -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -fno-omit-frame-pointer -framework Metal -framework Foundation \
+    Tests/Graphics/DeckDXMTWave9Test.mm -o "$tmp/dxmt-w9"
+MTL_DEBUG_LAYER=1 "$tmp/dxmt-w9" "$native/dxmt/src/dxmt/dxmt_command.metal"
+mkdir -p "$tmp/libshare"
+python3 -B - "$native/madeira-d3d12/src/pe/madeira_d3d12.c" "$tmp/libshare/libshare_extracted.h" <<'PY'
+from pathlib import Path
+import sys
+src = Path(sys.argv[1]).read_text()
+start = src.index('struct mad_libshare {')
+end = src.index('/* madeira-bcd pso-lazy-libs (bcd.cfg or', start)
+Path(sys.argv[2]).write_text(src[start:end])
+PY
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fno-objc-arc -O1 -g \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -DDECK_WITH_LIBSHARE -I"$tmp/libshare" -IRuntime/Graphics \
+    Tests/Graphics/DeckArchiveTest.m -framework Foundation -framework Metal -o "$tmp/archive-test"
+env -u MTL_DEBUG_LAYER "$tmp/archive-test" --ownership-only
+MTL_DEBUG_LAYER=1 "$tmp/archive-test"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O1 -g \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -IRuntime/Graphics Tests/Graphics/DeckDXMTArchiveTest.m \
+    -framework Foundation -framework Metal -o "$tmp/dxmt-archive-test"
+MTL_DEBUG_LAYER=1 "$tmp/dxmt-archive-test"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O1 -g \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -IRuntime/Graphics Tests/Graphics/DeckMetal4Test.m \
+    -framework Foundation -framework Metal -framework MetalFX -o "$tmp/metal4-test"
+MTL_DEBUG_LAYER=1 "$tmp/metal4-test" --correctness-only
+printf '#import <Foundation/Foundation.h>\n#import <Metal/Metal.h>\n#define DECK_MTL4_ENABLE_METALFX 1\n#include "DeckMetal4Backend.h"\nvoid deck_mtl4_mrc_check(void) { (void)sizeof(DeckMTL4FeedbackQuery); }\n' > "$tmp/mtl4_mrc_check.m"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fno-objc-arc -O1 -g \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -IRuntime/Graphics -c "$tmp/mtl4_mrc_check.m" -o "$tmp/mtl4_mrc_check.o"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O2 -g \
+    -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckFrameGenFlowTest.m \
+    -framework Foundation -framework Metal -o "$tmp/fg-flow-test"
+MTL_DEBUG_LAYER=1 "$tmp/fg-flow-test" "$native/dxmt/src/winemetal/unix/winemetal_unix.c"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -Wall -fobjc-arc -fmodules -O2 "$tests/MetalAudit.m" -o "$tmp/metal" -framework Foundation -framework Metal -framework MetalFX
+MTL_DEBUG_LAYER=1 "$tmp/metal"
+bash Tests/Media/check.sh "$native" "$tmp/media"
+echo 'GLaDiOS component checks passed'

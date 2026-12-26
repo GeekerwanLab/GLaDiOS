@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+#include <assert.h>
+enum { UITouchTypeDirect, UITouchTypePencil, Indirect };
+enum { UITouchPhaseBegan, UITouchPhaseMoved, UITouchPhaseEnded, UITouchPhaseCancelled };
+enum { NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp };
+static BOOL captured, relativeMode, modal, delayed;
+static BOOL AKMouseIsCaptured(void) { return captured; }
+static BOOL DeckModalTouch(id window) { return window && modal; }
+@protocol DeckSessionBridge <NSObject>
++ (BOOL)separatesTouchHover;
+@end
+@interface DeckMacSession : NSObject<DeckSessionBridge>
+@end
+@implementation DeckMacSession
++ (BOOL)separatesTouchHover { return delayed; }
+@end
+@interface UITouch : NSObject
+@property int type, phase;
+@end
+@implementation UITouch
+@end
+@interface TouchTest : NSObject {
+@public
+    BOOL _deckControllerActive, _pressedLeft, _pressedRight;
+    __weak UITouch *_deckFinger;
+    NSTimer *_deckPressTimer;
+    CGPoint _deckPressAt, _last;
+    unsigned downs, ups;
+}
+@property BOOL isKeyWindow;
+@end
+@implementation TouchTest
+- (TouchTest *)window { return self; }
+- (id)nsWindow { return self; }
+- (BOOL)usesRelativeMouse { return relativeMode; }
+- (void)postMouse:(int)action at:(CGPoint)p button:(int)b {
+    assert(!b && CGPointEqualToPoint(p, _last));
+    if (action == NSEventTypeLeftMouseDown) { assert(!_pressedLeft); ++downs; _pressedLeft = YES; }
+    else { assert(_pressedLeft); ++ups; _pressedLeft = NO; }
+}
+#include "DirectTouch.inc"
+@end
+
+int main(void) {
+    @autoreleasepool {
+        TouchTest *v = [TouchTest new];
+        v.isKeyWindow = YES;
+        UITouch *finger = [UITouch new];
+        NSSet *t = [NSSet setWithObject:finger];
+        assert(![v deckConsumesContact:t]);
+        assert(![v deckSchedulePress:finger]);
+        delayed = YES;
+        captured = YES;
+        assert(![v deckSchedulePress:finger]);
+        captured = NO;
+        relativeMode = YES;
+        assert(![v deckSchedulePress:finger]);
+        relativeMode = NO;
+        assert([v deckSchedulePress:finger]);
+        assert(!v->downs);
+        UITouch *other = [UITouch new];
+        assert([v deckConsumesContact:[NSSet setWithObject:other]]);
+        [v->_deckPressTimer fire];
+        assert(v->downs == 1 && !v->_deckPressTimer);
+        [v deckControllerActive:YES];
+        assert(!v->_deckFinger && v->ups == 1);
+        [v deckControllerActive:NO];
+        for (int phase = UITouchPhaseMoved; phase <= UITouchPhaseCancelled; ++phase) {
+            finger.phase = UITouchPhaseBegan;
+            unsigned before = v->downs;
+            assert(![v deckConsumesContact:t] && [v deckSchedulePress:finger]);
+            NSTimer *timer = v->_deckPressTimer;
+            finger.phase = phase;
+            assert([v deckConsumesContact:t] == (phase == UITouchPhaseCancelled));
+            assert(!timer.valid);
+            [timer fire];
+            assert(v->downs == before + (phase != UITouchPhaseCancelled));
+            if (v->_pressedLeft) [v postMouse:NSEventTypeLeftMouseUp at:v->_last button:0];
+            [v deckControllerActive:YES];
+            [v deckControllerActive:NO];
+        }
+        finger.phase = UITouchPhaseBegan;
+        assert(![v deckConsumesContact:t] && [v deckSchedulePress:finger]);
+        v.isKeyWindow = NO;
+        [v->_deckPressTimer fire];
+        assert(!v->_deckFinger && !v->_pressedLeft && v->downs == v->ups);
+        finger.type = Indirect;
+        assert(![v deckConsumesContact:t] && ![v deckSchedulePress:finger]);
+        puts("PASS: direct touch hover, single click, drag, cancellation, controller and focus loss");
+    }
+}

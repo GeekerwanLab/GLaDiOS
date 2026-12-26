@@ -1,0 +1,55 @@
+{
+  "name": "dailywait192all70g4t32b16l17",
+  "read": "odd7",
+  "cache": "folded",
+  "limit": 1024,
+  "host": 0,
+  "secondary": 1,
+  "pause_ticks": 192,
+  "seen": true,
+  "shapes": [
+    [
+      6,
+      6
+    ],
+    [
+      7,
+      7
+    ],
+    [
+      20,
+      6
+    ],
+    [
+      26,
+      6
+    ],
+    [
+      15,
+      15
+    ],
+    [
+      22,
+      15
+    ],
+    [
+      1,
+      6
+    ]
+  ],
+  "branch": 0,
+  "disk_guard": true,
+  "common": true,
+  "portable_pause": true,
+  "title_only": [
+    "instruction_limit",
+    "odd_reads",
+    "fixed_l1"
+  ],
+  "growth": 4,
+  "early_extra_slots": 1048576,
+  "feed": 0,
+  "skip": false,
+  "common_ns": 32,
+  "title_bits": 17
+}

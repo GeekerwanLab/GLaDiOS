@@ -1,0 +1,46 @@
+{
+ "app/Madeira/IOSDisplayShim.h": {
+  "after": "3192bb38bd1101a2e569d6ce64eb61f734e5cf890559870158c96695d510012b",
+  "before": "4bcd23cd93ec3a39a2b0c7130e1507303aea851684135f16e1fd67369bac7efe"
+ },
+ "app/Madeira/WineProcessBridge.m": {
+  "after": "cb223c94f694f16d481267fdf1199ca39ef4e88f46758774956bcadc2adfbc0c",
+  "before": "6ee5334d8e4211882bf0eac6736fff5a32d22d1d7676ec50a360a9b297a94448"
+ },
+ "build/ntdll-unix/audio_null_ios.c": {
+  "after": "c4a94b72159378d617f40ed2e86d97908010be7dd64ab76b4e526259a5d99242",
+  "before": "882789f6571b32e797ceba60a8f207f98e9bf44d29ff64b5466079120232cc2a"
+ },
+ "dxmt/src/d3d11/d3d11_swapchain.cpp": {
+  "after": "dc1eb011ca5c6403fa3eb2c675e72a9d6f6976c1e99e18e3dfc27bb8d0e234ae",
+  "before": "e97d59b10f9aa1914282c7466e03863de36aa33c1fadf58f3c74175e4dd0c097"
+ },
+ "dxmt/src/dxgi/dxgi_output.cpp": {
+  "after": "684517bf61f5137a6eaa216e88f4d0738111e38aecea080ac82629e48c5ff11e",
+  "before": "9f84231a8c8e6b1d90b88750b032117d20e9d64abe5a275c63b450e9124284b8"
+ },
+ "dxmt/src/dxmt/dxmt_presenter.cpp": {
+  "after": "955b4701c11349ad3136e73dbe9f336dbcc42c46847a36699acacebd62f2a63b",
+  "before": "d25b21df072b22721b663f0b939ae051634a6d76807b3066f7fdbe6514737be0"
+ },
+ "dxmt/src/dxmt/dxmt_presenter.hpp": {
+  "after": "81a7d95301a394398f65d9c07bbd7ddb64e6d9d3a14a9523aa281b390bf9ec48",
+  "before": "01087a6b95f7f057c679dea755b656bb33e40ee71cd8073588d093fae7051779"
+ },
+ "dxmt/src/winemetal/unix/winemetal_unix.c": {
+  "after": "a5d01752254f954cb1bf1e46efde9c6d786df3a2937f6808007c0da98870631f",
+  "before": "7241769b32c4306851fc84347e8f4de9b40edb38151410d232e73f7d6537eeb8"
+ },
+ "madeira-d3d12/src/pe/madeira_d3d12.c": {
+  "after": "06b97082385cc0eb16cf73eba1dda55044e474e0c6c489a88ab6e5187aa4de8f",
+  "before": "8491494217c859992e1bd0d4649464bdbfe2b563b619dc6dee605b04202b8985"
+ },
+ "wine/dlls/mmdevapi/client.c": {
+  "after": "41cb84893eb2f29d5b923824487fdd2f9f7c2727f30ded55d71d3e30614c636f",
+  "before": "1f75ed09d3be09999541c788f732f70471dae11feee232bc1bc110fe26171ccf"
+ },
+ "wine/dlls/mmdevapi/devenum.c": {
+  "after": "fd1dbba1552d41d65840adb3d7783adc0af76831e6786f1e8b4793d707ebd266",
+  "before": "2c42318f02088cf06f2a91efcb08e2bb60456d9d1540121acc2903acf669aea7"
+ }
+}

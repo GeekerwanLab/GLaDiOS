@@ -1,0 +1,111 @@
+--- a/build/ntdll-unix/loader_ios.c
++++ b/build/ntdll-unix/loader_ios.c
+@@ -1889,6 +1889,24 @@
+ }
+
+
++#ifdef WINE_IOS
++static BOOL ideck_xess_name( const UNICODE_STRING *path )
++{
++    static const char leaf[] = "libxess.dll";
++    unsigned int n = path->Length / sizeof(WCHAR), i, base;
++    if (n < sizeof(leaf)-1 || path->Length % sizeof(WCHAR)) return FALSE;
++    base = n - (sizeof(leaf)-1);
++    if (base && path->Buffer[base-1] != '\\' && path->Buffer[base-1] != '/') return FALSE;
++    for (i = 0; i < sizeof(leaf)-1; ++i)
++    {
++        WCHAR c = path->Buffer[base+i];
++        if (c >= 'A' && c <= 'Z') c += 'a'-'A';
++        if (c != leaf[i]) return FALSE;
++    }
++    return TRUE;
++}
++#endif
++
+ /***********************************************************************
+  *           load_builtin
+  *
+@@ -1911,6 +1929,30 @@
+         {
+             TRACE( "iOS: %s disabled by WINEDLLOVERRIDES\n", debugstr_us(nt_name) );
+             return STATUS_DLL_NOT_FOUND;
++        }
++        /* Per-session XeSS SR provider. Use Wine's normal PE builtin loader
++         * for the one supported x64 interface, even when the UE plugin uses
++         * its installation path. Leave native-first and disabled preferences,
++         * data-only mappings and other Intel libraries alone. */
++        if (image_info->machine == IMAGE_FILE_MACHINE_AMD64 &&
++            (image_info->image_charact & IMAGE_FILE_DLL) && !image_info->is_hybrid &&
++            !image_info->wine_builtin && !offset && nt_name && nt_name->Buffer &&
++            NtCurrentTeb()->Tib.ArbitraryUserPointer && lo != LO_NATIVE && lo != LO_NATIVE_BUILTIN && ios_is_arm64ec_cur())
++        {
++            const char *route = getenv( "BCD_FX_PATH" );
++            if (route && (!strcmp( route, "xess" ) || !strcmp( route, "dual" )) && ideck_xess_name( nt_name ) && dll_dir)
++            {
++                OBJECT_ATTRIBUTES attr;
++                char *path = build_path( dll_dir, "BCDMetalFX/libxess.dll" );
++                NTSTATUS status;
++                if (!path) return STATUS_NO_MEMORY;
++                InitializeObjectAttributes( &attr, nt_name, 0, 0, NULL );
++                status = open_builtin_pe_file( path, &attr, module, size, info,
++                                               limit_low, limit_high, machine, FALSE, 0 );
++                free( path );
++                dprintf( 2, "[fx-xess] Wine SR builtin status=%08x\n", (unsigned)status );
++                return status;
++            }
+         }
+     }
+     /* On iOS, all PE DLLs are in the prefix (system32 symlinks to bundle).
+--- a/app/Madeira/WineProcessBridge.m
++++ b/app/Madeira/WineProcessBridge.m
+@@ -3526,11 +3526,29 @@
+                 extern void ideck_fx_prepare_receipts(void) __attribute__((visibility("hidden")));
+                 ideck_fx_prepare_receipts();
+                 const char *route = getenv("BCD_FX_PATH");
+-                BOOL want = route && strcmp(route, "ngx") == 0 && fx64Session;
++                BOOL want = route && (!strcmp(route,"ngx") || !strcmp(route,"dual")) && fx64Session;
+                 NSString *bridge = [bundlePath stringByAppendingPathComponent:@"BCDMetalFX/nvngx.dll"];
+                 // Native explorer can start a mixed-architecture x64 child.
+                 // Its DLL lookup may go directly through the sysx64 farm.
+                 NSString *x64 = [sys32Dir.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"sysx64"];
++                // Standalone clients resolve by name. UE can also request the
++                // provider at an absolute plugin path, handled by Wine's PE
++                // builtin selection. Neither route changes the game's files.
++                NSString *xe = [bundlePath stringByAppendingPathComponent:@"BCDMetalFX/libxess.dll"];
++                BOOL wantXe = fx64Session && route && (!strcmp(route,"xess") || !strcmp(route,"dual")) && [fm isReadableFileAtPath:xe];
++                for (NSString *dir in @[sys32Dir, x64]) {
++                    NSString *dst = [dir stringByAppendingPathComponent:@"libxess.dll"];
++                    NSString *link = [fm destinationOfSymbolicLinkAtPath:dst error:nil];
++                    if ([link hasSuffix:@"/Madeira.app/BCDMetalFX/libxess.dll"]) {
++                        if (wantXe && [link isEqualToString:xe]) continue;
++                        if (unlink(dst.fileSystemRepresentation) != 0) continue;
++                    }
++                    if (wantXe) {
++                        int rc = symlink(xe.fileSystemRepresentation, dst.fileSystemRepresentation);
++                        dprintf(2,"[fx-xess] %s SR builtin %s\n", dir.lastPathComponent.UTF8String,
++                                !rc ? "ready" : errno == EEXIST ? "existing file retained" : "unavailable");
++                    }
++                }
+                 BOOL readable = want && [fm isReadableFileAtPath:bridge];
+                 unsigned systemLinks = 0;
+                 for (NSString *dir in @[sys32Dir, x64]) {
+@@ -4321,7 +4339,7 @@
+     unsetenv("MADEIRA_DINPUT_PAD");        /* ml1240 */
+     unsetenv("MADEIRA_FEX_AVX"); unsetenv("MADEIRA_FRAMEGEN");   /* ml1184 */
+     unsetenv("DXMT_ENABLE_NVEXT"); unsetenv("DXMT_WSI_MONITOR_IDENTITY"); unsetenv("DXMT_WSI_MODE_TABLE");
+-    if (getenv("BCD_FX_PATH") && !strcmp(getenv("BCD_FX_PATH"), "ngx")) {
++    if (getenv("BCD_FX_PATH") && (!strcmp(getenv("BCD_FX_PATH"), "ngx") || !strcmp(getenv("BCD_FX_PATH"), "dual"))) {
+         unsetenv("MADEIRA_GPU_VENDOR"); unsetenv("MADEIRA_GPU_DEVICE"); unsetenv("MADEIRA_GPU_NAME");
+         unsetenv("MADEIRA_NVAPI_DEVICE_ID"); unsetenv("MADEIRA_KMT_ADAPTER"); unsetenv("MADEIRA_DXGI_SRC");
+     }
+--- a/madeira-d3d12/src/pe/fx_encode.h
++++ b/madeira-d3d12/src/pe/fx_encode.h
+@@ -6,7 +6,7 @@
+     __atomic_store_n(&c->config_read,1,__ATOMIC_RELAXED);
+     if (!mad_cfg_str_pe("bcd-fx-plan", values, sizeof values) ||
+         !mad_cfg_str_pe("bcd-fx-backend", route, sizeof route) ||
+-        (strcmp(route, "ngx") && strcmp(route, "native"))) return 0;
++        (strcmp(route, "ngx") && strcmp(route, "xess") && strcmp(route, "dual") && strcmp(route, "native"))) return 0;
+     if (sscanf(values, "%4d,%4d,%4d,%4d,%4d,%4d%c", &c->input_w, &c->input_h, &c->mid_w,
+                &c->mid_h, &c->screen_w, &c->screen_h, &extra) != 6) return 0;
+     if (c->input_w < 256 || c->input_h < 160 || c->mid_w < c->input_w || c->mid_h < c->input_h ||

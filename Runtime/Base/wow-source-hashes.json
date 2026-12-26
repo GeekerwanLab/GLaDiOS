@@ -1,0 +1,86 @@
+{
+  "FEX/External/rpmalloc/rpmalloc/rpmalloc.c": {
+    "before": "d810c3695daab1c74e92ba971f1f068b44b3d6172e0a69c5a0c6f8a07234f96b",
+    "after": "c91e09e420ed8cd296e6a0b6d84ae2840e608a76d35210476c1c5742d6077a94"
+  },
+  "FEX/FEXCore/Source/Interface/Core/CPUID.cpp": {
+    "before": "237459e950081d4b9d91054db74671ca07a899641c47c68ae14f1252851377cc",
+    "after": "f9f5b352e860979f17ff37e5ca8f5bb41f672e02160124918ccda0ebf364f829"
+  },
+  "FEX/FEXCore/Source/Interface/Core/Core.cpp": {
+    "before": "8a786d1387b043a87d29743fc751933f6e31cc6bbc266f3562aaa4dedb2966b4",
+    "after": "65cd735c46e1502fd2c05cb4bd6d38ab7b0debe6a82ed95d9cbe1594530bce3e"
+  },
+  "FEX/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp": {
+    "before": "32a4d6c4e1d9800ab4a985920a1ad1d7db04572ef06c7ed022221a140c0e30df",
+    "after": "2bf3a75a80b13885fcca09de619693f1b9704f9708a709cf85e470f032100a26"
+  },
+  "FEX/FEXCore/Source/Interface/Core/Frontend.cpp": {
+    "before": "3602ed47ab7dd4700e227b91d0190502757f337e5fbd0be320fa053229cc61a5",
+    "after": "ee21bd12c5bd07bf037bc3d6cb99c877b5b8585d615de1d5570d08c0ac832c50"
+  },
+  "FEX/FEXCore/Source/Interface/Core/Frontend.h": {
+    "before": "882f23739536fd94f4b414334ea1e48829aca27068b18b42013587034b775e21",
+    "after": "badc646e0ee64130954e3095f48a4080473456b6beb903ff0c25edfb08578a1a"
+  },
+  "FEX/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp": {
+    "before": "6bf7473378970e7da8dab14865be234fdeb9b28755ebd30eef16c4ffc8efd5b0",
+    "after": "d80e06ae79ffb20190e7fa8a579782e69a5a8a89f58f409555d75dc0e45d53f0"
+  },
+  "FEX/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp": {
+    "before": "78e2c04af5fe0fa888c445924e8b6b3bceb418ece67bcc8e1e05363d50772680",
+    "after": "757ef471074cab0b1c1ebb9f414be98b61f79dc4f7097cbcffed5318031d2bb0"
+  },
+  "FEX/FEXCore/Source/Interface/Core/JIT/JIT.cpp": {
+    "before": "ba2872255380de0abca12d506b6d26eabc31c108f37c91d48d4ef412ff0d51a8",
+    "after": "7b2fa817d895b07a053dc25b81287f22b1d1b9f13913b7f2eafe273208b9b33c"
+  },
+  "FEX/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp": {
+    "before": "579a8bcd30dc1bf0559e329f6bc6f07df1a246c2251a084f3157faad74cd557c",
+    "after": "4b956ee132304cedfd8067719149562c360ea245a6f34783ba1d99cf260b02cf"
+  },
+  "FEX/FEXCore/Source/Interface/Core/LookupCache.cpp": {
+    "before": "ea81cd3738b74b1c428202afd2141525478dc0902a8c04a881d392c953b5c08f",
+    "after": "9d8c5f4716eeddaf2dd1d244e437dc94997a08228362c9e88f9467f8495ca3f1"
+  },
+  "FEX/FEXCore/Source/Interface/Core/LookupCache.h": {
+    "before": "a5e3cabd6f6365930d8a8ae3f0509c54f54ef2aec5607bbeead9999883ba7401",
+    "after": "c24e6c6586f27d638079279e869d2dae6eeb62dfb0d86b76867af592fd5a6be0"
+  },
+  "FEX/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp": {
+    "before": "f4475445610d4dc18732f51944b3a795a80d15b381ae6f43477aafedec9778cb",
+    "after": "b66879f3d109addedffcdb1d11865d7dbe60cfe9aca69fb890427d2f84c2416d"
+  },
+  "FEX/FEXCore/Source/Interface/Core/OpcodeDispatcher.h": {
+    "before": "b142bd66ccc5d7ccfd3c33076ae452c63d0c647a2e504214e9063484f99892f2",
+    "after": "e185c5a404647c6f77256f15311b18e9a6c3a5265ce8dca1f83724b23529ec53"
+  },
+  "FEX/FEXCore/Source/Interface/Core/X86Tables/SecondaryTables.cpp": {
+    "before": "1a725931bd60eb2d18ccfd92ad8cdebf87b1eb9b4ac92698f4403335e545fa84",
+    "after": "86a4dff549addfe2b23273bee38f733e9d8fbb69399dc1a2ed030d0b98807972"
+  },
+  "FEX/FEXCore/Source/Interface/IR/IREmitter.h": {
+    "before": "5774af3f0df5a2dc79f0aede29d5af9e5bde85f3d9a3c2efeaa4b1d622c1b0aa",
+    "after": "f37e4cecf8fbb1c7318bd88e7f1a8afb656c4dfaee57b5a6a11eee82aefdb958"
+  },
+  "FEX/FEXCore/Source/Interface/IR/IntrusiveIRList.h": {
+    "before": "00be01520fdc140cdedf2f235146f3c0ffc7d5bf857b51aab2bfef561dcbb046",
+    "after": "ba3f7a3ddd0ac95d9fe12eed5b3d2bff0457a887fc8890443c5cca2981310f4a"
+  },
+  "FEX/FEXCore/include/FEXCore/Core/CoreState.h": {
+    "before": "6064e6a9ddb778e5b78cdefb7fed65e322ea7e3883690b014558328b1a9db20a",
+    "after": "fb70bd6a35cf74627e8a4cb5bc9327b00ed85798f26b9e182dbe440ac53d9690"
+  },
+  "FEX/FEXCore/include/FEXCore/Utils/ThreadPoolAllocator.h": {
+    "before": "61dab1c5b7be3440a8c702b0688fa278a3237a46618e1af54af81f9cc2e85128",
+    "after": "66799f9ebede317cf57478a9c720b7fcb775f63d365289346db33c05e3df9546"
+  },
+  "FEX/Source/Windows/Common/InvalidationTracker.cpp": {
+    "before": "9e472adbbc59634db64ca7c50a3a8db0ad49540c6ec1a717a8be8755f1e59c13",
+    "after": "b4ef8c39b06e9031f531550b8cc1c3152eb08986c9268c955db29a15d684e641"
+  },
+  "FEX/Source/Windows/WOW64/Module.cpp": {
+    "before": "8d8be7bf4a70650726688c4d6a7e5298744ba3329a6957be175bcead13e2fdbe",
+    "after": "f3ae0d0d51a47616c53b39468f37ed349b2ec7bf5319840f3d010f5f63503371"
+  }
+}

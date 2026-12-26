@@ -1,0 +1,139 @@
+diff --git a/dxmt/src/winemetal/unix/winemetal_unix.c b/dxmt/src/winemetal/unix/winemetal_unix.c
+index a181f22..cdd378f 100644
+--- a/dxmt/src/winemetal/unix/winemetal_unix.c
++++ b/dxmt/src/winemetal/unix/winemetal_unix.c
+@@ -4691,6 +4691,70 @@ static const char *g_fg_msl =
+   "    }\n"
+   "  flow.write(float4(float2(bd), 0, 0), gid);\n"
+   "}\n"
++  "kernel void fg_flow_tgsm(texture2d<half, access::read> cur [[texture(0)]],\n"
++  "                         texture2d<half, access::read> prev [[texture(1)]],\n"
++  "                         texture2d<half, access::write> flow [[texture(2)]],\n"
++  "                         constant int &radius [[buffer(0)]],\n"
++  "                         uint2 gid [[thread_position_in_grid]],\n"
++  "                         uint2 tid [[thread_position_in_threadgroup]],\n"
++  "                         uint2 tgid [[threadgroup_position_in_grid]]) {\n"
++  "  threadgroup half ptile[44 * 44];\n"
++  "  threadgroup half ctile[12 * 12];\n"
++  "  int W = int(cur.get_width()), H = int(cur.get_height());\n"
++  "  int out_w = int(flow.get_width()), out_h = int(flow.get_height());\n"
++  "  if (W <= 0 || H <= 0 || out_w <= 0 || out_h <= 0) return;\n"
++  "  int r = clamp(radius, 1, 16);\n"
++  "  int2 hi = int2(W - 1, H - 1);\n"
++  "  int pad = 2 + r;\n"
++  "  int tileW = 8 + 2 * pad;\n"
++  "  int2 origin = int2(tgid) * 8 - pad;\n"
++  "  int lin = int(tid.y * 8 + tid.x);\n"
++  "  int total = tileW * tileW;\n"
++  "  for (int idx = lin; idx < total; idx += 64) {\n"
++  "    int ty = idx / tileW;\n"
++  "    int tx = idx - ty * tileW;\n"
++  "    int2 sc = clamp(origin + int2(tx, ty), int2(0), hi);\n"
++  "    ptile[idx] = prev.read(uint2(sc)).r;\n"
++  "  }\n"
++  "  int2 corigin = int2(tgid) * 8 - 2;\n"
++  "  for (int idx = lin; idx < 144; idx += 64) {\n"
++  "    int ty = idx / 12;\n"
++  "    int tx = idx - ty * 12;\n"
++  "    int2 sc = clamp(corigin + int2(tx, ty), int2(0), hi);\n"
++  "    ctile[idx] = cur.read(uint2(sc)).r;\n"
++  "  }\n"
++  "  threadgroup_barrier(mem_flags::mem_threadgroup);\n"
++  "  if ((int)gid.x >= W || (int)gid.y >= H || (int)gid.x >= out_w || (int)gid.y >= out_h) return;\n"
++  "  half cpatch[25];\n"
++  "  int k = 0;\n"
++  "  for (int py = 0; py < 5; py++) {\n"
++  "    int cr = (int(tid.y) + py) * 12 + int(tid.x);\n"
++  "    for (int px = 0; px < 5; px++)\n"
++  "      cpatch[k++] = ctile[cr + px];\n"
++  "  }\n"
++  "  int bx = int(tid.x) + r;\n"
++  "  int by = int(tid.y) + r;\n"
++  "  float best = 1e9f;\n"
++  "  int2 bd = int2(0);\n"
++  "  for (int dy = -r; dy <= r; dy++) {\n"
++  "    int baseY = (by + dy) * tileW + bx;\n"
++  "    for (int dx = -r; dx <= r; dx++) {\n"
++  "      float sad = 0.002f * float(abs(dx) + abs(dy));\n"
++  "      int row = baseY + dx;\n"
++  "      for (int py = 0; py < 5; py++) {\n"
++  "        int o = row + py * tileW;\n"
++  "        int ck = py * 5;\n"
++  "        sad += fabs(float(cpatch[ck + 0]) - float(ptile[o + 0]));\n"
++  "        sad += fabs(float(cpatch[ck + 1]) - float(ptile[o + 1]));\n"
++  "        sad += fabs(float(cpatch[ck + 2]) - float(ptile[o + 2]));\n"
++  "        sad += fabs(float(cpatch[ck + 3]) - float(ptile[o + 3]));\n"
++  "        sad += fabs(float(cpatch[ck + 4]) - float(ptile[o + 4]));\n"
++  "      }\n"
++  "      if (sad < best) { best = sad; bd = int2(dx, dy); }\n"
++  "    }\n"
++  "  }\n"
++  "  flow.write(half4(half2(bd), 0.0h, 0.0h), gid);\n"
++  "}\n"
+   "kernel void fg_motion(texture2d<float, access::sample> flow [[texture(0)]],\n"
+   "                      texture2d<float, access::write> motion [[texture(1)]],\n"
+   "                      constant float &scale [[buffer(0)]],\n"
+@@ -4706,7 +4770,7 @@ static struct {
+   MTLPixelFormat fmt;
+   id interp;                                 /* id<MTLFXFrameInterpolator> */
+   id<MTLTexture> hist[2], luma[2], flow, motion, depth, out;
+-  id<MTLComputePipelineState> k_luma, k_flow, k_motion;
++  id<MTLComputePipelineState> k_luma, k_flow, k_flow_tgsm, k_motion;
+   int cur, have_prev, dead;
+   uint64_t last_abs;
+   double dt;
+@@ -4887,11 +4951,18 @@ static int madeira_fg_setup(id<MTLDevice> dev, id<MTLTexture> src) {
+       return 0;
+     }
+     id<MTLFunction> f1 = [lib newFunctionWithName:@"fg_luma"], f2 = [lib newFunctionWithName:@"fg_flow"],
+-                    f3 = [lib newFunctionWithName:@"fg_motion"];
++                    f3 = [lib newFunctionWithName:@"fg_motion"], f4 = [lib newFunctionWithName:@"fg_flow_tgsm"];
+     g_fg.k_luma = [dev newComputePipelineStateWithFunction:f1 error:&err];
+     g_fg.k_flow = [dev newComputePipelineStateWithFunction:f2 error:&err];
+     g_fg.k_motion = [dev newComputePipelineStateWithFunction:f3 error:&err];
+-    [f1 release]; [f2 release]; [f3 release]; [lib release];
++    if (f4) {
++      NSError *tgsm_err = nil;
++      g_fg.k_flow_tgsm = [dev newComputePipelineStateWithFunction:f4 error:&tgsm_err];
++      if (!g_fg.k_flow_tgsm)
++        dprintf(STDERR_FILENO, "[framegen] fg_flow_tgsm pipeline creation failed (%s) -- falling back to fg_flow\n",
++                tgsm_err ? tgsm_err.description.UTF8String : "?");
++    }
++    [f1 release]; [f2 release]; [f3 release]; [f4 release]; [lib release];
+     if (!g_fg.k_luma || !g_fg.k_flow || !g_fg.k_motion) {
+       dprintf(STDERR_FILENO, "[framegen] pipeline creation failed -- off\n");
+       g_fg.dead = 1;
+@@ -4964,6 +5035,17 @@ static int madeira_fg_early_drawable_enabled(void) {
+   return v;
+ }
+ 
++static int madeira_fg_flow_tgsm_enabled(void) {
++  static _Atomic int v = -1;
++  int c = atomic_load_explicit(&v, memory_order_relaxed);
++  if (c < 0) {
++    const char *e = getenv("MADEIRA_FG_FLOW_TGSM");
++    c = (e && (strcmp(e, "0") == 0 || strcasecmp(e, "false") == 0 || strcasecmp(e, "off") == 0)) ? 0 : 1;
++    atomic_store_explicit(&v, c, memory_order_relaxed);
++  }
++  return c;
++}
++
+ static void madeira_fg_dispatch(id<MTLComputeCommandEncoder> enc, id<MTLComputePipelineState> p, NSUInteger w, NSUInteger h) {
+   [enc setComputePipelineState:p];
+   [enc dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+@@ -5045,7 +5127,14 @@ static int madeira_fg_present_inner0(id<MTLCommandBuffer> cb, id<CAMetalDrawable
+       [enc setTexture:g_fg.luma[g_fg.cur] atIndex:1];
+       [enc setTexture:g_fg.flow atIndex:2];
+       [enc setBytes:&radius length:sizeof radius atIndex:0];
+-      madeira_fg_dispatch(enc, g_fg.k_flow, g_fg.flow.width, g_fg.flow.height);
++      if (g_fg.k_flow_tgsm && madeira_fg_flow_tgsm_enabled() && radius >= 1 && radius <= 16) {
++        NSUInteger fw = g_fg.flow.width, fh = g_fg.flow.height;
++        [enc setComputePipelineState:g_fg.k_flow_tgsm];
++        [enc dispatchThreadgroups:MTLSizeMake((fw + 7) / 8, (fh + 7) / 8, 1)
++            threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
++      } else {
++        madeira_fg_dispatch(enc, g_fg.k_flow, g_fg.flow.width, g_fg.flow.height);
++      }
+       [enc setTexture:g_fg.flow atIndex:0];
+       [enc setTexture:g_fg.motion atIndex:1];
+       [enc setBytes:&scale length:sizeof scale atIndex:0];

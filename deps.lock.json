@@ -1,0 +1,306 @@
+{
+  "schema_version": 1,
+  "organization": "GeekerwanLab",
+  "profiles": {
+    "app": "Prebuilt artifacts only (no dependency source clone); fastest for SwiftUI/Core/Deploy work.",
+    "graphics": "Clone graphics driver forks (mesa-kosmickrisp, dxmt, moltenvk, dxc-mingw) into vendor/.",
+    "windows-rt": "Clone Windows runtime forks (bcd-games, wine, fex, dxmt) into vendor/.",
+    "mac-rt": "Clone MacLab native macOS runtime forks (tolkara, macos-on-ios-public, unity-mono, mono-corefx) into vendor/.",
+    "full": "Clone all 12 GeekerwanLab dependency & archive repositories into vendor/."
+  },
+  "excluded_from_org_forks": [
+    {
+      "name": "LocalDevVPN",
+      "location": "Extensions/JITTunnel/",
+      "license": "StosVPN License (Extensions/JITTunnel/LocalDevVPN-LICENSE.txt)",
+      "reason": "License prohibits standalone rebranding/republishing without written permission; kept isolated as optional App Extension."
+    },
+    {
+      "name": "Apple libmetalirconverter.dylib & Xcode/iOS SDK",
+      "reason": "Proprietary Apple software; omitted from Git repositories and developer build-input templates, and distributed only inside end-user application releases solely for shader conversion under Apple MSC Agreement §2.B."
+    },
+    {
+      "name": "Microsoft VC++ Redistributable",
+      "reason": "Proprietary Microsoft binaries; never committed or redistributed."
+    }
+  ],
+  "dependencies": {
+    "bcd-games": {
+      "repo": "GeekerwanLab/bcd-games",
+      "url": "https://github.com/GeekerwanLab/bcd-games.git",
+      "ssh_url": "git@github.com:GeekerwanLab/bcd-games.git",
+      "visibility": "public",
+      "mode": "standalone",
+      "branch": "gladios/main",
+      "commit": "0dc7de6e2975986814e4e2891ae20cb1c43b8591",
+      "path": "vendor/bcd-games",
+      "profiles": [
+        "windows-rt",
+        "full"
+      ],
+      "upstream": "BCD 0.1.1023 (thebcd69/bcd-games, archived/removed)",
+      "upstream_commit": "13a15ad122eeb9e09092bca7df72a2904410f7aa",
+      "license": "GPL-3.0-only + LICENSE-BCD.md + LICENSE-EXCEPTION.md",
+      "release_assets": [
+        "SHA256SUMS",
+        "ffmpeg-ios-lgpl-7.1.5-libs.tar.gz",
+        "libmadeira_rppairing.a",
+        "madeira_d3d12.dll",
+        "nvngx.dll"
+      ],
+      "notes": "Standalone clean-slate split from BCD 0.1.1023 with GLaDiOS Waves 1-13 & PR #11."
+    },
+    "wine": {
+      "repo": "GeekerwanLab/wine",
+      "url": "https://github.com/GeekerwanLab/wine.git",
+      "ssh_url": "git@github.com:GeekerwanLab/wine.git",
+      "visibility": "public",
+      "mode": "fork",
+      "branch": "gladios/main",
+      "commit": "d1b93e4f62d70e6df7e5cb904625327c1d23204f",
+      "path": "vendor/wine",
+      "profiles": [
+        "windows-rt",
+        "full"
+      ],
+      "upstream": "https://github.com/wine-mirror/wine",
+      "upstream_commit": "477e87ad14e03356c82764837b58a4359bb04b13",
+      "license": "LGPL-2.1-or-later (see LICENSE-MADEIRA.md)",
+      "release_assets": [
+        "SHA256SUMS",
+        "libntdll_unix.a",
+        "libwin32u_unix.a",
+        "libwineserver.a"
+      ],
+      "notes": "Official Public Fork of wine-mirror/wine (LGPL-2.1-or-later)."
+    },
+    "fex": {
+      "repo": "GeekerwanLab/fex",
+      "url": "https://github.com/GeekerwanLab/fex.git",
+      "ssh_url": "git@github.com:GeekerwanLab/fex.git",
+      "visibility": "public",
+      "mode": "fork",
+      "branch": "gladios/main",
+      "commit": "a62be8107398adbb34977f6c3388b95955f3981f",
+      "path": "vendor/fex",
+      "profiles": [
+        "windows-rt",
+        "full"
+      ],
+      "upstream": "https://github.com/FEX-Emu/FEX",
+      "upstream_commit": "e8e44d10a4eb9a394e59fe1437e7e845bc04c21c",
+      "license": "MIT (upstream) + GPL-3.0-or-later (Madeira/GLaDiOS modifications)",
+      "release_assets": [
+        "SHA256SUMS",
+        "fex-ios-generated-headers.tar.gz",
+        "libFEXCore.a",
+        "libFEXCore_Base.a",
+        "libJemallocLibs.a",
+        "libcephes_128bit.a",
+        "libfmt.a",
+        "libsoftfloat_3e.a",
+        "libxxhash.a"
+      ],
+      "notes": "Official Public Fork of FEX-Emu/FEX."
+    },
+    "dxmt": {
+      "repo": "GeekerwanLab/dxmt",
+      "url": "https://github.com/GeekerwanLab/dxmt.git",
+      "ssh_url": "git@github.com:GeekerwanLab/dxmt.git",
+      "visibility": "public",
+      "mode": "fork",
+      "branch": "gladios/main",
+      "commit": "2407fb5a16f824f70eae97a46bc2fb6c68d446b8",
+      "path": "vendor/dxmt",
+      "profiles": [
+        "windows-rt",
+        "graphics",
+        "full"
+      ],
+      "upstream": "https://github.com/3Shain/dxmt",
+      "upstream_commit": "bc48400148cfd3d720200a3f5486a9d564745394",
+      "license": "MIT (upstream) + LGPL-2.1-or-later (d3d9) + GPL-3.0-or-later (Madeira/GLaDiOS mods)",
+      "release_assets": [
+        "SHA256SUMS",
+        "libdxmt_combined.a"
+      ],
+      "notes": "Official Public Fork of 3Shain/dxmt with D3D9 frontend & Metal 3/4 Waves 1-13."
+    },
+    "mesa-kosmickrisp": {
+      "repo": "GeekerwanLab/mesa-kosmickrisp",
+      "url": "https://github.com/GeekerwanLab/mesa-kosmickrisp.git",
+      "ssh_url": "git@github.com:GeekerwanLab/mesa-kosmickrisp.git",
+      "visibility": "public",
+      "mode": "standalone-gitlab-track",
+      "branch": "gladios/main",
+      "commit": "11281b2a2ff2b2cde0eb0f5357806936841c673b",
+      "path": "vendor/mesa-kosmickrisp",
+      "profiles": [
+        "graphics",
+        "full"
+      ],
+      "upstream": "https://gitlab.freedesktop.org/mesa/mesa",
+      "upstream_commit": "b39d173ca9369c19fda2635be6655d308067e52d",
+      "license": "MIT",
+      "release_assets": [
+        "KosmicKrisp-Mesa-license.rst",
+        "SHA256SUMS",
+        "libvulkan_kosmickrisp.dylib",
+        "libvulkan_kosmickrisp.version",
+        "libvulkan_kosmickrisp_real.dylib"
+      ],
+      "notes": "Standalone Public repo tracking gitlab.freedesktop.org/mesa/mesa with atomic patches 0001-0053."
+    },
+    "moltenvk": {
+      "repo": "GeekerwanLab/moltenvk",
+      "url": "https://github.com/GeekerwanLab/moltenvk.git",
+      "ssh_url": "git@github.com:GeekerwanLab/moltenvk.git",
+      "visibility": "public",
+      "mode": "fork",
+      "branch": "gladios/main",
+      "commit": "ba791843058cf694c1be13ecbe38ed2145cb3112",
+      "path": "vendor/moltenvk",
+      "profiles": [
+        "graphics",
+        "full"
+      ],
+      "upstream": "https://github.com/KhronosGroup/MoltenVK",
+      "upstream_commit": "db66022459ffb663aa2b50f6b018bc2e124f5edf",
+      "license": "Apache-2.0",
+      "release_assets": [
+        "SHA256SUMS",
+        "libMoltenVK.dylib",
+        "libMoltenVK.version",
+        "libMoltenVK_patched.dylib",
+        "libMoltenVK_patched.version"
+      ],
+      "notes": "Official Public Fork of KhronosGroup/MoltenVK."
+    },
+    "dxc-mingw": {
+      "repo": "GeekerwanLab/dxc-mingw",
+      "url": "https://github.com/GeekerwanLab/dxc-mingw.git",
+      "ssh_url": "git@github.com:GeekerwanLab/dxc-mingw.git",
+      "visibility": "public",
+      "mode": "fork",
+      "branch": "gladios/main",
+      "commit": "40de1422e08468028ea3b850ae7346988d3d99c7",
+      "path": "vendor/dxc-mingw",
+      "profiles": [
+        "graphics",
+        "full"
+      ],
+      "upstream": "https://github.com/microsoft/DirectXShaderCompiler",
+      "upstream_commit": "01b62ad47db7dee3dd33f90e7339cf9e860b3f93",
+      "license": "NCSA / MIT",
+      "release_assets": [],
+      "notes": "Official Public Fork of microsoft/DirectXShaderCompiler with MinGW-w64 cross-compile support."
+    },
+    "tolkara": {
+      "repo": "GeekerwanLab/tolkara",
+      "url": "https://github.com/GeekerwanLab/tolkara.git",
+      "ssh_url": "git@github.com:GeekerwanLab/tolkara.git",
+      "visibility": "public",
+      "mode": "fork",
+      "branch": "gladios/main",
+      "commit": "cb65014608ad671c470aab352532ed952b0371af",
+      "path": "vendor/tolkara",
+      "profiles": [
+        "mac-rt",
+        "full"
+      ],
+      "upstream": "https://github.com/tolkara/tolkara",
+      "upstream_commit": "08bc661295efdde9737f468c445376972d584511",
+      "license": "MIT",
+      "release_assets": [
+        "SHA256SUMS",
+        "tolkara-ios-arm64-frameworks.tar.gz"
+      ],
+      "notes": "Official Public Fork of tolkara/tolkara with GLaDiOS MacLab & BG3/Unity adapters."
+    },
+    "macos-on-ios-public": {
+      "repo": "GeekerwanLab/macos-on-ios-public",
+      "url": "https://github.com/GeekerwanLab/macos-on-ios-public.git",
+      "ssh_url": "git@github.com:GeekerwanLab/macos-on-ios-public.git",
+      "visibility": "public",
+      "mode": "fork",
+      "branch": "gladios/main",
+      "commit": "ad2e1852c1b30811ed6c7aae14974738f1c72dc3",
+      "path": "vendor/macos-on-ios-public",
+      "profiles": [
+        "mac-rt",
+        "full"
+      ],
+      "upstream": "https://github.com/zorrobyte/macos-on-ios-public",
+      "upstream_commit": "c2562a333d4de4c08da4ceb4a4f1485bddb84e04",
+      "license": "MIT",
+      "release_assets": [],
+      "notes": "Official Public Fork of zorrobyte/macos-on-ios-public."
+    },
+    "unity-mono": {
+      "repo": "GeekerwanLab/unity-mono",
+      "url": "https://github.com/GeekerwanLab/unity-mono.git",
+      "ssh_url": "git@github.com:GeekerwanLab/unity-mono.git",
+      "visibility": "public",
+      "mode": "fork",
+      "branch": "gladios/main",
+      "commit": "dea771d131cc0c9a92e5a3f2d08568ff42e67b50",
+      "path": "vendor/unity-mono",
+      "profiles": [
+        "mac-rt",
+        "full"
+      ],
+      "upstream": "https://github.com/Unity-Technologies/mono",
+      "upstream_commit": "4b21e5d607ddff5f77c71f2896d6f6ce61f6ea5f",
+      "license": "MIT / LGPL-2.1 (per upstream Mono/Boehm)",
+      "release_assets": [
+        "Corlib-Notices.txt",
+        "GC-Copyright.txt",
+        "Mono-LICENSE.txt",
+        "NOTICE.txt",
+        "SHA256SUMS",
+        "libGLaDiOSMono.dylib",
+        "mscorlib.dll"
+      ],
+      "notes": "Official Public Fork of Unity-Technologies/mono with iOS ARM64 interpreter & Boehm GC roots."
+    },
+    "mono-corefx": {
+      "repo": "GeekerwanLab/mono-corefx",
+      "url": "https://github.com/GeekerwanLab/mono-corefx.git",
+      "ssh_url": "git@github.com:GeekerwanLab/mono-corefx.git",
+      "visibility": "public",
+      "mode": "fork",
+      "branch": "gladios/main",
+      "commit": "1b28f636f610d77783f7cd4b043d1a7a3c1e0bb8",
+      "path": "vendor/mono-corefx",
+      "profiles": [
+        "mac-rt",
+        "full"
+      ],
+      "upstream": "https://github.com/mono/corefx",
+      "upstream_commit": "5b4edb9b0a721aed60c9c8ddeed441bdd7451e42",
+      "license": "MIT",
+      "release_assets": [],
+      "notes": "Official Public Fork of mono/corefx."
+    },
+    "vendor-archives": {
+      "repo": "GeekerwanLab/vendor-archives",
+      "url": "https://github.com/GeekerwanLab/vendor-archives.git",
+      "ssh_url": "git@github.com:GeekerwanLab/vendor-archives.git",
+      "visibility": "public",
+      "mode": "standalone",
+      "branch": "main",
+      "commit": "bf1d731fe8b2f03a692f72ab50a83165f733ee09",
+      "path": "vendor/vendor-archives",
+      "profiles": [
+        "full"
+      ],
+      "upstream": "",
+      "upstream_commit": "",
+      "license": "Per-archive upstream licenses (see manifest.json)",
+      "release_assets": [
+        "SHA256SUMS"
+      ],
+      "notes": "Read-only manifest & GitHub Releases mirror for unmodified third-party tarballs & toolchains."
+    }
+  }
+}

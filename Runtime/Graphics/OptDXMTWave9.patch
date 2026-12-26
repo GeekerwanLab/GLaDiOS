@@ -1,0 +1,345 @@
+diff --git a/dxmt/src/dxmt/dxmt_command.metal b/dxmt/src/dxmt/dxmt_command.metal
+--- a/dxmt/src/dxmt/dxmt_command.metal
++++ b/dxmt/src/dxmt/dxmt_command.metal
+@@ -603,7 +603,7 @@
+                          + size_t(pos.y) * size_t(desc.bytes_per_row);
+     packed_d32s8x24 tmp;
+     tmp.depth = tex_depth.read(pos).x;
+-    tmp.stencil = uchar(tex_stencil.read(pos).y);
++    tmp.stencil = uchar(tex_stencil.read(pos).x);
+     tmp.unused[0] = 0;
+     tmp.unused[1] = 0;
+     tmp.unused[2] = 0;
+@@ -625,7 +625,7 @@
+                          + size_t(pos.y) * size_t(desc.bytes_per_row);
+     auto dst = reinterpret_cast<device uint *>(buffer + buffer_offset);
+     float depth = tex_depth.read(pos).x;
+-    uint stencil = tex_stencil.read(pos).y;
++    uint stencil = tex_stencil.read(pos).x;
+     *dst = (uint(0xffffff * clamp(depth, 0.0f, 1.0f)) & 0xffffff) | (stencil << 24);
+   }
+ }
+diff --git a/dxmt/src/dxmt/dxmt_command.hpp b/dxmt/src/dxmt/dxmt_command.hpp
+--- a/dxmt/src/dxmt/dxmt_command.hpp
++++ b/dxmt/src/dxmt/dxmt_command.hpp
+@@ -13,6 +13,23 @@
+ 
+ class ArgumentEncodingContext;
+ 
++bool UseLegacyClearThreadgroup32() noexcept;
++
++inline WMTSize
++ClearThreadgroup2D() noexcept {
++  return UseLegacyClearThreadgroup32() ? WMTSize{8, 4, 1} : WMTSize{16, 16, 1};
++}
++
++inline WMTSize
++ClearThreadgroup2DArray() noexcept {
++  return UseLegacyClearThreadgroup32() ? WMTSize{8, 4, 1} : WMTSize{16, 8, 1};
++}
++
++inline WMTSize
++ClearThreadgroup3D() noexcept {
++  return UseLegacyClearThreadgroup32() ? WMTSize{8, 4, 1} : WMTSize{8, 4, 4};
++}
++
+ class InternalCommandLibrary {
+ public:
+   InternalCommandLibrary(WMT::Device device);
+@@ -87,7 +104,7 @@
+ 
+   void
+   ClearTexture2DUint(WMT::Texture texture, const std::array<uint32_t, 4> &value) {
+-    setComputePipelineState(clear_texture_2d_uint_pipeline, {8, 4, 1});
++    setComputePipelineState(clear_texture_2d_uint_pipeline, ClearThreadgroup2D());
+     setComputeTexture(texture, 0);
+     setComputeBytes(value.data(), 16, 1);
+     dispatchThreads({texture.width(), texture.height(), 1});
+@@ -95,7 +112,7 @@
+ 
+   void
+   ClearTexture2DFloat(WMT::Texture texture, const std::array<float, 4> &value) {
+-    setComputePipelineState(clear_texture_2d_float_pipeline, {8, 4, 1});
++    setComputePipelineState(clear_texture_2d_float_pipeline, ClearThreadgroup2D());
+     setComputeTexture(texture, 0);
+     setComputeBytes(value.data(), 16, 1);
+     dispatchThreads({texture.width(), texture.height(), 1});
+@@ -103,7 +120,7 @@
+ 
+   void
+   ClearTexture2DArrayUint(WMT::Texture texture, const std::array<uint32_t, 4> &value) {
+-    setComputePipelineState(clear_texture_2d_array_uint_pipeline, {8, 4, 1});
++    setComputePipelineState(clear_texture_2d_array_uint_pipeline, ClearThreadgroup2DArray());
+     setComputeTexture(texture, 0);
+     setComputeBytes(value.data(), 16, 1);
+     dispatchThreads({texture.width(), texture.height(), texture.arrayLength()});
+@@ -111,7 +128,7 @@
+ 
+   void
+   ClearTexture2DArrayFloat(WMT::Texture texture, const std::array<float, 4> &value) {
+-    setComputePipelineState(clear_texture_2d_array_float_pipeline, {8, 4, 1});
++    setComputePipelineState(clear_texture_2d_array_float_pipeline, ClearThreadgroup2DArray());
+     setComputeTexture(texture, 0);
+     setComputeBytes(value.data(), 16, 1);
+     dispatchThreads({texture.width(), texture.height(), texture.arrayLength()});
+@@ -119,7 +136,7 @@
+ 
+   void
+   ClearTexture3DFloat(WMT::Texture texture, const std::array<float, 4> &value) {
+-    setComputePipelineState(clear_texture_3d_float_pipeline, {8, 4, 1});
++    setComputePipelineState(clear_texture_3d_float_pipeline, ClearThreadgroup3D());
+     setComputeTexture(texture, 0);
+     setComputeBytes(value.data(), 16, 1);
+     dispatchThreads({texture.width(), texture.height(), texture.depth()});
+@@ -127,7 +144,7 @@
+ 
+   void
+   ClearTexture3DUint(WMT::Texture texture, const std::array<uint32_t, 4> &value) {
+-    setComputePipelineState(clear_texture_3d_uint_pipeline, {8, 4, 1});
++    setComputePipelineState(clear_texture_3d_uint_pipeline, ClearThreadgroup3D());
+     setComputeTexture(texture, 0);
+     setComputeBytes(value.data(), 16, 1);
+     dispatchThreads({texture.width(), texture.height(), texture.depth()});
+diff --git a/dxmt/src/dxmt/dxmt_command.cpp b/dxmt/src/dxmt/dxmt_command.cpp
+--- a/dxmt/src/dxmt/dxmt_command.cpp
++++ b/dxmt/src/dxmt/dxmt_command.cpp
+@@ -13,6 +13,15 @@
+ 
+ namespace dxmt {
+ 
++bool
++UseLegacyClearThreadgroup32() noexcept {
++  static const bool legacy = [] {
++    const std::string v = env::getEnvVar("DXMT_OPT_CLEAR_TG");
++    return v == "32";
++  }();
++  return legacy;
++}
++
+ InternalCommandLibrary::InternalCommandLibrary(WMT::Device device) {
+   WMT::Reference<WMT::Error> error;
+   library_ = device.newLibrary(dxmt_command, dxmt_command_len, error);
+@@ -439,7 +448,7 @@
+   auto &setpso = ctx_.encodeComputeCommand<wmtcmd_compute_setpso>();
+   setpso.type = WMTComputeCommandSetPSO;
+   setpso.pso = to_d24s8 ? pso_copy_to_buffer_d24s8_ : pso_copy_to_buffer_d32s8_;
+-  setpso.threadgroup_size = {8, 4, 1};
++  setpso.threadgroup_size = ClearThreadgroup2DArray();
+ 
+   auto &setdepth = ctx_.encodeComputeCommand<wmtcmd_compute_settexture>();
+   setdepth.type = WMTComputeCommandSetTexture;
+@@ -542,7 +551,7 @@
+   setpso.type = WMTComputeCommandSetPSO;
+   setpso.pso = is_integer ? (is_array ? cs_clear_texture2d_array_uint_ : cs_clear_texture2d_uint_)
+                           : (is_array ? cs_clear_texture2d_array_float_ : cs_clear_texture2d_float_);
+-  setpso.threadgroup_size = {8, 4, 1};
++  setpso.threadgroup_size = is_array ? ClearThreadgroup2DArray() : ClearThreadgroup2D();
+ }
+ 
+ void
+@@ -687,7 +696,7 @@
+   auto &setpso = ctx_.encodeComputeCommand<wmtcmd_compute_setpso>();
+   setpso.type = WMTComputeCommandSetPSO;
+   setpso.pso = pso_downscale_dilated_mv_;
+-  setpso.threadgroup_size = {8, 4, 1};
++  setpso.threadgroup_size = ClearThreadgroup2DArray();
+ 
+   auto &setdepth = ctx_.encodeComputeCommand<wmtcmd_compute_settexture>();
+   setdepth.type = WMTComputeCommandSetTexture;
+diff --git a/dxmt/src/dxmt/dxmt_dynamic.hpp b/dxmt/src/dxmt/dxmt_dynamic.hpp
+--- a/dxmt/src/dxmt/dxmt_dynamic.hpp
++++ b/dxmt/src/dxmt/dxmt_dynamic.hpp
+@@ -24,7 +24,13 @@
+   void updateImmediateName(uint64_t current_seq_id, Rc<BufferAllocation> &&allocation, uint32_t suballocation, bool owned_by_command_list);
+   void recycle(uint64_t current_seq_id, Rc<BufferAllocation> &&allocation);
+   uint32_t nextSuballocation();
++  size_t trim(uint64_t coherent_seq_id, opt::MemoryPressureTier pressure);
++  static size_t trimAll(uint64_t coherent_seq_id, opt::MemoryPressureTier pressure);
++  static void setPressureTier(opt::MemoryPressureTier pressure);
++  static opt::MemoryPressureTier currentPressureTier();
+ 
++  ~DynamicBuffer();
++
+   Rc<BufferAllocation>
+   immediateName() {
+     return name_;
+@@ -68,6 +74,7 @@
+   uint32_t name_suballocation_ = 0;
+   bool owned_by_command_list_ = false;
+   bool trimmed_last_ = false;      /* ml685: trim-regret latch */
++  size_t trimLocked(uint64_t coherent_seq_id, opt::MemoryPressureTier pressure, std::vector<Rc<BufferAllocation>> &out);
+ };
+ 
+ class DynamicLinearTexture {
+diff --git a/dxmt/src/dxmt/dxmt_dynamic.cpp b/dxmt/src/dxmt/dxmt_dynamic.cpp
+--- a/dxmt/src/dxmt/dxmt_dynamic.cpp
++++ b/dxmt/src/dxmt/dxmt_dynamic.cpp
+@@ -11,6 +11,22 @@
+ 
+ namespace dxmt {
+ 
++namespace {
++std::atomic<uint8_t> g_dyn_buf_pressure_tier{0};
++dxmt::mutex g_dyn_buf_registry_mutex;
++std::vector<DynamicBuffer *> g_dyn_buf_registry;
++} // namespace
++
++void
++DynamicBuffer::setPressureTier(opt::MemoryPressureTier pressure) {
++  g_dyn_buf_pressure_tier.store(static_cast<uint8_t>(pressure), std::memory_order_relaxed);
++}
++
++opt::MemoryPressureTier
++DynamicBuffer::currentPressureTier() {
++  return opt::ClampMemoryPressureTier(g_dyn_buf_pressure_tier.load(std::memory_order_relaxed));
++}
++
+ /* DXMT_DYN_KEEP = <entries>, default unset/0 = off.
+  *
+  * Off, a DynamicBuffer keeps at most DYN_KEEP_ELIGIBLE (64) retired names. A constant
+@@ -59,8 +75,86 @@
+   census_id_ = g_dyn_next_id.fetch_add(1, std::memory_order_relaxed);
+   if (census_id_ < DYN_CENSUS_SLOTS)
+     g_dyn_stats[census_id_].length.store(buffer ? buffer->length() : 0, std::memory_order_relaxed);
++  std::lock_guard<dxmt::mutex> reg_lock(g_dyn_buf_registry_mutex);
++  g_dyn_buf_registry.push_back(this);
++}
++
++DynamicBuffer::~DynamicBuffer() {
++  std::lock_guard<dxmt::mutex> reg_lock(g_dyn_buf_registry_mutex);
++  auto it = std::find(g_dyn_buf_registry.begin(), g_dyn_buf_registry.end(), this);
++  if (it != g_dyn_buf_registry.end()) {
++    *it = g_dyn_buf_registry.back();
++    g_dyn_buf_registry.pop_back();
++  }
++}
++
++size_t
++DynamicBuffer::trimLocked(
++    uint64_t coherent_seq_id, opt::MemoryPressureTier pressure, std::vector<Rc<BufferAllocation>> &out
++) {
++  const bool stats = census_id_ < DYN_CENSUS_SLOTS;
++  const uint32_t keep_override = (pressure == opt::MemoryPressureTier::Normal)
++                                     ? dynKeepFor(buffer ? buffer->length() : 0)
++                                     : 0u;
++  const size_t keep_reserve =
++      keep_override ? size_t(keep_override) : opt::DynamicBufferTrimKeepForPressure(pressure);
++  /* O(dropped) safe trim: fifo is ordered by non-decreasing will_free_at, so
++   * surplus eligible entries beyond keep_reserve can be counted and moved out
++   * without an O(N) walk, and released after unlocking mutex_ (and registry). */
++  const size_t drop_count = opt::ComputeDynamicTrimCount(
++      fifo.size(), keep_reserve, [&](size_t idx) { return fifo[idx].will_free_at; }, coherent_seq_id
++  );
++  if (drop_count > 0) {
++    out.reserve(out.size() + drop_count);
++    uint64_t freed = 0;
++    for (size_t i = 0; i < drop_count; ++i) {
++      QueueEntry &f = fifo.front();
++      freed += f.allocation.ptr() ? f.allocation->census_bytes_ : 0;
++      out.push_back(std::move(f.allocation));
++      fifo.pop_front();
++    }
++    trimmed_last_ = true;
++    g_trim_total_n.fetch_add(drop_count, std::memory_order_relaxed);
++    g_trim_total_bytes.fetch_add(freed, std::memory_order_relaxed);
++    if (stats) {
++      DynStat &st = g_dyn_stats[census_id_];
++      st.trimmed_n.fetch_add(drop_count, std::memory_order_relaxed);
++      st.trimmed_bytes.fetch_add(freed, std::memory_order_relaxed);
++      st.depth.store(fifo.size(), std::memory_order_relaxed);
++    }
++  }
++  return drop_count;
+ }
+ 
++size_t
++DynamicBuffer::trim(uint64_t coherent_seq_id, opt::MemoryPressureTier pressure) {
++  std::vector<Rc<BufferAllocation>> trimmed_release;
++  size_t dropped = 0;
++  {
++    std::lock_guard<dxmt::mutex> lock(mutex_);
++    dropped = trimLocked(coherent_seq_id, pressure, trimmed_release);
++  }
++  // Release trimmed BufferAllocations (and underlying MTLBuffers) outside mutex_.
++  trimmed_release.clear();
++  return dropped;
++}
++
++size_t
++DynamicBuffer::trimAll(uint64_t coherent_seq_id, opt::MemoryPressureTier pressure) {
++  std::vector<Rc<BufferAllocation>> trimmed_release;
++  size_t total_dropped = 0;
++  {
++    std::lock_guard<dxmt::mutex> reg_lock(g_dyn_buf_registry_mutex);
++    for (DynamicBuffer *buf : g_dyn_buf_registry) {
++      std::lock_guard<dxmt::mutex> lock(buf->mutex_);
++      total_dropped += buf->trimLocked(coherent_seq_id, pressure, trimmed_release);
++    }
++  }
++  // Release BufferAllocations outside both registry and instance locks.
++  trimmed_release.clear();
++  return total_dropped;
++}
++
+ void
+ DynamicBuffer::incRef() {
+   refcount_.fetch_add(1u, std::memory_order_acquire);
+@@ -101,7 +195,6 @@
+     }
+     const bool stats = census_id_ < DYN_CENSUS_SLOTS;
+     const uint32_t keep_override = dynKeepFor(buffer ? buffer->length() : 0);
+-    const size_t keep_reserve = keep_override ? size_t(keep_override) : opt::kDynamicKeepEligibleDefault;
+     static const bool full_census_walk = [] {
+       const std::string v = env::getEnvVar("DXMT_DYN_CENSUS_FULL");
+       return v == "1" || v == "true" || v == "on";
+@@ -130,30 +223,7 @@
+       if (dup) st.dup_ptrs.fetch_add(dup, std::memory_order_relaxed);
+     }
+ 
+-    /* O(dropped) safe trim: fifo is ordered by non-decreasing will_free_at, so
+-     * surplus eligible entries beyond keep_reserve can be counted and moved out
+-     * without an O(N) walk, and released after unlocking mutex_. */
+-    const size_t drop_count = opt::ComputeDynamicTrimCount(
+-        fifo.size(), keep_reserve, [&](size_t idx) { return fifo[idx].will_free_at; }, coherent_seq_id
+-    );
+-    if (drop_count > 0) {
+-      trimmed_release.reserve(drop_count);
+-      uint64_t freed = 0;
+-      for (size_t i = 0; i < drop_count; ++i) {
+-        QueueEntry &f = fifo.front();
+-        freed += f.allocation.ptr() ? f.allocation->census_bytes_ : 0;
+-        trimmed_release.push_back(std::move(f.allocation));
+-        fifo.pop_front();
+-      }
+-      trimmed_last_ = true;
+-      g_trim_total_n.fetch_add(drop_count, std::memory_order_relaxed);
+-      g_trim_total_bytes.fetch_add(freed, std::memory_order_relaxed);
+-      if (stats) {
+-        DynStat &st = g_dyn_stats[census_id_];
+-        st.trimmed_n.fetch_add(drop_count, std::memory_order_relaxed);
+-        st.trimmed_bytes.fetch_add(freed, std::memory_order_relaxed);
+-      }
+-    }
++    trimLocked(coherent_seq_id, currentPressureTier(), trimmed_release);
+     fifo_depth_after = fifo.size();
+     if (stats)
+       g_dyn_stats[census_id_].depth.store(fifo_depth_after, std::memory_order_relaxed);
+diff --git a/dxmt/src/dxmt/dxmt_command_queue.cpp b/dxmt/src/dxmt/dxmt_command_queue.cpp
+--- a/dxmt/src/dxmt/dxmt_command_queue.cpp
++++ b/dxmt/src/dxmt/dxmt_command_queue.cpp
+@@ -322,6 +322,7 @@
+     const auto prev = opt::ClampMemoryPressureTier(
+         last_pressure_tier_.exchange(static_cast<uint8_t>(tier), std::memory_order_relaxed)
+     );
++    DynamicBuffer::setPressureTier(tier);
+     DynamicLinearTexture::setPressureTier(tier);
+     if (tier >= opt::MemoryPressureTier::Warn) {
+       TrimMemory(tier);
+@@ -344,6 +345,7 @@
+   argbuf_allocator.trim_blocks(coherent, tier);
+   reftracker_storage_allocator.trim_blocks(coherent, tier);
+   initializer.trimMemory(tier);
++  DynamicBuffer::trimAll(coherent, tier);
+   DynamicLinearTexture::trimAll(coherent, tier);
+   RenamableTexturePool::trimAll(coherent, tier);
+   StagingResource::trimAllIdle(coherent, g_staging_budget_bytes.load(std::memory_order_relaxed), tier);

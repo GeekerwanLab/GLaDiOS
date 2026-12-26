@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import Foundation
+
+// No signed-in account or UIKit. The owned-game cache, option types and
+// choice handlers are the production code extracted by mac_games.sh.
+struct BCDGameDetails {
+    enum Removal { case uninstall(frees: Int64?) }
+    var installWarning: String?
+    var deckMacInstall = false
+    var deckMacAttempt = false
+    var sizeOnDisk: Int64?
+    var program: String?
+    var storeNote: String?
+    var blockers = [String]()
+    var canRepair = false
+    var removal: Removal?
+}
+struct DockGame {
+    var id: Int
+    var deckMac = false
+    var deckMacReady = false
+    var deckMacBuildID: UInt32 = 0
+    var deckMacArchitecture: DeckMacBundle.Architecture? = nil
+    var deckMacOnDemand = false
+    var library = "local"
+    var deckDepotIDs = Set<Int>()
+}
+enum SteamInstallPaths {
+    static func isManaged(library: String) -> Bool { library == "local" }
+}
+@MainActor final class SteamGamesModel {
+    static let shared = SteamGamesModel()
+    var games = [DockGame]()
+}
+@MainActor final class SteamOwnedLibrary {
+    static let shared = SteamOwnedLibrary()
+    static let enabled = true
+    var signedIn = true
+    var owned: SteamOwnedGame?
+    var downloads = [Int: Bool]()
+    var folder: URL!
+    var dlc: SteamOwnedLibrary { self }
+    var refreshes = [Int]()
+    func load(_ id: Int, force: Bool) { if force { refreshes.append(id) } }
+    func steamApps(for id: Int) -> URL { folder }
+    func branchToDownload(_ id: Int) -> String { "public" }
+    func game(_ id: Int) -> SteamOwnedGame? { owned?.id == id ? owned : nil }
+}
+
+extension SteamMacCheck {
+    @MainActor static func testLibrary(in root: URL) throws {
+        let account = SteamOwnedLibrary.shared
+        account.folder = root.appendingPathComponent("library")
+        // No class or Apple Silicon flag required to offer Mac content.
+        var info = product(id: 912_345)
+        info.deckOSExtended = ""
+        let id = Int(info.appID)
+        let prior = DeckMacInstall.windowsRequested(info.appID)
+        DeckMacInstall.preferWindows(nil, for: info.appID)
+        defer { DeckMacInstall.preferWindows(prior, for: info.appID) }
+        let data = try JSONEncoder().encode(SteamOwnedGame(info))
+        let cached = try JSONDecoder().decode(SteamOwnedGame.self, from: data)
+        account.owned = cached
+        var old = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        old.removeValue(forKey: "deckMacOffer")
+        let legacy = try JSONDecoder().decode(SteamOwnedGame.self, from: JSONSerialization.data(withJSONObject: old))
+        precondition(legacy.id == id && legacy.deckMacOffer == nil)
+        precondition(!DeckMacPorts.canInstall(legacy) && DeckMacPorts.canInstall(cached))
+        // Even an old catalog with no Mac compatibility hint must leave an
+        // installed Mac game playable. Authorization still belongs to Steam.
+        let installed = DockGame(id: id, deckMac: true)
+        for game in [legacy, cached] {
+            account.owned = game
+            var page = BCDGameDetails()
+            DeckMacPorts.details(installed, bytes: 123, into: &page)
+            precondition(page.deckMacInstall && page.deckMacAttempt && page.blockers.isEmpty)
+            precondition(page.canRepair == (game.deckMacOffer != nil))
+        }
+        for kind in [DeckMacBundle.Architecture.intel64, .intel32, .script] {
+            var details = BCDGameDetails()
+            var local = installed
+            local.deckMacArchitecture = kind
+            DeckMacPorts.details(local, bytes: 123, into: &details)
+            precondition(details.blockers.isEmpty && details.deckMacAttempt && details.storeNote?.hasPrefix(kind.reason!) == true)
+            precondition(details.storeNote?.contains("如何切换版本") == true)
+            precondition(details.storeNote?.isEmpty == false)
+        }
+        account.signedIn = false
+        var offline = BCDGameDetails()
+        DeckMacPorts.details(installed, bytes: nil, into: &offline)
+        precondition(!offline.blockers.isEmpty && !offline.canRepair)
+        account.signedIn = true
+        let row = DeckMacPorts.versionRow(cached)!
+        precondition(row.isDefault && row.value == "auto" && row.choices.map(\.value) == ["auto", "macos", "windows"])
+        precondition(row.choices.first?.label.contains("Windows") == true)
+        var details = BCDGameDetails()
+        let automatic = DeckMacPorts.downloadInfo(cached, into: &details)
+        precondition(automatic.downloadBytes == 73 && !details.deckMacInstall)
+        precondition(details.installWarning?.contains("未标明") == true && details.installWarning?.contains("Intel") == false)
+        let autoInstall = try DeckMacInstall.choose(info, steamApps: account.folder)
+        precondition(autoInstall == nil)
+        DeckMacPorts.setEdition("macos", appID: id)
+        details = BCDGameDetails()
+        let mac = DeckMacPorts.downloadInfo(cached, into: &details)
+        precondition(details.deckMacInstall && DeckMacPorts.versionRow(cached)?.value == "macos")
+        precondition(mac.downloadBytes == 45 && details.installWarning?.contains("尝试运行") == true)
+        let selected = try DeckMacInstall.choose(info, steamApps: account.folder)
+        precondition(selected?.manifests == [44: 998, 45: 999])
+        DeckMacPorts.setEdition("windows", appID: id)
+        details = BCDGameDetails()
+        let win = DeckMacPorts.downloadInfo(cached, into: &details)
+        precondition(DeckMacPorts.canInstall(cached))
+        precondition(!details.deckMacInstall)
+        let switched = try DeckMacInstall.choose(info, steamApps: account.folder)
+        precondition(win.downloadBytes == 73 && details.installWarning?.contains("Windows") == true && switched == nil)
+        precondition(DeckMacPorts.versionRow(cached)?.value == "windows" && account.refreshes == [id,id])
+        account.downloads[id] = true
+        DeckMacPorts.setEdition("macos", appID: id)
+        precondition(DeckMacPorts.versionRow(cached)?.choices.isEmpty == true && account.refreshes == [id,id])
+        precondition(DeckMacPorts.versionRow(cached)?.note?.contains("停止下载") == true)
+        account.downloads.removeAll()
+        SteamGamesModel.shared.games = [DockGame(id: id, deckDepotIDs: [44, 45])]
+        let lock = DeckMacPorts.versionRow(cached)!
+        precondition(lock.value == "Mac 版" && lock.choices.isEmpty && lock.note?.contains("备份存档") == true)
+        DeckMacPorts.setEdition("auto", appID: id)
+        precondition(DeckMacInstall.windowsRequested(info.appID) == true)
+        let imported = DeckMacPorts.downloadInfo(cached, into: &details)
+        precondition(imported.downloadBytes == 45)
+        SteamGamesModel.shared.games.removeAll()
+        DeckMacPorts.setEdition("auto", appID: id)
+        precondition(DeckMacPorts.versionRow(cached)?.isDefault == true && account.refreshes == [id,id,id])
+        precondition(DeckMacInstall.windowsRequested(info.appID) == nil)
+        var cache = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        var oldOffer = cache["deckMacOffer"] as! [String: Any]
+        oldOffer.removeValue(forKey: "cpu")
+        cache["deckMacOffer"] = oldOffer
+        let previous = try JSONDecoder().decode(SteamOwnedGame.self, from: JSONSerialization.data(withJSONObject: cache))
+        precondition(previous.deckMacOffer != nil && previous.deckMacOffer?.cpu == nil)
+        precondition(DeckMacPorts.versionRow(previous)?.note?.contains("刷新") == true)
+        info.deckOSExtended = "macosapplesilicon"
+        let silicon = SteamOwnedGame(info)
+        precondition(DeckMacPorts.versionRow(silicon)?.choices.first?.label.contains("Mac 版") == true)
+        _ = DeckMacPorts.downloadInfo(silicon, into: &details)
+        precondition(details.deckMacInstall && details.installWarning?.contains("Apple 芯片") == true)
+        // Recheck the label as well as the actual depot choice. An Intel
+        // result must not be followed by a generic promise of local play.
+        let hint = "gladios.steam.macCPU.\(info.appID)"
+        let savedHint = UserDefaults.standard.object(forKey: hint)
+        defer { UserDefaults.standard.set(savedHint, forKey: hint) }
+        DeckMacInstall.remember(.intel64, id: info.appID, build: info.buildID)
+        account.owned = silicon
+        details = BCDGameDetails()
+        _ = DeckMacPorts.downloadInfo(silicon, into: &details)
+        precondition(!details.deckMacInstall && details.installWarning?.contains("x86_64") == true)
+        DeckMacPorts.setEdition("macos", appID: id)
+        details = BCDGameDetails()
+        _ = DeckMacPorts.downloadInfo(silicon, into: &details)
+        let explicitMac = try DeckMacInstall.choose(info, steamApps: account.folder)
+        precondition(details.deckMacInstall && explicitMac != nil)
+        precondition(details.installWarning?.contains("可在本机尝试运行") == false)
+        precondition(details.installWarning?.contains("Windows") == true)
+        precondition(DeckMacPorts.versionRow(silicon)?.note?.contains("x86_64") == true)
+        DeckMacPorts.setEdition(DeckMacInstall.automatic, appID: id)
+        let suggested = try DeckMacInstall.choose(info, steamApps: account.folder)
+        precondition(suggested == nil && DeckMacPorts.versionRow(silicon)?.isDefault == true)
+        DeckMacInstall.remember(.apple, id: info.appID, build: info.buildID)
+        details = BCDGameDetails()
+        _ = DeckMacPorts.downloadInfo(cached, into: &details)
+        precondition(details.deckMacInstall && details.installWarning?.contains("ARM64") == true)
+        let recommended = try DeckMacInstall.choose(info, steamApps: account.folder)
+        precondition(recommended != nil)
+        info.oslist = "macos"
+        precondition(DeckMacPorts.canInstall(SteamOwnedGame(info)))
+        precondition(DeckMacPorts.versionRow(SteamOwnedGame(info))?.choices.isEmpty == true)
+        info.oslist = "windows"
+        precondition(!DeckMacPorts.canInstall(SteamOwnedGame(info)))
+        precondition(DeckMacPorts.versionRow(SteamOwnedGame(info)) == nil)
+        print("Steam library: cache, edition, warning, sizes, manual override and update lock passed")
+    }
+}

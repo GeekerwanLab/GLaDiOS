@@ -1,0 +1,12 @@
+# GeekerwanLab/GLaDiOS CODEOWNERS
+/App/                       @GeekerwanLab/app-maintainers
+/Core/                      @GeekerwanLab/app-maintainers
+/Tools/Build/               @GeekerwanLab/build-maintainers
+/Tools/Deploy/              @GeekerwanLab/deploy-maintainers
+/scripts/                   @GeekerwanLab/build-maintainers
+/Extensions/JITTunnel/      @GeekerwanLab/legal-reviewers @GeekerwanLab/deploy-maintainers
+/deps.lock.json             @GeekerwanLab/build-maintainers @GeekerwanLab/legal-reviewers
+/legal/                     @GeekerwanLab/legal-reviewers
+/LICENSE*                   @GeekerwanLab/legal-reviewers
+/THIRD-PARTY-NOTICES.md     @GeekerwanLab/legal-reviewers
+/MODIFICATIONS.md           @GeekerwanLab/legal-reviewers

@@ -1,0 +1,3 @@
+# Exclude GitHub workflow and git metadata from source release tarballs.
+.github export-ignore
+.gitattributes export-ignore

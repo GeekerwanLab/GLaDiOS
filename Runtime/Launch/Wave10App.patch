@@ -1,0 +1,312 @@
+diff --git a/app/Madeira/BCDHUDCore.swift b/app/Madeira/BCDHUDCore.swift
+index e62e6f6..4f0a705 100644
+--- a/app/Madeira/BCDHUDCore.swift
++++ b/app/Madeira/BCDHUDCore.swift
+@@ -549,7 +549,7 @@ enum BCDFrameMath {
+         return sum / Double(recent.count) * 1000
+     }
+ 
+-    // Wave 8: iterative O(n) quickselect avoids full O(n log n) sorting on every HUD poll.
++    // Wave 8/10: iterative 3-way quickselect avoids O(n^2) on equal frame times (locked 60/120 fps).
+     private static func nthSmallest(_ values: inout [Double], _ k: Int) -> Double {
+         var lo = 0
+         var hi = values.count - 1
+@@ -559,14 +559,29 @@ enum BCDFrameMath {
+             if values[hi] < values[lo] { values.swapAt(lo, hi) }
+             if values[mid] < values[hi] { values.swapAt(mid, hi) }
+             let pivot = values[hi]
++            var lt = lo
+             var i = lo
+-            for j in lo..<hi where values[j] <= pivot {
+-                values.swapAt(i, j)
+-                i += 1
++            var gt = hi
++            while i <= gt {
++                let v = values[i]
++                if v < pivot {
++                    values.swapAt(lt, i)
++                    lt += 1
++                    i += 1
++                } else if v > pivot {
++                    values.swapAt(i, gt)
++                    gt -= 1
++                } else {
++                    i += 1
++                }
++            }
++            if k < lt {
++                hi = lt - 1
++            } else if k > gt {
++                lo = gt + 1
++            } else {
++                return values[k]
+             }
+-            values.swapAt(i, hi)
+-            if i == k { return values[i] }
+-            if i < k { lo = i + 1 } else { hi = i - 1 }
+         }
+         return values[lo]
+     }
+diff --git a/app/Madeira/BCDPostFXEngine.m b/app/Madeira/BCDPostFXEngine.m
+index bb9dad9..ebf8735 100644
+--- a/app/Madeira/BCDPostFXEngine.m
++++ b/app/Madeira/BCDPostFXEngine.m
+@@ -765,14 +765,13 @@ - (void)dealloc {
+     int ok = 1;
+     for (int i = 0; i < 3; i++) {
+         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:w height:h mipmapped:NO];
+-        /* Wave 8: BCDPostFXEngine only reads made->_tex[i] via ShaderRead and never calls
+-         * newTextureViewWithPixelFormat:, so PixelFormatView is removed by default
+-         * (MADEIRA_POSTFX_PFV=1 restores it). ShaderWrite is kept because proxy->_texture
+-         * is returned directly to MoltenVK callers which may bind it as a storage image. */
++        /* Wave 10: keep PixelFormatView ON by default because proxy->_texture is returned
++         * directly to MoltenVK callers (mutable/sRGB/UNorm swapchain views). Allow opt-out
++         * via MADEIRA_POSTFX_PFV=0. ShaderWrite is kept for storage image binding. */
+         static int want_pfv = -1;
+         if (want_pfv < 0) {
+             const char *e = getenv("MADEIRA_POSTFX_PFV");
+-            want_pfv = e && *e && strcmp(e, "0") != 0;
++            want_pfv = !(e && e[0] == '0' && e[1] == '\0');
+         }
+         d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite
+                   | (want_pfv ? MTLTextureUsagePixelFormatView : 0);
+diff --git a/app/Madeira/LogStore.swift b/app/Madeira/LogStore.swift
+index 11f8b4e..e30bb21 100644
+--- a/app/Madeira/LogStore.swift
++++ b/app/Madeira/LogStore.swift
+@@ -47,7 +47,13 @@ final class LogStore: ObservableObject {
+     func setDisplayActive(_ active: Bool) {
+         let disabled = !MadeiraConfig.flag("MADEIRA_UI_LOG_IDLE")
+         let suppress = !active && !disabled
+-        stateLock.lock(); displaySuppressed = suppress; stateLock.unlock()
++        stateLock.lock()
++        displaySuppressed = suppress
++        if suppress {
++            pendingNew.removeAll(keepingCapacity: true)
++            pendingUpdates.removeAll(keepingCapacity: true)
++        }
++        stateLock.unlock()
+         tail?.setDisplayPaused(suppress)
+         rescheduleFlush()
+         fputs("[ui-log-idle] display parsing suspended=\(suppress ? 1 : 0); file capture unchanged\n", stderr)
+diff --git a/app/Madeira/LogTail.swift b/app/Madeira/LogTail.swift
+index 850375c..0d72f1e 100644
+--- a/app/Madeira/LogTail.swift
++++ b/app/Madeira/LogTail.swift
+@@ -68,10 +68,8 @@ final class LogTail {
+                 t.cancel()
+                 self.pollTimer = nil
+             }
+-            if self.fd >= 0 {
+-                close(self.fd)
+-                self.fd = -1
+-            }
++            // Cancel handler owns close(fdToClose) so deinit cannot leak and stop cannot double-close.
++            self.fd = -1
+         }
+     }
+ 
+@@ -99,11 +97,9 @@ final class LogTail {
+         s.setEventHandler { [weak self] in
+             self?.readAvailable()
+         }
+-        s.setCancelHandler { [weak self] in
+-            if let fd = self?.fd, fd >= 0 {
+-                close(fd)
+-                self?.fd = -1
+-            }
++        let fdToClose = fd
++        s.setCancelHandler {
++            close(fdToClose)
+         }
+         s.resume()
+         source = s
+@@ -158,7 +154,10 @@ final class LogTail {
+             lineCursor = 0
+         } else if lineCursor >= 64 * 1024 || lineCursor * 2 >= count {
+             let tailCount = count - lineCursor
+-            lineBuffer.replaceSubrange(0..<tailCount, with: lineBuffer[lineCursor..<count])
++            lineBuffer.withUnsafeMutableBufferPointer { ptr in
++                guard let base = ptr.baseAddress else { return }
++                memmove(base, base + lineCursor, tailCount)
++            }
+             lineBuffer.removeLast(lineCursor)
+             lineCursor = 0
+         }
+diff --git a/app/Madeira/MemoryPool.m b/app/Madeira/MemoryPool.m
+index 6d78f36..4eaacbd 100644
+--- a/app/Madeira/MemoryPool.m
++++ b/app/Madeira/MemoryPool.m
+@@ -11,6 +11,7 @@
+ 
+ #import <Foundation/Foundation.h>
+ #import <malloc/malloc.h>
++#import <pthread.h>
+ #import "MemoryHostProtocol.h"
+ 
+ int madeira_pool_add(unsigned int entry, unsigned long long size);
+@@ -67,25 +68,30 @@ - (void)extensionReady:(int)pid available:(uint64_t)available {}
+  *   userInfo:     @{@"level": @(int)} (0=normal, 1=warn, 2=critical, 3=proc_limit_critical) */
+ static NSString *const kMadeiraMemoryPressureDidChange = @"MadeiraMemoryPressureDidChange";
+ 
++static pthread_mutex_t g_relief_mu = PTHREAD_MUTEX_INITIALIZER;
++static uint64_t g_last_relief_ns;
++static int g_last_level;
++
+ static void MPBroadcastAndRelieve(int lvl) {
+-    static uint64_t last_relief_ns;
+-    static int last_level;
+     struct timespec ts;
+     uint64_t now_ns;
+-    int prev_lvl;
+-    uint64_t prev_ns;
++    BOOL do_relief = NO;
+ 
+     clock_gettime(CLOCK_MONOTONIC, &ts);
+     now_ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+-    prev_lvl = __atomic_load_n(&last_level, __ATOMIC_RELAXED);
+-    prev_ns = __atomic_load_n(&last_relief_ns, __ATOMIC_RELAXED);
+-
+-    if (lvl >= 1 && (lvl > prev_lvl || now_ns - prev_ns >= 1000000000ull)) {
+-        __atomic_store_n(&last_relief_ns, now_ns, __ATOMIC_RELAXED);
+-        [[NSURLCache sharedURLCache] removeAllCachedResponses];
+-        malloc_zone_pressure_relief(NULL, 0);
++    pthread_mutex_lock(&g_relief_mu);
++    if (lvl >= 1 && (lvl > g_last_level || now_ns - g_last_relief_ns >= 1000000000ull)) {
++        g_last_relief_ns = now_ns;
++        do_relief = YES;
++    }
++    g_last_level = lvl;
++    pthread_mutex_unlock(&g_relief_mu);
++    if (do_relief) {
++        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
++            [[NSURLCache sharedURLCache] removeAllCachedResponses];
++            malloc_zone_pressure_relief(NULL, 0);
++        });
+     }
+-    __atomic_store_n(&last_level, lvl, __ATOMIC_RELAXED);
+     [[NSNotificationCenter defaultCenter] postNotificationName:kMadeiraMemoryPressureDidChange
+                                                         object:nil
+                                                       userInfo:@{@"level": @(lvl)}];
+@@ -130,17 +136,30 @@ static void MPStartPressureSource(void) {
+                 split ? "with BCD's own limit events apart" : "for the system's levels only (a CRITICAL may be BCD's own limit: logged as a warning)");
+         dispatch_source_set_event_handler(source, ^{
+             unsigned long level = dispatch_source_get_data(source);
+-            if (level & (MP_MEMORYPRESSURE_PROC_LIMIT_WARN | MP_MEMORYPRESSURE_PROC_LIMIT_CRITICAL)) {
+-                BOOL is_crit = (level & MP_MEMORYPRESSURE_PROC_LIMIT_CRITICAL) != 0;
++            unsigned long sys_bits = level & system;
++            unsigned long proc_bits = level & (MP_MEMORYPRESSURE_PROC_LIMIT_WARN | MP_MEMORYPRESSURE_PROC_LIMIT_CRITICAL);
++            int broadcast_lvl = 0;
++            BOOL has_broadcast = NO;
++
++            if (sys_bits) {
++                int system_level = (sys_bits & DISPATCH_MEMORYPRESSURE_CRITICAL) ? 2
++                                 : (sys_bits & DISPATCH_MEMORYPRESSURE_WARN) ? 1 : 0;
++                madeira_pool_set_pressure(!split && system_level == 2 ? 1 : system_level);
++                broadcast_lvl = system_level;
++                has_broadcast = YES;
++            }
++            if (proc_bits) {
++                BOOL is_crit = (proc_bits & MP_MEMORYPRESSURE_PROC_LIMIT_CRITICAL) != 0;
+                 fprintf(stderr, "[swap] ml1150 pool: BCD is at its own limit's %s mark; the pool goes on taking\n",
+                         is_crit ? "critical" : "warning");
+-                /* Keep pool guard open for PROC_LIMIT_*, but still trigger cache/DXMT relief. */
+-                MPBroadcastAndRelieve(is_crit ? 3 : 1);
+-                return;
++                /* Keep pool guard open for PROC_LIMIT_* alone, but never swallow system CRITICAL. */
++                int proc_lvl = is_crit ? 3 : 1;
++                if (!has_broadcast || proc_lvl > broadcast_lvl)
++                    broadcast_lvl = proc_lvl;
++                has_broadcast = YES;
+             }
+-            int system_level = level & DISPATCH_MEMORYPRESSURE_CRITICAL ? 2 : level & DISPATCH_MEMORYPRESSURE_WARN ? 1 : 0;
+-            madeira_pool_set_pressure(!split && system_level == 2 ? 1 : system_level);
+-            MPBroadcastAndRelieve(system_level);
++            if (has_broadcast)
++                MPBroadcastAndRelieve(broadcast_lvl);
+         });
+         dispatch_resume(source);
+     });
+diff --git a/app/Madeira/WineProcessBridge.m b/app/Madeira/WineProcessBridge.m
+index 18308e9..c5a0398 100644
+--- a/app/Madeira/WineProcessBridge.m
++++ b/app/Madeira/WineProcessBridge.m
+@@ -2264,6 +2264,7 @@ static void madeira_engine_observers_install(void)
+              * in MB; the sparse backing file lives in tmp with NO file protection so
+              * the mapping survives the screen locking. See virtual_ios.c ml1077. */
+             BOOL swapFileArmedByApp = NO;
++            BOOL poolSourceArmed = NO;
+             {
+                 long capMB = (long)madeira_cfg_int("swap-mb", 0);   /* ml1095: bcd.cfg swap-mb = N */
+                 long poolMB = (long)madeira_cfg_int("mempool-mb", 0);   /* bcd.cfg mempool-mb = N */
+@@ -2319,6 +2320,7 @@ static void madeira_engine_observers_install(void)
+                             extern int MadeiraMemoryPoolMore;
+                             MadeiraMemoryPoolMore = poolMore;
+                             (void)MadeiraMemoryPoolStart(0);
++                            poolSourceArmed = YES;
+                         } else if (poolMB >= 512) {
+                             if (getenv("LC_HOME_PATH"))
+                                 fprintf(stderr, "[swap] ml1150 pool: LiveContainer helper memory on (env.MADEIRA_LC_HELPER_MEMORY)\n");
+@@ -2332,18 +2334,20 @@ static void madeira_engine_observers_install(void)
+                             MadeiraMemoryPoolLazy = madeira_cfg_bool("env.MADEIRA_POOL_LAZY_WINDOWS", 0);
+                             if (MadeiraMemoryPoolLazy) fprintf(stderr, "[swap] ml1150 app: helper memory keeps no windows (env.MADEIRA_POOL_LAZY_WINDOWS)\n");
+                             long got = MadeiraMemoryPoolStart(poolMB);
++                            poolSourceArmed = YES;
+                             LOG("ml1150 memory pool: %ld of %ld MB", got, poolMB);
+                         } else {
+                             extern long MadeiraMemoryPoolStart(long megabytes);
+                             extern int MadeiraMemoryPoolMore;
+                             MadeiraMemoryPoolMore = poolMore;
+                             (void)MadeiraMemoryPoolStart(0);
++                            poolSourceArmed = YES;
+                         }
+                     }
+                 }
+             }
+-            /* Wave 8: ensure the global memory-pressure observer is armed even when swap tier is off. */
+-            {
++            /* Wave 8/10: arm the global memory-pressure observer only when no pool branch already did. */
++            if (!poolSourceArmed) {
+                 extern long MadeiraMemoryPoolStart(long megabytes);
+                 extern int MadeiraMemoryPoolMore;
+                 MadeiraMemoryPoolMore = madeira_cfg_bool("env.MADEIRA_POOL_MORE", 1);
+diff --git a/app/Madeira/Winios/Winios.m b/app/Madeira/Winios/Winios.m
+index 2d132d8..ea58382 100644
+--- a/app/Madeira/Winios/Winios.m
++++ b/app/Madeira/Winios/Winios.m
+@@ -1097,15 +1097,17 @@ static void winios_q_push_ev(unsigned int type, int x, int y, unsigned int flags
+  * what DXMT swapchains use. */
+ static int winios_touch_log_enabled(void) {
+     static int v = -1;
+-    if (v < 0) {
++    int cur = __atomic_load_n(&v, __ATOMIC_ACQUIRE);
++    if (cur < 0) {
+         const char *touch = getenv("MADEIRA_TOUCH_LOG");
+-        if (touch && *touch) v = strcmp(touch, "0") != 0;
++        if (touch && *touch) cur = strcmp(touch, "0") != 0;
+         else {
+             const char *q = getenv("MADEIRA_QUIET");
+-            v = !(q && *q && strcmp(q, "0") != 0);
++            cur = !(q && *q && strcmp(q, "0") != 0);
+         }
++        __atomic_store_n(&v, cur, __ATOMIC_RELEASE);
+     }
+-    return v;
++    return cur;
+ }
+ 
+ void winios_post_touch_down(int x, int y) {
+@@ -1117,8 +1119,11 @@ void winios_post_touch_down(int x, int y) {
+ 
+ void winios_post_touch_move(int x, int y) {
+     static unsigned cnt;
+-    if (winios_touch_log_enabled() && (cnt++ % 30) == 0)
+-        fprintf(stderr, "[winios] post_touch_move x=%d y=%d (n=%u)\n", x, y, cnt);
++    if (winios_touch_log_enabled()) {
++        unsigned n = __atomic_fetch_add(&cnt, 1, __ATOMIC_RELAXED);
++        if ((n % 30) == 0)
++            fprintf(stderr, "[winios] post_touch_move x=%d y=%d (n=%u)\n", x, y, n + 1);
++    }
+     winios_q_push_ev(WINIOS_EV_MOUSE, x, y, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, 0);
+     winios_game_cursor_touch(x, y);
+ }

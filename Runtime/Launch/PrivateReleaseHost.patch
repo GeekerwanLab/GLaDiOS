@@ -1,0 +1,32 @@
+--- a/tests/host/check-free-delay.py
++++ b/tests/host/check-free-delay.py
+@@ -107,7 +107,20 @@
+ #define SEC_IMAGE   0x1000000
+ #define VPROT_SYSTEM 0x0200
+ #define NtCurrentProcess() ((HANDLE)~(uintptr_t)0)
+-struct file_view { char *base; size_t size; unsigned int protect; int valloc; };
++/* iDeck: the queue also checks PBZ's private 256 KiB views. These upstream
++ * cases never qualify for a page scan. PrivateRelease.c exercises that path. */
++typedef uint8_t BYTE;
++typedef uint16_t WCHAR;
++typedef struct { struct { WCHAR *Buffer; size_t Length; } ImagePathName; } RTL_USER_PROCESS_PARAMETERS;
++typedef struct { RTL_USER_PROCESS_PARAMETERS *ProcessParameters; } PEB;
++#define IOS_VIEW_QUARANTINED 0x04
++#define VPROT_WRITE          0x02
++#define VPROT_EXEC           0x04
++#define VPROT_WRITECOPY      0x08
++#define VPROT_GUARD          0x10
++#define VPROT_COMMITTED      0x20
++static BYTE get_page_vprot( const void *addr ) { abort(); }
++struct file_view { char *base; size_t size; unsigned int protect; int valloc; unsigned ios_flags; void *ios_owner; };
+ static struct file_view views[64];
+ static int nviews;
+ static int virtual_mutex;
+@@ -141,6 +154,7 @@
+ static int nreleased, bypass_seen;
+ static NTSTATUS NtFreeVirtualMemory( HANDLE process, void **addr, SIZE_T *size, ULONG type );
+ '''
++code += body('static int ios_exe_name_in_list(') + '\n}\n'
+ code += block
+ code += r'''
+ static NTSTATUS NtFreeVirtualMemory( HANDLE process, void **addr, SIZE_T *size, ULONG type )

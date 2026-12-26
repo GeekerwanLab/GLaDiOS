@@ -1,0 +1,141 @@
+--- a/build/ntdll-unix/virtual_ios.c
++++ b/build/ntdll-unix/virtual_ios.c
+@@ -43309,7 +43309,7 @@
+  * with; upstream (1003a3d) made it opt-in -- set env.MADEIRA_FREE_DELAY_MS = 0 in
+  * a game's file for upstream's behaviour. A base is never held twice (below). */
+ #define IOS_FD_N 256
+-static struct { char *base; size_t size; unsigned int ms; void *peb; } ios_fd_ring[IOS_FD_N];
++static struct { char *base; size_t size; unsigned int ms, delay; void *peb; } ios_fd_ring[IOS_FD_N];
+ static unsigned int ios_fd_n;
+ static size_t ios_fd_bytes;
+ static pthread_mutex_t ios_fd_lock = PTHREAD_MUTEX_INITIALIZER;
+@@ -43326,6 +43326,38 @@
+     clock_gettime( CLOCK_MONOTONIC, &ts );
+     return (unsigned int)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+ }
++/* PBZ: a late write on the main thread can outlive the startup benchmark.
++ * The same write recurred after shader compilation, 71 s after the
++ * first holds. Allow for slow shader caches and retain the original
++ * committed pages in the normal bounded free queue. Never revive a page,
++ * change its protection, or handle an access violation here. */
++static unsigned int ideck_small_release_delay( const struct file_view *view )
++{
++    const char *app;
++    PEB *peb;
++    RTL_USER_PROCESS_PARAMETERS *pp;
++    size_t off;
++    int writable = 0;
++    if (view->size != (256u << 10) || view->protect || (view->ios_flags & IOS_VIEW_QUARANTINED)) return 0;
++    app = getenv( "MADEIRA_STEAM_HOST_APPID" );
++    if (!app || strcmp( app, "4115450" ) || !ios_fd_ms()) return 0;
++    peb = ios_jit_current_peb();
++    if (!peb || view->ios_owner != peb || !(pp = peb->ProcessParameters) ||
++        !ios_exe_name_in_list( pp->ImagePathName.Buffer, pp->ImagePathName.Length / sizeof(WCHAR), "PBZ.exe" ))
++        return 0;
++
++    /* protect describes the original reserve. Only retain private data
++     * with at least one live writable page and no executable/guard pages. */
++    for (off = 0; off < view->size; off += page_mask + 1)
++    {
++        BYTE p = get_page_vprot( (const char *)view->base + off );
++        if (p & (VPROT_EXEC | VPROT_GUARD | VPROT_WRITECOPY)) return 0;
++        if ((p & (VPROT_COMMITTED | VPROT_WRITE)) == (VPROT_COMMITTED | VPROT_WRITE)) writable = 1;
++    }
++    if (!writable) return 0;
++    return getenv( "MADEIRA_FREE_DELAY_MS" ) ? ios_fd_ms() : 180000;
++}
++
+ /* release everything older than the delay (or everything past the cap) */
+ static void ios_fd_drain( int force_one )
+ {
+@@ -43333,7 +43365,8 @@
+     pthread_mutex_lock( &ios_fd_lock );
+     for (i = 0; i < ios_fd_n; )
+     {
+-        if ((int)(now - ios_fd_ring[i].ms) >= ios_fd_ms() || (force_one && i == 0) || ios_fd_bytes > (128u << 20))
++        if ((int)(now - ios_fd_ring[i].ms) >= (int)ios_fd_ring[i].delay || (force_one && i == 0) ||
++            (ios_fd_bytes > (128u << 20) && ios_fd_ring[i].size >= (1u << 20)))
+         {
+             todo[nt++] = ios_fd_ring[i].base;
+             ios_fd_bytes -= ios_fd_ring[i].size;
+@@ -43358,26 +43391,28 @@
+     struct file_view *view;
+     sigset_t sigset;
+     size_t vsize = 0;
+-    unsigned int i;
++    unsigned int i, delay = 0, count, small_count = 0;
+     int ok = 0;
+     if (ios_fd_bypass || !ios_fd_ms()) return 0;
+     if ((uintptr_t)base < 0x7000000000ULL || (uintptr_t)base >= 0x7c00000000ULL) return 0;
+     pthread_mutex_lock( &ios_fd_lock );
+     for (i = 0; i < ios_fd_n; i++) if (ios_fd_ring[i].base == base) break;
++    count = ios_fd_n;
+     pthread_mutex_unlock( &ios_fd_lock );
+-    if (i < ios_fd_n) return 2;
++    if (i < count) return 2;
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+     view = find_view( base, 0 );
+     if (view && view->base == base && is_view_valloc( view ) &&
+         !(view->protect & (SEC_FILE | SEC_IMAGE | VPROT_SYSTEM)) &&
+-        view->size >= (1u << 20) && view->size <= (16u << 20))
+-    {
++        view->size <= (16u << 20))
++    {
++        delay = view->size >= (1u << 20) ? ios_fd_ms() : ideck_small_release_delay( view );
+         vsize = view->size;
+-        ok = 1;
++        ok = delay != 0;
+     }
+     server_leave_uninterrupted_section( &virtual_mutex, &sigset );
+     if (!ok) return 0;
+-    if (ios_fd_n >= IOS_FD_N) ios_fd_drain( 1 );
++    if (count >= IOS_FD_N) ios_fd_drain( 1 );
+     pthread_mutex_lock( &ios_fd_lock );
+     /* Checked again under the lock: two threads releasing the same base can both
+      * pass the check above, and holding it twice made the drain free it twice
+@@ -43388,21 +43423,40 @@
+         pthread_mutex_unlock( &ios_fd_lock );
+         return 2;
+     }
+-    if (ios_fd_n < IOS_FD_N)
+-    {
++    if (vsize < (1u << 20))
++    {
++        /* Up to 16 MiB of the existing 128 MiB budget for these views.
++         * When large views overflow the byte cap, drain a large view first.
++         * Respect the same-owner explicit reservation path below. */
++        for (i = 0; i < ios_fd_n; i++) if (ios_fd_ring[i].size < (1u << 20)) small_count++;
++        if (small_count >= 64 || ios_fd_bytes + vsize > (128u << 20)) ok = 0;
++    }
++    if (ok && ios_fd_n < IOS_FD_N)
++    {
++        ios_fd_ring[ios_fd_n].delay = delay;
+         ios_fd_ring[ios_fd_n].base = base; ios_fd_ring[ios_fd_n].size = vsize; ios_fd_ring[ios_fd_n].ms = ios_fd_now();
+         ios_fd_ring[ios_fd_n].peb = ios_jit_current_peb();   /* madeira-bcd: whose release it is (ios_fd_reuse) */
+         ios_fd_n++; ios_fd_bytes += vsize;
+     }
+     else ok = 0;
++    count = ios_fd_n;
+     pthread_mutex_unlock( &ios_fd_lock );
++    if (!ok && vsize < (1u << 20))
++    {
++        static unsigned int full;
++        if (!__atomic_exchange_n( &full, 1, __ATOMIC_RELAXED ))
++            dprintf( 2, "[free-delay] PBZ small-view budget reached (%u pending)\n", small_count );
++    }
+     if (ok)
+     {
+-        static unsigned long said;
++        static unsigned long said, small;
++        unsigned long seq = __atomic_add_fetch( &said, 1, __ATOMIC_RELAXED );
+         *out_size = vsize;
+-        if (++said <= 8 || !(said % 1024))
++        if (vsize < (1u << 20) && __atomic_add_fetch( &small, 1, __ATOMIC_RELAXED ) <= 4)
++            dprintf( 2, "[free-delay] PBZ private 256 KiB view held for %u ms\n", delay );
++        if (seq <= 8 || !(seq % 1024))
+             dprintf( 2, "[free-delay] #%lu release of %p+0x%lx held for %d ms (%u in flight)\n",
+-                     said, base, (unsigned long)vsize, ios_fd_ms(), ios_fd_n );
++                     seq, base, (unsigned long)vsize, (int)delay, count );
+     }
+     return ok;
+ }

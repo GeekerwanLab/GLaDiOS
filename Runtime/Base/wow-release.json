@@ -1,0 +1,13 @@
+{
+  "module": "xtajit.dll",
+  "source": "96ce68ff68b3ac5a022d3c07fcf3ca6ec1ac11d5",
+  "tag": "wowdailyg4b16t327",
+  "policy": 7,
+  "identity": "dc6d88ab154a41ac37dfad4a7a88b7e1f85f2d9c",
+  "overlay": "f809a38b7245826886b10fd8a52a98a4af6084becb1a0d6b5ebe3a7dbd5ff27e",
+  "sha256": "db8b5eb68ac46d4b8070cdc328429e508a3260f40c7deb9b8f0a9cb29109175a",
+  "size": 5341184,
+  "original": "23f0f8f22934052337381ac7ea2d1a61cd7955d7938f0508d57942d4bc2d7065",
+  "imports": 225,
+  "exports": 24
+}

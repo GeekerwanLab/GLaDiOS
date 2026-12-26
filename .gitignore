@@ -1,0 +1,47 @@
+# Local development and generated build products
+.DS_Store
+*.swp
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcarchive/
+*.dSYM/
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+/work/
+/outputs/
+/artifacts/
+/dist/
+/private/
+
+# Never publish signed binaries, certificates, device data or session logs
+*.ipa
+*.app/
+*.mobileprovision
+*.provisionprofile
+*.p8
+*.p12
+*.pem
+*.key
+*.cer
+*.keychain*
+*.pairing
+*.mobiledevicepairing
+*.ips
+*.log
+*.gputrace/
+*.trace/
+*.sav
+*.vdf
+*.ssfn
+*.xctestresult
+*.xcresult/
+*.xcconfig.local
+
+# Multi-repo optional checkouts & forbidden local artifacts
+vendor/

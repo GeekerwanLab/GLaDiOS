@@ -1,0 +1,30 @@
+# GLaDiOS Modifications & Provenance Log
+
+This repository (`GeekerwanLab/GLaDiOS`) was initialized with a clean commit history on **2026-12-26**
+(migrated from internal development history, formerly codenamed `iDeck`).
+
+Per **GPL-3.0 §5(a)** and **`legal/LICENSE-BCD.md` §4(c)(2)**, this document records the major modifications
+made by **GeekerwanLab** relative to **BCD 0.1.1023** and upstream projects. All original copyright
+headers, `BCD Material` notices, and upstream licenses are preserved intact.
+
+> Includes work from BCD by thebcd69 (`https://github.com/thebcd69/bcd-games`) and Madeira by Will Faust.
+
+## Summary of GeekerwanLab Modifications (2026-12-26)
+
+1. **Application, UI, Core & Localization (`App/`, `Core/`, `Assets/`, `Tools/Localization/`)**:
+   - Rebranded application shell, assets, and Chinese/English UI copy to **GLaDiOS** with final orange-eye icon.
+   - Added SwiftUI settings, Metal 3/4 experimental backend selector, gamepad/touch overlays, display geometry, and unit-tested `Core/` modules.
+2. **Multi-Repository Dependency Split (`deps.lock.json`, `scripts/sync.py`, `legal/`)**:
+   - Split modified upstream runtimes into dedicated `GeekerwanLab` repositories:
+     - Official GitHub Public Forks: `wine`, `fex`, `dxmt`, `moltenvk`, `dxc-mingw`, `tolkara`, `macos-on-ios-public`, `unity-mono`, `mono-corefx`.
+     - Standalone repositories: `bcd-games` (clean-slate based on verified BCD 0.1.1023), `mesa-kosmickrisp` (tracking GitLab Mesa `b39d173ca936` with atomic patches `0001–0053`), and `vendor-archives`.
+   - Centralized third-party license texts under `legal/LICENSES/` with deterministic `THIRD-PARTY-NOTICES.md` generation via `scripts/gen_notices.py`.
+3. **Graphics & Runtime Optimizations (synced to `GeekerwanLab` forks)**:
+   - KosmicKrisp patches `0038–0053` (async archive flush, MRU cache pruning, memoryless/MSAA barriers, small-BO pool, SLC threshold).
+   - DXMT & D3D12 / Metal 3 & Metal 4 backend optimizations, XeSS bindings, MetalFX bridge, and commercial-game stabilization with safe Metal 3 defaults.
+   - Wine WASAPI / audio / virtual memory hardening and FEX ARM64EC/WoW64 updates.
+4. **MacLab Native macOS Runtime (`Runtime/MacLab/`, `Tools/MacLab/`)**:
+   - Adapted Tolkara, `macos-on-ios-public`, Unity Mono iOS ARM64 interpreter, Boehm GC roots, and `mono-corefx` BCL path handling.
+5. **Deployment & Optional JIT Tunnel (`Tools/Deploy/gladios-deploy/`, `Extensions/JITTunnel/`)**:
+   - Unified macOS & Windows signing, memory-limit entitlement verification, and JIT/VPN troubleshooting tooling.
+   - Kept `Extensions/JITTunnel/` (derived from `LocalDevVPN`, StosVPN License) isolated as an optional App Extension with original license preserved.

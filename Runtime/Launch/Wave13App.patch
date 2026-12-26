@@ -1,0 +1,178 @@
+diff --git a/app/Madeira/BCDSettingsAll.swift b/app/Madeira/BCDSettingsAll.swift
+index 126c0d0..59480a9 100644
+--- a/app/Madeira/BCDSettingsAll.swift
++++ b/app/Madeira/BCDSettingsAll.swift
+@@ -114,7 +114,7 @@ struct BCDAllSettings<Backend: BCDAllSettingsBackend>: View {
+                     case .heading(let title):
+                         BCDEyebrow(text: guide.category(title)).padding(.leading, 4).padding(.top, 18).padding(.bottom, 8)
+                     case .option(let entry, let first, let last):
+-                        BCDConfigRow(entry: guide.display(entry,technical:technicalNotes), value: backend.values[entry.key], separator: !first) { backend.set(entry.key, $0) }
++                        BCDConfigRow(entry: guide.display(entry,technical:technicalNotes), value: backend.values[entry.key], separator: !first) { setOption(entry.key, $0) }
+                             .background(BCDStyle.surface, in: UnevenRoundedRectangle(
+                                 topLeadingRadius: first ? 18 : 0, bottomLeadingRadius: last ? 18 : 0,
+                                 bottomTrailingRadius: last ? 18 : 0, topTrailingRadius: first ? 18 : 0, style: .continuous))
+@@ -131,7 +131,7 @@ struct BCDAllSettings<Backend: BCDAllSettingsBackend>: View {
+                     ForEach(unlisted, id: \.self) { key in
+                         BCDConfigRow(entry: BCDConfigEntry(key: key, title: "", kind: .text, defaultValue: "", category: "",
+                                                            note: "", choices: []),
+-                                     value: backend.values[key]) { backend.set(key, $0) }
++                                     value: backend.values[key]) { setOption(key, $0) }
+                     }
+                 }
+             }
+@@ -254,11 +254,24 @@ struct BCDAllSettings<Backend: BCDAllSettingsBackend>: View {
+     private func add() {
+         guard valid(newKey) else { return }
+         let known = Array(backend.catalogKeys) + Array(backend.values.keys)
+-        backend.set(BCDSettingsText.realKey(newKey, known: known), newValue.trimmingCharacters(in: .whitespaces))
++        setOption(BCDSettingsText.realKey(newKey, known: known), newValue.trimmingCharacters(in: .whitespaces))
+         newKey = ""
+         newValue = ""
+         typing = nil
+     }
++
++    private func setOption(_ key: String, _ value: String?) {
++        if DeckMetalBackend.requiresConfirmation(key: key, value: value) {
++            model.ask(BCDSettingsConfirm(
++                title: DeckMetalBackend.confirmTitle,
++                message: DeckMetalBackend.confirmMessage,
++                choices: [.init(title: DeckMetalBackend.confirmAction, destructive: true) {
++                    backend.set(key, value)
++                }], focusCancel: true))
++            return
++        }
++        backend.set(key, value)
++    }
+ }
+ 
+ /// One option: its title and what the code says about it, the key as shown, and its value.
+diff --git a/app/Madeira/BCDSettingsLive.swift b/app/Madeira/BCDSettingsLive.swift
+index fe16eb4..ba9e076 100644
+--- a/app/Madeira/BCDSettingsLive.swift
++++ b/app/Madeira/BCDSettingsLive.swift
+@@ -59,6 +59,7 @@ private enum BCDLiveKey {
+     static let promote = "env.MADEIRA_PROMOTE"
+     static let metalFX = "metalfx-upscale"
+     static let presentFX = "env.MADEIRA_PRESENT_FX"
++    static let metal4Backend = DeckMetalBackend.key
+     static let direct3D9 = "d3d9"
+     static let orientation = BCDOrientationLive.key              // "orientation-lock": a BCDOrientationChoice word
+     static let xinput = "MADEIRA_XINPUT"                      // MadeiraConfig.flag name, written as env.MADEIRA_XINPUT
+@@ -263,6 +264,8 @@ private enum BCDLiveKey {
+     @Published private(set) var holdMaximumRate = false
+     @Published private(set) var metalFX = ""
+     @Published private(set) var presentFX = false
++    @Published private(set) var metal4Experimental = false
++    @Published private(set) var metal4StatusNote = DeckMetalBackend.warning
+     @Published private(set) var direct3D9 = ""
+     @Published private(set) var orientation = ""
+     @Published private(set) var hudEveryGame = BCDHUDState.everyGame == .off ? "" : BCDHUDState.everyGame.rawValue
+@@ -302,6 +305,8 @@ private enum BCDLiveKey {
+         holdMaximumRate = ProMotionIntent.holdMaximum
+         metalFX = values[BCDLiveKey.metalFX] ?? ""
+         presentFX = values[BCDLiveKey.presentFX] == "1"
++        metal4Experimental = DeckMetalBackend.effectiveEnabled(values: values)
++        metal4StatusNote = DeckMetalBackend.effectiveSummary(values: values) + "\n" + DeckMetalBackend.warning
+         direct3D9 = values[BCDLiveKey.direct3D9] ?? ""
+         orientation = BCDOrientationChoice(setting: values[BCDLiveKey.orientation]).setting ?? ""
+         postFXPreset = BCDPostFXPreset(setting: values[BCDPostFX.presetKey]).rawValue
+@@ -321,6 +326,7 @@ private enum BCDLiveKey {
+     func setFrameCap(_ fps: Int?) { write(BCDLiveKey.frameCap, fps.map(String.init)) }
+     func setMetalFX(_ value: String) { write(BCDLiveKey.metalFX, value) }
+     func setPresentFX(_ on: Bool) { write(BCDLiveKey.presentFX, on ? "1" : nil) }
++    func setMetal4Experimental(_ on: Bool) { write(BCDLiveKey.metal4Backend, DeckMetalBackend.configValue(forExperimentalEnabled: on)) }
+     func setPostFXPreset(_ value: String) { write(BCDPostFX.presetKey, value) }
+     func setPostFXLUT(_ value: String) { write(BCDPostFX.lutKey, value) }
+     func setPostFXLive(_ on: Bool) { write(BCDPostFX.enableKey, on ? "1" : nil) }
+diff --git a/app/Madeira/BCDSettingsSections.swift b/app/Madeira/BCDSettingsSections.swift
+index f7c541d..0d25611 100644
+--- a/app/Madeira/BCDSettingsSections.swift
++++ b/app/Madeira/BCDSettingsSections.swift
+@@ -276,6 +276,10 @@ struct BCDResolution: Hashable {
+     /// env.MADEIRA_PRESENT_FX for every game that has no line of its own: frame generation is switched while the game runs.
+     var presentFX: Bool { get }
+     func setPresentFX(_ on: Bool)
++    /// Experimental Metal 4 execution backend (opt-in only; optimized Metal 3 is default).
++    var metal4Experimental: Bool { get }
++    var metal4StatusNote: String { get }
++    func setMetal4Experimental(_ on: Bool)
+     /// Lossless Scaling's setup on this device, for its frame generation (BCDLossless.swift): the state, and the three things to do.
+     var lossless: BCDLossless.Setup { get }
+     func losslessCheck()
+@@ -303,6 +307,9 @@ extension BCDGraphicsBackend {
+     func setHUDEveryGame(_ value: String) {}
+     var presentFX: Bool { false }
+     func setPresentFX(_ on: Bool) {}
++    var metal4Experimental: Bool { false }
++    var metal4StatusNote: String { DeckMetalBackend.warning }
++    func setMetal4Experimental(_ on: Bool) {}
+     var lossless: BCDLossless.Setup { BCDLossless.Setup() }
+     func losslessCheck() {}
+     func losslessDownload() {}
+@@ -369,6 +376,21 @@ struct BCDGraphicsSettings<Backend: BCDGraphicsBackend>: View {
+                 // madeira-bcd (Porthole port, item 3): what iOS's own frame interpolation does on this device, without a game. iOS 26
+                 // has it; below that the page is as it was.
+                 if #available(iOS 26.0, *) {
++                    BCDSettingsToggleRow(id: BCDSettingsID.control(.graphics, "mtl4-backend"),
++                                         title: DeckMetalBackend.title,
++                                         note: backend.metal4StatusNote,
++                                         isOn: backend.metal4Experimental) { on in
++                        if on {
++                            model.ask(BCDSettingsConfirm(
++                                title: DeckMetalBackend.confirmTitle,
++                                message: DeckMetalBackend.confirmMessage,
++                                choices: [.init(title: DeckMetalBackend.confirmAction, destructive: true) {
++                                    backend.setMetal4Experimental(true)
++                                }], focusCancel: true))
++                        } else {
++                            backend.setMetal4Experimental(false)
++                        }
++                    }
+                     let probe = backend.vtProbe
+                     BCDSettingsActionRow(id: BCDSettingsID.control(.graphics, "vt-probe"), title: BCDVTInterp.Probe.title,
+                                          note: backend.vtProbeBlocked ?? BCDVTInterp.Probe.detail,
+diff --git a/app/Madeira/ConfigCatalog.generated.swift b/app/Madeira/ConfigCatalog.generated.swift
+index 60893b9..bdb70c0 100644
+--- a/app/Madeira/ConfigCatalog.generated.swift
++++ b/app/Madeira/ConfigCatalog.generated.swift
+@@ -219,8 +219,9 @@ extension ConfigCatalog {
+         ConfigOption(key: "env.MADEIRA_PSO_ARCHIVE_PER_BUILD", title: "Pipeline archive: keep it inside the build's shader cache", kind: .bool, defaultValue: "0", category: "Direct3D 12", note: "Default off. With pso-archive = 1: 1 puts the archive folder inside the build's shader cache, which a new build empties, instead of next to it (LOCALAPPDATA\\BCD\\PipelineArchive), so every build starts with an empty archive. Read at session start.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "env.MADEIRA_T2R_TARGET", title: "", kind: .text, defaultValue: "", category: "Direct3D 12", note: "", choices: [], sources: ["madeira-d3d12/src/unix/madeira_ags.cpp"]),
+         ConfigOption(key: "f6-compute-open", title: "", kind: .int, defaultValue: "1", category: "Direct3D 12", note: "ml1116 ml1134: see f6_begin ml1137: counts only madeira-bcd f6-rar", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+-        ConfigOption(key: "f6-rar", title: "Experiment: fence-chain 6 ignores read-to-read barriers", kind: .bool, defaultValue: "0", category: "Direct3D 12", note: "Default off; only with fence-chain = 6. 1: a ResourceBarrier whose every transition goes from read states to read states (or is the first half of a split barrier) no longer makes the next GPU pass wait for all earlier ones, and no longer ends an overlapping render pass (which writes its targets to memory and reads them back). Direct3D 12 orders nothing at such a barrier; a game that relied on it anyway would show flicker. Read once per game start; [perf] f6-rar lines count them.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+-        ConfigOption(key: "fence-chain", title: "D3D12 fence chain mode", kind: .int, defaultValue: "1", category: "Direct3D 12", note: "ml1114: 2 was clamped to 1 in ml1110-ml1113", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c", "app/Madeira/ProMotionIntent.swift"]),
++        ConfigOption(key: "mtl4-backend", title: "Metal 4 graphics backend (experimental, dev only)", kind: .choice, defaultValue: "0", category: "Direct3D 12", note: "Default off (optimized Metal 3). Warning: Metal 4 backend is still in an early stage and for development/testing only; may cause stalls or compatibility issues.", choices: [("", "Default (optimized Metal 3)"), ("auto", "Metal 4 (experimental, dev only)"), ("off", "Off (force Metal 3)")], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c", "dxmt/src/winemetal/unix/winemetal_unix.c"]),
++        ConfigOption(key: "f6-rar", title: "Experiment: fence-chain 6 ignores read-to-read barriers", kind: .bool, defaultValue: "1", category: "Direct3D 12", note: "Default off; only with fence-chain = 6. 1: a ResourceBarrier whose every transition goes from read states to read states (or is the first half of a split barrier) no longer makes the next GPU pass wait for all earlier ones, and no longer ends an overlapping render pass (which writes its targets to memory and reads them back). Direct3D 12 orders nothing at such a barrier; a game that relied on it anyway would show flicker. Read once per game start; [perf] f6-rar lines count them.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
++        ConfigOption(key: "fence-chain", title: "D3D12 fence chain mode", kind: .int, defaultValue: "6", category: "Direct3D 12", note: "ml1114: 2 was clamped to 1 in ml1110-ml1113", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c", "app/Madeira/ProMotionIntent.swift"]),
+         ConfigOption(key: "fence-early", title: "", kind: .int, defaultValue: "0", category: "Direct3D 12", note: "madeira-bcd: 1 = a fence advances as soon as the GPU reached its batch; the batch's command buffers are retired on a second thread. 2 = also publish occlusion query results at the shared event without waiting for Metal's CB completion ha...", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "fence-poll-backoff", title: "", kind: .int, defaultValue: "0", category: "Direct3D 12", note: "madeira-bcd: N >= 2 = a thread that polls one unchanged fence N times in a row (each within 50 us) sleeps until it moves, at most fence-poll-backoff-us; 0 = the locked read, as before", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "fence-poll-backoff-us", title: "", kind: .int, defaultValue: "200", category: "Direct3D 12", note: "madeira-bcd fence-poll-backoff: the longest sleep in microseconds (20..2000), rounded up to whole milliseconds", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+@@ -239,7 +240,7 @@ extension ConfigCatalog {
+         ConfigOption(key: "ind-count-from", title: "", kind: .int, defaultValue: "0", category: "Direct3D 12", note: "ind-count: the first present logged", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "ind-probe", title: "ExecuteIndirect probe (diagnostic)", kind: .bool, defaultValue: "1", category: "Direct3D 12", note: "Default on. Every 3 s per pipeline, the first argument record of an ExecuteIndirect is read back by a small compute pass and logged as a [probe] line, 1500 lines at most. Each probe ends the open render pass. 0: no probes (Red Dead Redemption 2's list, build 476).", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "indirect-expand", title: "ExecuteIndirect with several arguments per record: draw from the CPU's records", kind: .bool, defaultValue: "0", category: "Direct3D 12", note: "Default off; turn it on for one game (Teardown). A game that issues indirect draws whose records also change a root view, a constant, a vertex buffer or an index buffer loses every one of those draws: GLaDiOS's Direct3D 12 runtime replays only single-argument signatures. 1: when the records are in an upload heap, GLaDiOS reads them as the call is recorded and issues each record as the plain calls the game would have made, with its draw. The records are a snapshot taken then: a game that changes them after recording (a list reused every frame) draws stale or missing geometry, which is why it is off by default. At most 8192 records a call. [madeira-d3d12] ExecuteIndirect lines in the log.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+-        ConfigOption(key: "indirect-fast", title: "Encode ExecuteIndirect records without per-record setup", kind: .bool, defaultValue: "0", category: "Direct3D 12", note: "Default off. 1: after the first record of an ExecuteIndirect, the other records (which share all state but their offset) are encoded 64 at a time with only their offset and the indirect draw or dispatch, instead of the whole per-draw setup each. For games that issue thousands of indirect records a frame (Red Dead Redemption 2), where that setup costs more CPU time than the GPU spends. DXIL and DXBC pipelines (DXBC from build 470); pipelines with tessellation or geometry stages, diagnostics and captures keep the per-record path. Read once per session.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
++        ConfigOption(key: "indirect-fast", title: "Encode ExecuteIndirect records without per-record setup", kind: .bool, defaultValue: "1", category: "Direct3D 12", note: "Default off. 1: after the first record of an ExecuteIndirect, the other records (which share all state but their offset) are encoded 64 at a time with only their offset and the indirect draw or dispatch, instead of the whole per-draw setup each. For games that issue thousands of indirect records a frame (Red Dead Redemption 2), where that setup costs more CPU time than the GPU spends. DXIL and DXBC pipelines (DXBC from build 470); pipelines with tessellation or geometry stages, diagnostics and captures keep the per-record path. Read once per session.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "metalfx-upscale", title: "MetalFX upscaling factor", kind: .choice, defaultValue: "", category: "Direct3D 12", note: "Scales the presented picture with Apple's MetalFX spatial scaler (Direct3D 11 and 12). Usually set per game in Game details > Display. fit (To the screen): the factor that brings the game's picture to this screen, at most 2, and none when the picture is already within a tenth of the screen's size; without env.MADEIRA_PRESENT_FX a Direct3D 11 game gets it from the size of its desktop, a Direct3D 12 game for each swap chain.", choices: [("", "Off"), ("fit", "To the screen"), ("1.5", "1.5x"), ("2", "2x")], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c", "app/Madeira/BCDHUDLive.swift", "app/Madeira/BCDSessionRecorderLive.swift"]),
+         ConfigOption(key: "mip0-full", title: "", kind: .int, defaultValue: "0", category: "Direct3D 12", note: "fix: a texture created with MipLevels 0 gets the full mip chain and GetDesc answers its count, as D3D12 does (FSR 3.1 frame generation's inpainting pyramid: Horizon Forbidden West's black squares); 0 = one level, GetDesc answers 0", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "msc-bounds-check", title: "", kind: .int, defaultValue: "1", category: "Direct3D 12", note: "0: shaders converted without D3D12's robust buffer access (bounds check), as env MADEIRA_IR_NO_BOUNDS_CHECK=1", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c", "madeira-d3d12/src/unix/madeira_ir_unix.mm"]),
+@@ -254,7 +255,7 @@ extension ConfigCatalog {
+         ConfigOption(key: "perf-log", title: "", kind: .int, defaultValue: "1", category: "Direct3D 12", note: "ml1108: where does the frame go? GPU busy (union of command-buffer GPU intervals), CPU time blocked in retire, presents -- logged every 5 s from Present. Off with bcd.cfg perf-log = 0.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "present-lum", title: "Diagnostic: brightness of presented frames", kind: .bool, defaultValue: "0", category: "Direct3D 12", note: "Default off. 1: at presents 2, 30, 120, 600 and 1800 of each swapchain a log line (\"[present-lum]\") says how bright the frame the game presented was (16 sample points: largest and average colour, how many are not black). It tells a black picture from a dark scene or a screen that waits for a button. Reads the picture after the game drew it and changes nothing. Read once per game start.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "present-min-ms", title: "", kind: .int, defaultValue: "0", category: "Direct3D 12", note: "diagnostic: Present sleeps so that frames are at least N ms apart (200 = 5 fps), like the main menu's slow first seconds", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+-        ConfigOption(key: "pso-archive", title: "Experiment: keep compiled pipelines in archives of GLaDiOS's own", kind: .bool, defaultValue: "0", category: "Direct3D 12", note: "Default off. 1: the pipelines a Direct3D 12 game compiles are also kept in Metal binary archives in the game's own folder (LOCALAPPDATA\\BCD\\PipelineArchive), and every pipeline is looked up there first, so a second start, or the first one after an update or after iOS emptied Metal's own cache, does not compile them again (minutes of 400-550 ms compiles on a game with thousands of pipelines). A pipeline is found only when the shader converter wrote the same shader. Up to 1 GB of disk per game (env.MADEIRA_PSO_ARCHIVE_MB, in MB; the oldest chunks go first); env.MADEIRA_PSO_ARCHIVE_PER_BUILD = 1 puts the folder in the build's shader cache instead and env.MADEIRA_PSO_ARCHIVE_INLINE = 0 adds new pipelines on a queue after creating them instead of compiling them once through the archive. Opt-in: Metal's own cache already persists on many devices. Read once per game start; \"[pso-archive]\" lines count what was found and saved. Not tried on a device yet.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c", "dxmt/src/winemetal/unix/winemetal_unix.c"]),
++        ConfigOption(key: "pso-archive", title: "Experiment: keep compiled pipelines in archives of GLaDiOS's own", kind: .bool, defaultValue: "1", category: "Direct3D 12", note: "Default off. 1: the pipelines a Direct3D 12 game compiles are also kept in Metal binary archives in the game's own folder (LOCALAPPDATA\\BCD\\PipelineArchive), and every pipeline is looked up there first, so a second start, or the first one after an update or after iOS emptied Metal's own cache, does not compile them again (minutes of 400-550 ms compiles on a game with thousands of pipelines). A pipeline is found only when the shader converter wrote the same shader. Up to 1 GB of disk per game (env.MADEIRA_PSO_ARCHIVE_MB, in MB; the oldest chunks go first); env.MADEIRA_PSO_ARCHIVE_PER_BUILD = 1 puts the folder in the build's shader cache instead and env.MADEIRA_PSO_ARCHIVE_INLINE = 0 adds new pipelines on a queue after creating them instead of compiling them once through the archive. Opt-in: Metal's own cache already persists on many devices. Read once per game start; \"[pso-archive]\" lines count what was found and saved. Not tried on a device yet.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c", "dxmt/src/winemetal/unix/winemetal_unix.c"]),
+         ConfigOption(key: "pso-async", title: "Experiment: build new pipelines on background threads", kind: .bool, defaultValue: "0", category: "Direct3D 12", note: "Default off. 1: a render pipeline the game has just created is compiled by Metal on two background threads instead of the thread that submits the frame, and its draws are skipped until it is ready: an object or an effect can show up a few frames late, but the frame no longer waits 35-50 ms per new pipeline (a new district or a cutscene brings in dozens at once). Needs pso-lazy (on by default); compute and tessellation pipelines and a full queue (2048) are still built where they are used. Opt-in: a draw that is skipped while its pipeline is built can leave a frame without that object. Read once per game start; \"[madeira-d3d12] pso-async:\" lines count the builds and the skipped draws. Not tried on a device yet.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "pso-first-use", title: "", kind: .int, defaultValue: "0", category: "Direct3D 12", note: "diagnostic: log every pipeline the first time a command list binds it, with the present it was created at", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "pso-lazy", title: "", kind: .int, defaultValue: "1", category: "Direct3D 12", note: "madeira-bcd: bcd.cfg pso-lazy (default 1), see mad_pso_realize", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+@@ -268,8 +269,8 @@ extension ConfigCatalog {
+         ConfigOption(key: "readback-far", title: "Experiment: empty culling readback", kind: .bool, defaultValue: "0", category: "Direct3D 12", note: "Default off. 1: a readback of a depth pyramid (an R32_FLOAT mip of 1 or more of a texture with 4+ mips, up to 64x64) is not copied; the CPU fills it with 4096, so a game that culls on the CPU against it culls nothing (everything is drawn: slower). A test, not a fix. Read once per game start.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "readback-swap", title: "D3D12 readback buffers on file-backed memory", kind: .bool, defaultValue: "1", category: "Direct3D 12", note: "Default on: like upload buffers (upload-swap), READBACK buffers of 8 MB or more live on file-backed storage, off the memory footprint. 0: READBACK buffers get Metal's own memory (Horizon Zero Dawn: two 32 MB buffers), so what the GPU writes into them reaches the CPU without the file tier between; upload buffers stay where upload-swap puts them. Read once per game start.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "replay-split", title: "Log where Direct3D 12 submission time goes", kind: .bool, defaultValue: "0", category: "Direct3D 12", note: "Default off, logging only. 1: every 5 seconds a [perf] replay split line divides the time ExecuteCommandLists takes per frame into waiting for the queue, preparation, opening a command buffer, each kind of command (draws, dispatches, copies, clears, barriers, render targets, queries, state) and the end of each list. For finding why a game's frame is slow when the GPU is not busy.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+-        ConfigOption(key: "ring-share", title: "Share argument buffers between command lists", kind: .bool, defaultValue: "0", category: "Direct3D 12", note: "Default off. 1: a command list gives the argument-buffer chunks its replay wrote back as soon as the GPU is done with them, instead of keeping them until it is recorded again; all lists then share one pool. Red Dead Redemption 2 kept 1.5 GB of them (half of its Metal memory) with the switch off.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+-        ConfigOption(key: "rp-carry", title: "Experiment: render passes go on into the next command list", kind: .bool, defaultValue: "0", category: "Direct3D 12", note: "Default off. 1: when a command list ends inside a render pass and the next list of the same submission draws to the same targets first, with only state between the two draws, the pass stays open: its targets are not written to memory and read back. Horizon Zero Dawn records its depth and G-buffer passes in ~20 lists (0.3-0.6 GB a frame of such writes and reads), GTA V Enhanced its G-buffer in ~12. Opt-in: the second list's draws no longer wait for the whole first pass, an ordering Direct3D 12 does not promise but a game might rely on. Read once per game start; [perf] gpu-traffic lines show what it saves.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
++        ConfigOption(key: "ring-share", title: "Share argument buffers between command lists", kind: .bool, defaultValue: "1", category: "Direct3D 12", note: "Default off. 1: a command list gives the argument-buffer chunks its replay wrote back as soon as the GPU is done with them, instead of keeping them until it is recorded again; all lists then share one pool. Red Dead Redemption 2 kept 1.5 GB of them (half of its Metal memory) with the switch off.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
++        ConfigOption(key: "rp-carry", title: "Experiment: render passes go on into the next command list", kind: .bool, defaultValue: "1", category: "Direct3D 12", note: "Default off. 1: when a command list ends inside a render pass and the next list of the same submission draws to the same targets first, with only state between the two draws, the pass stays open: its targets are not written to memory and read back. Horizon Zero Dawn records its depth and G-buffer passes in ~20 lists (0.3-0.6 GB a frame of such writes and reads), GTA V Enhanced its G-buffer in ~12. Opt-in: the second list's draws no longer wait for the whole first pass, an ordering Direct3D 12 does not promise but a game might rely on. Read once per game start; [perf] gpu-traffic lines show what it saves.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
+         ConfigOption(key: "rp-discard", title: "Experiment: no load after, no store before DiscardResource", kind: .bool, defaultValue: "0", category: "Direct3D 12", note: "Default off. 1: after a game discards a whole render target or depth buffer (DiscardResource), the next render pass that draws to it does not read its old contents from memory, and a pass whose target is discarded (or cleared whole) next, before any other use in the same submission, does not write it back -- as tile-based GPUs do on Windows. Opt-in: a game that still reads what it discarded (desktop GPUs ignore discards) would show garbage there. Read once per game start; [perf] gpu-traffic lines show the bytes.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c", "tools/patch-winemetal-rp-store.py"]),
+         ConfigOption(key: "rp-lean", title: "Render passes fill only the targets they use", kind: .bool, defaultValue: "1", category: "Direct3D 12", note: "Default on. A Metal render pass is described with only the colour targets it uses; the bridge filled all eight slots for every pass (~240 Objective-C calls and 8 allocations a pass, a few hundred passes a frame). Metal ignores a slot without a texture, so the pass is the same. Also used by Direct3D 9/10/11 games through DXMT. 0: all eight slots, as before. Read once per game start.", choices: [], sources: ["tools/patch-winemetal-rp-lean.py"]),
+         ConfigOption(key: "sampler-cache", title: "Identical samplers share one Metal sampler", kind: .bool, defaultValue: "1", category: "Direct3D 12", note: "On by default. A Direct3D 12 CreateSampler call whose description this device has seen before gets the first sampler made for it, where every call used to make a new Metal sampler that was kept until the game ended: fewer calls into the system and no growth for a game that creates samplers every frame from a handful of descriptions (Path of Exile 2: about 16 a frame). Per device, 512 descriptions; beyond that every call makes its own again. 0: every call makes its own sampler, as before build 660. Read once per game start; a \"sampler-cache\" line says which.", choices: [], sources: ["madeira-d3d12/src/pe/madeira_d3d12.c"]),
