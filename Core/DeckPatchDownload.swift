@@ -122,9 +122,9 @@ final class DeckPatchDownload: NSObject, URLSessionDownloadDelegate, @unchecked 
     private let event: @Sendable (Event) -> Void
     private let lock = NSLock()
     private let url: URL
+    private enum Phase { case idle, downloading, pausing, checking, finished }
+    private var phase = Phase.idle
     private var active: URLSessionDownloadTask?
-    private var finished = false
-    private var pausing = false
     // Called by URLSession's serial delegate queue only.
     private var lastReport = ContinuousClock.now
     private var redirects = 0
@@ -144,20 +144,23 @@ final class DeckPatchDownload: NSObject, URLSessionDownloadDelegate, @unchecked 
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 24 * 60 * 60
-        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
-        let task = resume.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: url)
-        let run = lock.withLock { () -> Bool in
-            guard active == nil && !finished else { return false }
+        // Even a canceled, never-resumed task can call didCompleteWithError.
+        let download: (URLSession, URLSessionDownloadTask)? = lock.withLock {
+            guard phase == .idle else { return nil }
+            let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+            let task = resume.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: url)
             active = task
-            return true
+            phase = .downloading
+            return (session, task)
         }
-        if run { task.resume() } else { task.cancel() }
+        guard let (session, task) = download else { return }
+        task.resume()
         session.finishTasksAndInvalidate()
     }
 
     func cancel() {
         let task = lock.withLock {
-            finished = true
+            phase = .finished
             defer { active = nil }
             return active
         }
@@ -166,8 +169,8 @@ final class DeckPatchDownload: NSObject, URLSessionDownloadDelegate, @unchecked 
 
     func pause() {
         let task: URLSessionDownloadTask? = lock.withLock {
-            guard !finished, !pausing else { return nil }
-            pausing = true
+            guard phase == .downloading else { return nil }
+            phase = .pausing
             return active
         }
         task?.cancel(byProducingResumeData: { [weak self] data in self?.end(.paused(data)) })
@@ -175,8 +178,11 @@ final class DeckPatchDownload: NSObject, URLSessionDownloadDelegate, @unchecked 
 
     private func end(_ result: Event) {
         let send = lock.withLock { () -> Bool in
-            guard !finished else { return false }
-            finished = true
+            guard phase != .finished else { return false }
+            if phase == .pausing {
+                guard case .paused = result else { return false }
+            }
+            phase = .finished
             active = nil
             return true
         }
@@ -205,12 +211,17 @@ final class DeckPatchDownload: NSObject, URLSessionDownloadDelegate, @unchecked 
             downloadTask.cancel()
         } else if now - lastReport >= .milliseconds(120) {
             lastReport = now
-            if !lock.withLock({ finished || pausing }) { event(.progress(written, expected)) }
+            if lock.withLock({ phase == .downloading }) { event(.progress(written, expected)) }
         }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard !lock.withLock({ finished || pausing }) else { return }
+        // Either pause owns the resume callback, or the complete file is ours to check.
+        guard lock.withLock({
+            guard phase == .downloading else { return false }
+            phase = .checking
+            return true
+        }) else { return }
         guard let response = downloadTask.response as? HTTPURLResponse else {
             end(.failed("服务器没有返回文件。", nil))
             return
@@ -223,16 +234,17 @@ final class DeckPatchDownload: NSObject, URLSessionDownloadDelegate, @unchecked 
             end(.failed("链接指向网页。请在发布页复制附件的下载链接。", nil))
             return
         }
+        guard lock.withLock({ phase == .checking }) else { return }
         event(.hashing)
         do {
             let name = DeckPatchURL.name(response.suggestedFilename, original: url)
-            let file = try DeckDownloadedFile(temporary: location, name: name) { self.lock.withLock { self.finished } }
+            let file = try DeckDownloadedFile(temporary: location, name: name) { self.lock.withLock { self.phase == .finished } }
             end(.ready(file))
         } catch { end(.failed(DeckFileError.text(error),nil)) }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let error, !lock.withLock({ pausing || finished }) else { return }
+        guard let error else { return }
         let reason: String
         switch (error as NSError).code {
         case NSURLErrorNotConnectedToInternet: reason = "设备未联网，请恢复连接后重试。"
