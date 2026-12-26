@@ -43,7 +43,7 @@ def main():
         raise SystemExit('Requires native Python on Apple silicon, without -O')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source-fex', type=Path, required=True, metavar='CHECKOUT',
-                        help='GeekerwanLab/fex checkout containing the GLaDiOS 1023 kit')
+                        help='GLaDiOS-fex checkout containing the GLaDiOS 1023 kit')
     parser.add_argument('--cache', type=Path, default=fetch_inputs.CACHE)
     parser.add_argument('--pairs', type=int, default=0, help='Benchmark paired runs after correctness checks')
     parser.add_argument('--wow64', action='store_true', help='Also compile both WoW64 cores and run i686 kernels')
@@ -100,7 +100,13 @@ def main():
             run(*python, HERE / 'check_scalar.py', before32, after32, root / fetch_inputs.MINGW_DIR / 'bin', '--wow64',
                 '--bcdec', stock / 'wine/dlls/d3dx9_36', *pairs, *(['--results', wow] if args.results else []))
         if args.results:
-            data = {'kernels': json.loads(kernels.read_bytes()), 'invalidation': json.loads(cache_ops.read_bytes())}
+            data = {
+                'pairs': args.pairs,
+                'inputs': {'kit_sha256': translator.SERIES_SHA256, 'bcd_sha256': fetch_inputs.SOURCE_SHA256,
+                           'mingw_sha256': fetch_inputs.MINGW_SHA256},
+                'kernels': json.loads(kernels.read_bytes()),
+                'invalidation': json.loads(cache_ops.read_bytes()),
+            }
             if args.wow64:
                 data['wow64'] = json.loads(wow.read_bytes())
             with args.results.open('x') as f:

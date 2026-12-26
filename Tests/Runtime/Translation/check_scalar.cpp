@@ -241,7 +241,7 @@ int main(int argc, char** argv) {
     Threads::Thread::SetInternalPointers({worker, [] {}});
     Config::Initialize();
 #ifdef FEX_GUEST_WINDOW
-    if (!timed) fail("i686 requires a compiled kernel");
+    if (!timed && strcmp(it->name, "wow32")) fail("wrong i686 fixture");
     Config::Set(Config::CONFIG_IS64BIT_MODE, "0");
     Config::Set(Config::CONFIG_GUEST32BASE, std::to_string(windowBase).c_str());
 #else
@@ -270,7 +270,7 @@ int main(int argc, char** argv) {
 #ifdef FEX_GUEST_WINDOW
     // The WoW64 build keeps AFP on supported chips and folds each
     // displacement before applying the guest base. Test without LRCPC2.
-    host.SupportsAFP = feature("hw.optional.arm.FEAT_AFP");
+    host.SupportsAFP = strcmp(argv[2], "noafp") && feature("hw.optional.arm.FEAT_AFP");
     Config::Set(Config::CONFIG_X87REDUCEDPRECISION, "1");
     Config::Set(Config::CONFIG_STRICTINPROCESSSPLITLOCKS, "1");
 #else
@@ -313,10 +313,12 @@ int main(int argc, char** argv) {
         else fail("unexpected element width");
     } else {
         state.rip = handler.base;
-        state.gregs[REG_RSP] = reinterpret_cast<uintptr_t>(stack + sizeof stack - 64);
-        state.gregs[REG_RDI] = reinterpret_cast<uintptr_t>(input);
-        state.gregs[REG_RSI] = reinterpret_cast<uintptr_t>(output);
+        state.gregs[REG_RSP] = guestAddress(stack + sizeof stack - 64);
+        state.gregs[REG_RDI] = guestAddress(input);
+        state.gregs[REG_RSI] = guestAddress(output);
+#ifndef FEX_GUEST_WINDOW
         state.gregs[REG_R8] = reinterpret_cast<uintptr_t>(boundary);
+#endif
         state.gregs[REG_RCX] = std::size(input);
         ctx->CompileRIP(thread, handler.base);
         const unsigned cold = handler.lookups;

@@ -138,6 +138,23 @@ def assemble(folder, mingw, kernels, reference):
     write_cases(folder, {**programs, **kernels}, reference)
 
 
+def wow_fixture(folder, mingw):
+    # EBX + EDX wraps at 4 GiB before the window is applied.
+    body = ['1:', 'lea ebx,[edi+0x20000000]', 'mov edx,0xe0000000', 'movups xmm1,[ebx+edx]',
+            'movaps xmm2,xmm1', 'shufps xmm2,xmm1,231', 'movups [esi],xmm2',
+            'movaps xmm3,xmm1', 'movups xmm1,[edi+16]', 'shufps xmm3,xmm1,228', 'movups [esi+16],xmm3',
+            'mov eax,[edi]', '.rept 6', 'shr eax,2', 'and eax,0x1ffff', '.endr', 'mov [esi+32],eax',
+            'movups xmm4,[edi+32]', 'pcmpgtb xmm4,xmm1', 'pmovmskb eax,xmm4', 'mov [esi+36],eax',
+            'movss xmm5,[edi]', 'addss xmm5,[edi+16]', 'movups [esi+48],xmm5',
+            'add edi,128', 'add esi,256', 'dec ecx', 'jnz 1b', 'mov eax,60', 'int 0x2e']
+    asm = '.intel_syntax noprefix\n.text\n' + '\n'.join(body) + '\n'
+    subprocess.run(['xcrun', 'clang', '--target=i686-linux-gnu', '-x', 'assembler', '-c', '-', '-o', 'fixture.o'],
+                   cwd=folder, input=asm, text=True, check=True)
+    subprocess.run([mingw / 'llvm-objcopy', '-O', 'binary', '--only-section=.text', 'fixture.o', 'fixture.bin'],
+                   cwd=folder, check=True)
+    return (folder / 'fixture.bin').read_bytes()
+
+
 def write_cases(folder, programs, reference):
     header = ['struct Guest { const char *name; bool avx; unsigned width; const unsigned char *bytes; size_t size; };']
     entries = []
@@ -191,6 +208,15 @@ def check(program, mode, tools, sections):
         return
     if mode == 'on':
         assert b[1] < a[1], (program, 'no fold', a[1], b[1])
+    if program == 'wow32':
+        for i in range(256):
+            x = b[3][128*i:128*i+128]
+            y = b[3][32768+256*i:32768+256*i+256]
+            assert y[:16] == x[12:16] + x[4:16] and y[16:32] == x[:8] + x[24:32]
+            assert int.from_bytes(y[32:36], 'little') == (int.from_bytes(x[:4], 'little') >> 12 & 127)
+            mask = sum(int((x[32+j] ^ 128) > (x[16+j] ^ 128)) << j for j in range(16))
+            assert int.from_bytes(y[36:40], 'little') == mask and y[52:64] == bytes(12)
+        return
     if program.endswith('-vector'):
         for i in range(256):
             check_vector(b[3][i*128:(i+1)*128], b[3][32768+i*256:32768+(i+1)*256], program.startswith('avx'))
@@ -262,13 +288,15 @@ def main():
             import benchmark
             kernels, reference = benchmark.compile_kernels(folder, a.mingw_bin.resolve(), a.bcdec, wow64=a.wow64)
         if a.wow64:
-            write_cases(folder, kernels, reference)
+            write_cases(folder, {**kernels, 'wow32': wow_fixture(folder, a.mingw_bin.resolve())}, reference)
         else:
             assemble(folder, a.mingw_bin.resolve(), kernels, reference)
         tools = folder / 'before', folder / 'after'
         build(a.baseline.resolve(), tools[0], False)
         build(a.candidate.resolve(), tools[1], True)
         if a.wow64:
+            for mode in ('on', 'off', 'noafp', 'tso', 'smc'):
+                check('wow32', mode, tools, False)
             benchmark.run(reference, tools, a.pairs or 1, a.results)
             print('Passed i686 nonzero guest-window output and FPSR checks.')
             return

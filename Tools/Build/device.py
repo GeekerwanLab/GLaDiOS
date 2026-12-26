@@ -346,7 +346,7 @@ def main():
     parser.add_argument('--omit-msc', action='store_true',
                         help='Build an IPA without bundling libmetalirconverter.dylib')
     parser.add_argument('--source-fex', type=Path, metavar='CHECKOUT',
-                        help='Build both experimental translators with the verified GeekerwanLab/fex review checkout.')
+                        help='Build both experimental translators with the verified GLaDiOS-fex review checkout.')
     parser.add_argument('--frame-probe', action='store_true',
                         help='Local diagnostic build only. Record D3D12 timings in the Wine prefix.')
     parser.add_argument('--fx-probe', action='store_true',
