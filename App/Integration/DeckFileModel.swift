@@ -13,8 +13,8 @@ import Combine
 
     let game: BCDGame
     @Published private(set) var root: DeckFileRoot?
-    @Published private(set) var path = DeckFilePath.root
-    @Published private(set) var items: [DeckFileItem] = []
+    let filter = DeckFileFilter()
+    var path: DeckFilePath { filter.snapshot.path }
     @Published private(set) var free: Int64?
     @Published private(set) var skipped = 0
     @Published private(set) var history: DeckFilePlan?
@@ -80,12 +80,12 @@ import Combine
         work("正在读取文件", {
             let listing = try location.list(to)
             let receipt = Result { try DeckFilePlan.latest(location) }
-            return (listing, receipt)
-        }) { [self] listing, receipt in
-            items = listing.items
+            let snapshot = DeckFileFilter.Snapshot(listing.items, at: to)
+            return (listing, snapshot, receipt)
+        }) { [self] listing, snapshot, receipt in
+            filter.replace(snapshot)
             free = listing.free
             skipped = listing.skipped
-            path = to
             feedback = note
             switch receipt {
             case .success(let value): history = value

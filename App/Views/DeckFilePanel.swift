@@ -24,7 +24,6 @@ struct DeckFilePanel: View {
     @State private var removal: DeckFileItem?
     @State private var restoring: DeckFilePlan?
     @State private var inspecting: DeckFilePlan?
-    @State private var query = ""
     @State private var copied: String?
 
     init(_ game: BCDGame, submit: @escaping (DeckToolRun) -> Void) {
@@ -117,8 +116,9 @@ struct DeckFilePanel: View {
         }
         .interactiveDismissDisabled(files.busy || files.pending != nil || download.hasWork)
         .task { inbox.open = true; files.load() }
+        .task(id: files.filter.requestID) { await files.filter.search() }
         .onDisappear { inbox.open = false }
-        .onChange(of: files.path) { _,_ in query = ""; copied = nil }
+        .onChange(of: files.path) { _,_ in copied = nil }
         .tint(DeckInk.active)
         .labelStyle(.titleAndIcon)
         .preferredColorScheme(.dark)
@@ -168,7 +168,7 @@ struct DeckFilePanel: View {
             }
             if files.writable {
                 if !inbox.items.isEmpty { shared }
-                if files.items.contains(where: \.patch) {
+                if files.filter.snapshot.hasPatch {
                     Button { delta = .init(single: nil) } label: {
                         Label("批量应用此文件夹的差分补丁", systemImage: "doc.badge.gearshape")
                     }
@@ -291,27 +291,33 @@ struct DeckFilePanel: View {
     }
 
     private var listing: some View {
-        Section {
+        @Bindable var filter = files.filter
+        let items = filter.snapshot.items
+        return Section {
             if !files.path.isRoot {
                 Button { files.load(files.path.parent) } label: { Label("上一级", systemImage: "arrow.turn.up.left") }
                     .disabled(files.busy)
             }
-            if files.items.isEmpty && !files.busy {
+            if items.isEmpty && !files.busy {
                 Text("此文件夹为空").foregroundStyle(.secondary)
+            } else if filter.requestID != nil {
+                ProgressView("正在筛选")
+            } else if !items.isEmpty && filter.rows.isEmpty {
+                Text("没有匹配项").foregroundStyle(.secondary)
             } else {
-                ForEach(files.items.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { item in
+                ForEach(filter.rows) { item in
                     row(item)
                 }
             }
         } header: {
             HStack {
-                Text("\(files.items.count) 项")
+                Text("\(items.count) 项")
                 Spacer()
-                if !files.items.isEmpty {
-                    TextField("筛选当前目录", text: $query)
+                if !items.isEmpty {
+                    TextField("筛选当前目录", text: $filter.query)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .multilineTextAlignment(.trailing).textCase(nil)
-                    if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("清空筛选") }
+                    if !filter.query.isEmpty { Button { filter.query = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("清空筛选") }
                 }
             }
         } footer: {
