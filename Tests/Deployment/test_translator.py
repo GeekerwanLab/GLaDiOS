@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 GeekerwanLab
+# Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+"""Check the downstream build contract without Xcode, the source archive or a device."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'Tools/Build'))
+try:
+    import translator as fex
+finally:
+    sys.path.pop(0)
+
+STUB = b'MZ' + bytes(62) + b'Wine builtin DLL\0'
+REPORT = """Format: COFF-ARM64EC
+    IMAGE_FILE_DLL (0x2000)
+Import {
+  Name: ntdll.dll
+  Symbol: NtFlushInstructionCache (0)
+}
+Export {
+  Ordinal: 1
+  Name: BTCpu64FlushInstructionCache
+}
+CHPEMetadata [
+]
+"""
+
+
+class TranslationTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.app = self.root / 'app'
+        self.targets = [self.app / name for group in fex.MODULES.values() for name in group]
+        for dll in self.targets:
+            dll.parent.mkdir(exist_ok=True, parents=True)
+            dll.write_bytes(STUB)
+
+    def kit(self, *, target='FEX/source', output=b'new\n'):
+        folder = self.root / 'GLaDiOS/1023'
+        folder.mkdir(exist_ok=True, parents=True)
+        source = self.root / 'tree/FEX/source'
+        source.parent.mkdir(exist_ok=True, parents=True)
+        source.write_bytes(b'old\n')
+        diff = folder / 'edit.patch'
+        diff.write_text(f'--- a/{target}\n+++ b/{target}\n@@ -1 +1 @@\n-old\n+new\n')
+        step = {'series': [diff.name], 'inputs': {'FEX/source': hashlib.sha256(source.read_bytes()).hexdigest()},
+                'outputs': {'FEX/source': hashlib.sha256(output).hexdigest()}}
+        manifest = folder / 'series.json'
+        manifest.write_text(json.dumps({
+            'format': 1, 'archive': fex.fetch_inputs.SOURCE_SHA256,
+            'targets': {'arm64ec': step}, 'darwin': {},
+            'sha256': {diff.name: hashlib.sha256(diff.read_bytes()).hexdigest()},
+        }))
+        return manifest, diff, source
+
+    def test_verified_inputs_and_outputs(self):
+        manifest, diff, source = self.kit()
+        with self.assertRaisesRegex(ValueError, 'SHA-256'):
+            fex.SourceKit(self.root)
+        with patch.object(fex, 'SERIES_SHA256', hashlib.sha256(manifest.read_bytes()).hexdigest()):
+            kit = fex.SourceKit(self.root)
+            diff.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                fex.SourceKit(self.root)
+            kit.apply(self.root / 'tree', 'arm64ec')
+            self.assertEqual(source.read_bytes(), b'new\n')
+            with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                kit.apply(self.root / 'tree', 'arm64ec')
+
+    def test_reject_unlisted_path_and_wrong_result(self):
+        for target, reason in [('FEX/unlisted', 'Unexpected FEX'), ('FEX/source', 'SHA-256')]:
+            with self.subTest(target=target):
+                manifest, _, _ = self.kit(target=target, output=b'wrong')
+                with patch.object(fex, 'SERIES_SHA256', hashlib.sha256(manifest.read_bytes()).hexdigest()):
+                    with self.assertRaisesRegex(ValueError, reason):
+                        fex.SourceKit(self.root).apply(self.root / 'tree', 'arm64ec')
+
+    def test_static_library_inputs_not_shared(self):
+        source = self.root / 'native/FEX'
+        (source / 'build-ios').mkdir(parents=True)
+        (source / 'build-ios/test.a').write_bytes(b'archive')
+        (source / 'file.cpp').write_text('base')
+        target = self.root / 'source'
+        fex.source_tree(source.parent, None, target, 'arm64ec')
+        self.assertFalse((target / 'FEX/build-ios').exists())
+        (target / 'FEX/file.cpp').write_text('revision')
+        self.assertEqual((source / 'file.cpp').read_text(), 'base')
+
+    def test_reject_wrong_pe_or_missing_hybrid_metadata(self):
+        with patch.object(subprocess, 'check_output', return_value=REPORT):
+            self.assertIn('NtFlushInstructionCache (0)', fex.interface('tool', self.targets[0], 'arm64ec'))
+            with self.assertRaises(ValueError):
+                fex.interface('tool', self.targets[0], 'wow64')
+        for field in ('IMAGE_FILE_DLL', 'CHPEMetadata [', 'Export {', 'Import {'):
+            with patch.object(subprocess, 'check_output', return_value=REPORT.replace(field, '')):
+                with self.assertRaises(ValueError):
+                    fex.interface('tool', self.targets[0], 'arm64ec')
+        self.targets[0].write_bytes(b'MZ')
+        with self.assertRaisesRegex(ValueError, 'Wine builtin'):
+            fex.interface('tool', self.targets[0], 'arm64ec')
+
+    def simulate_build(self, *, bad_export=False, missing_marker=False):
+        def compile_dll(args, *, cwd, env, check):
+            kind = args[-1]
+            self.assertEqual(env['FEX_ARM64EC_BUILD'], str(cwd / 'out'))
+            self.assertNotIn('FEX_MTUNE', env)
+            out = cwd / 'out/Bin'
+            out.mkdir(parents=True)
+            marker = b'GLaDiOS: scalar fold=' if kind == 'arm64ec' else b'GLaDiOS: WoW64 bitfields='
+            if kind == 'wow64' and missing_marker:
+                marker = b''
+            (out / ('lib' + kind + 'fex.dll')).write_bytes(STUB + marker + kind.encode())
+
+        def report(args, **kw):
+            path = args[-1]
+            if path.name in ('xtajit64.dll', 'xtajit64-avx.dll', 'libarm64ecfex.dll'):
+                return REPORT
+            text = REPORT.replace('COFF-ARM64EC', 'COFF-ARM64').replace('CHPEMetadata [', '')
+            if bad_export and path.name == 'libwow64fex.dll':
+                return text.replace('Ordinal: 1', 'Ordinal: 2')
+            return text
+
+        new_base = self.root / 'base'
+        new_base.mkdir()
+        digests = {p.name: hashlib.sha256(STUB).hexdigest() for p in self.targets}
+        (new_base / 'provenance.json').write_text(json.dumps({'module_sha256': digests}))
+        with patch.multiple(fex, BASE=new_base, host_tools=lambda *a: self.root, source_tree=lambda *a: None), \
+                patch.object(subprocess, 'run', side_effect=compile_dll), \
+                patch.object(subprocess, 'check_output', side_effect=report), patch.dict(os.environ, FEX_MTUNE='native'):
+            return fex.stage(self.root, self.app, None, Mock(spec=fex.SourceKit))
+
+    def test_both_ec_names_and_wow_are_in_the_ipa_checklist(self):
+        result = self.simulate_build()
+        self.assertEqual(len(result), 3)
+        self.assertEqual(self.targets[0].read_bytes(), self.targets[1].read_bytes())
+        self.assertNotEqual(self.targets[0].read_bytes(), self.targets[2].read_bytes())
+        for path in self.targets:
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), result[path.relative_to(self.app).as_posix()])
+
+    def test_abi_mismatch_does_not_stage_either_target(self):
+        with self.assertRaisesRegex(ValueError, 'imports or exports'):
+            self.simulate_build(bad_export=True)
+        self.assertTrue(all(path.read_bytes() == STUB for path in self.targets))
+
+    def test_reject_missing_wow_marker_before_staging(self):
+        with self.assertRaisesRegex(ValueError, 'code generation settings'):
+            self.simulate_build(missing_marker=True)
+        self.assertTrue(all(path.read_bytes() == STUB for path in self.targets))
+
+    def test_require_expected_avx_template(self):
+        self.targets[1].write_bytes(STUB + b'changed')
+        with self.assertRaisesRegex(ValueError, 'SHA-256'):
+            self.simulate_build()
+        self.assertEqual(self.targets[0].read_bytes(), STUB)
