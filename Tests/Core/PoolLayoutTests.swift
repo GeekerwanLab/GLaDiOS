@@ -122,6 +122,22 @@ final class PoolLayoutTests: XCTestCase {
         try Data().write(to: active)
         try Data().write(to: global)
         XCTAssertEqual(launch(), initial)
+        let pfv = "d3d12-pfv-1a"
+        XCTAssertTrue(initial.split(separator: "\n").contains("d3d12-pfv-1a = 0"))
+        XCTAssertFalse(initial.contains("rt-compress-ext"))
+        XCTAssertTrue(launch("# d3d12-pfv-1a = 1").contains("d3d12-pfv-1a = 0"))
+        for key in [pfv, "env.MADEIRA_D3D12_PFV_1A"] {
+            for value in ["0", "1", ""] {
+                let explicit = key + "=" + value
+                XCTAssertFalse(launch(explicit).contains("d3d12-pfv-1a = 0"))
+                try Data(("\u{feff}" + explicit).utf8).write(to: active)
+                XCTAssertFalse(launch().contains(pfv))
+                try Data().write(to: active)
+                try Data(explicit.utf8).write(to: global)
+                XCTAssertFalse(launch().contains(pfv))
+                try Data().write(to: global)
+            }
+        }
         XCTAssertTrue(initial.contains("query-timestamps = 2"))
         XCTAssertFalse(launch("query-timestamps = 0").contains("query-timestamps = 2"))
         try Data("query-timestamps=1".utf8).write(to: active)

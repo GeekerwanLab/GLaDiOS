@@ -127,6 +127,11 @@ enum DeckPoolLayout {
             // A zero GPU duration makes the startup benchmark increase its
             // workload until the GameThread can no longer finish within its budget.
             if !specified.contains("query-timestamps") { lines.append("query-timestamps = 2") }
+            // PFV-1A causes a yellow cast and missing shadows in PBZ's bamboo grove.
+            // Keep the base render-target compression policy and respect explicit overrides.
+            if !specified.contains("d3d12-pfv-1a"), !specified.contains("env.MADEIRA_D3D12_PFV_1A") {
+                lines.append("d3d12-pfv-1a = 0")
+            }
             if !specified.contains(where: controlsPool) {
                 lines.append(poolConfig(phantomMain))
                 if !specified.contains("pool-split-retry") { lines.append("pool-split-retry = 1") }
