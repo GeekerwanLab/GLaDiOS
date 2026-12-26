@@ -1,4 +1,5 @@
 """Exercise publisher hooks with real staged trees, synthetic archives and no network."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'Tools/Build'))
+import engine_snapshot
 import sync_inputs as s
 from build_lock import Lock, LOCK_PATH, runtime_key
 
@@ -115,24 +117,82 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.changes_required({}, {'Base/patches/wine.patch': 'x'})
 
-    def test_each_required_artifact_must_change(self):
-        def make_archive(number):
-            path = self.cache / 'test.zip'
-            with zipfile.ZipFile(path, 'w') as z:
-                z.writestr('one', 'same')
-                z.writestr('two', str(number))
-            digest = s.hashlib.sha256(path.read_bytes()).hexdigest()
-            lock = Lock('1'*64, digest, path.stat().st_size)
-            path.rename(self.cache / lock.filename)
-            return lock
-        before, after = make_archive(1), make_archive(2)
-        s.check_rebuild(before, after, self.cache, {'two'})
-        with self.assertRaisesRegex(ValueError, 'one'):
-            s.check_rebuild(before, after, self.cache, {'one', 'two'})
-
     def test_lock_values_are_never_paths_or_tags_from_git(self):
         for invalid in ('../../release', 'b'*63, 'B'*64):
             with self.assertRaises(ValueError):
                 Lock(self.old.runtime, invalid, 22)
         with self.assertRaises(ValueError):
             Lock.parse(b'{"runtime": 1, "url":"other"}')
+
+
+class SnapshotTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.cache = Path(temp.name).resolve()
+
+    def make_archive(self, tail, corrupt=False):
+        path = self.cache / 'test.zip'
+        with zipfile.ZipFile(path, 'w') as z:
+            z.writestr('one', b'same')
+            z.writestr('two', bytes(1024 * 1024) + tail, compress_type=zipfile.ZIP_DEFLATED)
+        if corrupt:
+            # Keep the archive digest valid but invalidate the stored member's CRC.
+            path.write_bytes(path.read_bytes().replace(b'same', b'edit', 1))
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        lock = Lock('1'*64, digest, path.stat().st_size)
+        path.rename(self.cache / lock.filename)
+        return lock
+
+    def test_each_required_artifact_must_change(self):
+        before, after = self.make_archive(b'a'), self.make_archive(b'b')
+
+        def bounded(read):
+            def checked(member, size=-1):
+                self.assertTrue(0 < size <= 1024 * 1024)
+                return read(member, size)
+            return checked
+
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('whole archive')), \
+                patch.multiple(zipfile.ZipExtFile, read=bounded(zipfile.ZipExtFile.read),
+                               read1=bounded(zipfile.ZipExtFile.read1)):
+            s.check_rebuild(before, after, self.cache, {'two'})
+            with self.assertRaisesRegex(ValueError, 'one'):
+                s.check_rebuild(before, after, self.cache, {'one', 'two'})
+
+    def test_rebuild_checks_only_required_members_after_archive_digest(self):
+        before, after = self.make_archive(b'a'), self.make_archive(b'b', corrupt=True)
+        s.check_rebuild(before, after, self.cache, {'two'})
+        with self.assertRaises(zipfile.BadZipFile):
+            s.check_rebuild(before, after, self.cache, {'one'})
+        with self.assertRaises(KeyError):
+            s.check_rebuild(before, after, self.cache, {'missing'})
+        path = self.cache / after.filename
+        original = path.rename(self.cache / 'original.zip')
+        path.symlink_to(original)
+        with self.assertRaisesRegex(ValueError, '缺少可校验'):
+            s.check_rebuild(before, after, self.cache, {'two'})
+        path.unlink()
+        path.write_bytes(original.read_bytes() + b'extra')
+        with self.assertRaisesRegex(ValueError, '缺少可校验'):
+            s.check_rebuild(before, after, self.cache, {'two'})
+
+    def test_snapshot_reuses_only_intact_cache_entries(self):
+        def capture():
+            return engine_snapshot.snapshot(self.cache, self.cache, self.cache, self.cache, '1'*64)
+
+        with patch.object(engine_snapshot, 'pack'), \
+                patch.object(engine_snapshot, 'graphics_binary', return_value=b'graphics'), \
+                patch.object(Path, 'read_bytes', side_effect=AssertionError('whole archive')):
+            lock = capture()
+            target = self.cache / lock.filename
+            inode = target.stat().st_ino
+            with target.open('rb') as f:
+                data = f.read()
+            self.assertEqual(lock, Lock('1'*64, hashlib.sha256(data).hexdigest(), len(data)))
+            self.assertEqual(capture(), lock)
+            self.assertEqual(target.stat().st_ino, inode)
+            target.write_bytes(bytes(lock.size))
+            with self.assertRaisesRegex(ValueError, 'Incorrect data'):
+                capture()
+        self.assertEqual(target.read_bytes(), bytes(lock.size))

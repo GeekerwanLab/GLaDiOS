@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Publisher-side Git hooks. No credentials or machine paths in the checkout."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from build_lock import FOLDERS, LOCK_PATH, Lock, fingerprint, frozen_inputs, runtime_key
 from engine_files import GRAPHICS
-from engine_snapshot import snapshot
+from engine_snapshot import file_sha256, sha256_digest, snapshot
 from private_assets import ensure
 
 SCRIPTS = ('sync_inputs.py', 'build_lock.py', 'engine_files.py', 'engine_snapshot.py',
@@ -79,12 +78,18 @@ def check_rebuild(old, new, cache, required):
         return
     if old.sha256 == new.sha256:
         raise ValueError('源码变化但引擎附件未更新。请先重编对应组件。')
+
     def entries(lock):
         path = cache / lock.filename
-        if not path.is_file() or path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != lock.sha256:
+        if not path.is_file() or path.is_symlink() or file_sha256(path) != lock.sha256:
             raise ValueError('缺少可校验的旧依赖包，请重新安装发布钩子并准备原版本。')
+        digests = {}
         with zipfile.ZipFile(path) as z:
-            return {name: hashlib.sha256(z.read(name)).digest() for name in required}
+            for name in required:
+                with z.open(name) as member:
+                    digests[name] = sha256_digest(member)
+        return digests
+
     before, after = entries(old), entries(new)
     missing = [n for n in required if before[n] == after[n]]
     if missing:
@@ -193,7 +198,7 @@ def install(state, args):
         old = state / 'objects' / active.filename
         if (not (args.native or args.graphics) or not (state / 'config.json').is_file()
                 or not old.is_file() or old.is_symlink()
-                or hashlib.sha256(old.read_bytes()).hexdigest() != active.sha256):
+                or file_sha256(old) != active.sha256):
             raise ValueError('本地构建输入与 HEAD 不一致。请先恢复对应的正式版依赖。')
     for name in SCRIPTS:
         shutil.copyfile(HERE / name, state / name)

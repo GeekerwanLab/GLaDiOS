@@ -1,38 +1,100 @@
 """Pure-stdlib extractor for Apple's Metal Shader Converter installer .pkg (macOS & Windows)."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 import gzip
 import io
 import lzma
 import os
 from pathlib import Path
-import shutil
 import struct
 import xml.etree.ElementTree as ET
 import zlib
 
 TARGET_SUFFIX = "usr/local/lib_iOS/libmetalirconverter.dylib"
 MACH_O_ARM64 = (0xFEEDFACF, 0x0100000C)
+_BLOCK_SIZE = 1 << 20
 
 
-def _iter_pbzx_stream(raw: bytes):
-    """Yield decompressed chunks from an Apple pbzx payload."""
-    if not raw.startswith(b"pbzx"):
-        raise ValueError("Invalid pbzx header")
-    pos = 12  # 4-byte magic + 8-byte flags
-    while pos + 16 <= len(raw):
-        uncomp_len, comp_len = struct.unpack_from(">QQ", raw, pos)
-        pos += 16
-        if pos + comp_len > len(raw):
+class _FileSlice(io.RawIOBase):
+    """Keep decoder read-ahead inside one XAR entry or pbzx chunk."""
+
+    def __init__(self, source: io.BufferedReader, length: int):
+        self.source = source
+        self.remaining = length
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buf) -> int:
+        size = min(len(buf), self.remaining)
+        n = self.source.readinto(memoryview(buf)[:size])
+        if n != size:
+            raise ValueError("安装包 Payload 截断。")
+        self.remaining -= n
+        return n
+
+
+def _iter_pbzx_stream(payload: io.BufferedReader, length: int) -> Iterator[bytes]:
+    """Yield bounded blocks, including for large stored or XZ-compressed chunks."""
+    payload.read(12)  # 4-byte magic + 8-byte flags
+    remaining = length - 12
+    while remaining >= 16:
+        uncomp_len, comp_len = struct.unpack(">QQ", payload.read(16))
+        remaining -= 16
+        if comp_len > remaining:
             raise ValueError("Truncated pbzx chunk")
-        chunk = raw[pos : pos + comp_len]
-        pos += comp_len
-        if comp_len == uncomp_len:
-            yield chunk
-        elif chunk.startswith(b"\xfd7zXZ\x00"):
-            yield lzma.decompress(chunk)
-        else:
-            raise ValueError("Unsupported pbzx chunk compression")
+        remaining -= comp_len
+        with io.BufferedReader(_FileSlice(payload, comp_len)) as chunk:
+            if comp_len == uncomp_len:
+                yield from iter(lambda: chunk.read(_BLOCK_SIZE), b"")
+                continue
+            if not chunk.peek(6).startswith(b"\xfd7zXZ\x00"):
+                raise ValueError("Unsupported pbzx chunk compression")
+            try:
+                with lzma.LZMAFile(chunk) as xz:
+                    yield from iter(lambda: xz.read(_BLOCK_SIZE), b"")
+            except EOFError as exc:
+                # Keep the exception raised by lzma.decompress on incomplete XZ.
+                raise lzma.LZMAError(
+                    "Compressed data ended before the end-of-stream marker was reached"
+                ) from exc
+            # LZMAFile may leave trailing padding in the chunk.
+            while chunk.read(_BLOCK_SIZE):
+                pass
+
+
+class _BlockReader(io.RawIOBase):
+    """Present successive pbzx blocks as a single stream to BufferedReader."""
+
+    def __init__(self, blocks: Iterator[bytes]):
+        self.blocks = blocks
+        self.pending = memoryview(b"")
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buf) -> int:
+        if not self.pending:
+            self.pending = memoryview(next(self.blocks, b""))
+        n = min(len(buf), len(self.pending))
+        buf[:n] = self.pending[:n]
+        self.pending = self.pending[n:]
+        return n
+
+
+def _read_cpio_field(stream: io.BufferedIOBase, size: int) -> bytes:
+    """Avoid preallocating a declared name or dylib size before the data exists."""
+    if 0 <= size <= _BLOCK_SIZE:
+        return stream.read(size)
+    result = io.BytesIO()
+    while size > 0:
+        block = stream.read(min(size, _BLOCK_SIZE))
+        if not block:
+            break
+        result.write(block)
+        size -= len(block)
+    return result.getvalue()
 
 
 def _extract_from_cpio(stream: io.BufferedIOBase) -> bytes:
@@ -47,49 +109,35 @@ def _extract_from_cpio(stream: io.BufferedIOBase) -> bytes:
                 raise ValueError("Truncated odc CPIO header")
             namesize = int(rest[53:59], 8)
             filesize = int(rest[59:70], 8)
-            name = stream.read(namesize).rstrip(b"\x00").decode("utf-8", errors="replace")
-            if name == "TRAILER!!!":
-                break
-            norm = name.lstrip("./")
-            if norm == TARGET_SUFFIX:
-                data = stream.read(filesize)
-                if len(data) != filesize:
-                    raise ValueError("Truncated dylib payload in CPIO")
-                return data
-            remaining = filesize
-            while remaining > 0:
-                skipped = stream.read(min(remaining, 1 << 20))
-                if not skipped:
-                    raise ValueError("Unexpected EOF skipping CPIO entry")
-                remaining -= len(skipped)
+            name_pad = data_pad = 0
         elif magic in (b"070701", b"070702"):
             rest = stream.read(104)
             if len(rest) != 104:
                 raise ValueError("Truncated newc CPIO header")
             filesize = int(rest[48:56], 16)
             namesize = int(rest[88:96], 16)
-            name_raw = stream.read(namesize)
-            pad = (4 - ((110 + namesize) % 4)) % 4
-            if pad:
-                stream.read(pad)
-            name = name_raw.rstrip(b"\x00").decode("utf-8", errors="replace")
-            if name == "TRAILER!!!":
-                break
-            norm = name.lstrip("./")
-            if norm == TARGET_SUFFIX:
-                data = stream.read(filesize)
-                if len(data) != filesize:
-                    raise ValueError("Truncated dylib payload in CPIO")
-                return data
+            name_pad = (4 - ((110 + namesize) % 4)) % 4
             data_pad = (4 - (filesize % 4)) % 4
-            remaining = filesize + data_pad
-            while remaining > 0:
-                skipped = stream.read(min(remaining, 1 << 20))
-                if not skipped:
-                    raise ValueError("Unexpected EOF skipping CPIO entry")
-                remaining -= len(skipped)
         else:
             raise ValueError(f"Unsupported CPIO format: {magic!r}")
+
+        name_raw = _read_cpio_field(stream, namesize)
+        if name_pad:
+            stream.read(name_pad)
+        name = name_raw.rstrip(b"\x00").decode("utf-8", errors="replace")
+        if name == "TRAILER!!!":
+            break
+        if name.lstrip("./") == TARGET_SUFFIX:
+            data = _read_cpio_field(stream, filesize)
+            if len(data) != filesize:
+                raise ValueError("Truncated dylib payload in CPIO")
+            return data
+        remaining = filesize + data_pad
+        while remaining > 0:
+            skipped = stream.read(min(remaining, _BLOCK_SIZE))
+            if not skipped:
+                raise ValueError("Unexpected EOF skipping CPIO entry")
+            remaining -= len(skipped)
     raise ValueError("未在安装包中找到 " + TARGET_SUFFIX)
 
 
@@ -161,19 +209,25 @@ def extract_from_pkg(pkg_path: Path) -> bytes:
             raise ValueError("安装包目录结构异常。")
         off, length = _find_payload_entry(toc)
         heap_offset = hdr_size + toc_comp_len
-        f.seek(heap_offset + off)
-        payload = f.read(length)
-        if len(payload) != length:
+        if heap_offset + off + length > os.fstat(f.fileno()).st_size:
             raise ValueError("安装包 Payload 截断。")
-
-    if payload.startswith(b"\x1f\x8b"):
-        with gzip.GzipFile(fileobj=io.BytesIO(payload)) as gz:
-            data = _extract_from_cpio(gz)
-    elif payload.startswith(b"pbzx"):
-        cpio_buf = io.BytesIO(b"".join(_iter_pbzx_stream(payload)))
-        data = _extract_from_cpio(cpio_buf)
-    else:
-        raise ValueError("不支持的 Payload 压缩格式。")
+        f.seek(heap_offset + off)
+        with io.BufferedReader(_FileSlice(f, length), buffer_size=128 << 10) as payload:
+            prefix = payload.peek(4)[:4]
+            if prefix.startswith(b"\x1f\x8b"):
+                with gzip.GzipFile(fileobj=payload) as gz:
+                    data = _extract_from_cpio(gz)
+            elif prefix.startswith(b"pbzx"):
+                blocks = _iter_pbzx_stream(payload, length)
+                try:
+                    with io.BufferedReader(_BlockReader(blocks)) as cpio:
+                        data = _extract_from_cpio(cpio)
+                finally:
+                    # The old decoder checked every pbzx chunk, even after the target.
+                    for _ in blocks:
+                        pass
+            else:
+                raise ValueError("不支持的 Payload 压缩格式。")
     validate_ios_dylib(data)
     return data
 
