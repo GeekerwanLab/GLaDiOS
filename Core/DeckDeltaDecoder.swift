@@ -60,6 +60,60 @@ private func number(max: Int = outputLimit, read: () throws -> UInt8) throws -> 
     throw badDelta
 }
 
+/// File read-ahead is independent of the logical position used by VCDIFF
+/// lengths. Large sections go straight into their own zero-based Data.
+private struct DeltaInput {
+    let handle: FileHandle
+    private var buffer = Data()
+    private var cursor = 0
+    private(set) var offset = 0
+
+    init(_ handle: FileHandle) throws {
+        self.handle = handle
+        try refill()
+    }
+
+    private mutating func refill() throws {
+        guard let block = try handle.read(upToCount: 4096), !block.isEmpty else { throw badDelta }
+        buffer = block
+        cursor = 0
+    }
+
+    mutating func byte() throws -> UInt8 {
+        if cursor == buffer.count { try refill() }
+        defer { cursor += 1; offset += 1 }
+        return buffer[cursor]
+    }
+
+    mutating func integer(_ cap: Int = outputLimit) throws -> Int {
+        try number(max: cap) { try byte() }
+    }
+
+    mutating func bytes(_ count: Int) throws -> Data {
+        guard count > 0 else { return Data() }
+        let buffered = min(count, buffer.count - cursor)
+        var result = Data(count: count)
+        try result.withUnsafeMutableBytes { bytes in
+            if buffered > 0 {
+                buffer.copyBytes(to: bytes, from: cursor..<(cursor + buffered))
+            }
+            var done = buffered
+            while done < count {
+                let n = Darwin.read(handle.fileDescriptor, bytes.baseAddress! + done, count - done)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    throw DeckFileError.system
+                }
+                guard n > 0 else { throw badDelta }
+                done += n
+            }
+        }
+        cursor += buffered
+        offset += count
+        return result
+    }
+}
+
 private struct DeltaSection {
     let bytes: Data
     var offset = 0
@@ -205,40 +259,29 @@ private struct DeltaWindow {
 
 final class DeckDeltaDecoder {
     let header: DeckDeltaHeader
-    private let input: FileHandle
+    private var input: DeltaInput
     private let patch: DeckFileItem
     private let streams = [DeltaStream(), DeltaStream(), DeltaStream()]
     private var used = false
 
     init(_ patch: DeckFileItem, in root: DeckFileRoot) throws {
         guard patch.patch, patch.stamp.size <= DeckFileBatch.maxArchiveBytes else { throw badDelta }
-        let handle = try root.read(patch)
-        input = handle
+        input = try DeltaInput(root.read(patch))
         self.patch = patch
-        guard try handle.read(upToCount: 4) == Data([0xd6,0xc3,0xc4,0]) else { throw badDelta }
-        let flags = try Self.byte(handle)
+        guard try input.bytes(4) == Data([0xd6,0xc3,0xc4,0]) else { throw badDelta }
+        let flags = try input.byte()
         guard flags & ~5 == 0 else { throw badDelta }
         let compressed = flags & 1 != 0
-        if compressed { guard try Self.byte(handle) == 2 else { throw badDelta } }
+        if compressed { guard try input.byte() == 2 else { throw badDelta } }
         var application = Data()
         if flags & 4 != 0 {
-            let count = try number(max: 64 << 10) { try Self.byte(handle) }
-            if count != 0 {
-                guard let bytes = try handle.read(upToCount: count), bytes.count == count else { throw badDelta }
-                application = bytes
-            }
+            let count = try input.integer(64 << 10)
+            application = try input.bytes(count)
         }
         header = .init(application: application, compressed: compressed)
     }
 
-    deinit { try? input.close() }
-
-    private static func byte(_ handle: FileHandle) throws -> UInt8 {
-        guard let byte = try handle.read(upToCount: 1)?.first else { throw badDelta }
-        return byte
-    }
-    private func byte() throws -> UInt8 { try Self.byte(input) }
-    private func integer(_ cap: Int = outputLimit) throws -> Int { try number(max: cap) { try byte() } }
+    deinit { try? input.handle.close() }
 
     struct Report {
         let size: Int64
@@ -261,32 +304,30 @@ final class DeckDeltaDecoder {
         let original = try source.map { Int(try DeckFileStamp.read($0.fileDescriptor).size) }
         var hash = SHA256()
         var total = 0, windows = 0
-        while try input.offset() < UInt64(patch.stamp.size) {
+        while input.offset < patch.stamp.size {
             try Task.checkCancellation()
             windows += 1
             guard windows <= 65_536 else { throw DeckFileError.limit }
-            let flags = try byte()
+            let flags = try input.byte()
             guard flags & ~7 == 0, flags & 3 != 3 else { throw badDelta }
-            let length = flags & 3 == 0 ? 0 : try integer()
-            let offset = flags & 3 == 0 ? 0 : try integer()
+            let length = flags & 3 == 0 ? 0 : try input.integer()
+            let offset = flags & 3 == 0 ? 0 : try input.integer()
             let prior = flags & 2 != 0
             let available = prior ? total : original ?? outputLimit
             guard length <= available, offset <= available - length else { throw badDelta }
-            let encoded = try integer(2 * deltaLimit)
-            let after = try input.offset() + UInt64(encoded)
-            let size = try integer(deltaLimit)
-            guard after <= UInt64(patch.stamp.size), size <= outputLimit - total else { throw badDelta }
-            let modes = try byte()
+            let encoded = try input.integer(2 * deltaLimit)
+            let after = input.offset + encoded
+            let size = try input.integer(deltaLimit)
+            guard after <= patch.stamp.size, size <= outputLimit - total else { throw badDelta }
+            let modes = try input.byte()
             guard modes & ~7 == 0, header.compressed || modes == 0 else { throw badDelta }
-            let lengths = try [integer(deltaLimit),integer(deltaLimit),integer(deltaLimit)]
+            let lengths = try [input.integer(deltaLimit), input.integer(deltaLimit), input.integer(deltaLimit)]
             let checksum = flags & 4 != 0
             var adler: UInt32 = 0
-            if checksum { for _ in 0..<4 { adler = try adler << 8 | UInt32(byte()) } }
-            guard try input.offset() + UInt64(lengths.reduce(0,+)) == after else { throw badDelta }
+            if checksum { for _ in 0..<4 { adler = try adler << 8 | UInt32(input.byte()) } }
+            guard input.offset + lengths.reduce(0,+) == after else { throw badDelta }
             func section(_ i: Int) throws -> DeltaSection {
-                let n = lengths[i]
-                let bytes = n == 0 ? Data() : try input.read(upToCount: n)
-                guard let bytes, bytes.count == n else { throw badDelta }
+                let bytes = try input.bytes(lengths[i])
                 return try streams[i].decode(bytes, compressed: modes & (1 << i) != 0)
             }
             var window = try DeltaWindow(data: section(0), instructions: section(1), addresses: section(2),
@@ -313,7 +354,7 @@ final class DeckDeltaDecoder {
             }
             total += size
         }
-        guard windows > 0, total > 0, try DeckFileStamp.read(input.fileDescriptor) == patch.stamp else { throw badDelta }
+        guard windows > 0, total > 0, try DeckFileStamp.read(input.handle.fileDescriptor) == patch.stamp else { throw badDelta }
         let digest = output == nil ? nil : hash.finalize().map { String(format: "%02x", $0) }.joined()
         if let expected = header.result, let digest, expected != digest {
             throw DeckFileError.message("补丁生成的文件与预期 SHA-256 不符。未覆盖原件。")
