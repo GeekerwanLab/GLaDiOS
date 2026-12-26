@@ -121,6 +121,7 @@ class Session:
         self.lib, self.app, self.owner, self.report = lib, app, owner, report
         self.isolate = isolate
         self.initialized = self.verified = self.manual = self.pending = False
+        self.outstanding = None
         self.interfaces = {}
         self.apps = {app}
         self.pipe = self.user = self.steam_id = 0
@@ -261,6 +262,7 @@ class Session:
             self.check_pipe(args[0])
             require(self.pending)
             self.pending = False
+            self.outstanding = None
         if result == "h":
             kind = (interface_kind(inputs[-1]) if client_getter or name.startswith("SteamInternal_") else
                     name.removeprefix("SteamAPI_").split("_")[0].lower())
@@ -287,6 +289,22 @@ class Session:
                          C.byref(available), buf, capacity)
         return ok, struct.pack("<I?", key.value, available.value) + buf.value[:capacity-1] + b"\0" if ok else b""
 
+    def accept_callback(self, code, payload):
+        # A SteamAPICallCompleted_t only tells us that another payload can
+        # be retrieved. Filter that payload *before* offering the completion
+        # to the game. Unrelated events do not terminate the active client.
+        self.outstanding = None
+        if code != 703:
+            return code in CALLBACKS
+        if len(payload) != 16:
+            return False
+        handle, kind, size = struct.unpack("<QiI", payload)
+        if not handle or kind == 703 or kind not in CALLBACKS or not 0 < size < MAX_DATA:
+            self.report("Filtered unsupported Steam callback type " + str(kind))
+            return False
+        self.outstanding = (handle, kind, size)
+        return True
+
     def buffered(self, name, args, data):
         ref, index, size, expected = args
         if name == "SteamAPI_ManualDispatch_GetNextCallback":
@@ -300,12 +318,18 @@ class Session:
                 self.pending = True
                 if msg.code in CALLBACKS and msg.user in (0, self.user):
                     require(0 <= msg.length <= MAX_DATA - 8 and (msg.payload or not msg.length))
-                    return True, struct.pack("<ii", msg.user, msg.code) + C.string_at(msg.payload, msg.length)
+                    payload = C.string_at(msg.payload, msg.length)
+                    if not self.accept_callback(msg.code, payload):
+                        self.free_callback()
+                        continue
+                    return True, struct.pack("<ii", msg.user, msg.code) + payload
                 self.free_callback()
             raise USBError("Too many unsupported callback records")
         if name == "SteamAPI_ManualDispatch_GetAPICallResult":
             self.check_pipe(ref)
-            require(not data and expected in CALLBACKS and 0 < size < MAX_DATA)
+            require(not data and self.pending and self.outstanding == (index, expected, size),
+                    "Unexpected callback type, size or lifetime")
+            self.outstanding = None
             failed, buf = BOOL(True), C.create_string_buffer(size)
             ok = self.invoke(name, BOOL, [I32, U64, PTR, I32, I32, PTR], ref, index, buf, size, expected,
                              C.byref(failed))
@@ -332,6 +356,7 @@ class Session:
         if self.pending and self.initialized:
             self.invoke("SteamAPI_ManualDispatch_FreeLastCallback", None, [I32], self.pipe)
             self.pending = False
+            self.outstanding = None
 
     def serve(self, link):
         try:

@@ -7,6 +7,7 @@ import hmac
 from pathlib import Path
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -89,6 +90,22 @@ class USBTests(unittest.TestCase):
         self.assertNotIn("SteamAPI_ISteamClient_CreateSteamPipe", api.CALLS)
         self.assertNotIn("SteamAPI_ISteamClient_ReleaseUser", api.CALLS)
         self.assertNotIn("SteamAPI_ISteamClient_SetLocalIPBinding", api.CALLS)
+
+    def test_callback_scope(self):
+        s = Session(None, 457140, 0, lambda _: None)
+        for code, payload in [(703, b"x"), (703, struct.pack("<QiI", 1, 100005, 20)),
+                              (703, struct.pack("<QiI", 1, 1101, MAX_DATA)),
+                              (703, struct.pack("<QiI", 1, 703, 16)), (9999, b"")]:
+            self.assertFalse(s.accept_callback(code, payload))
+            self.assertIsNone(s.outstanding)
+        self.assertTrue(s.accept_callback(703, struct.pack("<QiI", 11, 1101, 20)))
+        self.assertEqual(s.outstanding, (11, 1101, 20))
+        s.verified, s.manual, s.pending, s.pipe = True, True, True, 2
+        for values in [(2, 12, 20, 1101), (2, 11, 21, 1101), (2, 11, 20, 1102)]:
+            with self.assertRaises(USBError):
+                s.buffered("SteamAPI_ManualDispatch_GetAPICallResult", values, b"")
+        self.assertTrue(s.accept_callback(1101, b""))
+        self.assertIsNone(s.outstanding)
 
     def test_invalid_transport(self):
         for packet in (REQUEST.pack(65535, 0, 0, 0, 0, 0), REQUEST.pack(1, MAX_DATA+1, 0, 0, 0, 0),
