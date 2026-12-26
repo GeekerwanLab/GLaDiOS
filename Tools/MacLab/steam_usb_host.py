@@ -236,8 +236,18 @@ class Session:
             inputs.append(value)
         if name == "SteamAPI_RestartAppIfNecessary":
             require(inputs[0] == self.app)
-        if name == "SteamInternal_FindOrCreateUserInterface":
+        if name.startswith("SteamInternal_FindOrCreate"):
             require(inputs[0] in (0, self.user))
+        client_getter = name.startswith("SteamAPI_ISteamClient_GetISteam")
+        if client_getter:
+            require(inputs[-2] == self.pipe, "Mismatched client pipe")
+            if len(inputs) == 4:
+                require(inputs[1] in (0, self.user), "Mismatched client user")
+            if not name.endswith("_GetISteamGenericInterface"):
+                expected = name.split("_GetI")[1].lower()
+                if expected == "steamgamesearch":
+                    expected = "steammatchgamesearch"
+                require(interface_kind(inputs[-1]) == expected, "Mismatched SDK getter")
         if name.startswith("SteamAPI_ISteamApps_") and sig == ["h", "u"]:
             require(inputs[1] in self.apps, "Unrelated app query refused")
         if name.endswith("_RequestUserStats"):
@@ -252,7 +262,7 @@ class Session:
             require(self.pending)
             self.pending = False
         if result == "h":
-            kind = (interface_kind(inputs[-1]) if name.startswith("SteamInternal_") else
+            kind = (interface_kind(inputs[-1]) if client_getter or name.startswith("SteamInternal_") else
                     name.removeprefix("SteamAPI_").split("_")[0].lower())
         value = self.invoke(name, TYPES[result], [TYPES[t] for t in sig], *inputs)
         if name in INITIALIZERS and value:

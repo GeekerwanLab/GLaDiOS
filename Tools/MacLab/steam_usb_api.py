@@ -35,11 +35,24 @@ CALLS = {
     "SteamAPI_RunCallbacks": "v",
     "SteamAPI_ReleaseCurrentThreadMemory": "v",
     "SteamInternal_FindOrCreateUserInterface": "his",
+    "SteamInternal_FindOrCreateGameServerInterface": "his",
     "SteamInternal_CreateInterface": "hs",
     "SteamAPI_ManualDispatch_Init": "v",
     "SteamAPI_ManualDispatch_RunFrame": "vi",
     "SteamAPI_ManualDispatch_FreeLastCallback": "vi",
 }
+# Older Steamworks.NET initializes its CSteamAPIContext through
+# ISteamClient. Only inspect the existing client, user and pipe. There
+# are no methods to create users, release pipes or start a server.
+CLIENT_GETTERS = (
+    "AppList", "Apps", "Controller", "Friends", "GameSearch", "GenericInterface",
+    "HTMLSurface", "HTTP", "Input", "Inventory", "Matchmaking", "MatchmakingServers",
+    "Music", "MusicRemote", "Networking", "ParentalSettings", "Parties", "RemotePlay",
+    "RemoteStorage", "Screenshots", "UGC", "User", "UserStats", "Utils", "Video",
+)
+for interface in CLIENT_GETTERS:
+    CALLS["SteamAPI_ISteamClient_GetISteam" + interface] = "hhis" if interface == "Utils" else "hhiis"
+
 # SDK versions are part of the symbol. Never substitute a different version.
 for name in ("User_v021", "User_v023", "UserStats_v012", "UserStats_v013", "Apps_v008",
              "Utils_v010", "Friends_v017", "Friends_v018", "Input_v006", "UGC_v016",

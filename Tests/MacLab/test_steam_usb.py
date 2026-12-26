@@ -49,7 +49,7 @@ class USBTests(unittest.TestCase):
             self.assertRegex(name, r"^Steam(API|Internal)_[A-Za-z0-9_]+$")
             self.assertNotRegex(name, "AuthSession|Ticket|SetAchievement|ClearAchievement|StoreStats|File(Read|Write)")
             if "RemoteStorage" in name:
-                self.assertRegex(name, "(_v016|IsCloudEnabledFor(App|Account))$")
+                self.assertRegex(name, "(_v016|GetISteamRemoteStorage|IsCloudEnabledFor(App|Account))$")
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "table.inc"
             api.emit(path)
@@ -66,6 +66,29 @@ class USBTests(unittest.TestCase):
                 session.dispatch(name, [scalar, 0, 0, 0], b"")
         with self.assertRaises(USBError):
             session.dispatch("SteamInternal_SteamAPI_Init", [0]*4, b"unterminated")
+
+    def test_client_context_boundary(self):
+        session = Session(None, 457140, 0, lambda _: None)
+        session.invoke = lambda *_: self.fail("a mismatched handle reached the SDK")
+        session.verified = True
+        session.user, session.pipe = 8, 7
+        token = session.remember("steamclient", 501)
+        user = "SteamAPI_ISteamClient_GetISteamUser"
+        utils = "SteamAPI_ISteamClient_GetISteamUtils"
+        self.assertEqual(api.CALLS[user], "hhiis")
+        self.assertEqual(api.CALLS[utils], "hhis")
+        with patch("steam_usb_host.time.monotonic", return_value=1):
+            for method, values, version in [
+                    (user, [token, 9, 7, 0], b"SteamUser021"),
+                    (user, [token, 8, 6, 0], b"SteamUser021"),
+                    (user, [token, 8, 7, 0], b"SteamUtils010"),
+                    (utils, [token, 6, 0, 0], b"SteamUtils010"),
+                    (utils, [token, 7, 0, 0], b"SteamUser021")]:
+                with self.subTest(name=method), self.assertRaises(USBError):
+                    session.dispatch(method, values, version + b"\0")
+        self.assertNotIn("SteamAPI_ISteamClient_CreateSteamPipe", api.CALLS)
+        self.assertNotIn("SteamAPI_ISteamClient_ReleaseUser", api.CALLS)
+        self.assertNotIn("SteamAPI_ISteamClient_SetLocalIPBinding", api.CALLS)
 
     def test_invalid_transport(self):
         for packet in (REQUEST.pack(65535, 0, 0, 0, 0, 0), REQUEST.pack(1, MAX_DATA+1, 0, 0, 0, 0),
