@@ -212,13 +212,51 @@ def verify(test, msg):
     if not test:
         raise AssertionError(msg)
 
-def visible(report,bottom=0):
+def visible(report,bottom=0,step=None):
     _,_,width,height=report["viewport"]
-    last=report["steps"][-1]
+    last=step if step is not None else report["steps"][-1]
     verify(last["active"] and last["frame"],("missing focus",last))
     x,y,w,h=last["frame"]
     verify(min(w,h)>0 and min(x,y)>=-1 and x+w<=width+1 and y+h<=height-bottom+1,
            ("clipped",last["id"],last["frame"],report["viewport"],bottom))
+
+def check_recommended(name,report,ids):
+    prefix="settings.recommended."
+    path=report["steps"]
+    if name=="recommended-empty":
+        # The first result can be recycled as we move back up. Epic has no match.
+        expected="search filter rule.rdr2-other filter filter filter filter filter search filter filter"
+        verify(ids[1:]==[prefix+k for k in expected.split()],ids)
+        verify([s["key"] for s in path if s["editing"]]==["a","right","right"],"filter edit mode")
+        verify(not any(k.startswith(prefix+"rule.") for k in report["actions"]),report["actions"])
+        return
+    if name=="recommended-filter":
+        # The query matches two rules. Select Steam, touch, then wake the ring.
+        down=[s["id"] for s in path if s["key"]=="down"]
+        expected=("filter","rule.rdr2-other","filter","rule.rdr2-steam","rule.rdr2-steam")
+        verify(down==[prefix+k for k in expected],down)
+        verify([s["key"] for s in path if s["editing"]]==["a","right"],"filter edit mode")
+        verify([s["key"] for s in path if not s["active"]]==["touch"],"controller handoff")
+        return
+
+    # BCDRecommendedSample in display order, including the letter boundaries.
+    rules=("standard 1000xresist sample-0 sample-1 sample-2 sample-3 sample-4 bioshock-remastered-epic "
+           "sample-5 sample-6 cyberpunk-2077 dark-souls-iii sample-7 sample-8").split()
+    rows=[prefix+"search",prefix+"filter"]+[prefix+"rule."+rule for rule in rules]
+    if name=="page-recommended":rows=rows[:11]
+    for i,row in enumerate(rows,1):
+        verify(ids[i]==row,("step",i,"expected",row,"got",ids[i]))
+    if name=="recommended-return":
+        initial=report["initial"].get(rows[-1])
+        verify(not initial or initial[1]+initial[3]>report["viewport"][3],("expected offscreen rule",initial))
+        waits=[s for s in path if s["key"]=="wait"]
+        stops=[s["id"] for s in waits]
+        verify(stops==[rows[-1],prefix+"back",prefix+"line.0",prefix+"line.1",rows[-1]],stops)
+        for step in waits:visible(report,step=step)
+        up=[s["id"] for s in path if s["key"]=="up"]
+        verify(up==list(reversed(rows[:-1])),up)
+    target=rows[0] if name=="recommended-return" else rows[-1]
+    verify(ids[-1]==target and target in report["actions"],("expected active row",target,ids[-1]))
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -294,6 +332,12 @@ def main():
     if args.sections:
         for page in PAGES:
             add("page-"+page,"settings.list."+page,"right "+"down "*10,section=page)
+        add("recommended-return","settings.list.recommended",
+            "right "+"down "*15+"wait a wait down wait down wait b wait "+"up "*15,section="recommended")
+        add("recommended-filter","settings.list.recommended","right down down up a right touch down down down",
+            flags="-BCDSection recommended+q=rdr2",section="recommended",end="settings.recommended.rule.rdr2-steam")
+        add("recommended-empty","settings.list.recommended","right down down up a right right down up down",
+            flags="-BCDSection recommended+q=rdr2",section="recommended",end="settings.recommended.filter")
     if args.portrait_sections:
         for page in PAGES:
             add("vertical-"+page,"settings.list."+page,"right "+"down "*15,section=page,portrait=True)
@@ -376,6 +420,8 @@ def main():
                 verify(last.startswith("library.game.") and last!=seed and len(set(ids))>=4,ids)
             elif name=="advanced":
                 verify(last.startswith("settings.all.key.") and len(set(ids))>=30,ids)
+            elif name in ("page-recommended","vertical-recommended","recommended-return","recommended-filter","recommended-empty"):
+                check_recommended(name,report,ids)
             elif name=="game-options":
                 verify(last.startswith("game.panel.") and len(set(ids))>=9,ids)
             elif name in prompts:

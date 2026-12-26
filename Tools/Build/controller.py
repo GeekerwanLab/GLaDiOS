@@ -21,8 +21,11 @@ def integrate(read,files,replace,section):
             if pendingBounds[owner]?.id==id { pendingBounds[owner]=nil }
             if let latest=owners[id],latest != owner {return}
         }''')
+    patch('        if focused == id { focused = nil }','''        // Recycling a lazy row removes its action and frame, not its place in the list.
+        if focused == id, !controllerActive || retainsRow?(id) != true { focused = nil }''')
     patch('    @Published var focused: String?', '''    @Published var focused: String?
     @Published var deckAdjusting: String?
+    var retainsRow: ((String) -> Bool)?
     var deckRoute: ((String?,BCDMove) -> Bool)?
     func visibleControls(_ prefix:String) -> [String] {
         DeckFocusLayout.visualOrder(frames.filter { actions[$0.key] != nil && reachable($0.key) }, prefix:prefix)
@@ -33,8 +36,12 @@ def integrate(read,files,replace,section):
     func activate(_ id:String) {
         if reachable(id) { actions[id]?() }
     }''')
-    patch('    func touched() { if controllerActive { controllerActive = false } }',
-          '    func touched() { if controllerActive { deckAdjusting=nil;controllerActive=false } }')
+    patch('    func touched() { if controllerActive { controllerActive = false } }','''    func touched() {
+        guard controllerActive else { return }
+        deckAdjusting=nil
+        controllerActive=false
+        if let id = focused, actions[id] == nil, retainsRow?(id) == true { focused = nil }
+    }''')
     patch('let route = navigators.first(where: { id.hasPrefix($0.key) })',
           'let route = navigators.filter({ id.hasPrefix($0.key) }).max(by:{ $0.key.count < $1.key.count })')
     section(unit,'private struct BCDFocusFrameKey: PreferenceKey {','private struct BCDFocusable: ViewModifier {','''private struct DeckFocusPlacement: Equatable {
@@ -90,6 +97,10 @@ def integrate(read,files,replace,section):
         "case .option(let entry, _, _): return BCDConfigRow.focusID(entry.key)")
     replace("BCDSettingsAll","            if shown.isEmpty && unlisted.isEmpty {",
         "            .scrollTargetLayout()\n            if shown.isEmpty && unlisted.isEmpty {")
+    # A deferred transition between list and detail must still belong to this page.
+    replace("BCDRecommendedCatalogView","                    guard focus.controllerActive else { return }",
+        '''                    guard focus.controllerActive, model.selected == .recommended, openRule == new,
+                          focus.ownsLayer("settings.") || focus.ownsRoot("settings.") else { return }''')
     settings(read,files,replace,section)
 
 def settings(read,files,replace,section):
@@ -98,10 +109,18 @@ def settings(read,files,replace,section):
     patch('''    var navigator: BCDSettingsNavigator {
         BCDSettingsNavigator(mode: mode, sections: visibleSections, selected: selected, pushed: pushed, order: order,
                              adjustable: Set(steppers.keys), hasDone: !retainsDetail)
-    }''','''    // Virtualized pages publish an explicit order including unmaterialized rows.
+    }''','''    private var recommendedList:Bool {
+        // Only the recommended list publishes search first, even with no matches.
+        // A rule's detail uses ordinary cards and keeps their visual order.
+        selected == .recommended && order.first == BCDSettingsID.control(.recommended, "search")
+    }
+    private func retainsRule(_ id:String) -> Bool {
+        recommendedList && id.hasPrefix(BCDSettingsID.control(.recommended, "rule.")) && order.contains(id)
+    }
+    // Virtualized pages publish an explicit order including unmaterialized rows.
     // Ordinary cards use laid-out frames, unaffected by nested subview groups.
     var navigationOrder:[String] {
-        if selected == .all { return order }
+        if selected == .all || recommendedList { return order }
         let rows=focus?.visibleControls("settings."+selected.rawValue+".") ?? []
         return rows.isEmpty ? order : rows
     }
@@ -119,13 +138,19 @@ def settings(read,files,replace,section):
     }''')
     patch('        self.close = close\n        focus.steer', '''        self.close = close
         if !retainsDetail { focus.openLayer("settings.") }
+        focus.retainsRow = { [weak self] id in self?.retainsRule(id) == true }
         focus.steer''')
     patch('        focus.steer = nil\n        focus.setHandlers([])','''        focus.steer = nil
+        focus.retainsRow = nil
         focus.deckAdjusting=nil
         focus.setHandlers([])
         if !retainsDetail { focus.closeLayer("settings.") }''')
     patch('''        order = ids
-        guard focusFirst, let first = ids.first else { return }''','''        order = DeckFocusLayout.unique(ids)
+        guard focusFirst, let first = ids.first else { return }''','''        // A filter or the detail page can remove a recycled row without another onDisappear.
+        if let focus, let id = focus.focused, retainsRule(id), !ids.contains(id) {
+            focus.focused = nil
+        }
+        order = DeckFocusLayout.unique(ids)
         guard focusFirst, let first = navigationOrder.first else { return }''')
     patch('        if covered != nil { return coveredLayer == nil }',
           '''        if coveredLayer == Self.controllersLayer,let focus { return steerControllers(move,focus:focus) }
@@ -201,6 +226,11 @@ def settings(read,files,replace,section):
                 }''')
     patch('            .onPreferenceChange(BCDSettingsOrderKey.self) { ids in','''            .onScrollPhaseChange { _,phase in if phase == .interacting { focus.touched() } }
             .onPreferenceChange(BCDSettingsOrderKey.self) { ids in''')
+    patch('        let anchor: UnitPoint','''        // A queued layout correction may belong to a previous row or the rule detail.
+        if section == .recommended {
+            guard model.selected == section, focus.controllerActive, focus.focused == id, model.order.contains(id) else { return }
+        }
+        let anchor: UnitPoint''')
     s=read(unit)
     files[unit]=s.replace('if model.steps(focus.focused) {','if model.adjusting(focus.focused) {').replace('Text("Change").font','Text("调整").font')
 
