@@ -337,6 +337,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', default='dev', help='ID for the local build (default: dev)')
     parser.add_argument('--cache', type=Path, default=CACHE)
+    parser.add_argument('--source-fex', type=Path, metavar='CHECKOUT',
+                        help='Build both experimental translators with the verified GLaDiOS-fex review checkout.')
     parser.add_argument('--offline', action='store_true', help='Require all inputs in the cache')
     parser.add_argument('--fetch-only', action='store_true', help='Verify inputs without compiling')
     parser.add_argument('--windows-kit', action='store_true', help='Also produce Windows.zip')
@@ -345,8 +347,6 @@ def main():
                         help='Local Apple Metal Shader Converter .pkg (or iOS libmetalirconverter.dylib)')
     parser.add_argument('--omit-msc', action='store_true',
                         help='Build an IPA without bundling libmetalirconverter.dylib')
-    parser.add_argument('--source-fex', type=Path, metavar='CHECKOUT',
-                        help='Build both experimental translators with the verified GLaDiOS-fex review checkout.')
     parser.add_argument('--frame-probe', action='store_true',
                         help='Local diagnostic build only. Record D3D12 timings in the Wine prefix.')
     parser.add_argument('--fx-probe', action='store_true',
