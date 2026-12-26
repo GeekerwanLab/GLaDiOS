@@ -44,6 +44,15 @@ class USBTests(unittest.TestCase):
         with self.assertRaises(USBError):
             steam_usb.manifest(sample() + b'\n"appid" "457140"', 457140)
 
+    def test_launcher_state(self):
+        off = b"[steam-cloud] off (setting)\n"
+        steam_usb.launcher_ready(off, isolated=True)
+        steam_usb.launcher_ready(b"[steam-cloud] sync\n", isolated=False)
+        for other in (b"", b"[steam-cloud] sync\n", off+b"[steam-cloud] app=1\n",
+                      off+b"[mac] starting app=1", off+b"[mac] preparing JIT", off+b"[steam-cloud] sync"):
+            with self.assertRaises(USBError):
+                steam_usb.launcher_ready(other, isolated=True)
+
     def test_typed_exports(self):
         self.assertEqual(len(api.METHODS), len(set(api.METHODS)))
         for name in api.METHODS:
@@ -86,7 +95,7 @@ class USBTests(unittest.TestCase):
         session = Session(None, 457140, 0, lambda _: None)
         session.invoke = lambda *_: self.fail("unexpected call")
         for name, scalar in [("SteamAPI_RestartAppIfNecessary", 123),
-                             ("SteamAPI_Init", 1), ("SteamAPI_GetHSteamUser", 0),
+                             ("SteamAPI_Init", 1), ("SteamAPI_ManualDispatch_Init", 0), ("SteamAPI_GetHSteamUser", 0),
                              ("SteamAPI_Shutdown", 0), ("SteamAPI_ISteamUserStats_SetAchievement", 0)]:
             with self.subTest(name=name), self.assertRaises(USBError):
                 session.dispatch(name, [scalar, 0, 0, 0], b"")

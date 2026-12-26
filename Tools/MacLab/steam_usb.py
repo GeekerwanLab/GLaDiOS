@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -148,9 +149,21 @@ async def connect(device, plan):
     raise USBError("等待 iPad 发起本次游戏会话超时。")
 
 
+def launcher_ready(log, *, isolated):
+    # Only check the current launcher's own status. Never return or log
+    # paths, account details, raw lines, or the contents of its settings.
+    require(b"[mac] starting app=" not in log and b"[mac] preparing JIT" not in log,
+            "请退出先前打开的游戏，再重新打开 GLaDiOS。")
+    if isolated:
+        require(b"[steam-cloud] off (setting)" in log and b"[steam-cloud] sync" not in log
+                and b"[steam-cloud] app=" not in log, "隔离测试需要先关闭设备端的 Steam 云存档，再重新打开应用。")
+
+
 async def play(device, bundle, args, root, report):
     app_id = args.app
+    from jit_check import read_tail
     async with container(device, bundle) as files:
+        launcher_ready(await read_tail(files), isolated=args.isolated_menu)
         owner, sdk = await stage(files, app_id, root)
     desktop_idle()
     # Steamworks development launch, in an empty working directory.
@@ -161,10 +174,12 @@ async def play(device, bundle, args, root, report):
     plan = ticket(app_id)
     try:
         async with container(device, bundle) as files:
+            launcher_ready(await read_tail(files), isolated=args.isolated_menu)
             await arm(files, plan)
         report(f"USB ready for {app_id}. Start the game in GLaDiOS within 150 seconds.")
         with await connect(device, plan) as wire:
             wire.settimeout(8)
+            desktop_idle()
             handshake(wire, plan)
             wire.settimeout(120)
             report("Authenticated one USB session.")
@@ -190,6 +205,7 @@ def main():
     if not re.fullmatch("[a-z][a-z0-9]{1,11}", args.build):
         parser.error("测试构建号无效。")
     os.umask(0o077)
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     logging.disable(logging.CRITICAL)
     with os.fdopen(os.dup(1), "w", encoding="utf-8") as console:
         # Suppress third-party diagnostics that may contain local details.
@@ -198,7 +214,7 @@ def main():
                 print(message, file=console, flush=True)
         report("本机 Steam 可能显示游戏中并记录时长。此测试不转发存档、成就写入或登录凭据。")
         if args.isolated_menu:
-            report("已允许不同账号，测试只到主菜单。请勿进入存档或新建游戏。")
+            report("允许使用电脑上的另一个授权账号。原版游戏可读取该账号的游戏身份并生成本地设置。仅测试到主菜单。")
         previous = Path.cwd()
         try:
             desktop_idle()

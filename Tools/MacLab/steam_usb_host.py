@@ -33,9 +33,8 @@ PTR, CSTR, BOOL = C.c_void_p, C.c_char_p, C.c_bool
 TYPES = {"b": BOOL, "i": I32, "u": U32, "q": U64, "h": PTR, "s": CSTR, "v": None}
 PRE_INIT = frozenset({"SteamAPI_IsSteamRunning", "SteamAPI_RestartAppIfNecessary",
                       "SteamAPI_Init", "SteamAPI_InitSafe", "SteamAPI_InitFlat",
-                      "SteamInternal_SteamAPI_Init", "SteamAPI_ManualDispatch_Init"})
-INITIALIZERS = PRE_INIT - {"SteamAPI_IsSteamRunning", "SteamAPI_RestartAppIfNecessary",
-                            "SteamAPI_ManualDispatch_Init"}
+                      "SteamInternal_SteamAPI_Init"})
+INITIALIZERS = PRE_INIT - {"SteamAPI_IsSteamRunning", "SteamAPI_RestartAppIfNecessary"}
 # Exact packed byte counts on the verified Darwin SDKs. This transport
 # cannot carry pointer-bearing events, login messages, chat, auth sessions,
 # networking payloads, remote files, or arbitrary SteamAPICall_t results.
@@ -284,7 +283,7 @@ class Session:
                 require(value & UINT64 == raw)
             inputs.append(value)
         if name == "SteamAPI_RestartAppIfNecessary":
-            require(inputs[0] == self.app)
+            require(not self.initialized and inputs[0] == self.app)
         if name.startswith("SteamInternal_FindOrCreate"):
             require(inputs[0] in (0, self.user))
         client_getter = name.startswith("SteamAPI_ISteamClient_GetISteam")
