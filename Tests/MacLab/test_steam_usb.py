@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 GeekerwanLab
+# Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+"""No Steam, game, accounts, paired device or internet required."""
+import hashlib
+import hmac
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "Tools/MacLab"))
+import steam_usb
+import steam_usb_api as api
+from steam_usb_host import (MAX_DATA, PLAN, REQUEST, Session, USBError, handshake,
+                            interface_kind, receive, text_args, ticket)
+
+
+class USBTests(unittest.TestCase):
+    def test_explicit_build(self):
+        result = subprocess.run([sys.executable, "-B", ROOT / "Tools/Build/device.py", "--mac-steam-usb",
+                                 "--windows-kit", "--fetch-only", "--offline"], capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("诊断包", result.stderr.decode())
+
+    def test_manifest(self):
+        fields = {"appid": 457140, "buildid": api.GAMES[457140][0], "StateFlags": 4,
+                  "iDeckPlatform": "macos", "installdir": "Example Game", "LastOwner": "7" * 17}
+
+        def sample(**overrides):
+            return "\n".join(f'"{k}" "{v}"' for k, v in {**fields, **overrides}.items()).encode()
+        self.assertEqual(steam_usb.manifest(sample(), 457140)[0], "Example Game")
+        for k, v in (("appid", 1), ("buildid", 2), ("iDeckPlatform", "windows"), ("StateFlags", 8),
+                     ("LastOwner", ""), ("installdir", "../bad"), ("installdir", "a\\b"),
+                     ("installdir", "."), ("installdir", "/other")):
+            with self.subTest(field=k, value=v), self.assertRaises(USBError):
+                steam_usb.manifest(sample(**{k: v}), 457140)
+        with self.assertRaises(USBError):
+            steam_usb.manifest(sample() + b'\n"appid" "457140"', 457140)
+
+    def test_typed_exports(self):
+        self.assertEqual(len(api.METHODS), len(set(api.METHODS)))
+        for name in api.METHODS:
+            self.assertRegex(name, r"^Steam(API|Internal)_[A-Za-z0-9_]+$")
+            self.assertNotRegex(name, "AuthSession|Ticket|SetAchievement|ClearAchievement|StoreStats|File(Read|Write)")
+            if "RemoteStorage" in name:
+                self.assertRegex(name, "(_v016|IsCloudEnabledFor(App|Account))$")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "table.inc"
+            api.emit(path)
+            text = path.read_text()
+        self.assertEqual(re.findall(r'if \(!strcmp\(name, "(\w+)"\)\)', text), list(api.METHODS))
+
+    def test_bad_request_never_invokes_sdk(self):
+        session = Session(None, 457140, 0, lambda _: None)
+        session.invoke = lambda *_: self.fail("unexpected call")
+        for name, scalar in [("SteamAPI_RestartAppIfNecessary", 123),
+                             ("SteamAPI_Init", 1), ("SteamAPI_GetHSteamUser", 0),
+                             ("SteamAPI_Shutdown", 0), ("SteamAPI_ISteamUserStats_SetAchievement", 0)]:
+            with self.subTest(name=name), self.assertRaises(USBError):
+                session.dispatch(name, [scalar, 0, 0, 0], b"")
+        with self.assertRaises(USBError):
+            session.dispatch("SteamInternal_SteamAPI_Init", [0]*4, b"unterminated")
+
+    def test_invalid_transport(self):
+        for packet in (REQUEST.pack(65535, 0, 0, 0, 0, 0), REQUEST.pack(1, MAX_DATA+1, 0, 0, 0, 0),
+                       b"short", REQUEST.pack(0, 4, 0, 0, 0, 0) + b"bad\0"):
+            with self.subTest(size=len(packet)):
+                session = Session(None, 457140, 0, lambda _: None)
+                a, b = socket.socketpair()
+                with a, b:
+                    a.sendall(packet)
+                    a.shutdown(socket.SHUT_WR)
+                    with self.assertRaises(USBError):
+                        session.serve(b)
+
+    def test_hello(self):
+        plan = ticket(457140)
+        _, app, _, expires, digest, key = PLAN.unpack(plan)
+        self.assertEqual(digest.hex(), api.GAMES[app][1])
+        self.assertNotEqual(plan, ticket(app))
+        nonce = bytes(range(32))
+        hello = nonce + hmac.digest(key, plan[:48] + api.FINGERPRINT + nonce, hashlib.sha256)
+        a, b = socket.socketpair()
+        with a, b:
+            a.sendall(hello)
+            handshake(b, plan)
+            self.assertEqual(receive(a, 32), hmac.digest(key, hello, hashlib.sha256))
+            a.sendall(hello)
+            with self.assertRaises(USBError):
+                handshake(b, ticket(app))
+            with patch("steam_usb_host.time.time", return_value=expires + 1), self.assertRaises(USBError):
+                handshake(b, plan)
+
+    def test_references(self):
+        s = Session(None, 457140, 0, lambda _: None)
+        name = "SteamAPI_ISteamApps_BIsSubscribed"
+        ref = s.remember("steamapps", 500)
+        self.assertNotEqual(ref, 500)
+        self.assertEqual(s.remember("steamapps", 500), ref)
+        self.assertEqual(s.lookup(name, ref), 500)
+        with self.assertRaises(USBError):
+            s.lookup("SteamAPI_ISteamUser_GetSteamID", ref)
+        s.close()
+        with self.assertRaises(USBError):
+            s.lookup(name, ref)
+
+    def test_strings(self):
+        self.assertEqual(text_args(b"a\0b\0", 2), [b"a", b"b"])
+        for data in (b"a\0", b"a\0b", b"a\0b\0c\0", b"a\0" + b"x" * 1024 + b"\0"):
+            with self.assertRaises(USBError):
+                text_args(data, 2)
+        self.assertEqual(interface_kind(b"SteamUser021"), "steamuser")
+        self.assertEqual(interface_kind(b"STEAMAPPS_INTERFACE_VERSION008"), "steamapps")
+        with self.assertRaises(USBError):
+            interface_kind(b"invalid")
+
+
+if __name__ == "__main__":
+    unittest.main()

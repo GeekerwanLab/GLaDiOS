@@ -342,6 +342,8 @@ def main():
                         help='Local Apple Metal Shader Converter .pkg (or iOS libmetalirconverter.dylib)')
     parser.add_argument('--omit-msc', action='store_true',
                         help='Build an IPA without bundling libmetalirconverter.dylib')
+    parser.add_argument('--mac-steam-usb', action='store_true',
+                        help='Local MacLab development only. Allow one paired USB Steamworks session per launch.')
     parser.add_argument('--frame-probe', action='store_true',
                         help='Local diagnostic build only. Record D3D12 timings in the Wine prefix.')
     parser.add_argument('--fx-probe', action='store_true',
@@ -352,7 +354,7 @@ def main():
                         help='Local testing only. Enable opt-in per-game PSO experiments.')
     parser.add_argument('--out', type=Path, help='New directory for the verified build')
     args = parser.parse_args()
-    if (args.frame_probe or args.pipeline_trial or args.ngx_probe or args.fx_probe) and args.windows_kit:
+    if (args.mac_steam_usb or args.frame_probe or args.pipeline_trial or args.ngx_probe or args.fx_probe) and args.windows_kit:
         parser.error('诊断包只用于本机验证，请勿制作分发包。')
     if not re.fullmatch('[a-z][a-z0-9]{1,11}', args.build) or args.build == 'iv':
         parser.error('请选择 2 至 12 位小写字母或数字，以字母开头。iv 保留给资源基线。')
@@ -376,7 +378,8 @@ def main():
     # the caller accepts the default output under outputs/.
     with tempfile.TemporaryDirectory(prefix='gladios-build-') as tmp:
         work = Path(tmp).resolve()
-        run(sys.executable, '-B', MAC_BUILD, '--cache', mac_cache, '--offline', '--output', work / 'mac')
+        run(sys.executable, '-B', MAC_BUILD, '--cache', mac_cache, '--offline', '--output', work / 'mac',
+            *(['--mac-steam-usb'] if args.mac_steam_usb else []))
         host = compile_host(work, sources, engine, toolchain, bison, ngx_probe=args.ngx_probe, fx_probe=args.fx_probe)
         if args.pipeline_trial:
             install_pipeline_trial(work / 'native')

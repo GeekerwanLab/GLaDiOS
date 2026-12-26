@@ -199,7 +199,7 @@ static void *hook(const char *name) {
            '[ -f "$ARCHIVE" ] || exit 1')
 
 
-def compile_engine(source: Path, dest: Path, simulator: bool) -> None:
+def compile_engine(source: Path, dest: Path, simulator: bool, *, steam_usb=False) -> None:
     sdk = "iphonesimulator" if simulator else "iphoneos"
     target = "arm64-apple-ios18.0" + ("-simulator" if simulator else "")
     tools = ["xcrun", "--sdk", sdk]
@@ -210,6 +210,12 @@ def compile_engine(source: Path, dest: Path, simulator: bool) -> None:
     objects.mkdir()
     files = sorted(f for f in runtime.iterdir() if f.suffix in (".m", ".S", ".c", ".cpp"))
     files.extend((LAB / "DeckRuntime.m", LAB / "DeckSteamPacks.m", LAB / "DeckMacInspect.m", LAB / "DeckCLRHost.m", LAB / "DeckMonoHost.m"))
+
+    if steam_usb:
+        from steam_usb_api import emit
+        emit(runtime / "DeckSteamExports.inc")
+        files.append(LAB / "DeckSteamUSB.m")
+        base.append("-DGLADIOS_MAC_STEAM_USB=1")
 
     def compile_one(file):
         obj = objects / (file.name + ".o")
@@ -237,7 +243,7 @@ def compile_engine(source: Path, dest: Path, simulator: bool) -> None:
                     "-framework", "Security", "-lz", "-o", dest], check=True)
 
 
-def build(cache: Path, output: Path, simulator=False) -> None:
+def build(cache: Path, output: Path, simulator=False, *, steam_usb=False) -> None:
     source = output / "upstream"
     prepare.sources(cache, source, distribution=True)
     configure(source)
@@ -249,7 +255,7 @@ def build(cache: Path, output: Path, simulator=False) -> None:
             {f.name for f in resources.iterdir()} != RESOURCES - {"NOTICE.md"} or
             any(f.is_symlink() or not f.is_file() for f in (*frameworks.iterdir(), *resources.iterdir()))):
         raise ValueError("Mac 运行环境的文件清单有变化。")
-    compile_engine(source, frameworks / ENGINE, simulator)
+    compile_engine(source, frameworks / ENGINE, simulator, steam_usb=steam_usb)
     for file in sorted(frameworks.iterdir()):
         subprocess.run(["xcrun", "strip", "-S", "-x", file], check=True)
         if any(marker in file.read_bytes() for marker in (b"DeckLabPress", b"DeckLabClick", b"DeckStartPacks",
@@ -269,7 +275,8 @@ if __name__ == "__main__":
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--mac-steam-usb", action="store_true")
     args = parser.parse_args()
     resolve(args.cache, args.offline)
     if args.output:
-        build(args.cache, args.output.resolve())
+        build(args.cache, args.output.resolve(), steam_usb=args.mac_steam_usb)
