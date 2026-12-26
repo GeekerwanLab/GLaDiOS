@@ -276,10 +276,8 @@ import os
                 // loop. GCD cannot drain a second main-queue block from one.
                 let status = await engine.launch(id, build: install.match.buildID, root: install.root, pool: pool,
                                                  mode: mode, compact: compact, verified: prepared.trial,
-                                                 didOpen: {
-                                                     progress.windowPresented()
-                                                     if prepared.trial != nil { markPlayed() }
-                                                 }, report: { progress.report($0) })
+                                                 didOpen: { progress.windowPresented() },
+                                                 played: markPlayed, report: { progress.report($0) })
                 LogStore.shared.log("[mac] returned status=\(status)")
                 if status == 0 && prepared.trial != nil && !DeckMacSession.openedWindow {
                     LogStore.shared.log("[mac] exited before first window")

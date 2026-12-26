@@ -5,6 +5,7 @@ import Darwin
 
 extension SteamMacCheck {
     @MainActor static func testSourceRecovery() async throws {
+        try await testClientEvents()
         typealias F = DeckMacTrial.Failure
         let cases: [(Error,F)] = [
             (URLError(.timedOut), .connection),
@@ -45,6 +46,168 @@ extension SteamMacCheck {
             preconditionFailure("cancelled lookup succeeded")
         } catch is CancellationError {}
         print("Steam Mac: one connection retry, cancellation, login, entitlement and certificate failures passed")
+    }
+
+    @MainActor private static func testClientEvents() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let launch = DeckMacLaunchObservation.shared
+        let startup = DeckMacTrial.Startup(directory: folder)
+        func worker(_ result: Int32) {
+            // A real worker must finish without a synchronous hop to the
+            // blocked UI. Check the marker before any queued refresh runs.
+            let done = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                precondition(!Thread.isMainThread)
+                DeckMacLaunchObservation.observe(5, result: result)
+                done.signal()
+            }
+            precondition(done.wait(timeout: .now() + 3) == .success)
+        }
+        func drainMainQueue() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        var observed: [Bool] = []
+        let refresh: @MainActor @Sendable () -> Void = { observed.append(launch.clientPrompt) }
+        let end = 10 + DeckMacLaunchObservation.recentDelay
+        for fromWorker in [false, true] {
+            func check(_ result: Int32) {
+                if fromWorker { worker(result) }
+                else { DeckMacLaunchObservation.observe(5, result: result) }
+            }
+            observed = []
+            startup.begin(60, build: 101)
+            launch.start(startup, id: 60, build: 101, onChange: refresh)
+            launch.opened(at: 10)
+            precondition(!launch.claimRecent(blocked: false, at: end - 0.001))
+            check(0)
+            check(0)
+            check(-1)
+            precondition(launch.clientPrompt && !launch.claimRecent(blocked: false, at: end))
+            precondition(startup.lastIssue(60, build: 101) == .steamClient)
+            await drainMainQueue()
+            precondition(observed == [true])
+            check(1)
+            precondition(!launch.clientPrompt && startup.lastIssue(60, build: 101) == nil)
+            await drainMainQueue()
+            precondition(observed == [true, false])
+            precondition(launch.claimRecent(blocked: false, at: end))
+            precondition(!launch.claimRecent(blocked: false, at: end + 1))
+            launch.stop()
+        }
+
+        // Uppercase is failure, lowercase is recovery. N = native init,
+        // C = client discovery. Insert visibility and first press at each
+        // legal position, including a launch that never reached a window.
+        func sequence(_ order: [Character], reason: Int32, window: Int, press: Int) {
+            startup.begin(62, build: 105)
+            launch.start(startup, id: 62, build: 105)
+            for index in 0...order.count {
+                if index == window { launch.opened() }
+                if index == press { DeckMacLaunchObservation.observe(4, result: 1) }
+                guard index < order.count else { break }
+                switch order[index] {
+                case "N": DeckMacLaunchObservation.observe(1, result: reason)
+                case "n": DeckMacLaunchObservation.observe(1, result: 0)
+                case "C": DeckMacLaunchObservation.observe(5, result: 0)
+                case "c": DeckMacLaunchObservation.observe(5, result: 1)
+                default: preconditionFailure()
+                }
+            }
+            let opened = window <= order.count
+            precondition(!launch.clientPrompt && launch.manualHelp == nil)
+            precondition(launch.claimRecent(blocked: false) == opened)
+            launch.stop()
+            let expected: DeckMacTrial.Startup.Issue? = opened ? nil : .interrupted
+            precondition(startup.lastIssue(62, build: 105) == expected, "stale recovered launch hint")
+        }
+        for reason: Int32 in [1, 2, 3] {
+            for order in ["NnCc", "NCnc", "NCcn", "CNnc", "CNcn", "CcNn"] {
+                for window in 0...order.count {
+                    for press in window...order.count {
+                        sequence(Array(order), reason: reason, window: window, press: press)
+                    }
+                }
+                sequence(Array(order), reason: reason, window: .max, press: .max)
+            }
+        }
+
+        // A partial recovery before the window still needs its own hint.
+        startup.begin(62, build: 106)
+        launch.start(startup, id: 62, build: 106)
+        worker(0)
+        DeckMacLaunchObservation.observe(1, result: 1)
+        worker(1)
+        precondition(startup.lastIssue(62, build: 106) == .steamInit)
+        launch.opened()
+        precondition(startup.lastIssue(62, build: 106) == nil && launch.manualHelp != nil)
+        DeckMacLaunchObservation.observe(3, result: 2)
+        precondition(startup.lastIssue(62, build: 106) == .steamInit)
+        launch.stop()
+        startup.begin(62, build: 107, issue: .managedEntry)
+        launch.start(startup, id: 62, build: 107)
+        worker(0)
+        DeckMacLaunchObservation.observe(1, result: 2)
+        launch.opened()
+        worker(1)
+        DeckMacLaunchObservation.observe(1, result: 0)
+        precondition(startup.lastIssue(62, build: 107) == .managedEntry)
+        launch.stop()
+        startup.begin(62, build: 108)
+        launch.start(startup, id: 62, build: 108)
+        startup.begin(62, build: 109, issue: .unity)
+        worker(0)
+        launch.opened()
+        worker(1)
+        precondition(startup.lastIssue(62, build: 109) == .unity)
+        launch.stop()
+
+        startup.begin(60, build: 102, issue: .unity)
+        launch.start(startup, id: 60, build: 102)
+        worker(0)
+        launch.record(.monoLoading)
+        precondition(startup.lastIssue(60, build: 102) == .steamClient)
+        worker(1)
+        precondition(startup.lastIssue(60, build: 102) == .unity)
+        worker(0)
+        launch.opened()
+        precondition(launch.clientPrompt && startup.lastIssue(60, build: 102) == .steamClient)
+        launch.record(.managedEntry)
+        worker(1)
+        precondition(startup.lastIssue(60, build: 102) == .managedEntry)
+        launch.stop()
+
+        // A fast exit must persist the result even if that launch never
+        // drained its UI queue. Reusing the observer must not revive it.
+        observed = []
+        // The engine records the current build before registering the observer.
+        startup.begin(60, build: 103)
+        launch.start(startup, id: 60, build: 103, onChange: refresh)
+        launch.opened()
+        worker(0)
+        DeckMacLaunchObservation.observe(4, result: 1)
+        precondition(!launch.claimRecent(blocked: false))
+        DeckMacLaunchObservation.observe(3, result: 2)
+        launch.stop()
+        worker(1)
+        precondition(startup.lastIssue(60, build: 103) == .steamClient)
+        launch.start(startup, id: 61, build: 104, onChange: refresh)
+        launch.opened()
+        await drainMainQueue()
+        precondition(observed.isEmpty && !launch.clientPrompt)
+        worker(0)
+        worker(1)
+        await drainMainQueue()
+        precondition(observed == [false])
+        DeckMacLaunchObservation.observe(1, result: 1)
+        DeckMacLaunchObservation.observe(4, result: 1)
+        precondition(!launch.clientPrompt && launch.manualHelp != nil && launch.claimRecent(blocked: false))
+        launch.stop()
+        await drainMainQueue()
+        print("Steam Mac: managed client events, rapid exit, recovery, stale refresh and timer boundary passed")
     }
 
     private static func testStandalone(in fixtures: URL) throws {
@@ -118,8 +281,6 @@ extension SteamMacCheck {
         precondition(monitor.failure(kind: 6, code: EPERM) == nil)
         precondition(monitor.failure(kind: 1, code: -2147024888) == .coreCodeSpace)
         precondition(monitor.failure(kind: 3, code: 12) == nil)
-        precondition(monitor.failure(kind: 10, code: 0) == .steamClient && monitor.persistent == .steamClient)
-        precondition(monitor.failure(kind: 10, code: 1) == nil && monitor.persistent == nil)
         precondition(monitor.failure(kind: 9, code: 3) == nil)
         precondition(monitor.failure(kind: 9, code: -1) == .managedEntry && monitor.persistent == .managedEntry)
 
@@ -137,6 +298,8 @@ extension SteamMacCheck {
         startup.begin(56, build: 125, issue: .unity)
         precondition(startup.lastIssue(56, build: 123) == nil && startup.lastIssue(56, build: 125) == .unity)
         startup.finish(56)
+        startup.begin(.max, build: .max, issue: .steamInit)
+        precondition(startup.lastIssue(Int(UInt32.max), build: .max) == .steamInit)
         startup.finish(.max)
 
         // A background request can fail before any UI event arrives. A
@@ -161,6 +324,8 @@ extension SteamMacCheck {
         precondition(startup.lastIssue(57, build: 222) == .interrupted)
         precondition(launch.manualHelp == nil)
         launch.opened()
+        DeckMacLaunchObservation.observe(3, result: 1)
+        precondition(startup.lastIssue(57, build: 222) == .interrupted)
         startup.finish(57)
         DeckMacLaunchObservation.observe(1, result: 1)
         precondition(launch.manualHelp?.contains("初始化失败") == true)
@@ -171,6 +336,68 @@ extension SteamMacCheck {
         DeckMacLaunchObservation.observe(1, result: 2)
         precondition(launch.manualHelp == nil)
         precondition(startup.lastIssue(57, build: 222) == nil)
+
+        // The same failed API is optional for some games. Only a nonzero
+        // guest exit during startup can restore a marker after first display.
+        startup.begin(58, build: 223)
+        launch.start(startup, id: 58, build: 223)
+        launch.opened()
+        DeckMacLaunchObservation.observe(1, result: 1)
+        DeckMacLaunchObservation.observe(3, result: 0)
+        precondition(startup.lastIssue(58, build: 223) == nil)
+        DeckMacLaunchObservation.observe(1, result: 0)
+        DeckMacLaunchObservation.observe(3, result: 2)
+        precondition(startup.lastIssue(58, build: 223) == nil)
+        DeckMacLaunchObservation.observe(1, result: 1)
+        DispatchQueue.global().sync { DeckMacLaunchObservation.observe(3, result: 2) }
+        launch.opened()
+        launch.stop()
+        precondition(startup.lastIssue(58, build: 223) == .steamInit)
+        precondition(startup.lastIssue(58, build: 224) == nil)
+        startup.begin(58, build: 224)
+        launch.start(startup, id: 58, build: 224)
+        launch.opened(at: ProcessInfo.processInfo.systemUptime - 120)
+        DeckMacLaunchObservation.observe(1, result: 2)
+        DeckMacLaunchObservation.observe(3, result: 1)
+        precondition(startup.lastIssue(58, build: 224) == nil)
+        launch.stop()
+        startup.begin(58, build: 225, issue: .managedEntry)
+        launch.start(startup, id: 58, build: 225)
+        launch.opened(keepingIssue: true)
+        DeckMacLaunchObservation.observe(1, result: 2)
+        DeckMacLaunchObservation.observe(3, result: -1)
+        precondition(startup.lastIssue(58, build: 225) == .managedEntry)
+        launch.stop()
+        startup.finish(58)
+        DeckMacLaunchObservation.observe(3, result: 2)
+        precondition(startup.lastIssue(58, build: 225) == nil)
+        // A transient window, a stalled service, and an explicit client
+        // failure dialog must not promote an unsuccessful attempt to Recent.
+        launch.start(startup, id: 59, build: 226)
+        DeckMacLaunchObservation.observe(4, result: 1)
+        launch.opened(at: 10)
+        precondition(!launch.claimRecent(blocked: false, at: 11))
+        DeckMacLaunchObservation.observe(1, result: 1)
+        precondition(!launch.claimRecent(blocked: false, at: 110))
+        DeckMacLaunchObservation.observe(4, result: 1)
+        precondition(!launch.claimRecent(blocked: true, at: 110))
+        precondition(launch.claimRecent(blocked: false, at: 111))
+        precondition(!launch.claimRecent(blocked: false, at: 113))
+        launch.stop()
+        precondition(!launch.claimRecent(blocked: false, at: 120))
+        launch.start(startup, id: 59, build: 227)
+        launch.opened(at: 10)
+        precondition(!launch.claimRecent(blocked: false, at: 10))
+        precondition(launch.claimRecent(blocked: false, at: 10 + DeckMacLaunchObservation.recentDelay))
+        launch.stop()
+        launch.start(startup, id: 59, build: 228)
+        launch.opened()
+        DeckMacLaunchObservation.observe(1, result: 1)
+        DeckMacLaunchObservation.observe(4, result: 1)
+        precondition(launch.claimRecent(blocked: false))
+        DeckMacLaunchObservation.observe(3, result: 1)
+        precondition(startup.lastIssue(59, build: 228) == nil)
+        launch.stop()
 
         precondition(DeckMacBundle.installedArchitecture(in: directory) == .apple)
         for name in ["intel", "legacy-intel"] {

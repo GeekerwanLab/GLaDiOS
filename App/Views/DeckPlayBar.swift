@@ -81,6 +81,7 @@ struct DeckPlayBar: View {
     let edit: () -> Void
     let menu: () -> Void
     var help: (() -> Void)? = nil
+    var highlightHelp = false
 
     @AppStorage("bcdMenuButtonX") private var nx = 0.5
     @AppStorage("bcdMenuButtonY") private var ny = 0.0
@@ -94,7 +95,8 @@ struct DeckPlayBar: View {
                           width: max(0, viewport.width - insets.leading - insets.trailing),
                           height: max(0, viewport.height - insets.top - insets.bottom))
         return DeckPlayLayout(viewport: viewport, safe: safe, anchor: anchor,
-                              shift: shift, collapsed: folded, layouts: showsLayouts, help: help != nil, avoiding: obstacles)
+                              shift: shift, collapsed: folded, layouts: showsLayouts, help: help != nil,
+                              highlightHelp: highlightHelp, avoiding: obstacles)
     }
 
     var body: some View {
@@ -137,7 +139,9 @@ struct DeckPlayBar: View {
                     visible ? "隐藏虚拟手柄" : "显示虚拟手柄", toggleVisible)
         case .layouts: item = ("square.grid.2x2", "选择布局", layouts)
         case .edit: item = ("slider.horizontal.3", "编辑虚拟手柄", edit)
-        case .help: item = ("info.circle", "Mac 游戏运行帮助", { help?() })
+        case .help:
+            item = (highlightHelp ? "info.circle.fill" : "info.circle",
+                    highlightHelp ? "Steam 服务提示和运行帮助" : "Mac 游戏运行帮助", { help?() })
         case .menu: item = ("line.3.horizontal", menuSendsEscape ? "发送 Esc 键" : "游戏菜单", menu)
         }
         return Button {
@@ -152,7 +156,7 @@ struct DeckPlayBar: View {
                         .font(.system(size: tool == .fold ? 13 : 16, weight: .semibold))
                 }
             }
-            .foregroundStyle(Color.white)
+            .foregroundStyle(tool == .help && highlightHelp ? Color.orange : Color.white)
             .shadow(color: .black.opacity(0.98), radius: 1.3, y: 0.5)
             .frame(width: DeckPlayLayout.button, height: DeckPlayLayout.button)
             .contentShape(Rectangle())

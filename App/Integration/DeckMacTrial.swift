@@ -99,7 +99,7 @@ enum DeckMacTrial {
                 case .coreCLR: "上次启动时游戏自带的 .NET 运行时初始化失败。当前版本可能不兼容，仍可再次尝试。"
                 case .codeSpace: "上次启动时系统拒绝了游戏引擎的额外可执行内存请求。修复游戏文件无法解决此问题，仍可再次尝试。"
                 case .coreCodeSpace: "上次启动时本机 JIT 已开启，但系统拒绝了额外的 JIT 内存请求，随后游戏自带的 .NET 运行时初始化失败。无需修复文件。"
-                case .steamInit: "上次启动时，游戏自带的 Steamworks 初始化失败，随后启动中断。请检查当前账号和网络。部分游戏还需要桌面 Steam 客户端。"
+                case .steamInit: "上次启动时，游戏自带的 Steamworks 初始化失败，随后启动中断。应用内登录可下载游戏，部分游戏还需要桌面 Steam 客户端。重新下载通常无效。"
                 case .desktopGL: "上次启动中断前，游戏请求了暂不支持的桌面 OpenGL 图形环境。若游戏提供 Metal 渲染模式，可尝试切换。无需修复文件。"
                 case .steamClient: "上次启动时，游戏未检测到桌面 Steam 客户端。应用内登录可下载游戏，依赖桌面客户端的功能仍可能不可用。无需修复文件。"
                 case .managedEntry: "上次启动时 .NET 运行环境已就绪，但未能加载游戏的托管入口。无需重新下载游戏。"
@@ -116,11 +116,6 @@ enum DeckMacTrial {
             private var refused = false
             private(set) var persistent: Issue?
             mutating func failure(kind: Int32, code: Int32) -> Issue? {
-                if kind == 10 {
-                    if code == 0 { persistent = .steamClient }
-                    if code == 1 && persistent == .steamClient { persistent = nil }
-                    return persistent
-                }
                 if kind == 9 && code < 0 {
                     persistent = .managedEntry
                     return persistent
@@ -132,7 +127,7 @@ enum DeckMacTrial {
             }
         }
 
-        private func file(_ id: UInt32) -> URL {
+        fileprivate func file(_ id: UInt32) -> URL {
             directory.appendingPathComponent("gladios-mac-starting.\(id)")
         }
 
@@ -145,7 +140,7 @@ enum DeckMacTrial {
             guard let app = UInt32(exactly: id), app > 0, build > 0 else { return nil }
             let path = file(app)
             guard let values = try? path.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-                  values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? 13) <= 12,
+                  values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? 14) <= 13,
                   let data = try? Data(contentsOf: path), let text = String(data: data, encoding: .utf8)
             else { return nil }
             let parts = text.split(separator: " ", omittingEmptySubsequences: false)
@@ -535,8 +530,8 @@ enum DeckMacTrial {
 
 /// A client may request a desktop service on its own startup thread and
 /// exit before the main run loop has processed any events. Serialize these
-/// numeric hints with first visibility. After the window opens, expose
-/// the result only in the on-demand help panel, never as a launch error.
+/// numeric hints with first visibility. A failed service alone is only
+/// advisory once a window opens. Some games continue in single player.
 @objc(DeckMacLaunchObservation)
 final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     private typealias Startup = DeckMacTrial.Startup
@@ -548,8 +543,37 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     static let shared = DeckMacLaunchObservation()
     private let lock = NSLock()
     private var attempt: Attempt?
-    private var visible = false
+    private var openedAt: TimeInterval?
+    private var visible: Bool { openedAt != nil }
+    private var onChange: (@MainActor @Sendable () -> Void)?
     private var steamResult: Int32?
+    private var missingClient = false
+    private var initialStage: Startup.Issue = .interrupted
+    private var beforeClientFailure: Startup.Issue?
+    private var generation: UInt64 = 0
+    private var refreshPending = false
+    private var firstPress = false
+    private var marked = false
+
+    // A Unity splash screen is a window too. Count real guest interaction
+    // straight away, with a fallback for cutscenes and hardware controllers
+    // that send neither mouse nor keyboard events.
+    static let recentDelay: TimeInterval = 15
+    func claimRecent(blocked: Bool, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let openedAt, !blocked, !missingClient, !marked,
+              firstPress || ((steamResult ?? 0) == 0 && time - openedAt >= Self.recentDelay)
+        else { return false }
+        marked = true
+        return true
+    }
+
+    var clientPrompt: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return visible && missingClient
+    }
 
     var manualHelp: String? {
         lock.lock()
@@ -559,25 +583,58 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         return reason + "应用内登录可下载游戏，无法提供桌面客户端的全部服务。能进入游戏时可继续单机游玩。若一直停在加载画面，可能需要桌面 Steam 客户端，反复修复文件通常无效。"
     }
 
-    func start(_ record: DeckMacTrial.Startup, id: UInt32, build: UInt32) {
+    func start(_ record: DeckMacTrial.Startup, id: UInt32, build: UInt32,
+               onChange: (@MainActor @Sendable () -> Void)? = nil) {
         lock.lock()
         defer { lock.unlock() }
-        visible = false
+        openedAt = nil
+        generation &+= 1
+        self.onChange = onChange
+        let stage = record.lastIssue(Int(id), build: build)
+        initialStage = stage == .unity ? .unity : .interrupted
+        refreshPending = false
+        missingClient = false
+        beforeClientFailure = nil
+        firstPress = false
+        marked = false
         steamResult = nil
         attempt = Attempt(record: record, id: id, build: build)
     }
 
-    func opened() {
+    func opened(keepingIssue: Bool = false, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         lock.lock()
         defer { lock.unlock() }
-        if attempt != nil { visible = true }
+        guard let a = attempt, !visible else { return }
+        openedAt = time
+        guard !keepingIssue, let last = a.record.lastIssue(Int(a.id), build: a.build) else { return }
+        switch last {
+        case .interrupted, .unity, .monoLoading, .steamInit, .steamClient, .desktopGL, .codeSpace:
+            if !missingClient { a.record.finish(a.id) }
+        default: break // Independent engine failures survive a splash window.
+        }
+    }
+
+    // Main-thread stage updates and worker reports share the same lock.
+    // A later Mono progress hint cannot erase a missing-client report.
+    func record(_ issue: DeckMacTrial.Startup.Issue) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let a = attempt else { return }
+        if issue == .monoLoading {
+            initialStage = issue
+            if missingClient || nativeHint != nil { return }
+        }
+        a.record.begin(a.id, build: a.build, issue: issue)
     }
 
     func stop() {
         lock.lock()
         defer { lock.unlock() }
         attempt = nil
-        visible = false
+        onChange = nil
+        missingClient = false
+        beforeClientFailure = nil
+        openedAt = nil
         steamResult = nil
     }
 
@@ -586,20 +643,103 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         shared.note(service, result: result)
     }
 
+    // Called under lock. Coalesce bursts, then read the latest state on
+    // the main queue. Never call the UI while holding the observation lock.
+    private func requestRefresh() {
+        guard visible, onChange != nil, !refreshPending else { return }
+        refreshPending = true
+        let expected = generation
+        DispatchQueue.main.async { [weak self] in
+            self?.deliverRefresh(for: expected)
+        }
+    }
+
+    @MainActor private func deliverRefresh(for expected: UInt64) {
+        lock.lock()
+        guard generation == expected else { lock.unlock(); return }
+        refreshPending = false
+        let refresh = onChange
+        lock.unlock()
+        refresh?()
+    }
+
+    // Pre-window hints are provisional. Recompute from the most recent
+    // native result when a concurrent managed client check recovers.
+    private var nativeHint: Startup.Issue? {
+        guard let result = steamResult, result != 0 else { return nil }
+        return result == 2 ? .steamClient : .steamInit
+    }
+
+    private func clientChanged(_ absent: Bool, during a: Attempt) {
+        guard missingClient != absent else { return }
+        missingClient = absent
+        defer { requestRefresh() }
+        let last = a.record.lastIssue(Int(a.id), build: a.build)
+        if absent {
+            switch last {
+            case nil:
+                // A marker for a different build is never ours to replace.
+                guard !FileManager.default.fileExists(atPath: a.record.file(a.id).path) else { return }
+                beforeClientFailure = initialStage
+            case .interrupted, .unity, .monoLoading, .desktopGL:
+                beforeClientFailure = last
+            case .steamInit, .steamClient:
+                // An early native failure can already have written the same
+                // category. Once visible it may be confirmed exit evidence.
+                guard !visible else { return }
+                beforeClientFailure = initialStage
+            default: return
+            }
+            if last != .steamClient { a.record.begin(a.id, build: a.build, issue: .steamClient) }
+        } else {
+            defer { beforeClientFailure = nil }
+            guard let previous = beforeClientFailure, last == .steamClient else { return }
+            if visible {
+                a.record.finish(a.id)
+            } else {
+                let next = nativeHint ?? previous
+                if next != last { a.record.begin(a.id, build: a.build, issue: next) }
+            }
+        }
+    }
+
     private func note(_ service: Int32, result: Int32) {
         lock.lock()
         defer { lock.unlock() }
         guard let a = attempt else { return }
-        if service == 1 && (0...3).contains(result) { steamResult = result }
-        guard !visible, let last = a.record.lastIssue(Int(a.id), build: a.build) else { return }
+        if service == 5 {
+            if result == 0 || result == 1 { clientChanged(result == 0, during: a) }
+            return
+        }
+        if service == 4 {
+            guard result == 1, visible, !firstPress else { return }
+            firstPress = true
+            requestRefresh()
+            return
+        }
+        if service == 1 && (0...3).contains(result) && steamResult != result {
+            steamResult = result
+            requestRefresh()
+        }
+        // Never infer failure from a blank window, elapsed time or a missing
+        // optional service. Require the guest's own nonzero exit as well.
+        if service == 3 {
+            guard result != 0, !marked, let openedAt,
+                  (0...60).contains(ProcessInfo.processInfo.systemUptime - openedAt),
+                  let nativeHint, !FileManager.default.fileExists(atPath: a.record.file(a.id).path) else { return }
+            a.record.begin(a.id, build: a.build, issue: nativeHint)
+            return
+        }
+        guard !visible, !missingClient, let last = a.record.lastIssue(Int(a.id), build: a.build) else { return }
         let next: Startup.Issue
         switch (service, result) {
         // ESteamAPIInitResult. NoSteamClient alone identifies an absent client.
         case (1, 0):
             guard last == .steamInit || last == .steamClient else { return }
-            next = .interrupted
-        case (1, 2): next = .steamClient
-        case (1, 1), (1, 3): next = .steamInit
+            next = initialStage
+        case (1, 1...3):
+            guard let nativeHint else { return }
+            next = nativeHint
         case (2, 1): next = .desktopGL
         default: return
         }

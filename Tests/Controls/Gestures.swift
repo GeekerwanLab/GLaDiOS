@@ -4,11 +4,12 @@ import XCTest
 @MainActor final class ControlGestures: XCTestCase {
     let app = XCUIApplication()
     private func launch(mode: String = "touch", hidden: Bool = false, swipe: Bool = false,
-                        takeover: Double = 0, lifetime: Bool = false, mac: Bool = false) {
+                        takeover: Double = 0, lifetime: Bool = false, mac: Bool = false,
+                        clientPrompt: Bool = false) {
         continueAfterFailure = false
         app.launchArguments = ["-pointer", mode, "-hidden", hidden ? "YES" : "NO", "-swipe", swipe ? "YES" : "NO"]
         app.launchArguments += ["-takeover", String(takeover), "-lifetime", lifetime ? "YES" : "NO"]
-        app.launchArguments += ["-mac", mac ? "YES" : "NO", "-iDeck.playBar.folded", "NO", "-iDeck.pad.visible", "YES"]
+        app.launchArguments += ["-mac", mac ? "YES" : "NO", "-clientPrompt", clientPrompt ? "YES" : "NO"]
         app.launchEnvironment["MADEIRA_DESKTOP"] = mode == "desktop" ? "1" : "0"
         app.launch()
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -101,6 +102,39 @@ import XCTest
         app.buttons["完成"].tap()
         point(0.56, 0.52).press(forDuration: 0.1, thenDragTo: point(0.82, 0.52))
         XCTAssertGreaterThan(trace()["macLook"] ?? 0, 0)
+        XCTAssertEqual(trace()["down"], 1)
+    }
+
+    func testMacClientPromptLeavesButtonsAvailable() {
+        launch(mac: true, clientPrompt: true)
+        let note = app.buttons["session.bar.help"]
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["session.bar.pad"].exists)
+        XCTAssertEqual(trace()["macPad"], 0)
+        point(0.586, 0.638).tap()
+        XCTAssertEqual(trace()["down"], 1)
+        XCTAssertEqual(trace()["up"], 1)
+        note.tap()
+        let dismiss = app.alerts.buttons["知道了"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 3))
+        dismiss.tap()
+        XCTAssertTrue(note.waitForNonExistence(timeout: 3))
+        app.buttons["session.bar.fold"].tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 3))
+        XCTAssertEqual(trace()["down"], 1)
+        for title in ["继续游戏", "请求退出"] {
+            note.tap()
+            let request = app.alerts.buttons["请求退出游戏…"]
+            XCTAssertTrue(request.waitForExistence(timeout: 3))
+            request.tap()
+            let decision = app.alerts.buttons[title]
+            XCTAssertTrue(decision.waitForExistence(timeout: 3))
+            XCTAssertNil(trace()["macQuit"])
+            decision.tap()
+            XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 3))
+            if title == "继续游戏" { XCTAssertNil(trace()["macQuit"]) }
+        }
+        XCTAssertEqual(trace()["macQuit"], 1)
         XCTAssertEqual(trace()["down"], 1)
     }
 

@@ -106,6 +106,8 @@ func winios_screen_size(_ w: inout Int32, _ h: inout Int32) { w = 1920; h = 1080
 // TOUCH_GATE
 
 final class MetalBackedView: UIView, DeckInputTarget {
+    func canRequestQuit() -> Bool { window?.isKeyWindow == true }
+    func requestQuit() { Trace.hit("macQuit") }
     func setControllerActive(_ active: Bool) { Trace.hit("macPad", value: active ? 1 : 0) }
     func touchKey(_ code: UInt16, characters: String, pressed: Bool) {}
     func touchModifier(_ usage: UInt32, pressed: Bool) {}
@@ -201,11 +203,17 @@ final class ProbeController: UIViewController {
         Trace.label = status
         Trace.hit("ready")
         if params.bool(forKey: "mac") {
+            // The argument domain would override writes made by the toolbar.
+            params.set(params.bool(forKey: "clientPrompt"), forKey: "iDeck.playBar.folded")
+            params.set(true, forKey: "iDeck.pad.visible")
             pad.visible = false
             overlay.isHidden = true
             prefs.select("mac.probe", pointer: true)
             prefs.update(DeckStickTuning())
             DeckMacSession.attach(to: self, input: game)
+            if params.bool(forKey: "clientPrompt") {
+                DeckMacSession.updateService("测试桌面客户端提示", clientPrompt: true)
+            }
         }
         TouchMouseGate.override = .on
         TouchMouseGate.refresh()

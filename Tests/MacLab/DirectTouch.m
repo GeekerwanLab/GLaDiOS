@@ -8,6 +8,15 @@ enum { NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp };
 static BOOL captured, relativeMode, modal, delayed;
 static BOOL AKMouseIsCaptured(void) { return captured; }
 static BOOL DeckModalTouch(id window) { return window && modal; }
+@interface TestApp : NSObject
+@property (weak) id delegate;
+@property NSUInteger requests;
+@end
+@implementation TestApp
+- (void)terminate:(id)sender { ++_requests; }
+- (NSUInteger)applicationShouldTerminate:(id)sender { return 0; }
+@end
+static TestApp *NSApp;
 @protocol DeckSessionBridge <NSObject>
 + (BOOL)separatesTouchHover;
 @end
@@ -47,6 +56,22 @@ int main(void) {
     @autoreleasepool {
         TouchTest *v = [TouchTest new];
         v.isKeyWindow = YES;
+        NSApp = [TestApp new];
+        assert(![v deckCanRequestQuit]);
+        NSApp.delegate = NSApp;
+        assert([v deckCanRequestQuit]);
+        modal = YES;
+        assert(![v deckCanRequestQuit]);
+        modal = NO;
+        [v deckRequestQuit];
+        assert(NSApp.requests == 0);
+        v.isKeyWindow = NO;
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        assert(NSApp.requests == 0);
+        v.isKeyWindow = YES;
+        [v deckRequestQuit];
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        assert(NSApp.requests == 1);
         UITouch *finger = [UITouch new];
         NSSet *t = [NSSet setWithObject:finger];
         assert(![v deckConsumesContact:t]);
@@ -88,6 +113,6 @@ int main(void) {
         assert(!v->_deckFinger && !v->_pressedLeft && v->downs == v->ups);
         finger.type = Indirect;
         assert(![v deckConsumesContact:t] && ![v deckSchedulePress:finger]);
-        puts("PASS: direct touch hover, single click, drag, cancellation, controller and focus loss");
+        puts("PASS: deferred quit and focus checks, direct touch hover, single click, drag, cancellation, controller and focus loss");
     }
 }

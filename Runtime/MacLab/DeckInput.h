@@ -7,6 +7,8 @@ NS_ASSUME_NONNULL_BEGIN
 // Only send events to the view that owns this particular overlay.
 NS_SWIFT_UI_ACTOR
 @protocol DeckInputTarget <NSObject>
+- (BOOL)deckCanRequestQuit NS_SWIFT_NAME(canRequestQuit());
+- (void)deckRequestQuit NS_SWIFT_NAME(requestQuit());
 - (void)deckControllerActive:(BOOL)active NS_SWIFT_NAME(setControllerActive(_:));
 - (void)touchKey:(unsigned short)code characters:(NSString *)characters pressed:(BOOL)down;
 - (void)touchModifier:(unsigned)usage pressed:(BOOL)down;

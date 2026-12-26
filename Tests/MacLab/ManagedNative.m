@@ -21,12 +21,29 @@ const GuestLibrary *gl_library_at(const GuestLinkSet *set, uint64_t address) {
     assert(set == &carried && address == (uintptr_t)running);
     return &carried.libraries[label];
 }
-static void DeckMacRuntimeIssue(int32_t kind, int32_t code) {
-    assert(kind == 10 && code == (available ? 1 : 0));
+#include <pthread.h>
+#include "DeckManagedNative.inc"
+
+@interface DeckMacLaunchObservation : NSObject <DeckLaunchObserver> @end
+@implementation DeckMacLaunchObservation
++ (void)observeDesktopService:(int32_t)kind result:(int32_t)code {
+    assert(kind == DeckServiceSteamClient && code == (available ? 1 : 0));
+    assert(NSThread.isMainThread == (reports < 2));
     ++reports;
     errno = EDOM;
 }
-#include "DeckManagedNative.inc"
+@end
+
+static void *checkWorker(void *context) {
+    @autoreleasepool {
+        bool (*observe)(void) = context;
+        available = NO;
+        assert(!observe() && errno == EAGAIN);
+        available = YES;
+        assert(observe() && errno == EAGAIN);
+    }
+    return NULL;
+}
 
 int main(void) {
     const char *s = "SteamAPI_IsSteamRunning";
@@ -54,5 +71,9 @@ int main(void) {
     available = YES;
     assert(observe() && errno == EAGAIN);
     assert(calls == 2 && reports == 2);
+    pthread_t worker;
+    assert(!pthread_create(&worker, NULL, checkWorker, (void *)observe));
+    assert(!pthread_join(worker, NULL));
+    assert(calls == 4 && reports == 4);
     puts("PASS: managed imports restricted to unique verified exports, original Steam client status and errno");
 }

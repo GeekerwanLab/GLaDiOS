@@ -12,6 +12,8 @@ import UIKit
     override var window: UIWindow? { testWindow }
     var events = [String]()
     private(set) var controllerActive = false
+    func canRequestQuit() -> Bool { false }
+    func requestQuit() { preconditionFailure("unexpected quit") }
     func setControllerActive(_ active: Bool) { controllerActive = active }
     func touchKey(_ code: UInt16, characters: String, pressed: Bool) {
         events.append("key \(code) \(pressed)")
@@ -138,6 +140,59 @@ import UIKit
                 send(button, false)
                 probe.expect(["key \(code) true", "key \(code) false"])
             }
+            input.servicePrompt(true)
+            precondition(input.acceptsPromptTap && !probe.controllerActive)
+
+            // A neutral stick still owns its finger. A swipe can also stop
+            // sending motion before lift. Neither permits a second tap.
+            for stick in ["LS", "RS"] {
+                send(stick, true)
+                precondition(!input.acceptsPromptTap && probe.controllerActive, "stick down at center")
+                send(stick, true, x: 1)
+                precondition(!input.acceptsPromptTap && probe.controllerActive)
+                send(stick, true, x: 0)
+                precondition(!input.acceptsPromptTap && probe.controllerActive, "centered before lift")
+                send("A", true, owner: second)
+                send("A", false, owner: second)
+                precondition(!input.acceptsPromptTap && probe.controllerActive, "stick is still held")
+                send(stick, false)
+                precondition(input.acceptsPromptTap && !probe.controllerActive)
+                let motion = stick == "LS" ? ["key 2 true", "key 2 false"] : []
+                probe.expect(motion + ["key 36 true", "key 36 false"])
+            }
+
+            // A full pad may also contain mouse buttons added in the editor.
+            let right = BCDTouchItem(id: UUID(), x: 0.5, y: 0.3, scale: 0.8, action: .mouseRight, padLink: nil)
+            input.configure(controls + [right])
+            input.send(.mouse(BCDTouchEvent.rightDown))
+            precondition(!input.acceptsPromptTap && probe.controllerActive, "custom button is held")
+            input.send(.mouse(BCDTouchEvent.rightUp))
+            precondition(input.acceptsPromptTap && !probe.controllerActive)
+            probe.expect(["mouse 1 true", "mouse 1 false"])
+
+            // Neither releasing a second owner nor losing a swipe vector
+            // releases a custom button held by another contact.
+            input.send(.mouse(BCDTouchEvent.rightDown))
+            input.send(.mouse(BCDTouchEvent.rightDown))
+            send("RS", true)
+            input.send(.mouse(BCDTouchEvent.rightUp))
+            send("RS", false)
+            precondition(!input.acceptsPromptTap && probe.controllerActive)
+            input.releaseButtons()
+            precondition(input.acceptsPromptTap && !probe.controllerActive)
+            input.send(.mouse(BCDTouchEvent.rightUp))
+            probe.expect(["mouse 1 true", "mouse 1 false"])
+            input.configure(controls)
+            send("RT", true)
+            precondition(!input.acceptsPromptTap && probe.controllerActive)
+            send("A", true, owner: second)
+            send("RT", false)
+            precondition(probe.controllerActive)
+            send("A", false, owner: second)
+            precondition(input.acceptsPromptTap && !probe.controllerActive)
+            probe.expect(["mouse 0 true", "key 36 true", "mouse 0 false", "key 36 false"])
+            input.servicePrompt(false)
+            precondition(!input.acceptsPromptTap && probe.controllerActive)
             send("LS", true, y: 1)
             send("LS", true, x: 1)
             send("LS", false)

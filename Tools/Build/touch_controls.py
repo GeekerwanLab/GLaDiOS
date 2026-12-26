@@ -12,7 +12,13 @@ def pad_state(code):
     if (code.count(end) != 1 or code.count("struct TouchGamepadState {") != 1
             or code.count("struct TouchPadSurface: UIViewRepresentable {") != 1):
         raise ValueError("Unexpected touch gamepad input boundary")
-    return code[:code.index(end)] + "// UIKit delivery: App/Integration/DeckPadSurface.swift\n"
+    return code[:code.index(end)] + """
+// A finger may still own a centered stick or a stationary swipe.
+extension TouchGamepadState {
+    var hasActiveTouches: Bool { !holds.isEmpty }
+}
+// UIKit delivery: App/Integration/DeckPadSurface.swift
+"""
 
 
 def layer(code):

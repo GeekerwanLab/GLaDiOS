@@ -92,7 +92,7 @@ static void *hook(const char *name) {
     # to the host libc++ allocator. Only affect a generic launch and keep
     # the original lookup when the client has no linked system provider.
     resolve = 'static bool resolve(const char *symbol, int ordinal, bool weak, bool lazy, uint64_t *value, void *context) {'
-    change(guest, resolve, '#include "DeckCppOperators.inc"\n#include "DeckSteamStatus.inc"\n' + resolve)
+    change(guest, resolve, '#include "DeckCppOperators.inc"\n#include "DeckSteamStatus.inc"\n#include "DeckMonoImports.inc"\n' + resolve)
     change(guest, '''    if (!pointer && binder && gl_lookup(binder->set,binder->image,binder->path,ordinal,symbol,&own_value,NULL)) {
         *value=own_value; return true;''', '''    const char *provider = NULL;
     if (!pointer && binder && gl_lookup(binder->set,binder->image,binder->path,ordinal,symbol,&own_value,&provider)) {
@@ -100,8 +100,13 @@ static void *hook(const char *name) {
             void *linked = DeckLinkedOperator(binder,ordinal,provider,symbol);
             if (linked) own_value = (uintptr_t)linked;
         }
-        if (ordinal > 0 && [native_profile_identifier isEqualToString:@"steam-macos"])
-            own_value = DeckNativeService(binder,ordinal,symbol,provider,own_value);
+        if ([native_profile_identifier isEqualToString:@"steam-macos"]) {
+            uint64_t bound = DeckMonoDirectImport(binder,symbol,provider,own_value);
+            if (own_value && !bound && !weak) return false;
+            own_value = bound;
+            if (ordinal > 0)
+                own_value = DeckNativeService(binder,ordinal,symbol,provider,own_value);
+        }
         *value=own_value; return true;''')
     adopt = '        ng_operator_new_adopt(own[0],own[1],own[2],own[3],own[4]);'
     change(guest, adopt,
