@@ -101,6 +101,25 @@ extension SteamMacCheck {
                            uncompressedSize: 7 << 20)])
         try await probe(flat, [invalid], nil)
         precondition(requests.isEmpty)
+        // Missing and ambiguous plists never reach the chunk reader. Cancel
+        // inside the lookup task so the test cannot race the file scan.
+        for files in [[universal], [info, info]] {
+            let manifest = DepotManifest(depotID: 1, manifestGID: 4, creationTime: 0,
+                                         totalUncompressedSize: 0, totalCompressedSize: 0, files: files)
+            for cancel in [false, true] {
+                let lookup = Task {
+                    if cancel { withUnsafeCurrentTask { $0?.cancel() } }
+                    return try await DeckMacProbe.inspect(.application(bundle), manifests: [manifest]) { _, _ in
+                        preconditionFailure("missing or ambiguous plist must not issue a request")
+                    }
+                }
+                do {
+                    _ = try await lookup.value
+                    preconditionFailure("missing or ambiguous plist")
+                } catch is CancellationError where cancel {
+                } catch DeckMacProbe.Failure.unknown where !cancel {}
+            }
+        }
         var context = DepotManifest(depotID: 2, manifestGID: 3, creationTime: 0,
                                     totalUncompressedSize: 0, totalCompressedSize: 0)
         context.files = [file("game",x64)]

@@ -110,7 +110,7 @@ enum MadeiraConfig {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: root) }
-        try testFiles(root)
+        try await testFiles(root)
         try testDLC(app, in: root)
         try testLibrary(in: root)
         try testJIT(in: root)
