@@ -36,12 +36,18 @@ PRE_INIT = frozenset({"SteamAPI_IsSteamRunning", "SteamAPI_RestartAppIfNecessary
                       "SteamInternal_SteamAPI_Init", "SteamAPI_ManualDispatch_Init"})
 INITIALIZERS = PRE_INIT - {"SteamAPI_IsSteamRunning", "SteamAPI_RestartAppIfNecessary",
                             "SteamAPI_ManualDispatch_Init"}
-# Only POD notifications without embedded strings, credentials, or pointers.
-# CallbackMsg_t is copied field-by-field. The SDK owns every host payload.
-CALLBACKS = frozenset({101, 102, 103, 113, 143, 163, 331, 504, 701, 702, 703, 704,
-                       705, 714, 1005, 1101, 1102, 1103, 1108, 1112, 1309, 1311,
-                       1321, 1322, 1323, 1324, 3401, 3402, 3405, 3406, 3407,
-                       3418, 3420, 2801, 2802, 4701, 4702, 5701, 5702, 5703})
+# Exact packed byte counts on the verified Darwin SDKs. This transport
+# cannot carry pointer-bearing events, login messages, chat, auth sessions,
+# networking payloads, remote files, or arbitrary SteamAPICall_t results.
+CALLBACKS = {
+    101: 1, 102: 8, 103: 4,  # server connection status
+    703: 16, 704: 1,         # call completion and shutdown
+    1005: 4,                 # DLC status
+    1101: 20, 1108: 8, 1112: 12,  # user stats, unload, global stats
+    2801: 8, 2802: 8,       # controller connections
+    3401: 280,               # result for a tracked Workshop query
+}
+RESULTS = frozenset({1101, 1112, 3401})
 
 
 class USBError(Exception):
@@ -164,6 +170,7 @@ class Session:
         self.observed = set()
         self.count = self.frames = 0
         self.last_check = 0.0
+        self.online = None
 
     def invoke(self, name, result, types, *args):
         require(name in METHODS and len(args) == len(types))
@@ -199,15 +206,20 @@ class Session:
             self.pipe = self.invoke("SteamAPI_GetHSteamPipe", I32, [])
             self.user = self.invoke("SteamAPI_GetHSteamUser", I32, [])
             require(self.pipe > 0 and self.user > 0, "Missing client pipe or user")
-            online = self.invoke("SteamAPI_ISteamUser_BLoggedOn", BOOL, [PTR], user)
+            self.online = self.invoke("SteamAPI_ISteamUser_BLoggedOn", BOOL, [PTR], user)
             self.report("Steam verified game and subscription. " +
-                        ("BLoggedOn true." if online else "BLoggedOn false."))
+                        ("BLoggedOn true." if self.online else "BLoggedOn false."))
             count = self.invoke("SteamAPI_ISteamApps_GetDLCCount", I32, [PTR], apps)
             require(0 <= count <= 4096)
             for index in range(count):
                 ok, dlc = self.dlc(apps, index, 256)
                 if ok:
                     self.apps.add(struct.unpack_from("<I", dlc)[0])
+        else:
+            online = self.invoke("SteamAPI_ISteamUser_BLoggedOn", BOOL, [PTR], user)
+            if self.online != online:
+                self.report("Client connection changed. " + ("BLoggedOn true." if online else "BLoggedOn false."))
+                self.online = online
         self.verified = True
         self.last_check = time.monotonic()
 
@@ -357,18 +369,32 @@ class Session:
                          C.byref(available), buf, capacity)
         return ok, struct.pack("<I?", key.value, available.value) + buf.value[:capacity-1] + b"\0" if ok else b""
 
+    def payload_in_scope(self, code, payload):
+        if code not in CALLBACKS or len(payload) != CALLBACKS[code]:
+            return False
+        if code == 1005:
+            return struct.unpack("<I", payload)[0] in self.apps
+        if code in (1101, 1112) and struct.unpack_from("<Q", payload)[0] != self.app:
+            return False
+        if code in (1101, 1108):
+            return struct.unpack_from("<Q", payload, len(payload) - 8)[0] == self.steam_id
+        if code == 3401:
+            return struct.unpack_from("<Q", payload)[0] in self.queries
+        return code != 703
+
     def accept_callback(self, code, payload):
-        # A SteamAPICallCompleted_t only tells us that another payload can
-        # be retrieved. Filter that payload *before* offering the completion
-        # to the game. Unrelated events do not terminate the active client.
+        # A SteamAPICallCompleted_t is a notification, not the result.
+        # Authorize just one read of its exact handle, type and byte count.
         self.outstanding = None
         if code != 703:
-            return code in CALLBACKS
-        if len(payload) != 16:
+            return self.payload_in_scope(code, payload)
+        if len(payload) != CALLBACKS[703]:
             return False
         handle, kind, size = struct.unpack("<QiI", payload)
-        if not handle or kind == 703 or kind not in CALLBACKS or not 0 < size < MAX_DATA:
-            self.report("Filtered unsupported Steam callback type " + str(kind))
+        if not handle or kind not in RESULTS or size != CALLBACKS[kind]:
+            if kind not in self.observed:
+                self.report("Filtered unsupported Steam callback type " + str(kind))
+                self.observed.add(kind)
             return False
         self.outstanding = (handle, kind, size)
         return True
@@ -384,8 +410,8 @@ class Session:
                 if not ok:
                     return False, b""
                 self.pending = True
-                if msg.code in CALLBACKS and msg.user in (0, self.user):
-                    require(0 <= msg.length <= MAX_DATA - 8 and (msg.payload or not msg.length))
+                if (msg.code in CALLBACKS and msg.length == CALLBACKS[msg.code] and
+                        msg.user in (0, self.user) and msg.payload):
                     payload = C.string_at(msg.payload, msg.length)
                     if not self.accept_callback(msg.code, payload):
                         self.free_callback()
@@ -401,7 +427,9 @@ class Session:
             failed, buf = BOOL(True), C.create_string_buffer(size)
             ok = self.invoke(name, BOOL, [I32, U64, PTR, I32, I32, PTR], ref, index, buf, size, expected,
                              C.byref(failed))
-            return ok, struct.pack("<?", failed.value) + buf.raw
+            if not ok or failed.value or not self.payload_in_scope(expected, buf.raw):
+                return False, b"\1" + bytes(size)
+            return True, b"\0" + buf.raw
         obj = self.lookup(name, ref)
         require(not expected)
         if name.endswith("_SetWarningMessageHook"):

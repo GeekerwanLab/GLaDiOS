@@ -157,8 +157,41 @@ class USBTests(unittest.TestCase):
         for values in [(2, 12, 20, 1101), (2, 11, 21, 1101), (2, 11, 20, 1102)]:
             with self.assertRaises(USBError):
                 s.buffered("SteamAPI_ManualDispatch_GetAPICallResult", values, b"")
-        self.assertTrue(s.accept_callback(1101, b""))
+        s.steam_id = 17
+        self.assertFalse(s.accept_callback(1101, b""))
+        self.assertTrue(s.accept_callback(1101, struct.pack("<QiQ", s.app, 1, 17)))
+        self.assertFalse(s.accept_callback(1101, struct.pack("<QiQ", s.app, 1, 18)))
+        self.assertFalse(s.accept_callback(1101, struct.pack("<QiQ", 300, 1, 17)))
+        self.assertFalse(s.accept_callback(1108, struct.pack("<Q", 15)))
+        self.assertFalse(s.accept_callback(1005, struct.pack("<I", 301)))
+        self.assertFalse(s.accept_callback(3401, bytes(280)))
+        self.assertFalse(s.accept_callback(703, struct.pack("<QiI", 1, 1101, 19)))
         self.assertIsNone(s.outstanding)
+
+    def test_only_current_results_cross_the_wire(self):
+        import ctypes
+        from steam_usb_host import CALLBACKS, RESULTS
+        self.assertFalse(set(CALLBACKS).intersection({143, 163, 1103, 1309, 2101, 4701}))
+        self.assertTrue(RESULTS.issubset(CALLBACKS))
+        s = Session(None, 2868840, 0, lambda _: None)
+        s.manual = s.verified = s.pending = True
+        s.pipe, s.steam_id = 4, 101
+        for ok, failure, game, player, allowed in [
+                (False, False, s.app, 101, False), (True, True, s.app, 101, False),
+                (True, False, 12, 101, False), (True, False, s.app, 202, False),
+                (True, False, s.app, 101, True)]:
+            body = struct.pack("<QiQ", game, 1, player)
+            def request(name, result, types, pipe, handle, buffer, size, kind, failed):
+                ctypes.memmove(buffer, body, len(body))
+                ctypes.cast(failed, ctypes.POINTER(ctypes.c_bool))[0] = failure
+                return ok
+            s.invoke = request
+            self.assertTrue(s.accept_callback(703, struct.pack("<QiI", 7, 1101, 20)))
+            method = "SteamAPI_ManualDispatch_GetAPICallResult"
+            result, data = s.buffered(method, [4, 7, 20, 1101], b"")
+            self.assertEqual((result, data), (allowed, b"\0"+body if allowed else b"\1"+bytes(20)))
+            with self.assertRaises(USBError):
+                s.buffered(method, [4, 7, 20, 1101], b"")
 
     def test_workshop_reads_are_scoped(self):
         s = Session(None, 3117820, 0, lambda _: None)
