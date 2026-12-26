@@ -21,7 +21,7 @@ from engine_snapshot import snapshot
 from private_assets import ensure
 
 SCRIPTS = ('sync_inputs.py', 'build_lock.py', 'engine_files.py', 'engine_snapshot.py',
-           'pack_engine.py', 'private_assets.py')
+           'pack_engine.py', 'exclusive_copy.py', 'private_assets.py')
 ORIGIN = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)GeekerwanLab/(?:GLaDiOS|iDeck)(?:\.git)?/?', re.I)
 OWNER = '# iDeck private input publisher v1'
 ZERO = '0' * 40

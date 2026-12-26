@@ -2,7 +2,6 @@
 import hashlib
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import time
@@ -18,9 +17,11 @@ PUBLIC = RELEASES_BASE + "v0.1.1023-iv/"
 if __package__:
     from . import engine_download
     from .build_lock import read_lock
+    from .exclusive_copy import copy_exclusive
 else:
     import engine_download
     from build_lock import read_lock
+    from exclusive_copy import copy_exclusive
 
 ENGINE_TAG = read_lock().tag
 
@@ -48,11 +49,14 @@ def _verify(path, expected):
 def _publish(src: Path, dst: Path) -> None:
     try:
         os.link(src, dst)
+        return
     except FileExistsError:
         raise
     except OSError:
-        with src.open("rb") as reader, dst.open("xb") as writer:
-            shutil.copyfileobj(reader, writer, 1024 * 1024)
+        pass
+
+    # Match open("xb") permissions, subject to the current umask.
+    copy_exclusive(src, dst, mode=0o666, chunk_size=1024 * 1024)
 
 
 def _fetch(path, expected, engine=False, *, url=None):
@@ -98,7 +102,7 @@ def _fetch(path, expected, engine=False, *, url=None):
         _verify(partial, expected)
         partial.chmod(0o600)
         try:
-            _publish(partial, path)  # Publish atomically without replacing another process's input.
+            _publish(partial, path)  # Never replace another process's input.
         except FileExistsError:
             _verify(path, expected)
 
