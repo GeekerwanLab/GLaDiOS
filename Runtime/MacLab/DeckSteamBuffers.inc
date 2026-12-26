@@ -111,6 +111,13 @@ static bool usb_SteamAPI_ISteamUserStats_GetStatFloat(void *stats, const char *k
     return DeckUSBStat(op_SteamAPI_ISteamUserStats_GetStatFloat, stats, key, out, sizeof *out);
 }
 
+static bool usb_SteamAPI_ISteamUserStats_GetGlobalStatInt64(void *stats, const char *key, int64_t *out) {
+    return DeckUSBStat(op_SteamAPI_ISteamUserStats_GetGlobalStatInt64, stats, key, out, sizeof *out);
+}
+static bool usb_SteamAPI_ISteamUserStats_GetGlobalStatDouble(void *stats, const char *key, double *out) {
+    return DeckUSBStat(op_SteamAPI_ISteamUserStats_GetGlobalStatDouble, stats, key, out, sizeof *out);
+}
+
 // Desktop warnings can contain local paths. Register only a Mac-side
 // diagnostic sink and never send a function pointer or raw text over USB.
 typedef void (*DeckUSBWarning)(int32_t, const char *);

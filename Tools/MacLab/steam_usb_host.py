@@ -259,6 +259,8 @@ class Session:
             require(inputs[1] in self.subscriptions, "Unknown Workshop item")
         if name.startswith("SteamAPI_ISteamInput_Get") and name.endswith("Handle"):
             require(0 < len(inputs[1]) <= 255, "Invalid action name")
+        if name == "SteamAPI_ISteamUserStats_RequestGlobalStats":
+            require(0 <= inputs[1] <= 60, "Invalid global history window")
         if name.endswith("_RequestUserStats"):
             require(inputs[1] == self.steam_id)
         if name.endswith("_GetAchievementName"):
@@ -404,7 +406,8 @@ class Session:
             return code, buf.value[:index-1] + b"\0"
         require(not size and not index)
         (key,) = text_args(data, 1)
-        kind = {"GetAchievement": BOOL, "GetStatInt32": I32, "GetStatFloat": C.c_float}[name.split("_")[-1]]
+        kind = {"GetAchievement": BOOL, "GetStatInt32": I32, "GetStatFloat": C.c_float,
+                "GetGlobalStatInt64": C.c_int64, "GetGlobalStatDouble": C.c_double}[name.split("_")[-1]]
         out = kind()
         ok = self.invoke(name, BOOL, [PTR, CSTR, PTR], obj, key, C.byref(out))
         return ok, bytes(out) if ok else b""

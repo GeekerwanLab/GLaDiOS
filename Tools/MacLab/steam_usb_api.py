@@ -86,15 +86,23 @@ for interface, functions in {
               "IsOverlayEnabled": "b", "BOverlayNeedsPresent": "b", "IsSteamRunningInVR": "b",
               "IsSteamInBigPictureMode": "b", "IsSteamRunningOnSteamDeck": "b",
               "IsSteamChinaLauncher": "b", "IsVRHeadsetStreamingEnabled": "b"},
-    "UserStats": {"RequestCurrentStats": "b", "GetNumAchievements": "u",
+    "UserStats": {"RequestCurrentStats": "b", "RequestGlobalStats": "qi", "GetNumAchievements": "u",
                   "GetAchievementName": "su", "GetAchievementDisplayAttribute": "sss",
                   "GetAchievementIcon": "is", "RequestUserStats": "qq"},
-    "RemoteStorage": {"IsCloudEnabledForAccount": "b", "IsCloudEnabledForApp": "b"},
+    "RemoteStorage": {"IsCloudEnabledForAccount": "b"},
     "UGC": {"GetNumSubscribedItems": "u", "GetItemState": "uq"},
     "RemotePlay": {"GetSessionCount": "u"},
 }.items():
     for name, signature in functions.items():
         CALLS["SteamAPI_ISteam" + interface + "_" + name] = signature[0] + "h" + signature[1:]
+
+# These operations are disabled on the iPad. They are not wire operations.
+# Never dereference, log or export a path, a file buffer or a presence string.
+DISABLED = {
+    "SteamAPI_ISteamRemoteStorage_IsCloudEnabledForApp": "bh",
+    "SteamAPI_ISteamRemoteStorage_FileWrite": "bhspi",
+    "SteamAPI_ISteamFriends_SetRichPresence": "bhss",
+}
 
 # Methods whose output buffers or callback lifetimes need dedicated adapters.
 SPECIAL = (
@@ -106,9 +114,10 @@ SPECIAL = (
     "SteamAPI_ISteamApps_BGetDLCDataByIndex", "SteamAPI_ISteamApps_GetCurrentBetaName",
     "SteamAPI_ISteamApps_GetLaunchCommandLine", "SteamAPI_ISteamUserStats_GetAchievement",
     "SteamAPI_ISteamUserStats_GetStatInt32", "SteamAPI_ISteamUserStats_GetStatFloat",
+    "SteamAPI_ISteamUserStats_GetGlobalStatInt64", "SteamAPI_ISteamUserStats_GetGlobalStatDouble",
 )
 METHODS = tuple(CALLS) + SPECIAL
-FINGERPRINT = hashlib.sha256(json.dumps([CALLS, SPECIAL], separators=(",", ":")).encode()).digest()
+FINGERPRINT = hashlib.sha256(json.dumps([CALLS, SPECIAL, DISABLED], separators=(",", ":")).encode()).digest()
 
 
 def emit(destination: Path) -> None:
@@ -121,6 +130,13 @@ def emit(destination: Path) -> None:
     for app, (_, digest) in GAMES.items():
         code.append(f'        case {app}: return "{digest}";')
     code += ["        default: return NULL;", "    }", "}"]
+    for name, (result, *signature) in DISABLED.items():
+        assert result == "b" and name not in METHODS
+        types = {**TYPES, "p": "const void *"}
+        args = ", ".join(f"{types[t]} a{i}" for i, t in enumerate(signature))
+        code.append(f"static bool usb_{name}({args}) {{")
+        code += [f"    (void)a{i};" for i in range(len(signature))]
+        code.extend(["    return false;", "}"])
     for name, (result, *signature) in CALLS.items():
         args = ", ".join(f"{TYPES[t]} a{i}" for i, t in enumerate(signature)) or "void"
         code += [f"static {TYPES[result]} usb_{name}({args}) {{", "    DeckUSBPacket p = {0};"]
@@ -140,6 +156,6 @@ def emit(destination: Path) -> None:
             code.append(f"    return ({TYPES[result]})p.result;")
         code.append("}")
     code += ['#include "DeckSteamBuffers.inc"', "static void *DeckUSBExport(const char *name) {"]
-    code += [f'    if (!strcmp(name, "{name}")) return (void *)usb_{name};' for name in METHODS]
+    code += [f'    if (!strcmp(name, "{name}")) return (void *)usb_{name};' for name in (*METHODS, *DISABLED)]
     code += ["    return NULL;", "}", ""]
     destination.write_text("\n".join(code))

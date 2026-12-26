@@ -55,7 +55,32 @@ class USBTests(unittest.TestCase):
             path = Path(folder) / "table.inc"
             api.emit(path)
             text = path.read_text()
-        self.assertEqual(re.findall(r'if \(!strcmp\(name, "(\w+)"\)\)', text), list(api.METHODS))
+        self.assertEqual(re.findall(r'if \(!strcmp\(name, "(\w+)"\)\)', text), [*api.METHODS, *api.DISABLED])
+        for name in api.DISABLED:
+            self.assertNotIn(name, api.METHODS)
+            body = text.split(f"static bool usb_{name}(", 1)[1].split("}", 1)[0]
+            self.assertNotIn("DeckUSB", body)
+            self.assertIn("return false;", body)
+
+    def test_read_only_stats(self):
+        s = Session(None, 2868840, 0, lambda _: None)
+        ref = s.remember("steamuserstats", 880)
+        s.verified = True
+        req = "SteamAPI_ISteamUserStats_RequestGlobalStats"
+        with patch("steam_usb_host.time.monotonic", return_value=1):
+            s.invoke = lambda *_: self.fail("unsupported request called the client")
+            for days in (61, (1 << 64) - 1):
+                with self.assertRaises(USBError):
+                    s.dispatch(req, [ref, days, 0, 0], b"")
+            for name in api.DISABLED:
+                with self.assertRaises(USBError):
+                    s.dispatch(name, [ref, 0, 0, 0], b"")
+            s.invoke = lambda *_: 77
+            self.assertEqual(s.dispatch(req, [ref, 60, 0, 0], b""), (77, b""))
+            s.invoke = lambda *_: False
+            for kind in ("Int64", "Double"):
+                method = "SteamAPI_ISteamUserStats_GetGlobalStat" + kind
+                self.assertEqual(s.dispatch(method, [ref, 0, 0, 0], b"count\0"), (False, b""))
 
     def test_bad_request_never_invokes_sdk(self):
         session = Session(None, 457140, 0, lambda _: None)
