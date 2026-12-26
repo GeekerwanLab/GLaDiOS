@@ -74,9 +74,9 @@ final class DeckDownloadedFile: Sendable {
             let stamp = try DeckFileStamp.read(file.fileDescriptor)
             guard !stamp.directory, stamp.size > 0 else { throw DeckFileError.message("服务器返回了空文件。") }
             var hash = SHA256()
-            while let block = try file.read(upToCount: 256 << 10), !block.isEmpty {
+            try DeckFileRoot.forEachChunk(of: file, sizeHint: stamp.size) { block in
                 if canceled() { throw CancellationError() }
-                hash.update(data: block)
+                hash.update(bufferPointer: block)
             }
             guard try DeckFileStamp.read(file.fileDescriptor) == stamp else { throw DeckFileError.changed }
             self.url = target
@@ -96,9 +96,9 @@ final class DeckDownloadedFile: Sendable {
         try batch.file(folder.child(name), size: size) { output in
             var hash = SHA256()
             var count: Int64 = 0
-            while let block = try file.read(upToCount: 256 << 10), !block.isEmpty {
+            try DeckFileRoot.forEachChunk(of: file, sizeHint: size) { block in
                 try Task.checkCancellation()
-                hash.update(data: block)
+                hash.update(bufferPointer: block)
                 try output.write(contentsOf: block)
                 count += Int64(block.count)
                 batch.progress(count)
