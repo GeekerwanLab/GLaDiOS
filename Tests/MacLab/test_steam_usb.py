@@ -107,6 +107,22 @@ class USBTests(unittest.TestCase):
         self.assertTrue(s.accept_callback(1101, b""))
         self.assertIsNone(s.outstanding)
 
+    def test_workshop_reads_are_scoped(self):
+        s = Session(None, 3117820, 0, lambda _: None)
+        ref = s.remember("steamugc", 504)
+        s.steam_id = 23
+        s.invoke = lambda *_: self.fail("out-of-scope query reached desktop")
+        name = "SteamAPI_ISteamUGC_CreateQueryUserUGCRequest"
+        for account, kind, creator, consumer, page in [(42, 6, s.app, s.app, 1), (23, 1, s.app, s.app, 1),
+                                                      (23, 6, 5, s.app, 1), (23, 6, 0, 5, 1),
+                                                      (23, 6, 0, s.app, 0)]:
+            body = struct.pack("<IiiiIII", account, kind, -1, 0, creator, consumer, page)
+            status, payload = s.buffered(name, [ref, 0, 0, 0], body)
+            self.assertEqual((status, payload), ((1 << 64) - 1, b""))
+        self.assertFalse(s.queries)
+        self.assertNotIn("SteamAPI_ISteamUGC_DownloadItem", api.METHODS)
+        self.assertNotIn("SteamAPI_ISteamUGC_SubscribeItem", api.METHODS)
+
     def test_invalid_transport(self):
         for packet in (REQUEST.pack(65535, 0, 0, 0, 0, 0), REQUEST.pack(1, MAX_DATA+1, 0, 0, 0, 0),
                        b"short", REQUEST.pack(0, 4, 0, 0, 0, 0) + b"bad\0"):

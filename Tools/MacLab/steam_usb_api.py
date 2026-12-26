@@ -34,6 +34,13 @@ CALLS = {
     "SteamAPI_GetHSteamPipe": "i",
     "SteamAPI_RunCallbacks": "v",
     "SteamAPI_ReleaseCurrentThreadMemory": "v",
+    "SteamAPI_SteamNetworkingUtils_SteamAPI_v004": "h",
+    "SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess": "vh",
+    "SteamAPI_ISteamInput_Init": "bhb",
+    "SteamAPI_ISteamInput_Shutdown": "bh",
+    "SteamAPI_ISteamInput_RunFrame": "vhb",
+    "SteamAPI_ISteamUGC_SendQueryUGCRequest": "qhq",
+    "SteamAPI_ISteamUGC_ReleaseQueryUGCRequest": "bhq",
     "SteamInternal_FindOrCreateUserInterface": "his",
     "SteamInternal_FindOrCreateGameServerInterface": "his",
     "SteamInternal_CreateInterface": "hs",
@@ -89,6 +96,8 @@ for interface, functions in {
 # Methods whose output buffers or callback lifetimes need dedicated adapters.
 SPECIAL = (
     "SteamInternal_SteamAPI_Init", "SteamAPI_InitFlat",
+    "SteamAPI_ISteamClient_SetWarningMessageHook", "SteamAPI_ISteamUtils_SetWarningMessageHook",
+    "SteamAPI_ISteamInput_GetConnectedControllers", "SteamAPI_ISteamUGC_CreateQueryUserUGCRequest",
     "SteamAPI_ManualDispatch_GetNextCallback", "SteamAPI_ManualDispatch_GetAPICallResult",
     "SteamAPI_ISteamApps_BGetDLCDataByIndex", "SteamAPI_ISteamApps_GetCurrentBetaName",
     "SteamAPI_ISteamApps_GetLaunchCommandLine", "SteamAPI_ISteamUserStats_GetAchievement",

@@ -122,6 +122,9 @@ class Session:
         self.isolate = isolate
         self.initialized = self.verified = self.manual = self.pending = False
         self.outstanding = None
+        self.queries = {}
+        self.warning_sinks = {}
+        self.input = None
         self.interfaces = {}
         self.apps = {app}
         self.pipe = self.user = self.steam_id = 0
@@ -255,6 +258,8 @@ class Session:
             require(inputs[1] == self.steam_id)
         if name.endswith("_GetAchievementName"):
             require(inputs[1] < 100000)
+        if name in ("SteamAPI_ISteamUGC_SendQueryUGCRequest", "SteamAPI_ISteamUGC_ReleaseQueryUGCRequest"):
+            require(self.queries.get(inputs[1]) == inputs[0], "Unknown Workshop query")
         if name == "SteamAPI_ManualDispatch_RunFrame":
             self.check_pipe(args[0])
             self.frames += 1
@@ -266,7 +271,15 @@ class Session:
         if result == "h":
             kind = (interface_kind(inputs[-1]) if client_getter or name.startswith("SteamInternal_") else
                     name.removeprefix("SteamAPI_").split("_")[0].lower())
+        if name == "SteamAPI_Shutdown":
+            self.release_resources()
         value = self.invoke(name, TYPES[result], [TYPES[t] for t in sig], *inputs)
+        if name == "SteamAPI_ISteamInput_Init" and value:
+            self.input = inputs[0]
+        if name == "SteamAPI_ISteamInput_Shutdown" and value:
+            self.input = None
+        if name == "SteamAPI_ISteamUGC_ReleaseQueryUGCRequest" and value:
+            self.queries.pop(inputs[1], None)
         if name in INITIALIZERS and value:
             self.initialized = True
             self.verify()
@@ -336,6 +349,36 @@ class Session:
             return ok, struct.pack("<?", failed.value) + buf.raw
         obj = self.lookup(name, ref)
         require(not expected)
+        if name.endswith("_SetWarningMessageHook"):
+            require(index in (0, 1) and not size and not data)
+            # A paired Mac never runs an iPad code pointer. Do not convert
+            # the text parameter to a Python string or echo it into a log.
+            sink = C.CFUNCTYPE(None, I32, PTR)(lambda level, message: None) if index else None
+            self.invoke(name, None, [PTR, PTR], obj, sink)
+            self.warning_sinks[name] = (obj, sink)
+            return 0, b""
+        if name == "SteamAPI_ISteamInput_GetConnectedControllers":
+            require(not (index or size or data))
+            handles = (U64 * 16)()
+            count = self.invoke(name, I32, [PTR, PTR], obj, handles)
+            require(0 <= count <= 16)
+            return count, bytes(handles)[:8 * count]
+        if name == "SteamAPI_ISteamUGC_CreateQueryUserUGCRequest":
+            require(not (index or size) and len(data) == 28)
+            account, which, match, order, creator, consumer, page = struct.unpack("<IiiiIII", data)
+            # Permit only the signed-in user's subscribed items for this
+            # verified game. Downloads, file paths and mutations stay out.
+            if (account != self.steam_id & 0xffffffff or which != 6 or
+                    creator not in (0, self.app) or consumer != self.app or
+                    not 1 <= page <= 32 or not -1 <= match <= 13 or
+                    not 0 <= order <= 6 or len(self.queries) >= 16):
+                self.report("Refused out-of-scope Workshop query")
+                return UINT64, b""
+            handle = self.invoke(name, U64, [PTR, U32, I32, I32, I32, U32, U32, U32],
+                                 obj, account, which, match, order, creator, consumer, page)
+            if handle != UINT64:
+                self.queries[handle] = obj
+            return handle, b""
         if name == "SteamAPI_ISteamApps_BGetDLCDataByIndex":
             require(not data)
             return self.dlc(obj, index, size)
@@ -373,7 +416,9 @@ class Session:
                     self.count += 1
                 else:
                     require(not any(args) and re.fullmatch(rb"Steam(?:API|Internal)_[A-Za-z0-9_]{1,104}\0", data))
-                    self.report("Unavailable " + data[:-1].decode("ascii"))
+                    if data not in self.observed:
+                        self.observed.add(data)
+                        self.report("Unavailable " + data[:-1].decode("ascii"))
                     code, result = 0, b""
                 require(len(result) <= MAX_DATA)
                 link.sendall(REPLY.pack(op, len(result), code & UINT64) + result)
@@ -382,8 +427,21 @@ class Session:
         finally:
             self.close()
 
-    def close(self):
+    def release_resources(self):
         self.free_callback()
+        for handle, obj in self.queries.items():
+            self.invoke("SteamAPI_ISteamUGC_ReleaseQueryUGCRequest", BOOL, [PTR, U64], obj, handle)
+        self.queries.clear()
+        if self.input:
+            self.invoke("SteamAPI_ISteamInput_Shutdown", BOOL, [PTR], self.input)
+            self.input = None
+        for name, (obj, sink) in self.warning_sinks.items():
+            if sink:
+                self.invoke(name, None, [PTR, PTR], obj, None)
+        self.warning_sinks.clear()
+
+    def close(self):
+        self.release_resources()
         if self.initialized:
             self.invoke("SteamAPI_Shutdown", None, [])
             self.initialized = self.verified = False

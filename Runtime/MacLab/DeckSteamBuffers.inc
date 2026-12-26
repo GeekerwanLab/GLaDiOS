@@ -110,3 +110,31 @@ static bool usb_SteamAPI_ISteamUserStats_GetStatInt32(void *stats, const char *k
 static bool usb_SteamAPI_ISteamUserStats_GetStatFloat(void *stats, const char *key, float *out) {
     return DeckUSBStat(op_SteamAPI_ISteamUserStats_GetStatFloat, stats, key, out, sizeof *out);
 }
+
+// Desktop warnings can contain local paths. Register only a Mac-side
+// diagnostic sink and never send a function pointer or raw text over USB.
+typedef void (*DeckUSBWarning)(int32_t, const char *);
+static void usb_SteamAPI_ISteamClient_SetWarningMessageHook(void *client, DeckUSBWarning callback) {
+    DeckUSBPacket p = { .arg = {DeckUSBHandle(client), callback != NULL} };
+    DeckUSBInvoke(op_SteamAPI_ISteamClient_SetWarningMessageHook, &p);
+}
+static void usb_SteamAPI_ISteamUtils_SetWarningMessageHook(void *utils, DeckUSBWarning callback) {
+    DeckUSBPacket p = { .arg = {DeckUSBHandle(utils), callback != NULL} };
+    DeckUSBInvoke(op_SteamAPI_ISteamUtils_SetWarningMessageHook, &p);
+}
+
+static int32_t usb_SteamAPI_ISteamInput_GetConnectedControllers(void *input, uint64_t *handles) {
+    DeckUSBPacket p = { .arg = {DeckUSBHandle(input)} };
+    if (!handles || !DeckUSBInvoke(op_SteamAPI_ISteamInput_GetConnectedControllers, &p) ||
+        p.result > 16 || p.length != p.result * sizeof *handles) return 0;
+    memcpy(handles, p.data, p.length);
+    return (int32_t)p.result;
+}
+
+static uint64_t usb_SteamAPI_ISteamUGC_CreateQueryUserUGCRequest(void *ugc, uint32_t account,
+        int32_t list, int32_t kind, int32_t order, uint32_t creator, uint32_t consumer, uint32_t page) {
+    uint32_t fields[] = {account, (uint32_t)list, (uint32_t)kind, (uint32_t)order, creator, consumer, page};
+    DeckUSBPacket p = { .arg = {DeckUSBHandle(ugc)}, .length = sizeof fields };
+    memcpy(p.data, fields, sizeof fields);
+    return DeckUSBInvoke(op_SteamAPI_ISteamUGC_CreateQueryUserUGCRequest, &p) ? p.result : UINT64_MAX;
+}
