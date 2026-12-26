@@ -14,6 +14,14 @@ obj=project['objects']
 # This generator is also invoked through runpy from the local build driver.
 import runpy
 runpy.run_path(str(ROOT/'Tools/Build/stores.py'))['prune_project'](obj)
+
+
+def prefix_map(root):
+    # Xcode tokenizes each list element again before invoking Swift and Clang.
+    escaped = ''.join('\\' + c if c.isspace() or c in ('\\', '"', "'") else c for c in str(root))
+    return escaped + '=/build'
+
+
 for config in obj.values():
   b=config.get('buildSettings',{})
   if b.get('DEVELOPMENT_TEAM'): b['DEVELOPMENT_TEAM']=''
@@ -24,7 +32,7 @@ for config in obj.values():
 app=next(o for o in obj.values() if o['isa']=='PBXNativeTarget' and o['name']=='Madeira')
 helper=next(o for o in obj.values() if o['isa']=='PBXNativeTarget' and o['name']=='MadeiraJITHelper')
 # restore.py stages files in native, then moves them to the final source directory.
-helper_map=(os.getenv('_IDECK_FINAL_NATIVE') or str(native))+'=/build'
+helper_map=prefix_map(os.getenv('_IDECK_FINAL_NATIVE') or native)
 for k in obj[helper['buildConfigurationList']]['buildConfigurations']:
   settings=obj[k]['buildSettings']
   settings['GCC_GENERATE_DEBUGGING_SYMBOLS']='NO'
@@ -32,9 +40,9 @@ for k in obj[helper['buildConfigurationList']]['buildConfigurations']:
   settings['OTHER_SWIFT_FLAGS']=['$(inherited)','-file-prefix-map',helper_map]
 app['buildPhases']=[k for k in app['buildPhases'] if obj[k]['isa'] in ('PBXSourcesBuildPhase','PBXFrameworksBuildPhase')]
 app['dependencies']=[]
+privacy_map=prefix_map(Path(os.getenv("IDECK_BUILD_ROOT",ROOT.parent)).resolve())
 for k in obj[app['buildConfigurationList']]['buildConfigurations']:
   settings=obj[k]['buildSettings']
-  privacy_map=str(Path(os.getenv("IDECK_BUILD_ROOT",ROOT.parent)).resolve())+"=/build"
   settings['OTHER_SWIFT_FLAGS']=['$(inherited)','-file-prefix-map',privacy_map,'-debug-prefix-map',privacy_map]
   settings['OTHER_CFLAGS']=['$(inherited)','-ffile-prefix-map='+privacy_map,'-fdebug-prefix-map='+privacy_map]
   settings['OTHER_LDFLAGS']=['$(inherited)','-Wl,-headerpad,0x800','-larchive','-llzma']

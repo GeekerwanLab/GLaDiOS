@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import plistlib
 import runpy
+import shlex
 import shutil
 import tempfile
 import unittest
@@ -87,13 +88,34 @@ class ProjectPathTests(unittest.TestCase):
         self.assertEqual(self.generate(self.output), data)
         self.assertEqual(target.stat().st_mtime_ns, before)
 
-    def test_direct_run_maps_native_separately_from_build_root(self):
-        objects = plistlib.loads(self.generate(self.output))['objects']
+    def assert_maps(self, data, source, build, *, plain=False):
+        objects = plistlib.loads(data)['objects']
+
+        def flags(config, key):
+            values = objects[config]['buildSettings'][key]
+            # Check argument boundaries after tokenization, not just the plist array.
+            return values if plain else shlex.split(' '.join(values))
+
         for key in ('debug', 'release'):
-            self.assertEqual(objects[key]['buildSettings']['OTHER_SWIFT_FLAGS'],
-                             ['$(inherited)', '-file-prefix-map', str(self.output) + '=/build'])
-        prefix = str(self.build) + '=/build'
-        self.assertEqual(objects['appConfig']['buildSettings']['OTHER_SWIFT_FLAGS'],
+            self.assertEqual(flags(key, 'OTHER_SWIFT_FLAGS'),
+                             ['$(inherited)', '-file-prefix-map', str(source) + '=/build'])
+        prefix = str(build) + '=/build'
+        self.assertEqual(flags('appConfig', 'OTHER_SWIFT_FLAGS'),
                          ['$(inherited)', '-file-prefix-map', prefix, '-debug-prefix-map', prefix])
-        self.assertEqual(objects['appConfig']['buildSettings']['OTHER_CFLAGS'],
+        self.assertEqual(flags('appConfig', 'OTHER_CFLAGS'),
                          ['$(inherited)', '-ffile-prefix-map=' + prefix, '-fdebug-prefix-map=' + prefix])
+
+    def test_direct_run_maps_native_separately_from_build_root(self):
+        self.assert_maps(self.generate(self.output), self.output, self.build)
+
+    def test_staged_maps_keep_quotes_and_backslashes_literal(self):
+        self.build = self.build / '构建 "目录" \\ O\'Neil'
+        self.build.mkdir()
+        self.output = self.build / '源码 验证\t\\"'
+        self.assert_maps(self.stage_project(), self.output, self.build)
+
+    def test_plain_maps_stay_byte_for_byte_unchanged(self):
+        self.build = Path('/BuildRoot/源码')
+        source = self.build / 'native'
+        data = self.generate(self.output, _IDECK_FINAL_NATIVE=str(source))
+        self.assert_maps(data, source, self.build, plain=True)
