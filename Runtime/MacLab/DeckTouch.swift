@@ -20,7 +20,7 @@ import UIKit
     }
 
     private func updateOwnership() {
-        let direct = prompt && hasController && pad.sample == GamepadSample()
+        let direct = prompt && hasController && !pad.hasActiveTouches && latch.isEmpty
         guard direct != acceptsPromptTap else { return }
         acceptsPromptTap = direct
         target?.setControllerActive(hasController && !direct)
@@ -132,7 +132,9 @@ import UIKit
         guard down ? target?.window?.isKeyWindow == true : old > 0 else { return }
         let count = old + (down ? 1 : -1)
         latch[button] = count > 0 ? count : nil
+        if prompt && down { updateOwnership() }
         if old == 0 || count == 0 { dispatch(button, down) }
+        if prompt && !down { updateOwnership() }
     }
 
     private func dispatch(_ button: DeckMacButton, _ down: Bool) {
