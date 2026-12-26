@@ -14,6 +14,12 @@ xcrun swiftc -parse-as-library Core/DeckPoolLayout.swift \
     "$tests/LaunchLease.swift" -o "$tmp/lease"
 "$tmp/lease"
 python3 -B "$native/tests/host/check-anon-store-flush.py"
+for check in alias-release anon-adjacent self-write pool-low-images lean-diag ctx-fp thread-sample-syscall; do
+    python3 -B "$native/tests/host/check-$check.py"
+done
+python3 -B "$tests/check_jit_alias_slots.py" "$native"
+python3 -B "$tests/check_fault_state.py" "$native"
+python3 -B "$tests/check_wine_returns.py" "$native"
 python3 -B "$native/tests/host/check-touch-gamepad.py"
 python3 -B "$tests/check_private_release.py" "$native"
 python3 -B "$tests/check_gpu_timestamps.py" "$native"

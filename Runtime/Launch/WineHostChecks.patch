@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 GeekerwanLab
+# Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+# Applies to the new changes only. Upstream notices remain in force.
+
+--- a/tests/host/check-alias-release.py
++++ b/tests/host/check-alias-release.py
+@@ -63,7 +63,8 @@
+ enabled = (function(src, 'static int ios_alias_release_mode(void)') +
+            function(src, 'static int ios_alias_release_enabled(void)') +
+            function(src, 'static int ios_alias_release_view_enabled(void)'))
+-release = function(src, 'static void ios_alias_release_view( const void *base, size_t size )')
++release = (function(src, 'static void ios_jit_anon_alias_recompute_bounds(') +
++           function(src, 'static void ios_alias_release_view( const void *base, size_t size )'))
+ foreign = function(src, 'static int ios_pool_foreign_overlap( uintptr_t rw_start, size_t size )')
+ split = function(src, 'static const char *ios_decommit_alias_split( char *base, size_t size,')
+ check("the switch is read once in virtual_ios.c", src.count('getenv( "MADEIRA_ALIAS_RELEASE" )') == 1)
+@@ -90,6 +91,7 @@
+ struct ios_jit_anon_alias { uintptr_t user_va, user_va_end, jit_rw_alias, jit_rx_alias; };
+ static struct ios_jit_anon_alias ios_jit_anon_aliases[16];
+ static volatile int ios_jit_anon_alias_count;
++static uintptr_t ios_jit_anon_alias_min_va, ios_jit_anon_alias_max_va;
+
+ static int n_locks;
+ static pthread_mutex_t ios_pool_lock_real = PTHREAD_MUTEX_INITIALIZER;
+--- a/tests/host/check-pool-low-images.py
++++ b/tests/host/check-pool-low-images.py
+@@ -33,6 +33,7 @@
+     'static int ios_pool_best_fit(',
+     'static int ios_pool_keep_big(',
+     'static int ios_pool_free_put(',
++    'static void ios_jit_anon_alias_recompute_bounds(',
+     'static size_t ios_pool_alloc_range_ex(',
+     'static size_t ios_pool_alloc_range(',
+     'static size_t ios_pool_low_image_range(',
+@@ -96,6 +97,7 @@
+ static volatile size_t ios_jit_low_reserved;
+ static struct { uintptr_t user_va, user_va_end, jit_rw_alias; } ios_jit_anon_aliases[16];
+ static int ios_jit_anon_alias_count;
++static uintptr_t ios_jit_anon_alias_min_va, ios_jit_anon_alias_max_va;
+ static _Thread_local uintptr_t owner = 1;
+ static void *ios_jit_current_peb(void) { return (void *)owner; }
+ static uintptr_t ios_wow_base(void) { return wow; }
+--- a/tests/host/check-self-write.py
++++ b/tests/host/check-self-write.py
+@@ -50,12 +50,14 @@
+
+
+ # ---------------------------------------------------------------- 1. the cut code, run
+-alias_a, alias_b = "#define IOS_JIT_MAX_ANON_ALIASES", "static volatile int ios_jit_anon_alias_count = 0;\n"
++alias_a, alias_b = "#define IOS_JIT_MAX_ANON_ALIASES", "static void ios_jit_anon_alias_recompute_bounds("
+ vprot = re.findall(r"^#define VPROT_(?:READ|WRITE|EXEC|WRITECOPY|GUARD|COMMITTED|WRITEWATCH) +0x[0-9a-fA-F]+$", src, re.M)
+ CUT = "\n".join(vprot + [
+     *[re.search(r"^#define " + name + r" +0x[0-9a-fA-F]+.*$", src, re.M).group(0)
+       for name in ("VPROT_SYSTEM", "VPROT_PLACEHOLDER", "VPROT_FREE_PLACEHOLDER", "IOS_VIEW_QUARANTINED")],
+-    src[src.index(alias_a):src.index(alias_b) + len(alias_b)],
++    src[src.index(alias_a):src.index(alias_b)],
++    cut(src, alias_b),
++    cut(src, "static int ios_jit_anon_alias_lookup_span("),
+     cut(src, "static int get_unix_prot( BYTE vprot )"),
+     cut(src, "int ios_jit_anon_alias_find_cover(void *user_va, size_t size, void **rw_out, void **rx_out)"),
+     cut(src, "uintptr_t ios_jit_anon_alias_lookup(uintptr_t fault_addr)"),
+@@ -430,7 +432,9 @@
+         (alias_rw = mmap( NULL, HPG, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 )) == MAP_FAILED) abort();
+     ios_jit_anon_aliases[0] = (struct ios_jit_anon_alias){ .user_va = (ULONG_PTR)G + 8 * HPG, .user_va_end = (ULONG_PTR)G + 9 * HPG,
+                                                            .jit_rw_alias = (ULONG_PTR)alias_rw, .jit_rx_alias = (ULONG_PTR)alias_rw };
++    ios_alias_index_add( 0, ios_jit_anon_aliases[0].user_va, ios_jit_anon_aliases[0].user_va_end );
+     ios_jit_anon_alias_count = 1;
++    ios_jit_anon_alias_recompute_bounds();
+     for (i = 0; i < (int)sizeof(data); i++) data[i] = (unsigned char)(i * 7 + 3);
+     setenv( "MADEIRA_SELF_WRITE", "1", 1 );   /* off by default; every test but test_switch runs with it on */
+     if (argc > 1 && !strcmp( argv[1], "log" )) test_log();
+--- a/tests/host/check-lean-diag.py
++++ b/tests/host/check-lean-diag.py
+@@ -224,14 +224,19 @@
+ check(bool(warm), "ios_pool_warmer_thread found")
+ check("if ((cycle % 5) == 0 && rx)\n            if (!ios_lean_diag_virtual() || (cycle % 30) == 0)   /* madeira-bcd lean-diag: every 30 */" in warm,
+       ".text max_prot sweep: every 5 cycles, 30 with the switch")
+-check("if (!ios_lean_diag_virtual() || cycle == 1 || (cycle % 30) == 0)   /* madeira-bcd lean-diag */" in warm,
+-      "CoreAnimation shmem replay: every cycle, every 30 with the switch")
++check("if (ios_ca_shmem_probe_enabled() || !ios_lean_diag_virtual())" in warm,
++      "in lean mode the CoreAnimation shmem probe requires explicit opt-in")
+ check("if (!zone_bad && (!ios_lean_diag_virtual() || cycle == 1 || (cycle % 30) == 0))" in warm,
+       "malloc zone check: every cycle, every 30 with the switch (cost logged then)")
+ check("if (cycle == 2 || (cycle % ios_warmer_sweep_cycles()) == 0 || physmap_at90 == 1)" in warm   # round 624 (D2 S20): + the one-shot at 90 %
+       and "(cycle % ios_warmer_sweep_cycles()) == 0))" in warm,
+       "[phys-map] and the slot/window inventory follow ios_warmer_sweep_cycles")
+-check(warm.count("ios_lean_diag_virtual()") == 5, "no other warmer step depends on the switch (page warming, [footprint], pump sample)")
++check("if (mb > fast_peak + (ios_lean_diag_virtual() ? 64 : 16))" in warm
++      and "fp_mb > logged_fp_mb + 64 || ios_footprint_near_limit( fp_mb )" in warm
++      and "int fast_now = (ios_fast_footprint && !ios_lean_diag_virtual())" in warm
++      and "ios_footprint_near_limit( ios_last_footprint_mb )" in warm
++      and warm.count("ios_lean_diag_virtual()") == 8,
++      "lean mode reduces footprint reports while retaining near-limit sampling")
+ check(warm.find("ios_lean_mprotect_on = ios_lean_diag_virtual();") < warm.find("for (;;)"),
+       "the warmer sets mprotect_exec's flag before its first cycle")
+ check("if (!ios_in_mach_exc && ios_lean_mprotect_log())   /* ml374: see ios_in_mach_exc; madeira-bcd lean-diag */" in virt
+--- a/tests/host/check-anon-adjacent.py
++++ b/tests/host/check-anon-adjacent.py
+@@ -52,5 +52,5 @@
+ check('the anonymous RWX path takes its pool offset from ios_anon_pool_offset (one ios_pool_alloc_range call without the key) and reports [seam] after the alias is registered',
+       'size_t offset = ios_anon_pool_offset( ios_jit_current_peb(), (uintptr_t)base, alloc_size, jit_pool_size - ios_jit_tail_reserved );' in mp and
+-      mp.index('ios_jit_anon_alias_add(base, alloc_size') < mp.index('ios_seam_trace_note( (uintptr_t)base, alloc_size, offset );') and mp.count('ios_pool_alloc_range(') == 0)
++      mp.index('ios_jit_anon_alias_add_pair(base, alloc_size') < mp.index('ios_seam_trace_note( (uintptr_t)base, alloc_size, offset );') and mp.count('ios_pool_alloc_range(') == 0)
+ rc = native[native.index('void ios_jit_reclaim_process( void *peb )'):]
+ check('the holds of an ended process are dropped before its pool ranges are freed', rc.index('ios_anon_follow_drop( peb );') < rc.index('pthread_mutex_lock( &ios_pool_lock );'))
