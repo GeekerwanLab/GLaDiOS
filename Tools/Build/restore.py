@@ -196,6 +196,25 @@ def apply_wave10_runtime(native, env):
     apply_checked(rt / 'Launch/Wave10App.patch',
                   lambda ps: set(ps) == app_allowed)
 
+def apply_wine_host(native, env):
+    # virtual.sh replaces both objects in the restored archive. These patches
+    # need Wave 8's alias bounds and the per-thread StoreRetry fields.
+    signal = 'build/ntdll-unix/signal_arm64_ios.c'
+    fixtures = ['tests/host/check-' + name + '.py' for name in
+                ('alias-release', 'anon-adjacent', 'lean-diag', 'pool-low-images', 'self-write')]
+    for name, expected in (
+        ('JITAliasSlots.patch', ['build/ntdll-unix/virtual_ios.c']),
+        ('FaultState.patch', [signal]),
+        ('WineReturnTrace.patch', ['app/Madeira/BCDSettingsLive.swift', signal]),
+        ('WineHostChecks.patch', fixtures),
+    ):
+        patch = rt / 'Launch' / name
+        stats = subprocess.check_output(['git', 'apply', '--numstat', '-z', patch], cwd=native, env=env)
+        paths = [row.split(b'\t', 2)[-1].decode() for row in stats.split(b'\0') if row]
+        require(sorted(paths) == expected, 'Unexpected Wine host patch target in ' + name)
+        subprocess.run(['git', 'apply', '--whitespace=error', patch], check=True, cwd=native, env=env)
+
+
 def apply_wave13_stabilize(native, env):
     # Wave 13 (PR #10) commercial-game stabilization: opt-in Metal 4 / m4-rp-carry
     # defaults, f6-compute-open=1 restoration, two-phase M4->M3 sync, f6_npend
@@ -414,6 +433,7 @@ def main():
         apply_wave9_runtime(native, env)
         apply_wave10_runtime(native, env)
         apply_wave13_stabilize(native, env)
+        apply_wine_host(native, env)
         apply_cleanroom_overrides(native, env)
         if not opts.legacy_recorder:
             target = tmp/'recorder'
