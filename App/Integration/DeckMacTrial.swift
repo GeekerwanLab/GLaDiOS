@@ -116,11 +116,6 @@ enum DeckMacTrial {
             private var refused = false
             private(set) var persistent: Issue?
             mutating func failure(kind: Int32, code: Int32) -> Issue? {
-                if kind == 10 {
-                    if code == 0 { persistent = .steamClient }
-                    if code == 1 && persistent == .steamClient { persistent = nil }
-                    return persistent
-                }
                 if kind == 9 && code < 0 {
                     persistent = .managedEntry
                     return persistent
@@ -552,6 +547,10 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     private var visible: Bool { openedAt != nil }
     private var onChange: (@MainActor @Sendable () -> Void)?
     private var steamResult: Int32?
+    private var missingClient = false
+    private var beforeClientFailure: Startup.Issue?
+    private var generation: UInt64 = 0
+    private var refreshPending = false
     private var firstPress = false
     private var marked = false
 
@@ -562,11 +561,17 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     func claimRecent(blocked: Bool, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard let openedAt, !blocked, !marked,
+        guard let openedAt, !blocked, !missingClient, !marked,
               firstPress || ((steamResult ?? 0) == 0 && time - openedAt >= Self.recentDelay)
         else { return false }
         marked = true
         return true
+    }
+
+    var clientPrompt: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return visible && missingClient
     }
 
     var manualHelp: String? {
@@ -582,7 +587,11 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         openedAt = nil
+        generation &+= 1
         self.onChange = onChange
+        refreshPending = false
+        missingClient = false
+        beforeClientFailure = nil
         firstPress = false
         marked = false
         steamResult = nil
@@ -594,9 +603,19 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         defer { lock.unlock() }
         guard let a = attempt, !visible else { return }
         openedAt = time
-        if !keepingIssue, a.record.lastIssue(Int(a.id), build: a.build) != nil {
+        if !keepingIssue, !missingClient, a.record.lastIssue(Int(a.id), build: a.build) != nil {
             a.record.finish(a.id)
         }
+    }
+
+    // Main-thread stage updates and worker reports share the same lock.
+    // A later Mono progress hint cannot erase a missing-client report.
+    func record(_ issue: DeckMacTrial.Startup.Issue) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let a = attempt else { return }
+        if issue == .monoLoading && missingClient { return }
+        a.record.begin(a.id, build: a.build, issue: issue)
     }
 
     func stop() {
@@ -604,6 +623,8 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         defer { lock.unlock() }
         attempt = nil
         onChange = nil
+        missingClient = false
+        beforeClientFailure = nil
         openedAt = nil
         steamResult = nil
     }
@@ -613,19 +634,70 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         shared.note(service, result: result)
     }
 
+    // Called under lock. Coalesce bursts, then read the latest state on
+    // the main queue. Never call the UI while holding the observation lock.
+    private func requestRefresh() {
+        guard visible, onChange != nil, !refreshPending else { return }
+        refreshPending = true
+        let expected = generation
+        DispatchQueue.main.async { [weak self] in
+            self?.deliverRefresh(for: expected)
+        }
+    }
+
+    @MainActor private func deliverRefresh(for expected: UInt64) {
+        lock.lock()
+        guard generation == expected else { lock.unlock(); return }
+        refreshPending = false
+        let refresh = onChange
+        lock.unlock()
+        refresh?()
+    }
+
+    // A managed client-presence query has different semantics from a
+    // native init error. Persist a missing client before the worker can
+    // exit, and restore only the hint this query actually displaced.
+    private func clientChanged(_ absent: Bool, during a: Attempt) {
+        guard missingClient != absent else { return }
+        missingClient = absent
+        let last = a.record.lastIssue(Int(a.id), build: a.build)
+        if absent {
+            switch last {
+            case nil, .interrupted, .unity, .monoLoading:
+                beforeClientFailure = last ?? .interrupted
+                a.record.begin(a.id, build: a.build, issue: .steamClient)
+            default: break
+            }
+        } else {
+            if let previous = beforeClientFailure, last == .steamClient {
+                if !visible {
+                    a.record.begin(a.id, build: a.build, issue: previous)
+                } else {
+                    a.record.finish(a.id)
+                }
+            }
+            beforeClientFailure = nil
+        }
+        requestRefresh()
+    }
+
     private func note(_ service: Int32, result: Int32) {
         lock.lock()
         defer { lock.unlock() }
         guard let a = attempt else { return }
+        if service == 5 {
+            if result == 0 || result == 1 { clientChanged(result == 0, during: a) }
+            return
+        }
         if service == 4 {
             guard result == 1, visible, !firstPress else { return }
             firstPress = true
-            if let onChange { DispatchQueue.main.async(execute: onChange) }
+            requestRefresh()
             return
         }
         if service == 1 && (0...3).contains(result) && steamResult != result {
             steamResult = result
-            if visible, let onChange { DispatchQueue.main.async(execute: onChange) }
+            requestRefresh()
         }
         // Never infer failure from a blank window, elapsed time or a missing
         // optional service. Require the guest's own nonzero exit as well.
@@ -637,7 +709,7 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
             a.record.begin(a.id, build: a.build, issue: steamResult == 2 ? .steamClient : .steamInit)
             return
         }
-        guard !visible, let last = a.record.lastIssue(Int(a.id), build: a.build) else { return }
+        guard !visible, !missingClient, let last = a.record.lastIssue(Int(a.id), build: a.build) else { return }
         let next: Startup.Issue
         switch (service, result) {
         // ESteamAPIInitResult. NoSteamClient alone identifies an absent client.

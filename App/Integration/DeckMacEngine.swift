@@ -94,7 +94,7 @@ import Darwin
                     var recentTimer: Timer?
                     let refresh: @MainActor @Sendable () -> Void = {
                         guard DeckMacSession.openedWindow, DeckMacSession.issueHandler != nil else { return }
-                        if monitor.persistent == .steamClient {
+                        if observation.clientPrompt && monitor.persistent == nil {
                             DeckMacSession.updateService("游戏未找到运行中的桌面 Steam 客户端。应用内登录可下载游戏。若游戏提示 Steam 错误，可直接点画面中的「退出」。", clientPrompt: true)
                         } else {
                             DeckMacSession.updateService(observation.manualHelp)
@@ -116,7 +116,7 @@ import Darwin
                         if kind == 11 {
                             LogStore.shared.log("[mac] mono stage=\(code)")
                             if code == 4 && !DeckMacSession.openedWindow {
-                                startup.begin(id, build: build, issue: .monoLoading)
+                                observation.record(.monoLoading)
                             }
                             return
                         }
@@ -140,13 +140,10 @@ import Darwin
                         let previous = monitor.persistent
                         let detected = monitor.failure(kind: kind, code: code)
                         if previous != monitor.persistent { refresh() }
-                        guard let issue = detected else {
-                            if kind == 10 && code == 1 && DeckMacSession.openedWindow { startup.finish(id) }
-                            return
-                        }
+                        guard let issue = detected else { return }
                         LogStore.shared.log("[mac] runtime issue=\(issue.rawValue) code=\(code)")
                         if monitor.persistent != nil || issue == .coreCLR || issue == .coreCodeSpace || !DeckMacSession.openedWindow {
-                            startup.begin(id, build: build, issue: issue)
+                            observation.record(issue)
                             if !DeckMacSession.openedWindow { report(issue) }
                         }
                     }
@@ -160,7 +157,7 @@ import Darwin
                                        verified.executable, verified.hashes as CFDictionary,
                                        verified.supplemental as CFArray, verified.managed as CFDictionary)
                     if !DeckMacSession.openedWindow && [8, 9, 11].contains(status) {
-                        startup.begin(id, build: build, issue: .interface)
+                        observation.record(.interface)
                     }
                     result.resume(returning: status)
                 } else {

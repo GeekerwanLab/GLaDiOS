@@ -5,6 +5,7 @@ import Darwin
 
 extension SteamMacCheck {
     @MainActor static func testSourceRecovery() async throws {
+        try await testClientEvents()
         typealias F = DeckMacTrial.Failure
         let cases: [(Error,F)] = [
             (URLError(.timedOut), .connection),
@@ -45,6 +46,100 @@ extension SteamMacCheck {
             preconditionFailure("cancelled lookup succeeded")
         } catch is CancellationError {}
         print("Steam Mac: one connection retry, cancellation, login, entitlement and certificate failures passed")
+    }
+
+    @MainActor private static func testClientEvents() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let launch = DeckMacLaunchObservation.shared
+        let startup = DeckMacTrial.Startup(directory: folder)
+        func worker(_ result: Int32) {
+            // A real worker must finish without a synchronous hop to the
+            // blocked UI. Check the marker before any queued refresh runs.
+            let done = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                precondition(!Thread.isMainThread)
+                DeckMacLaunchObservation.observe(5, result: result)
+                done.signal()
+            }
+            precondition(done.wait(timeout: .now() + 3) == .success)
+        }
+        func drainMainQueue() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        var observed: [Bool] = []
+        let refresh: @MainActor @Sendable () -> Void = { observed.append(launch.clientPrompt) }
+        let end = 10 + DeckMacLaunchObservation.recentDelay
+        for fromWorker in [false, true] {
+            func check(_ result: Int32) {
+                if fromWorker { worker(result) }
+                else { DeckMacLaunchObservation.observe(5, result: result) }
+            }
+            observed = []
+            startup.begin(60, build: 101)
+            launch.start(startup, id: 60, build: 101, onChange: refresh)
+            launch.opened(at: 10)
+            precondition(!launch.claimRecent(blocked: false, at: end - 0.001))
+            check(0)
+            check(0)
+            check(-1)
+            precondition(launch.clientPrompt && !launch.claimRecent(blocked: false, at: end))
+            precondition(startup.lastIssue(60, build: 101) == .steamClient)
+            await drainMainQueue()
+            precondition(observed == [true])
+            check(1)
+            precondition(!launch.clientPrompt && startup.lastIssue(60, build: 101) == nil)
+            await drainMainQueue()
+            precondition(observed == [true, false])
+            precondition(launch.claimRecent(blocked: false, at: end))
+            precondition(!launch.claimRecent(blocked: false, at: end + 1))
+            launch.stop()
+        }
+
+        startup.begin(60, build: 102, issue: .unity)
+        launch.start(startup, id: 60, build: 102)
+        worker(0)
+        launch.record(.monoLoading)
+        precondition(startup.lastIssue(60, build: 102) == .steamClient)
+        worker(1)
+        precondition(startup.lastIssue(60, build: 102) == .unity)
+        worker(0)
+        launch.opened()
+        precondition(launch.clientPrompt && startup.lastIssue(60, build: 102) == .steamClient)
+        launch.record(.managedEntry)
+        worker(1)
+        precondition(startup.lastIssue(60, build: 102) == .managedEntry)
+        launch.stop()
+
+        // A fast exit must persist the result even if that launch never
+        // drained its UI queue. Reusing the observer must not revive it.
+        observed = []
+        launch.start(startup, id: 60, build: 103, onChange: refresh)
+        launch.opened()
+        worker(0)
+        DeckMacLaunchObservation.observe(4, result: 1)
+        precondition(!launch.claimRecent(blocked: false))
+        DeckMacLaunchObservation.observe(3, result: 2)
+        launch.stop()
+        worker(1)
+        precondition(startup.lastIssue(60, build: 103) == .steamClient)
+        launch.start(startup, id: 61, build: 104, onChange: refresh)
+        launch.opened()
+        await drainMainQueue()
+        precondition(observed.isEmpty && !launch.clientPrompt)
+        worker(0)
+        worker(1)
+        await drainMainQueue()
+        precondition(observed == [false])
+        DeckMacLaunchObservation.observe(1, result: 1)
+        DeckMacLaunchObservation.observe(4, result: 1)
+        precondition(!launch.clientPrompt && launch.manualHelp != nil && launch.claimRecent(blocked: false))
+        launch.stop()
+        await drainMainQueue()
+        print("Steam Mac: managed client events, rapid exit, recovery, stale refresh and timer boundary passed")
     }
 
     private static func testStandalone(in fixtures: URL) throws {
@@ -118,8 +213,6 @@ extension SteamMacCheck {
         precondition(monitor.failure(kind: 6, code: EPERM) == nil)
         precondition(monitor.failure(kind: 1, code: -2147024888) == .coreCodeSpace)
         precondition(monitor.failure(kind: 3, code: 12) == nil)
-        precondition(monitor.failure(kind: 10, code: 0) == .steamClient && monitor.persistent == .steamClient)
-        precondition(monitor.failure(kind: 10, code: 1) == nil && monitor.persistent == nil)
         precondition(monitor.failure(kind: 9, code: 3) == nil)
         precondition(monitor.failure(kind: 9, code: -1) == .managedEntry && monitor.persistent == .managedEntry)
 

@@ -2,12 +2,14 @@
 // CoreCLR's native import resolver can bind the same libraries already
 // placed for the game. Never pass a guest pathname to the system loader,
 // search other modules, or provide a substitute for the Steam client.
+#include "DeckLaunchEvent.h"
+
 static bool (*deckSteamRunning)(void);
 static bool DeckReportSteamRunning(void) {
     bool result = deckSteamRunning();
-    int saved = errno;
-    DeckMacRuntimeIssue(10, result ? 1 : 0);
-    errno = saved;
+    // The managed caller can be a worker. Do not pass through the
+    // main-thread-only runtime issue handler or wait on the guest UI.
+    DeckObserveService(DeckServiceSteamClient, result ? 1 : 0);
     return result;
 }
 
