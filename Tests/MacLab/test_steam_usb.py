@@ -116,6 +116,34 @@ class USBTests(unittest.TestCase):
         self.assertNotIn("SteamAPI_ISteamClient_ReleaseUser", api.CALLS)
         self.assertNotIn("SteamAPI_ISteamClient_SetLocalIPBinding", api.CALLS)
 
+    def test_exact_game_interfaces(self):
+        from steam_usb_host import SDK_INTERFACES
+        self.assertEqual(set(SDK_INTERFACES), {457140, 2868840, 3117820})
+        self.assertNotIn("SteamInternal_FindOrCreateGameServerInterface", api.METHODS)
+        self.assertNotIn("SteamAPI_ISteamApps_GetLaunchCommandLine", api.METHODS)
+        self.assertNotIn("SteamAPI_ISteamApps_GetLaunchQueryParam", api.METHODS)
+        for app, versions in SDK_INTERFACES.items():
+            self.assertEqual(len(versions), 28)
+            self.assertFalse(any(b"SteamGameServer" in v for v in versions))
+            for v in versions:
+                self.assertTrue(interface_kind(v).startswith("steam"))
+            s = Session(None, app, 0, lambda _: None)
+            s.verified, s.user, s.pipe = True, 1, 2
+            s.invoke = lambda *_: self.fail("unexpected SDK call")
+            with patch("steam_usb_host.time.monotonic", return_value=1):
+                for bad in (b"SteamClient017", b"SteamGameServer015", b"SteamUser020", b"SteamUser000"):
+                    with self.assertRaises(USBError):
+                        s.dispatch("SteamInternal_CreateInterface", [0]*4, bad + b"\0")
+                with self.assertRaises(USBError):
+                    s.dispatch("SteamAPI_SteamUGC_v021", [0]*4, b"")
+                s.invoke = lambda *_: 654
+                client = next(v for v in versions if v.startswith(b"SteamClient"))
+                token, data = s.dispatch("SteamInternal_CreateInterface", [0]*4, client + b"\0")
+                self.assertTrue(token)
+                self.assertFalse(data)
+                for name in ("SteamAPI_SteamApps_v008", "SteamAPI_SteamNetworkingUtils_SteamAPI_v004"):
+                    self.assertTrue(s.dispatch(name, [0]*4, b"")[0])
+
     def test_callback_scope(self):
         s = Session(None, 457140, 0, lambda _: None)
         for code, payload in [(703, b"x"), (703, struct.pack("<QiI", 1, 100005, 20)),

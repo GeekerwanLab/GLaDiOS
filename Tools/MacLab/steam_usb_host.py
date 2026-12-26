@@ -106,6 +106,38 @@ def interface_kind(version: bytes) -> str:
     return match[1].split(b"_")[0].decode().lower()
 
 
+# Versioned getters must return the exact ABI of the verified SDK. Never
+# use an arbitrary interface supplied by the transport as an object of a
+# different version. Game server interfaces are not part of this mode.
+COMMON_INTERFACES = frozenset(b"""
+    SteamController008 SteamFriends017 SteamInput006 SteamMatchGameSearch001
+    SteamMatchMaking009 SteamMatchMakingServers002 SteamNetworking006
+    SteamNetworkingMessages002 SteamNetworkingSockets012 SteamNetworkingUtils004
+    SteamParties002 SteamUtils010 STEAMAPPS_INTERFACE_VERSION008
+    STEAMHTMLSURFACE_INTERFACE_VERSION_005 STEAMHTTP_INTERFACE_VERSION003
+    STEAMINVENTORY_INTERFACE_V003 STEAMMUSICREMOTE_INTERFACE_VERSION001
+    STEAMMUSIC_INTERFACE_VERSION001 STEAMPARENTALSETTINGS_INTERFACE_VERSION001
+    STEAMREMOTESTORAGE_INTERFACE_VERSION016 STEAMSCREENSHOTS_INTERFACE_VERSION003
+    STEAMUSERSTATS_INTERFACE_VERSION012
+""".split())
+SDK_INTERFACES = {
+    457140: COMMON_INTERFACES | frozenset(b"""
+        SteamClient020 SteamUser021 STEAMAPPLIST_INTERFACE_VERSION001
+        STEAMREMOTEPLAY_INTERFACE_VERSION001 STEAMUGC_INTERFACE_VERSION016
+        STEAMVIDEO_INTERFACE_V002
+    """.split()),
+    3117820: COMMON_INTERFACES | frozenset(b"""
+        SteamClient020 SteamUser023 STEAMAPPLIST_INTERFACE_VERSION001
+        STEAMREMOTEPLAY_INTERFACE_VERSION001 STEAMUGC_INTERFACE_VERSION017
+        STEAMVIDEO_INTERFACE_V002
+    """.split()),
+    2868840: COMMON_INTERFACES | frozenset(b"""
+        SteamClient021 SteamUser023 STEAMREMOTEPLAY_INTERFACE_VERSION002
+        STEAMTIMELINE_INTERFACE_V001 STEAMUGC_INTERFACE_VERSION020 STEAMVIDEO_INTERFACE_V007
+    """.split()),
+}
+
+
 def text_args(payload: bytes, n: int) -> list[bytes]:
     if not n:
         require(not payload)
@@ -244,6 +276,17 @@ class Session:
         if name.startswith("SteamInternal_FindOrCreate"):
             require(inputs[0] in (0, self.user))
         client_getter = name.startswith("SteamAPI_ISteamClient_GetISteam")
+        if (client_getter or name.startswith("SteamInternal_")) and result == "h":
+            version = inputs[-1]
+            require(version in SDK_INTERFACES.get(self.app, ()), "Unrecognized interface version")
+            require((interface_kind(version) == "steamclient") == (name == "SteamInternal_CreateInterface"),
+                    "Unexpected client interface")
+        elif result == "h":
+            # Standalone accessors encode the interface and version in the export.
+            stem, version = name.removeprefix("SteamAPI_").rsplit("_v", 1)
+            kind = stem.split("_")[0].lower()
+            require(any(interface_kind(v) == kind and v.endswith(version.encode("ascii"))
+                        for v in SDK_INTERFACES.get(self.app, ())), "Wrong SDK accessor")
         if client_getter:
             require(inputs[-2] == self.pipe, "Mismatched client pipe")
             if len(inputs) == 4:
@@ -414,11 +457,10 @@ class Session:
         if name == "SteamAPI_ISteamApps_BGetDLCDataByIndex":
             require(not data)
             return self.dlc(obj, index, size)
-        if name in ("SteamAPI_ISteamApps_GetLaunchCommandLine", "SteamAPI_ISteamApps_GetCurrentBetaName"):
+        if name == "SteamAPI_ISteamApps_GetCurrentBetaName":
             require(not data and not size and 0 < index <= MAX_DATA)
             buf = C.create_string_buffer(index)
-            kind = BOOL if name.endswith("_GetCurrentBetaName") else I32
-            code = self.invoke(name, kind, [PTR, PTR, I32], obj, buf, index)
+            code = self.invoke(name, BOOL, [PTR, PTR, I32], obj, buf, index)
             return code, buf.value[:index-1] + b"\0"
         require(not size and not index)
         (key,) = text_args(data, 1)

@@ -89,9 +89,6 @@ static int32_t DeckUSBAppText(uint32_t op, void *apps, char *out, int32_t capaci
 static bool usb_SteamAPI_ISteamApps_GetCurrentBetaName(void *apps, char *out, int32_t capacity) {
     return DeckUSBAppText(op_SteamAPI_ISteamApps_GetCurrentBetaName, apps, out, capacity) != 0;
 }
-static int32_t usb_SteamAPI_ISteamApps_GetLaunchCommandLine(void *apps, char *out, int32_t capacity) {
-    return DeckUSBAppText(op_SteamAPI_ISteamApps_GetLaunchCommandLine, apps, out, capacity);
-}
 
 static bool DeckUSBStat(uint32_t op, void *stats, const char *key, void *out, uint32_t size) {
     if (!key || !out) return false;
