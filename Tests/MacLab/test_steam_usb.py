@@ -2,6 +2,7 @@
 # Copyright (c) 2026 GeekerwanLab
 # Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 """No Steam, game, accounts, paired device or internet required."""
+from contextlib import asynccontextmanager
 import hashlib
 import hmac
 from pathlib import Path
@@ -22,12 +23,136 @@ from steam_usb_host import (MAX_DATA, PLAN, REQUEST, Session, USBError, handshak
                             interface_kind, receive, text_args, ticket)
 
 
+class MemoryFiles:
+    """One locked cache directory. No connection or Steam calls."""
+    def __init__(self):
+        self.files = {}
+        self.fail_write = self.fail_cleanup = self.offline = False
+        self.replace_during_write = self.replace_on_read = None
+        self.final = steam_usb.CACHE + "/" + steam_usb.REQUEST
+
+    @asynccontextmanager
+    async def connect(self, *args):
+        if self.offline:
+            raise ConnectionError("detached")
+        yield self
+
+    async def listdir(self, path):
+        assert path == steam_usb.CACHE
+        return [name.split("/")[-1] for name in self.files]
+
+    async def stat(self, path):
+        return {"st_ifmt": "S_IFREG", "st_size": len(self.files[path])}
+
+    async def set_file_contents(self, path, data):
+        assert path not in self.files
+        self.files[path] = data[:3] if self.fail_write else data
+        if self.replace_during_write:
+            self.files[self.final] = self.replace_during_write
+        if self.fail_write:
+            raise OSError("partial write")
+
+    async def get_file_contents(self, path):
+        result = self.files[path]
+        if self.replace_on_read and path == self.final:
+            self.files[path] = self.replace_on_read
+        return result
+
+    async def rename(self, source, dest):
+        assert dest not in self.files
+        self.files[dest] = self.files.pop(source)
+
+    async def rm(self, path):
+        if self.fail_cleanup:
+            raise RuntimeError("cleanup failed")
+        del self.files[path]
+
+
+class RequestTests(unittest.IsolatedAsyncioTestCase):
+    async def test_retry_without_launch_after_disconnect(self):
+        for app in (457140, 2868840, 3117820):
+            for _ in range(4):
+                fs = MemoryFiles()
+                with patch.object(steam_usb, "container", fs.connect), patch("time.time", return_value=1000) as now:
+                    first = ticket(app)
+                    await steam_usb.arm(fs, first)
+                    fs.offline = True
+                    with self.assertRaises(ConnectionError):
+                        await steam_usb.disarm(None, None, first)
+                    fs.offline = False
+                    now.return_value = 1150
+                    with self.assertRaises(USBError):
+                        await steam_usb.arm(fs, ticket(app))
+                    self.assertEqual(fs.files, {fs.final: first})
+                    now.return_value = 1210
+                    fresh = ticket(app)
+                    await steam_usb.arm(fs, fresh)
+                    await steam_usb.disarm(None, None, first)
+                    self.assertEqual(fs.files, {fs.final: fresh})
+                    await steam_usb.disarm(None, None, fresh)
+                    self.assertFalse(fs.files)
+
+    async def test_partial_write_and_error_identity(self):
+        for _ in range(12):
+            fs = MemoryFiles()
+            fs.fail_write = True
+            with self.assertRaisesRegex(OSError, "partial write"):
+                await steam_usb.arm(fs, ticket(457140))
+            self.assertFalse(fs.files)
+        fs.fail_cleanup = True
+        with self.assertRaisesRegex(OSError, "partial write"):
+            await steam_usb.arm(fs, ticket(457140))
+
+    async def test_replaced_request_survives_recovery_and_cleanup(self):
+        with patch("time.time", return_value=1000) as now:
+            stale = ticket(457140)
+            now.return_value = 1210
+            fresh = ticket(3117820)
+            for event in ("replace_during_write", "replace_on_read"):
+                fs = MemoryFiles()
+                fs.files[fs.final] = stale
+                setattr(fs, event, fresh)
+                with self.assertRaises(USBError):
+                    await steam_usb.arm(fs, ticket(2868840))
+                self.assertEqual(fs.files, {fs.final: fresh})
+            fs = MemoryFiles()
+            fs.files[fs.final] = stale
+            fs.replace_on_read = fresh
+            with patch.object(steam_usb, "container", fs.connect):
+                await steam_usb.disarm(None, None, stale)
+            self.assertEqual(fs.files, {fs.final: fresh})
+
+    async def test_unrecognized_requests_are_not_deleted(self):
+        with patch("time.time", return_value=1000) as now:
+            valid = ticket(2868840)
+            now.return_value = 1210
+            for invalid in [b"short file", bytes(PLAN.size), valid + b"extra", b"\2" + valid[1:],
+                            valid[:16] + bytes(32) + valid[48:]]:
+                fs = MemoryFiles()
+                fs.files[fs.final] = invalid
+                with self.assertRaises(USBError):
+                    await steam_usb.arm(fs, ticket(2868840))
+                self.assertEqual(fs.files, {fs.final: invalid})
+
+
 class USBTests(unittest.TestCase):
     def test_explicit_build(self):
         result = subprocess.run([sys.executable, "-B", ROOT / "Tools/Build/device.py", "--mac-steam-usb",
                                  "--windows-kit", "--fetch-only", "--offline"], capture_output=True)
         self.assertEqual(result.returncode, 2)
         self.assertIn("诊断包", result.stderr.decode())
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Apple Foundation")
+    def test_consume_with_host_lock(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            api.emit(folder / "DeckSteamExports.inc")
+            exe = folder / "check"
+            subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-DGLADIOS_MAC_STEAM_USB=1",
+                            "-I", str(folder), "-I", str(ROOT / "Runtime/MacLab"),
+                            str(ROOT / "Tests/MacLab/SteamRequest.m"), "-framework", "Foundation", "-o", str(exe)],
+                           check=True, timeout=25)
+            subprocess.run([str(exe), str(folder)], check=True, timeout=5)
 
     def test_manifest(self):
         fields = {"appid": 457140, "buildid": api.GAMES[457140][0], "StateFlags": 4,

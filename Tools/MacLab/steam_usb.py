@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 import hashlib
 import logging
 import os
@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 APPS = "Documents/wine/drive_c/Program Files (x86)/Steam/steamapps"
 CACHE = "Library/Caches"
 REQUEST = "GLaDiOS-Mac-USB.plan"
+LOCK = "GLaDiOS-Mac-USB.lock"
 SUPPORT = "Library/Application Support"
 
 
@@ -54,13 +55,36 @@ def target(build, device_id=None):
 
 
 @asynccontextmanager
-async def container(device, bundle):
+async def connection(device, bundle):
     from pymobiledevice3.lockdown import create_using_usbmux
     from pymobiledevice3.services.house_arrest import HouseArrestService
     async with await create_using_usbmux(serial=device, connection_type="USB", autopair=False) as connection:
         require(connection.paired, "USB 配对不可用。")
         async with await HouseArrestService.create(connection, bundle, documents_only=False) as app:
             yield app
+
+
+@asynccontextmanager
+async def container(device, bundle):
+    """Serialize publication and cleanup with the app's one-shot reader.
+
+    Keep the empty lock file so two peers cannot lock different inodes.
+    Closing the handle or losing the AFC connection releases the lock.
+    Never hold it while waiting for the user or the desktop client.
+    """
+    from pymobiledevice3.services.afc import AFC_LOCK_EX
+    async with connection(device, bundle) as files:
+        path = CACHE + "/" + LOCK
+        if LOCK in await files.listdir(CACHE):
+            info = await files.stat(path)
+            require(info["st_ifmt"] == "S_IFREG" and int(info["st_size"]) == 0, "USB 请求锁无效。")
+        handle = await files.fopen(path, "a")
+        try:
+            await files.lock(handle, AFC_LOCK_EX)
+            yield files
+        finally:
+            with suppress(Exception):
+                await files.fclose(handle)
 
 
 async def read_file(app, path, cap=2 << 20):
@@ -116,25 +140,57 @@ async def stage(app, app_id, private):
     return owner, private / sdk
 
 
+async def current_request(app):
+    if REQUEST not in await app.listdir(CACHE):
+        return None
+    return await read_file(app, CACHE + "/" + REQUEST, PLAN.size)
+
+
+def expired_request(data, now):
+    if len(data) != PLAN.size:
+        return False
+    version, game, port, expires, digest, _ = PLAN.unpack(data)
+    return (version == 1 and game in GAMES and game != 48000 and 49152 <= port <= 65535 and
+            digest.hex() == GAMES[game][1] and 0 < expires < now)
+
+
+async def remove_unchanged(app, expected):
+    # All writers and the device reader hold the same lock. Recheck the
+    # exact record as well, in case an older helper replaced the file.
+    if await current_request(app) != expected:
+        return False
+    await app.rm(CACHE + "/" + REQUEST)
+    return True
+
+
 async def arm(app, plan):
-    require(REQUEST not in await app.listdir(CACHE), "已有待处理的 USB 请求。")
-    pending = CACHE + "/" + REQUEST + "." + os.urandom(8).hex()
-    await app.set_file_contents(pending, plan)
+    """Publish while holding the request lock. Unknown records fail closed."""
+    previous = await current_request(app)
+    require(previous is None or expired_request(previous, int(time.time())),
+            "已有待处理的 USB 请求。若上次连接中断，请等请求过期后再试。")
+    pending = CACHE + "/" + REQUEST + "." + os.urandom(16).hex()
     try:
+        await app.set_file_contents(pending, plan)
         require(await read_file(app, pending, PLAN.size) == plan, "USB 请求回读失败。")
+        # Compare again immediately before replacing a stale request.
+        # A live or different request belongs to another launch.
+        if previous is not None:
+            require(expired_request(previous, int(time.time())), "USB 请求仍有效。")
+            require(await remove_unchanged(app, previous), "USB 请求已变化，请稍后重试。")
         require(REQUEST not in await app.listdir(CACHE), "已有待处理的 USB 请求。")
         await app.rename(pending, CACHE + "/" + REQUEST)
     finally:
-        if pending.split("/")[-1] in await app.listdir(CACHE):
-            await app.rm(pending)
+        # AFC can leave a short file even when the initial write raises.
+        # Attempt only our random temporary name and keep the original error.
+        with suppress(Exception):
+            if pending.split("/")[-1] in await app.listdir(CACHE):
+                await app.rm(pending)
 
 
 async def disarm(device, bundle, plan):
     async with container(device, bundle) as app:
-        if REQUEST in await app.listdir(CACHE):
-            path = CACHE + "/" + REQUEST
-            if await read_file(app, path, PLAN.size) == plan:
-                await app.rm(path)
+        if await current_request(app) == plan:
+            await remove_unchanged(app, plan)
 
 
 async def connect(device, plan):
@@ -162,7 +218,7 @@ def launcher_ready(log, *, isolated):
 async def play(device, bundle, args, root, report):
     app_id = args.app
     from jit_check import read_tail
-    async with container(device, bundle) as files:
+    async with connection(device, bundle) as files:
         launcher_ready(await read_tail(files), isolated=args.isolated_menu)
         owner, sdk = await stage(files, app_id, root)
     desktop_idle()
@@ -187,7 +243,10 @@ async def play(device, bundle, args, root, report):
             session.serve(wire)
             require(session.steam_id and session.count > 0, "本次连接未完成 Steam 初始化。")
     finally:
-        await asyncio.wait_for(disarm(device, bundle, plan), timeout=10)
+        try:
+            await asyncio.wait_for(disarm(device, bundle, plan), timeout=10)
+        except Exception:
+            report("无法确认 USB 请求清理结果。重新连接后，有效请求会保留，过期请求可在下次准备时回收。")
 
 
 def main():

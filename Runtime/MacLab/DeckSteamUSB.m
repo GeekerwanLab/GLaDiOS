@@ -13,6 +13,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #include <unistd.h>
 #include <errno.h>
 #include <stdbool.h>
@@ -193,22 +194,49 @@ static bool DeckUSBMatch(const DeckUSBPlan *plan, uint32_t app, NSDictionary *ha
     return true;
 }
 
+// Use the same advisory lock as the paired AFC writer. Drop it before
+// accepting a socket. An ordinary launch without a plan creates no file.
+static int DeckUSBConsume(uint32_t app, DeckUSBPlan *plan) {
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/GLaDiOS-Mac-USB.plan"];
+    const char *name = path.fileSystemRepresentation;
+    struct stat before, after;
+    if (lstat(name, &before)) return errno == ENOENT ? 0 : -1;
+    if (!S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size != sizeof *plan) return -1;
+    NSString *lock = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/GLaDiOS-Mac-USB.lock"];
+    int guard = open(lock.fileSystemRepresentation, O_RDWR | O_NOFOLLOW | O_CREAT | O_NONBLOCK | O_CLOEXEC, 0600);
+    if (guard < 0) return -1;
+    int result = -1;
+    struct stat guardInfo;
+    if (!fstat(guard, &guardInfo) && S_ISREG(guardInfo.st_mode) && guardInfo.st_nlink == 1 &&
+        !guardInfo.st_size && !flock(guard, LOCK_EX | LOCK_NB)) {
+        int fd = open(name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        if (fd >= 0) {
+            struct stat seen;
+            if (!fstat(fd, &seen) && S_ISREG(seen.st_mode) && seen.st_nlink == 1 &&
+                seen.st_size == sizeof *plan && seen.st_dev == before.st_dev && seen.st_ino == before.st_ino &&
+                read(fd, plan, sizeof *plan) == sizeof *plan && !lstat(name, &after) &&
+                seen.st_dev == after.st_dev && seen.st_ino == after.st_ino && plan->version == DeckUSBVersion) {
+                if (plan->app != app) result = 0;
+                else if (!unlink(name)) result = 1;
+            }
+            close(fd);
+        }
+    }
+    close(guard);
+    return result;
+}
+
 bool DeckUSBBegin(uint32_t app, NSDictionary *verified) {
     if (!DeckUSBExpected(app)) return true;
-    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/GLaDiOS-Mac-USB.plan"];
-    int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) return errno == ENOENT;
     DeckUSBPlan plan = {0};
-    struct stat info;
-    bool valid = !fstat(fd, &info) && S_ISREG(info.st_mode) && info.st_nlink == 1 &&
-        info.st_size == sizeof plan && read(fd, &plan, sizeof plan) == sizeof plan;
-    close(fd);
-    // Never fall back to another session when an explicitly requested
-    // connection fails. A stale plan has no effect on a later launch.
-    bool removed = !unlink(path.fileSystemRepresentation);
-    bool expired = valid && plan.expires < time(NULL);
+    int claim = DeckUSBConsume(app, &plan);
+    if (claim <= 0) {
+        memset_s(&plan, sizeof plan, 0, sizeof plan);
+        return claim == 0;
+    }
+    bool expired = plan.expires < time(NULL);
     NSString *match = nil;
-    if (valid && removed && DeckUSBMatch(&plan, app, verified, &match)) {
+    if (DeckUSBMatch(&plan, app, verified, &match)) {
         deckUSBStream = DeckUSBAccept(&plan);
         if (deckUSBStream >= 0) {
             deckUSBImage = [match copy];
