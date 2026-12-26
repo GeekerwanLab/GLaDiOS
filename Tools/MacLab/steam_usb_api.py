@@ -100,6 +100,10 @@ for interface, functions in {
 DISABLED = {
     "SteamAPI_ISteamRemoteStorage_IsCloudEnabledForApp": "bh",
     "SteamAPI_ISteamRemoteStorage_FileWrite": "bhspi",
+    "SteamAPI_ISteamRemoteStorage_FileWriteAsync": "qhspu",
+    "SteamAPI_ISteamRemoteStorage_FileExists": "bhs",
+    "SteamAPI_ISteamRemoteStorage_GetFileCount": "ih",
+    "SteamAPI_ISteamRemoteStorage_GetFileTimestamp": "lhs",
     "SteamAPI_ISteamFriends_SetRichPresence": "bhss",
 }
 
@@ -130,12 +134,14 @@ def emit(destination: Path) -> None:
         code.append(f'        case {app}: return "{digest}";')
     code += ["        default: return NULL;", "    }", "}"]
     for name, (result, *signature) in DISABLED.items():
-        assert result == "b" and name not in METHODS
-        types = {**TYPES, "p": "const void *"}
+        assert result in "bqil" and name not in METHODS
+        types = {**TYPES, "p": "const void *", "l": "int64_t"}
         args = ", ".join(f"{types[t]} a{i}" for i, t in enumerate(signature))
-        code.append(f"static bool usb_{name}({args}) {{")
+        code.append(f"static {types[result]} usb_{name}({args}) {{")
         code += [f"    (void)a{i};" for i in range(len(signature))]
-        code.extend(["    return false;", "}"])
+        # The isolated client has no remote files. Async writes return
+        # k_uAPICallInvalid, never a successful completion.
+        code.extend(["    return false;" if result == "b" else "    return 0;", "}"])
     for name, (result, *signature) in CALLS.items():
         args = ", ".join(f"{TYPES[t]} a{i}" for i, t in enumerate(signature)) or "void"
         code += [f"static {TYPES[result]} usb_{name}({args}) {{", "    DeckUSBPacket p = {0};"]

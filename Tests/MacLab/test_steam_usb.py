@@ -58,9 +58,9 @@ class USBTests(unittest.TestCase):
         self.assertEqual(re.findall(r'if \(!strcmp\(name, "(\w+)"\)\)', text), [*api.METHODS, *api.DISABLED])
         for name in api.DISABLED:
             self.assertNotIn(name, api.METHODS)
-            body = text.split(f"static bool usb_{name}(", 1)[1].split("}", 1)[0]
+            body = text.split(f" usb_{name}(", 1)[1].split("}", 1)[0]
             self.assertNotIn("DeckUSB", body)
-            self.assertIn("return false;", body)
+            self.assertIn("return false;" if api.DISABLED[name][0] == "b" else "return 0;", body)
 
     def test_read_only_stats(self):
         s = Session(None, 2868840, 0, lambda _: None)

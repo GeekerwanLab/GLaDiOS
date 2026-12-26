@@ -103,13 +103,17 @@ extension SteamMacCheck {
         // ordinary launch of the same game starts with normal policy.
         launch.start(startup, id: 63, build: 105)
         DeckMacLaunchObservation.observe(6, result: 1)
+        precondition(!launch.checkingMenu && !launch.clientPrompt)
         launch.opened(at: 10)
+        precondition(launch.checkingMenu && !launch.clientPrompt)
         DeckMacLaunchObservation.observe(4, result: 1)
         precondition(!launch.claimRecent(blocked: false, at: end + 100))
         precondition(launch.manualHelp?.contains("USB") == true)
         launch.stop()
         launch.start(startup, id: 63, build: 105)
         launch.opened(at: 10)
+        DeckMacLaunchObservation.observe(6, result: 1)
+        precondition(!launch.checkingMenu && !launch.clientPrompt)
         precondition(launch.manualHelp == nil && launch.claimRecent(blocked: false, at: end))
         launch.stop()
 
