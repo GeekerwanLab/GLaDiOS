@@ -1,0 +1,68 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Copyright (c) 2026 GeekerwanLab. Additional permission under GPL-3.0 section 7. See legal/LICENSE-EXCEPTION.md. -->
+
+# CPU 转译器的源码构建与性能验证
+
+默认真机构建继续使用校验过的 iv 模板。要评审 GLaDiOS 的 FEX 改动，在[新 Mac 构建环境](Mac构建.md)中选择一个未用过的构建号。将下游审查提交取到独立目录，避免切换已有的依赖工作树。已有对应检出时可直接把 `FEX_CHECKOUT` 设为该仓库根目录。
+
+```sh
+FEX_CHECKOUT="$(mktemp -d)/fex"
+git init -q "$FEX_CHECKOUT"
+git -C "$FEX_CHECKOUT" fetch --depth=1 https://github.com/Yunfei-Geekerwan/GLaDiOS-fex.git a70c603dc4f0abd79b117b9d92f742e69518785a
+git -C "$FEX_CHECKOUT" checkout --detach FETCH_HEAD
+python3 -B Tools/Build/device.py --build fex01 --source-fex "$FEX_CHECKOUT"
+```
+
+如需对照，用同一个提交、相同的其余选项、另一个构建号，省略 `--source-fex` 及其路径。构建本身不安装应用。没有 Metal Shader Converter 且只验证 CPU 时，两边都可加 `--omit-msc`，这类包缺少 D3D12 的 DXIL 转换器。
+
+## 替换范围
+
+[构建器](../Tools/Build/translator.py)只读取下游仓库的 [GLaDiOS/1023 清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/a70c603dc4f0abd79b117b9d92f742e69518785a/GLaDiOS/1023/series.json)和列出的补丁，核对清单、每个补丁和变更前后文件的摘要。它使用锁定的 BCD 0.1.1023 源码、[还原脚本](../Runtime/Base/apply_source.py)、[构建参数](../Runtime/Base/fex-make.sh)、LLVM-MinGW 和 KosmicKrisp 已校验的 CMake、Ninja。两个目标在独立目录中还原，WoW64 使用自己的补丁链和 32 位地址窗口。源码来自同一个归档，两个目标的还原结果有差异。
+
+| 目标 | 模板中要替换的文件 | 适用改动 |
+| --- | --- | --- |
+| ARM64EC | `arm64ec-windows/xtajit64.dll` 和 `xtajit64-avx.dll` | 共用同一份 PE，含通用改动和下表中的指令优化 |
+| WoW64 | `aarch64-windows/xtajit.dll` | 通用改动、位域和 SIMD，AFP 关闭时还包含标量优化 |
+
+构建器检查补丁的目标文件、模板 DLL 摘要、架构、Wine 内置标志、混合架构元数据和导入导出。两个目标都通过后才写入临时应用目录。封包阶段核对三份模块的 SHA-256。安装模板、引擎缓存、`engine.lock.json`、签名身份与依赖版本保持原样。
+
+## 运行时开关
+
+以下优化适用于源码构建的 iOS 内存 JIT。WoW64 还要求非零地址窗口、未启用 AVX、未设置 `BCD_DISABLE_WOW_LOOKUP=1`。LEA 只在 ARM64EC 启用。磁盘缓存、预生成代码缓存、代码缓存验证、SVE 或 `MADEIRA_FEX_LOCAL_OFF=1` 时保留原指令路径。标量优化也要求 AFP 关闭。每个开关可在单游戏配置中独立设为 0，退出并重新启动游戏后生效。删除对应行可恢复默认。可在启动日志中查找 `GLaDiOS: scalar fold=` 或 `GLaDiOS: WoW64 bitfields=` 核对实际状态。
+
+| 单游戏配置 | 关闭的优化 | 保留原路径的情况举例 |
+| --- | --- | --- |
+| `env.GLADIOS_FEX_SCALAR = 0` | 标量加减乘除省去多余的高位合并 | 同一基本块无法确认第一操作数的高位全零、元素宽度不符 |
+| `env.GLADIOS_FEX_SIMD = 0` | 简化单元素重排、等值寄存器重排和比较后的字节掩码 | 拷贝源被改写、掩码缺少完整的 128 位比较定义 |
+| `env.GLADIOS_FEX_BITFIELDS = 0` | 移位与连续掩码合为 UBFX 或 UBFIZ | 目标寄存器不同、需要写标志、掩码不连续或跨指令位置标记 |
+| `env.GLADIOS_FEX_LEA = 0` | ARM64EC 上直接按 32 位计算 LEA 的低 32 位 | 分段或地址长度前缀、重定位、可修补位移、实际内存访问 |
+
+四项全部关闭后，以下通用改动仍生效。要完全回到发布基线，使用未带 `--source-fex` 的构建。
+
+## 通用改动与边界
+
+- [解码器](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/a70c603dc4f0abd79b117b9d92f742e69518785a/GLaDiOS/1023/common/Frontend.patch)直接处理入口，复用集合节点。[取指检查](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/a70c603dc4f0abd79b117b9d92f742e69518785a/GLaDiOS/1023/common/Fetch.patch)只在本条指令的最长范围落入已有可执行区间，且没有调试寄存器断点时复用结果。不会预读整段或扩大读取宽度。
+- [编译阶段](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/a70c603dc4f0abd79b117b9d92f742e69518785a/GLaDiOS/1023/common/IRPasses.patch)把四个相关的 IR 实现文件放进同一编译单元。[标志计算](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/a70c603dc4f0abd79b117b9d92f742e69518785a/GLaDiOS/1023/common/Flags.patch)按本次调用保存小图、短队列和少量前驱。超出容量时使用原分配器，保留无效块号、缺失节点、链表与迭代次数检查。
+- [内存 JIT](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/a70c603dc4f0abd79b117b9d92f742e69518785a/GLaDiOS/1023/common/Section.patch)仅在有消费者时查询文件区间。[块元数据](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/a70c603dc4f0abd79b117b9d92f742e69518785a/GLaDiOS/1023/common/Metadata.patch)按需记录子块符号，远跳或缓冲区不足触发重试时清掉上一次的指令偏移。测试用两条远距离奇偶分支和 4,500 条加载指令，检查保护页故障能回到第一条加载。
+- [缓存版本](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/a70c603dc4f0abd79b117b9d92f742e69518785a/GLaDiOS/1023/common/CacheRevision.patch)在进程键及 FXCC 头使用 `0x474c0201`，隔离可能含旧指令偏移的缓存。机器目录保持不变。新读者拒绝旧版、未知和过短的头。本版 FXCC 记录布局不变，锁定的旧读者仍能读回。首次使用可能重编，保留两代缓存会增加占用。
+- [页表](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/a70c603dc4f0abd79b117b9d92f742e69518785a/GLaDiOS/1023/common/BlockPages.patch)在块内保存最多两个页号，较长列表独立拥有。失效时[单次遍历](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/a70c603dc4f0abd79b117b9d92f742e69518785a/GLaDiOS/1023/common/Invalidate.patch)匹配范围。[清零扫描](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/a70c603dc4f0abd79b117b9d92f742e69518785a/GLaDiOS/1023/common/ZeroScrub.patch)按 128 字节归并，逐字节检查余数，避免反复写入全零页。
+- [链接表](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/a70c603dc4f0abd79b117b9d92f742e69518785a/GLaDiOS/1023/common/BlockLinks.patch)优先复用已解除链接的节点，清表时重置游标。分配量跟随同一代的峰值，最后一个所有者销毁后释放页。底层分配器仍可能在新分配时处理其他线程归还的页。正常 ARM64EC 编译与链接入口会屏蔽重复通知。嵌套异常可能清除保护位，仍需真机覆盖重编、异常和旧缓冲换代重叠的情况。
+
+## 在 Apple 芯片 Mac 上复现
+
+首次按构建指南准备缓存。下列命令从指定版本归档重新建立两套对照，使用独立临时目录，无需游戏数据、真机或签名。使用自定义缓存时，两条命令都加相同的 `--cache` 参数。结果文件须使用未占用的路径。
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+python3 -B Tools/Build/device.py --fetch-only --source-fex "$FEX_CHECKOUT"
+RESULTS="$(mktemp -d)/gladios-fex.json"
+python3 -B Tests/Runtime/Translation/check.py --source-fex "$FEX_CHECKOUT" --sanitize --wow64 \
+  --pairs 41 --link-rounds 1024 --results "$RESULTS"
+echo "$RESULTS"
+```
+
+- 两目标都对提取的缓存、页扫描及队列方法运行普通检查。加 `--sanitize` 后再用 ASan 和 UBSan 运行这些方法。它不对 JIT 生成的机器码做消毒器插桩。
+- 短测可省略 `--pairs`、`--results` 和 `--link-rounds`。x86-64 验证高位、标志、故障地址恢复、断点、重定位、缓存和自修改代码。加 `--wow64` 还会编译两份启用地址窗口的 FEXCore，运行 i686 客户代码。WoW64 模型按本机能力设置 AFP，关闭 LRCPC2。生产 WoW64 不公布 AVX，额外的 i686 AVX 用例强制该指令集，仅检验关闭优化的回退路径。测试专用的 [Darwin 补丁](../Tests/Runtime/Translation/Darwin.patch)为系统保留 x18，只用于本机对照。
+- 计时用 Clang 从相同源码编译 SSE4.2、AVX2 和原生 arm64 版本，含归档中 Wine 使用的 BC1–5 纹理解码器。每次比对完整输出，另核对两版 FEX 的 FPSR。结果按项目打乱顺序，交替运行前后版本。
+- 冷编译取 1 MiB 客户代码区内 512 或 2,048 份相同入口的平均时间，包含该入口生成的多个基本块。热执行先预热一次，再取 5 次、每次 1,048,576 次循环的中位数。两者均为单进程墙钟耗时。缓存和链接测试用线程 CPU 时间。1 和 6 个来宾上下文在一个宿主线程上轮流执行。
+- 链接测试每轮将 512 个 CALL 和 512 个 JMP 指向同一跨页目标，改写目标后检验每个跳转的恢复。记录当前进程的 `phys_footprint` 相对测试起点的增量，包含进程内其他分配。它与安装包大小、游戏总内存是不同指标。

@@ -32,3 +32,7 @@ headers, `BCD Material` notices, and upstream licenses are preserved intact.
 ## Wine host changes (2026-12-26 UTC)
 
 GLaDiOS now indexes anonymous JIT mappings, fetches vector registers on demand during Mach exception handling and samples ordinary Wine syscall returns in lean mode. The diagnostics switch can explicitly request full tracing. The source overlays and matching host checks are in `Runtime/Launch/` and `Tests/Runtime/`.
+
+## Optional CPU translator build (2026-12-26 UTC)
+
+GLaDiOS can rebuild the Windows ARM64EC and WoW64 modules from the pinned BCD 0.1.1023 sources. The downstream overlays in the `Yunfei-Geekerwan/GLaDiOS-fex` GLaDiOS 1023 source kit reduce decoder and IR work, isolate corrected guest address metadata, and recycle link storage. Both targets have separately gated scalar, vector and bitfield optimizations. ARM64EC also supports a narrower LEA path. The default build still uses the verified template modules. See `Docs/CPU转译.md` and `Tests/Runtime/Translation/` for reproduction and rollback.
