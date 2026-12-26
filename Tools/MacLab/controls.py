@@ -16,6 +16,7 @@ import touch_controls
 
 SHARED = ("App/Views/DeckKit.swift", "App/Views/DeckPlayBar.swift", "Core/DeckSessionLayout.swift",
           "Core/DeckDisplayPolicy.swift", "Core/DeckMacInput.swift", "Core/DeckStick.swift",
+          "Core/DeckPadRoster.swift", "App/Integration/DeckPhysicalPad.swift",
           "App/Integration/DeckPadSurface.swift", "App/Views/DeckStickSettings.swift")
 
 # Preserve each source's notices. Exact boundary checks are intentional:

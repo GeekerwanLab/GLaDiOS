@@ -10,7 +10,12 @@ def integrate(replace, section):
     section(page, '            // madeira-bcd (Porthole port): Lossless Scaling frame generation,',
             '            // madeira-bcd (Porthole port): env.MADEIRA_PRESENT_FX', '')
     section(page, '        // MetalFX frame interpolation needs iOS 26;', '        let fx = BCDLocalFXLive.controls', '')
-    section(page, '        case BCDLossless.key:', '        case "padauto":', '')
+    # The gamepad adapter inserts a setting before "padauto". Remove only the
+    # obsolete frame-generation setter, including neither of its neighbours.
+    replace(page, '''        case BCDLossless.key:
+            // madeira-bcd: Lossless Scaling frame generation, a plain line in the game's own file like the choices above.
+            setLine(game, setting, value)
+''', '')
     section(page, '        case BCDVTInterp.key:', '        case BCDOpenGL.key:', '')
     section(page, '        case "framegen":', '        case "presentfx":',
             '''        case "framegen":

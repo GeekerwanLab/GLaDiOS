@@ -7,6 +7,18 @@ struct DeckGameOptions {
     let plan: DeckGameMenu
     private let rows: [String:BCDGameRow]
 
+    static func macControls(_ game: UInt32) -> BCDGameSettingGroup {
+        let required = DeckMacPad.requiresMapping(game)
+        let row = BCDGameSetting(id: "deckMacPadKeys", title: "外接手柄映射为键鼠",
+            kind: required ? .info : .toggle,
+            value: required ? "已启用" : (DeckMacPad.mapsToKeys(game) ? "1" : "0"),
+            defaultValue: required ? "已启用" : "0",
+            note: (required ? "为避免这款游戏启动时崩溃，手柄通过键鼠操作游戏。" :
+                "默认由游戏直接读取手柄。游戏不支持手柄时可开启映射，下次启动生效。") +
+                "左摇杆控制 WASD，右摇杆移动鼠标，左右扳机分别为右键和左键，A 确认，B 返回。")
+        return BCDGameSettingGroup(id: "controls", title: "操控", symbol: "gamecontroller", settings: [row])
+    }
+
     static func title(_ group:BCDGameSettingGroup,in details:BCDGameDetails) -> String {
         if group.id=="launch" { return "启动方式与参数" }
         if group.id=="start",details.groups.contains(where:{ $0.id=="launch" && $0.parent==nil }) { return "启动规则" }

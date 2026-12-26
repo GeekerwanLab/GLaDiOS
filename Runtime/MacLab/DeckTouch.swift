@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
 import UIKit
+import GameController
 
 /// The regular GLaDiOS touch layer owns all hit shapes, haptics, multitouch
 /// and gestures. Only its output changes for a Mac game.
@@ -8,6 +9,11 @@ import UIKit
     weak var target: (UIView & DeckInputTarget)?
     weak var keyboard: DeckKeyboard?
     private var pad = TouchGamepadState()
+    private var external: GCExtendedGamepad?
+    private var physical = GamepadSample()
+    var mappingPaused = false {
+        didSet { if mappingPaused != oldValue { readExternal() } }
+    }
     private var hasController = false
     private var prompt = false
     private(set) var acceptsPromptTap = false
@@ -19,15 +25,16 @@ import UIKit
         updateOwnership()
     }
 
-    private func updateOwnership() {
-        let direct = prompt && hasController && !pad.hasActiveTouches && latch.isEmpty
-        guard direct != acceptsPromptTap else { return }
+    private func updateOwnership(force: Bool = false) {
+        let direct = prompt && hasController && !pad.hasActiveTouches && latch.isEmpty && vector == .zero
+        guard force || direct != acceptsPromptTap else { return }
         acceptsPromptTap = direct
         target?.setControllerActive(hasController && !direct)
     }
 
     private var held: Set<DeckMacButton> = []
     private var latch: [DeckMacButton: Int] = [:]
+    private var resetGeneration = 0
     private var link: CADisplayLink?
     private var escapeRelease: Timer?
     private var vector = CGPoint.zero
@@ -64,18 +71,55 @@ import UIKit
     }
 
     func configure(_ items: [BCDTouchItem]) {
-        releaseButtons()
+        // Initial layout, rotation and hiding the touch layer can all happen
+        // mid-press. Release only the controls owned by the old layout.
+        resetButtons(deliver: true, keepingPhysical: true)
         hasController = items.contains { $0.action.isPad }
         pad.configure(Set(items.map(\.id)))
-        acceptsPromptTap = prompt && hasController
-        target?.setControllerActive(hasController && !acceptsPromptTap)
+        updateOwnership(force: true)
     }
 
     func touch(owner: UUID, control: UUID, value: GamepadSample?) {
         guard target?.window?.isKeyWindow == true || value == nil else { return }
         pad.update(owner: owner, control: control, value: value)
         if prompt { updateOwnership() }
-        let sample = pad.sample
+        applyPad()
+    }
+
+    // Only for the Mac desktop mapping. Share the pointer's display link
+    // without taking over GameController callbacks or creating a touch owner.
+    func follow(_ profile: GCExtendedGamepad?) {
+        guard profile !== external else { return }
+        external = profile
+        readExternal()
+        updateLink()
+    }
+
+    private func readExternal() {
+        var next = GamepadSample()
+        if let external, !mappingPaused, keyboard?.isFirstResponder != true {
+            next = .physical(external)
+            // A resting physical trigger or stick must not drag the mouse.
+            // Leave the touch surface's own dead zones unchanged.
+            if next.lt <= 30 { next.lt = 0 }
+            if next.rt <= 30 { next.rt = 0 }
+            // A deflection too small for WASD must not mask a touch stick.
+            if BCDTouchRules.direction(dx: Double(next.lx), dy: -Double(next.ly), diameter: 65_536) < 0 {
+                next.lx = 0
+                next.ly = 0
+            }
+            let length = hypot(Double(next.rx), Double(next.ry))
+            let scale = length <= 8689 ? 0 : min(1, (length - 8689) / (32767 - 8689)) / length
+            next.rx = GamepadSample.axis(Double(next.rx) * scale)
+            next.ry = GamepadSample.axis(Double(next.ry) * scale)
+        }
+        guard next != physical else { return }
+        physical = next
+        applyPad()
+    }
+
+    private func applyPad() {
+        let sample = GamepadSample.merge(physical: physical, touch: pad.sample)
         var keys = Set(TouchPadAction.buttons.compactMap { (name, bit) in
             sample.buttons & bit == 0 ? nil : DeckMacButton.pad(name)
         })
@@ -83,14 +127,28 @@ import UIKit
         if sample.rt > 0 { keys.insert(.mouse(0)) }
         let direction = BCDTouchRules.direction(dx: Double(sample.lx), dy: -Double(sample.ly), diameter: 65_536)
         keys.formUnion(BCDTouchRules.held(direction, BCDKeyStick.wasd.keys).compactMap(DeckMacButton.layout))
-        for old in held.subtracting(keys) { press(old, false) }
-        for new in keys.subtracting(held) { press(new, true) }
+        // A guest can close its window synchronously inside a key event.
+        // Do not dispatch the rest of this frame or restart its pointer.
+        let generation = resetGeneration
+        for old in held.subtracting(keys) {
+            press(old, false)
+            guard generation == resetGeneration else { return }
+        }
+        for new in keys.subtracting(held) {
+            press(new, true)
+            guard generation == resetGeneration else { return }
+        }
         held = keys
         let x = CGFloat(sample.rx) / 32768, y = -CGFloat(sample.ry) / 32768
         // The shared touch surface already applies the configured radial
         // dead zone. A second 15% cutoff used to swallow small corrections.
         vector = CGPoint(x: x, y: y)
-        if vector == .zero {
+        if prompt { updateOwnership() }
+        updateLink()
+    }
+
+    private func updateLink() {
+        if vector == .zero && external == nil {
             link?.invalidate()
             link = nil
         } else if link == nil {
@@ -101,7 +159,12 @@ import UIKit
     }
 
     @objc private func aim(_ timer: CADisplayLink) {
-        guard let target, target.window?.isKeyWindow == true else { releaseButtons(); return }
+        guard let target, target.window?.isKeyWindow == true else {
+            interrupt()
+            return
+        }
+        if external != nil { readExternal() }
+        guard vector != .zero else { return }
         let dt = max(0, min(0.05, timer.targetTimestamp - timer.timestamp))
         let step = target.bounds.width * dt * 0.8
         target.move(CGPoint(x: vector.x * step, y: vector.y * step))
@@ -149,25 +212,35 @@ import UIKit
         resetButtons(deliver: true)
     }
 
+    func interrupt() {
+        external = nil
+        releaseButtons()
+    }
+
     // The guest can destroy its input system while a button is down.
     // Balance our own state without dispatching key-up into a closed window.
     func discardButtons() {
+        external = nil
         resetButtons(deliver: false)
     }
 
-    private func resetButtons(deliver: Bool) {
+    private func resetButtons(deliver: Bool, keepingPhysical: Bool = false) {
+        resetGeneration &+= 1
         escapeRelease?.invalidate()
         escapeRelease = nil
-        link?.invalidate()
-        link = nil
-        vector = .zero
-        let pending = latch.keys
-        latch.removeAll()
-        held.removeAll()
         pad.clear()
+        if !keepingPhysical { physical = GamepadSample() }
         if deliver {
-            for key in pending { dispatch(key, false) }
-            if prompt { updateOwnership() }
+            // Reconcile once with the remaining physical state. All touch,
+            // toolbar and direct-key owners have just left together.
+            held = Set(latch.keys)
+            latch = latch.mapValues { _ in 1 }
+            applyPad()
+        } else {
+            latch.removeAll()
+            held.removeAll()
+            vector = .zero
+            updateLink()
         }
     }
 }

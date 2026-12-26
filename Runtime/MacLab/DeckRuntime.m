@@ -206,7 +206,8 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
                (appID == 1091500 && !archiveNames(root))) return 3;
     NSString *frameworks = NSBundle.mainBundle.privateFrameworksPath;
     NSString *map = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"MacRuntime/libraries.json"];
-    if (!frameworks || !map || !NSClassFromString(@"DeckMacSession")) return 4;
+    Class<DeckSessionBridge> bridge = (Class)NSClassFromString(@"DeckMacSession");
+    if (!frameworks || !map || !bridge) return 4;
     // Guest diagnostics can include personal paths and command-line arguments.
     // The app reports only the stage and the error code.
     FILE *sink = fopen("/dev/null", "w");
@@ -220,7 +221,7 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
     ng_set_profile_identifier(identifier);
     setenv("IDECK_MAC_DISPLAY", display, 1);
     setenv("TOLKARA_BACKING_SCALE", "1", 1);
-    setenv("TOLKARA_ADAPTERS", "GameController:MetalFX", 1);
+    setenv("TOLKARA_ADAPTERS", DeckMacAdapters(bridge, appID), 1);
     setenv("TOLKARA_LOCAL_SHADERS_ONLY", "1", 1);
     // CoreAudio and the translated AudioUnit must agree on the device
     // selected by AVAudioSession. The mobile process has no desktop HAL.
