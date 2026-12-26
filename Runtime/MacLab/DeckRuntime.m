@@ -12,9 +12,18 @@
 #import "NativeGuest.h"
 #import "GuestLink.h"
 #import "DeckInput.h"
+#import "DeckLaunchEvent.h"
 
 static NativeCodeMemory pool;
 static BOOL entered;
+
+// A desktop player can open a window and then call exit() before control
+// returns to Swift. The loader owns process termination and the exit code.
+static void observeExit(int code, void *context) {
+    (void)context;
+    if (code) DeckObserveService(DeckServiceExit, code);
+}
+
 // One launch on the main thread. No guest path, user-provided log text,
 // arguments, framework path or credentials cross the diagnostic boundary.
 static char missingImport[97];
@@ -228,7 +237,10 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
     bool ok = false;
     observingStartup = program != nil;
     @try {
-        if (program) prepareUnityMetal(frameworks, hashes);
+        if (program) {
+            ng_set_exit_observer(observeExit, NULL);
+            prepareUnityMetal(frameworks, hashes);
+        }
         ok = ng_initialize(path.fileSystemRepresentation, frameworks.fileSystemRepresentation,
                            map.fileSystemRepresentation, sink, true);
     } @catch (NSException *exception) {
@@ -243,7 +255,10 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         close(previous);
     }
     int code;
-    if (ng_main_returned(&code)) return code == 0 ? 0 : 6;
+    if (ng_main_returned(&code)) {
+        if (program) observeExit(code, NULL);
+        return code == 0 ? 0 : 6;
+    }
     if (!ok && program) {
         if (missingImport[0]) return 8;
         const char *phase = ng_startup_step().step;

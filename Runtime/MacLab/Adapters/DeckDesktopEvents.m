@@ -66,6 +66,8 @@ static bool keys[256], buttons[32];
 static double dx, dy;
 
 void DeckObserveInput(NSEvent *e) {
+    static bool reported;
+    bool first = false;
     os_unfair_lock_lock(&stateLock);
     if (!e) {
         memset(keys, 0, sizeof(keys));
@@ -73,9 +75,11 @@ void DeckObserveInput(NSEvent *e) {
         dx = dy = 0;
     } else switch (e.type) {
         case NSEventTypeKeyUp: case NSEventTypeKeyDown:
+            if (!reported && e.type == NSEventTypeKeyDown && !e.isARepeat && e.window) first = true;
             if (e.keyCode < 256) keys[e.keyCode] = e.type == NSEventTypeKeyDown;
             break;
         case NSEventTypeLeftMouseDown: case NSEventTypeRightMouseDown: case NSEventTypeOtherMouseDown:
+            if (!reported && e.window) first = true;
             if ((NSUInteger)e.buttonNumber < 32) buttons[e.buttonNumber] = true;
             break;
         case NSEventTypeLeftMouseUp: case NSEventTypeRightMouseUp: case NSEventTypeOtherMouseUp:
@@ -86,7 +90,11 @@ void DeckObserveInput(NSEvent *e) {
             dx += e.deltaX; dy += e.deltaY; break;
         default: break;
     }
+    if (first) reported = true;
     os_unfair_lock_unlock(&stateLock);
+    // One presence bit per process. Do not report the key, button, cursor,
+    // or any host interaction that did not reach a guest window.
+    if (first) DeckObserveService(DeckServiceFirstPress, 1);
 }
 bool CGEventSourceKeyState(int32_t source, uint16_t key) {
     (void)source;

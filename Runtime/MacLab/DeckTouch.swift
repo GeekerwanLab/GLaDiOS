@@ -8,6 +8,24 @@ import UIKit
     weak var target: (UIView & DeckInputTarget)?
     weak var keyboard: DeckKeyboard?
     private var pad = TouchGamepadState()
+    private var hasController = false
+    private var prompt = false
+    private(set) var acceptsPromptTap = false
+
+    // A desktop-client error can present its own mouse-only button. Let a
+    // finger reach it only in free space while the pad is completely idle.
+    func servicePrompt(_ active: Bool) {
+        prompt = active
+        updateOwnership()
+    }
+
+    private func updateOwnership() {
+        let direct = prompt && hasController && pad.sample == GamepadSample()
+        guard direct != acceptsPromptTap else { return }
+        acceptsPromptTap = direct
+        target?.setControllerActive(hasController && !direct)
+    }
+
     private var held: Set<DeckMacButton> = []
     private var latch: [DeckMacButton: Int] = [:]
     private var link: CADisplayLink?
@@ -47,13 +65,16 @@ import UIKit
 
     func configure(_ items: [BCDTouchItem]) {
         releaseButtons()
-        target?.setControllerActive(items.contains { $0.action.isPad })
+        hasController = items.contains { $0.action.isPad }
         pad.configure(Set(items.map(\.id)))
+        acceptsPromptTap = prompt && hasController
+        target?.setControllerActive(hasController && !acceptsPromptTap)
     }
 
     func touch(owner: UUID, control: UUID, value: GamepadSample?) {
         guard target?.window?.isKeyWindow == true || value == nil else { return }
         pad.update(owner: owner, control: control, value: value)
+        if prompt { updateOwnership() }
         let sample = pad.sample
         var keys = Set(TouchPadAction.buttons.compactMap { (name, bit) in
             sample.buttons & bit == 0 ? nil : DeckMacButton.pad(name)
@@ -144,6 +165,7 @@ import UIKit
         pad.clear()
         if deliver {
             for key in pending { dispatch(key, false) }
+            if prompt { updateOwnership() }
         }
     }
 }

@@ -76,6 +76,7 @@ import Darwin
 
     func launch(_ id: UInt32, build: UInt32, root: URL, pool: Pool, mode: String, compact: Bool,
                 verified: DeckMacTrial.Verified?, didOpen: @escaping @MainActor () -> Void,
+                played: @escaping @MainActor () -> Void,
                 report: @escaping @MainActor (DeckMacTrial.Startup.Issue) -> Void) async -> Int32 {
         let path = root.resolvingSymlinksInPath().path
         return await withCheckedContinuation { result in
@@ -90,12 +91,26 @@ import Darwin
                     startup.begin(id, build: build, issue: unity ? .unity : .interrupted)
                     var monitor = DeckMacTrial.Startup.Monitor()
                     let observation = DeckMacLaunchObservation.shared
-                    observation.start(startup, id: id, build: build)
-                    DeckMacSession.serviceNote = { observation.manualHelp }
+                    var recentTimer: Timer?
+                    let refresh: @MainActor @Sendable () -> Void = {
+                        guard DeckMacSession.openedWindow, DeckMacSession.issueHandler != nil else { return }
+                        if monitor.persistent == .steamClient {
+                            DeckMacSession.updateService("游戏未找到运行中的桌面 Steam 客户端。应用内登录可下载游戏。若游戏提示 Steam 错误，可直接点画面中的「退出」。", clientPrompt: true)
+                        } else {
+                            DeckMacSession.updateService(observation.manualHelp)
+                        }
+                        if observation.claimRecent(blocked: monitor.persistent != nil) { played() }
+                    }
+                    observation.start(startup, id: id, build: build, onChange: refresh)
                     DeckMacSession.firstWindow = {
-                        observation.opened()
-                        if monitor.persistent == nil { startup.finish(id) }
+                        observation.opened(keepingIssue: monitor.persistent != nil)
+                        refresh()
                         didOpen()
+                        let timer = Timer(timeInterval: DeckMacLaunchObservation.recentDelay, repeats: false) { _ in
+                            DispatchQueue.main.async(execute: refresh)
+                        }
+                        recentTimer = timer
+                        RunLoop.main.add(timer, forMode: .common)
                     }
                     DeckMacSession.issueHandler = { kind, code in
                         if kind == 11 {
@@ -122,7 +137,10 @@ import Darwin
                             LogStore.shared.log("[mac] initialized data pages=\(code)")
                             return
                         }
-                        guard let issue = monitor.failure(kind: kind, code: code) else {
+                        let previous = monitor.persistent
+                        let detected = monitor.failure(kind: kind, code: code)
+                        if previous != monitor.persistent { refresh() }
+                        guard let issue = detected else {
                             if kind == 10 && code == 1 && DeckMacSession.openedWindow { startup.finish(id) }
                             return
                         }
@@ -133,10 +151,10 @@ import Darwin
                         }
                     }
                     defer {
+                        recentTimer?.invalidate()
                         observation.stop()
-                        DeckMacSession.serviceNote = nil
                         DeckMacSession.issueHandler = nil
-                        if DeckMacSession.openedWindow && monitor.persistent == nil { startup.finish(id) }
+                        DeckMacSession.updateService(nil)
                     }
                     let status = trial(id, path, pool.rx, pool.rw, pool.length, mode,
                                        verified.executable, verified.hashes as CFDictionary,

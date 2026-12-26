@@ -42,6 +42,14 @@ final class SessionLayoutTests: XCTestCase {
                                                    collapsed: true, layouts: true, help: true)
                     XCTAssertEqual(expandedMac.tools, [.fold, .keyboard, .pad, .layouts, .edit, .help, .menu])
                     XCTAssertEqual(closedMac.tools, [.fold, .menu])
+                    let notice = DeckPlayLayout(viewport: screen, safe: safe, anchor: anchor,
+                                                collapsed: true, layouts: true, help: true, highlightHelp: true)
+                    XCTAssertEqual(notice.tools, [.fold, .help, .menu])
+                    XCTAssertEqual(notice.frame.width, 132)
+                    XCTAssertTrue(safe.contains(notice.frame))
+                    let noHelp = DeckPlayLayout(viewport: screen, safe: safe, anchor: anchor,
+                                                collapsed: true, layouts: false, highlightHelp: true)
+                    XCTAssertEqual(noHelp.tools, [.fold, .menu])
                     XCTAssertTrue(safe.contains(expandedMac.frame))
                     XCTAssertEqual(expandedMac.frame.width, 308)
                     XCTAssertEqual(open.tools, layouts ? [.fold, .keyboard, .pad, .layouts, .edit, .menu]

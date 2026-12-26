@@ -10,14 +10,15 @@ struct DeckPlayLayout {
     static let button: CGFloat = 44
 
     init(viewport: CGSize, safe: CGRect, anchor: CGPoint, shift: CGSize = .zero,
-         collapsed: Bool, layouts: Bool, help: Bool = false, avoiding: [CGRect] = []) {
+         collapsed: Bool, layouts: Bool, help: Bool = false,
+         highlightHelp: Bool = false, avoiding: [CGRect] = []) {
         var keys: [Tool] = [.fold]
         if !collapsed {
             keys += [.keyboard, .pad]
             if layouts { keys.append(.layouts) }
             keys.append(.edit)
-            if help { keys.append(.help) }
         }
+        if help && (!collapsed || highlightHelp) { keys.append(.help) }
         keys.append(.menu)
         tools = keys
         // Only the glyphs draw pixels. Do not expand invisible hit areas on iPad.

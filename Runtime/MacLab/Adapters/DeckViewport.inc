@@ -73,6 +73,24 @@
     return NO;
 }
 
+// Offer the normal macOS quit request only to a responsive game that can
+// accept, defer or veto it. Never close a window or force a process exit.
+- (BOOL)deckCanRequestQuit {
+    return self.window.isKeyWindow && self.nsWindow && !DeckModalTouch(self.nsWindow) &&
+        [NSApp.delegate respondsToSelector:@selector(applicationShouldTerminate:)];
+}
+
+- (void)deckRequestQuit {
+    if (![self deckCanRequestQuit]) return;
+    // Leave the SwiftUI button callback before the guest processes events.
+    [self performSelector:@selector(deckSendQuit) withObject:nil afterDelay:0
+                  inModes:@[NSRunLoopCommonModes]];
+}
+
+- (void)deckSendQuit {
+    if ([self deckCanRequestQuit]) [NSApp terminate:nil];
+}
+
 - (void)layoutTouchControlsIn:(UIView *)parent {
     if (parent == self || CGRectIsEmpty(parent.bounds)) return;
     double w, h;

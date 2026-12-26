@@ -12,6 +12,8 @@ import UIKit
     override var window: UIWindow? { testWindow }
     var events = [String]()
     private(set) var controllerActive = false
+    func canRequestQuit() -> Bool { false }
+    func requestQuit() { preconditionFailure("unexpected quit") }
     func setControllerActive(_ active: Bool) { controllerActive = active }
     func touchKey(_ code: UInt16, characters: String, pressed: Bool) {
         events.append("key \(code) \(pressed)")
@@ -138,6 +140,18 @@ import UIKit
                 send(button, false)
                 probe.expect(["key \(code) true", "key \(code) false"])
             }
+            input.servicePrompt(true)
+            precondition(input.acceptsPromptTap && !probe.controllerActive)
+            send("RT", true)
+            precondition(!input.acceptsPromptTap && probe.controllerActive)
+            send("A", true, owner: second)
+            send("RT", false)
+            precondition(probe.controllerActive)
+            send("A", false, owner: second)
+            precondition(input.acceptsPromptTap && !probe.controllerActive)
+            probe.expect(["mouse 0 true", "key 36 true", "mouse 0 false", "key 36 false"])
+            input.servicePrompt(false)
+            precondition(!input.acceptsPromptTap && probe.controllerActive)
             send("LS", true, y: 1)
             send("LS", true, x: 1)
             send("LS", false)

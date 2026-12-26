@@ -18,7 +18,16 @@ enum BCDTouchFeel {
 
 @MainActor @objc(DeckMacSession) final class DeckMacSession: NSObject, DeckSessionBridge {
     static var controlGame: UInt32?
-    static var serviceNote: (() -> String?)?
+    fileprivate static let serviceChanged = Notification.Name("GLaDiOSMacServiceChanged")
+    fileprivate static var serviceNote: String?
+    fileprivate static var clientPrompt = false
+
+    static func updateService(_ note: String?, clientPrompt: Bool = false) {
+        guard serviceNote != note || self.clientPrompt != clientPrompt else { return }
+        serviceNote = note
+        self.clientPrompt = clientPrompt
+        NotificationCenter.default.post(name: serviceChanged, object: nil)
+    }
     static var usesPlayerMenu = false
     static var separatesTouchHover = false
     private(set) static var openedWindow = false
@@ -61,8 +70,8 @@ enum BCDTouchFeel {
     }
 }
 
-/// Keep the toolbar and physical pointer usable while fingers are owned by
-/// the pad. Hiding it or selecting the keyboard layout restores direct taps.
+/// Keep the toolbar and physical pointer available while the pad owns
+/// fingers. An explicit client prompt can also use the space between keys.
 private final class DeckMacSurface: UIView {
     let model = DeckMacLayout(game: DeckMacSession.controlGame)
     let keyboard = DeckKeyboard()
@@ -83,11 +92,17 @@ private final class DeckMacSurface: UIView {
         if let window {
             nc.addObserver(self, selector: #selector(closing),
                            name: Notification.Name("GLaDiOSMacWindowWillClose"), object: window)
+            nc.addObserver(self, selector: #selector(serviceChanged), name: DeckMacSession.serviceChanged, object: nil)
+            serviceChanged()
             if !window.isHidden { DeckMacSession.presented() }
             nc.addObserver(self, selector: #selector(presented), name: UIWindow.didBecomeVisibleNotification, object: window)
             nc.addObserver(self, selector: #selector(interrupted), name: UIWindow.didResignKeyNotification, object: window)
             nc.addObserver(self, selector: #selector(interrupted), name: UIApplication.willResignActiveNotification, object: nil)
         }
+    }
+    @objc private func serviceChanged() {
+        model.serviceNote = DeckMacSession.serviceNote
+        model.touch.servicePrompt(DeckMacSession.clientPrompt)
     }
     @objc private func presented() { DeckMacSession.presented() }
     @objc private func closing() {
@@ -106,9 +121,11 @@ private final class DeckMacSurface: UIView {
                 !event.buttonMask.isEmpty || event.allTouches?.contains(where: { $0.type == .indirectPointer }) == true {
                 return false
             }
-            return true
+            if !model.touch.acceptsPromptTap { return true }
         }
-        return model.items.contains { item in
+        let items = DeckPadAreas.presented(model.items, size: bounds.size,
+                                           swipe: DeckStickPreferences.shared.value.mode == .swipe)
+        return items.contains { item in
             let delta = CGPoint(x: point.x - item.x * bounds.width, y: point.y - item.y * bounds.height)
             if let zone = item.ownZone {
                 return DeckPadAreas.contains(point, center: CGPoint(x: item.x * bounds.width, y: item.y * bounds.height),
@@ -162,6 +179,7 @@ enum DeckLayoutKind: String, CaseIterable {
     @Published var items = [BCDTouchItem]()
     @Published var selected: UUID?
     @Published var visible: Bool
+    @Published var serviceNote: String?
     @Published var editing = false
     @Published var tuning = false
     private(set) var kind: DeckLayoutKind
@@ -269,13 +287,20 @@ private struct DeckMacControls: View {
     @State private var adding = false
     @State private var help = ""
     @State private var helping = false
+    @State private var acknowledged: String?
+    @State private var confirmQuit = false
+    @State private var offersQuit = false
 
     private func showHelp() {
         model.touch.releaseButtons()
         var paragraphs = [String]()
-        if let note = DeckMacSession.serviceNote?() { paragraphs.append(note) }
+        if let note = model.serviceNote { paragraphs.append(note) }
+        offersQuit = model.serviceNote != nil && model.touch.target?.canRequestQuit() == true
+        acknowledged = model.serviceNote
         paragraphs.append("点悬浮栏的手柄图标可隐藏按键、直接触摸画面。点四格图标切换布局，点滑杆图标添加按键。")
-        paragraphs.append("请先在游戏内保存再退出。若游戏无响应，可从应用切换器关闭 GLaDiOS，未保存的进度会丢失。")
+        paragraphs.append(offersQuit
+            ? "若一直卡在加载画面，可以请求游戏正常退出。游玩中请先保存进度。"
+            : "请先在游戏内保存再退出。若游戏无响应，可从应用切换器关闭 GLaDiOS，未保存的进度会丢失。")
         help = paragraphs.joined(separator: "\n\n")
         helping = true
     }
@@ -333,10 +358,24 @@ private struct DeckMacControls: View {
                                 DeckPlayLayout.controls(model.items, scale: model.scale, area: bounds) : [],
                             report: { model.bar = $0 }, keyboard: { model.touch.keyboard?.toggle() },
                             toggleVisible: { model.setVisible(!model.visible) }, layouts: { picking = true },
-                            edit: model.edit, menu: model.touch.tapEscape, help: showHelp)
+                            edit: model.edit, menu: model.touch.tapEscape, help: showHelp,
+                            highlightHelp: model.serviceNote != nil && model.serviceNote != acknowledged)
+                .onChange(of: model.serviceNote) { _, _ in acknowledged = nil }
                 .alert("Mac 游戏运行帮助", isPresented: $helping) {
+                    if offersQuit {
+                        Button("请求退出游戏…", role: .destructive) { confirmQuit = true }
+                    }
                     Button("知道了", role: .cancel) {}
                 } message: { Text(verbatim: help) }
+                .alert("请求退出这款游戏？", isPresented: $confirmQuit) {
+                    Button("继续游戏", role: .cancel) {}
+                    Button("请求退出", role: .destructive) {
+                        guard model.serviceNote != nil else { return }
+                        model.touch.target?.requestQuit()
+                    }
+                } message: {
+                    Text("未保存的进度可能会丢失。游戏可以取消退出。退出后 GLaDiOS 也可能关闭，重新打开即可回到游戏库。")
+                }
                 .confirmationDialog("选择布局", isPresented: $picking) {
                     if model.items.contains(where: { $0.action.padName == "RS" }) {
                         Button("右摇杆设置") {

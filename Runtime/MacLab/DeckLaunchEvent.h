@@ -10,7 +10,7 @@
 + (void)observeDesktopService:(int32_t)service result:(int32_t)result;
 @end
 
-enum { DeckServiceSteam = 1, DeckServiceOpenGL = 2 };
+enum { DeckServiceSteam = 1, DeckServiceOpenGL = 2, DeckServiceExit = 3, DeckServiceFirstPress = 4 };
 
 static void DeckObserveService(int32_t service, int32_t result) {
     int saved = errno;
