@@ -6,8 +6,10 @@ The publisher follows universal.trim_our_build's equal-length workspace prefix n
 on the prebuilt inputs. ZIP entries use FILES order, epoch 1980-01-01, Unix mode
 0100600 and DEFLATE level 6. Keep the cache outside Git and public release assets.
 """
+from contextlib import ExitStack, suppress
 import hashlib
 import io
+import os
 import shutil
 import stat
 from pathlib import Path
@@ -38,6 +40,19 @@ def install(archive: Path, native: Path) -> None:
         data = stream.read(SIZE + 1)
     if len(data) != SIZE or hashlib.sha256(data).hexdigest() != SHA256:
         raise ValueError(f"SHA-256 mismatch for {FILENAME}")
+    with ExitStack() as rollback:
+        _extract(data, native, rollback)
+        rollback.pop_all()
+
+
+def _remove_created(dest: Path, original: os.stat_result) -> None:
+    # A missing or replaced path is no longer ours. Keep the installation error.
+    with suppress(OSError):
+        if os.path.samestat(dest.lstat(), original):
+            dest.unlink()
+
+
+def _extract(data: bytes, native: Path, rollback: ExitStack) -> None:
     with zipfile.ZipFile(io.BytesIO(data)) as package:
         if tuple(entry.orig_filename for entry in package.infolist()) != FILES:
             raise ValueError("Unexpected engine cache entries")
@@ -51,8 +66,21 @@ def install(archive: Path, native: Path) -> None:
                     raise ValueError(f"Unsafe engine directory: {parent}")
             if dest.exists() or dest.is_symlink():
                 raise ValueError(f"Unsafe or occupied engine path: {entry.filename}")
-        for name in FILES:
-            dest = native / name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            with package.open(name) as src, dest.open("xb") as dst:
-                shutil.copyfileobj(src, dst)
+        # Keep the fixed set of outputs open so inode numbers cannot be reused
+        # if another writer replaces an earlier file during extraction.
+        outputs = ExitStack()
+        try:
+            for name in FILES:
+                dest = native / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with package.open(name) as src:
+                    dst = outputs.enter_context(dest.open("xb"))
+                    rollback.callback(_remove_created, dest, os.fstat(dst.fileno()))
+                    shutil.copyfileobj(src, dst)
+                    dst.flush()
+        except BaseException:
+            # Closing a partially flushed buffer can fail again.
+            with suppress(OSError):
+                outputs.close()
+            raise
+        outputs.close()

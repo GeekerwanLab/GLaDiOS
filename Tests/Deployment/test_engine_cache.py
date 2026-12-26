@@ -1,4 +1,6 @@
 """Offline tests with a synthetic engine archive. No private build inputs required."""
+from contextlib import contextmanager
+import errno
 import hashlib
 from pathlib import Path
 import stat
@@ -19,7 +21,7 @@ class EngineCacheTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.native = self.root / "native"
         self.native.mkdir()
         self.archive = self.root / cache.FILENAME
@@ -40,10 +42,126 @@ class EngineCacheTests(unittest.TestCase):
 
     def test_install_exact_allowlist(self):
         self.fixture()
+        self.assert_install_succeeds()
+
+    def assert_install_succeeds(self):
         cache.install(self.archive, self.native)
         files = {str(p.relative_to(self.native)): p.read_text()
                  for p in self.native.rglob("*") if p.is_file()}
         self.assertEqual(files, {name: name for name in cache.FILES})
+
+    def test_partial_write_can_retry(self):
+        self.fixture()
+        first, second = (self.native / name for name in cache.FILES[:2])
+        failure = OSError(errno.ENOSPC, "disk full")
+        copy = cache.shutil.copyfileobj
+
+        def fail_second(src, dst):
+            if Path(dst.name) == second:
+                self.assertEqual(first.read_text(), cache.FILES[0])
+                dst.write(src.read(3))
+                raise failure
+            copy(src, dst)
+
+        with patch.object(cache.shutil, "copyfileobj", fail_second):
+            with self.assertRaises(OSError) as raised:
+                cache.install(self.archive, self.native)
+        self.assertIs(raised.exception, failure)
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
+        self.assert_install_succeeds()
+
+    def fail_on_close(self, target, failure):
+        original_open = Path.open
+
+        @contextmanager
+        def fail_close(path, *args, **kwargs):
+            try:
+                with original_open(path, *args, **kwargs) as stream:
+                    yield stream
+            finally:
+                if path == target:
+                    raise failure
+
+        return patch.object(Path, "open", fail_close)
+
+    def test_close_error_can_retry(self):
+        self.fixture()
+        failure = OSError(errno.EIO, "close failed")
+        with self.fail_on_close(self.native / cache.FILES[1], failure):
+            with self.assertRaises(OSError) as raised:
+                cache.install(self.archive, self.native)
+        self.assertIs(raised.exception, failure)
+        self.assert_install_succeeds()
+
+    def test_write_error_survives_close_error(self):
+        self.fixture()
+        failure = OSError(errno.ENOSPC, "disk full")
+        with self.fail_on_close(self.native / cache.FILES[1], OSError("close failed")):
+            with patch.object(cache.shutil, "copyfileobj", side_effect=[None, failure]):
+                with self.assertRaises(OSError) as raised:
+                    cache.install(self.archive, self.native)
+        self.assertIs(raised.exception, failure)
+        self.assert_install_succeeds()
+
+    def test_file_created_after_preflight_survives(self):
+        self.fixture()
+        first, second = (self.native / name for name in cache.FILES[:2])
+        copy = cache.shutil.copyfileobj
+
+        def occupy_next(src, dst):
+            copy(src, dst)
+            second.write_bytes(b"external")
+
+        with patch.object(cache.shutil, "copyfileobj", occupy_next):
+            with self.assertRaises(FileExistsError):
+                cache.install(self.archive, self.native)
+        self.assertFalse(first.exists())
+        self.assertEqual(second.read_bytes(), b"external")
+
+    def test_replacements_survive_cleanup(self):
+        self.fixture()
+        first, second, third = (self.native / name for name in cache.FILES[:3])
+        saved = self.root / "saved"
+        copy = cache.shutil.copyfileobj
+
+        def replace_and_fail(src, dst):
+            if Path(dst.name) == third:
+                first.unlink()
+                first.write_bytes(b"external")
+                second.rename(saved)
+                second.symlink_to(saved)
+                third.unlink()
+                third.mkdir()
+                raise OSError(errno.EIO, "write failed")
+            copy(src, dst)
+
+        with patch.object(cache.shutil, "copyfileobj", replace_and_fail):
+            with self.assertRaisesRegex(OSError, "write failed"):
+                cache.install(self.archive, self.native)
+        self.assertEqual(first.read_bytes(), b"external")
+        self.assertTrue(second.is_symlink())
+        self.assertEqual(saved.read_text(), cache.FILES[1])
+        self.assertTrue(third.is_dir())
+
+    def test_cleanup_error_preserves_failure_and_continues(self):
+        self.fixture()
+        first, second = (self.native / name for name in cache.FILES[:2])
+        failure = OSError(errno.ENOSPC, "disk full")
+        unlink = Path.unlink
+
+        def fail_unlink(path):
+            if path == second:
+                raise PermissionError("cannot remove")
+            unlink(path)
+
+        with patch.object(Path, "unlink", fail_unlink), patch.object(
+                cache.shutil, "copyfileobj", side_effect=[None, failure]):
+            with self.assertRaises(OSError) as raised:
+                cache.install(self.archive, self.native)
+        self.assertIs(raised.exception, failure)
+        self.assertFalse(first.exists())
+        self.assertTrue(second.exists())
 
     def test_wrong_hash(self):
         self.fixture()
