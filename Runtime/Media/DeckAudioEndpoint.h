@@ -96,7 +96,10 @@ static OSStatus deck_start_locked(void)
 void ideck_audio_route(enum DeckRoute route, int reset)
 {
     pthread_mutex_lock(&g_dev_lock);
-    if (!reset && route == deck_requested_route && !g_dev.failed) {
+    int rebuild = reset || route != deck_requested_route || g_dev.failed;
+    /* A start can fail after a successful open. On refresh, retry the
+     * stopped unit only if a client or keepalive still needs it. */
+    if (!rebuild && (!g_dev.au || g_dev.running)) {
         pthread_mutex_unlock(&g_dev_lock);
         return;
     }
@@ -104,16 +107,19 @@ void ideck_audio_route(enum DeckRoute route, int reset)
     if (!g_dev.au && !g_dev.failed) {
         atomic_store(&deck_surround_enabled, route != DeckStereo);
     } else {
-        struct ios_stream fmt = {0};
-        fmt.sample_rate = g_dev.rate;
         int active = g_dev.running || g_bg_keepalive;
         for (unsigned i = 0; i < IOS_MAX_STREAMS && !active; ++i) {
             struct ios_stream *s = atomic_load_explicit(&g_mix[i], memory_order_acquire);
             if (s && s->started) active = 1;
         }
         int restart = active && !g_bg_halt && !atomic_load(&g_dev_suspended);
-        deck_dispose_locked();
-        if (!ios_dev_create_locked(&fmt) && restart) {
+        if (rebuild) {
+            struct ios_stream fmt = {0};
+            fmt.sample_rate = g_dev.rate;
+            deck_dispose_locked();
+            if (ios_dev_create_locked(&fmt)) restart = 0;
+        }
+        if (restart) {
             OSStatus status = deck_start_locked();
             if (status) fprintf(stderr, "[iDeck] audio route restart: %d\n", (int)status);
         }
