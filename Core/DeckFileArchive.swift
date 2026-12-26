@@ -17,6 +17,8 @@ extension DeckFileBatch {
         guard format == 0, archive_read_support_filter_none(archive) == 0,
               archive_read_open_fd(archive, input.fileDescriptor, 128 << 10) == 0 else { throw DeckFileError.archive }
 
+        let archiveKey = item.path.key
+        var lastParent: (relative: DeckFilePath, target: DeckFilePath)?
         var seen = Set<String>()
         var total: Int64 = 0
         var buffer = [UInt8](repeating: 0, count: 256 << 10)
@@ -33,8 +35,20 @@ extension DeckFileBatch {
             guard mode == S_IFDIR || mode == S_IFREG else { throw DeckFileError.unsupported }
             if mode == S_IFDIR && (raw.hasSuffix("/") || raw.hasSuffix("\\")) { raw.removeLast() }
             let relative = try DeckFilePath(raw)
-            let target = try folder.appending(relative)
-            guard target.key != item.path.key, seen.insert(relative.key).inserted else { throw DeckFileError.duplicate }
+            // Adjacent members often share a validated prefix. Still check each
+            // leaf and the combined path limits, even when the parent matches.
+            let parent = relative.parent
+            let base: DeckFilePath
+            if let lastParent, lastParent.relative == parent {
+                base = lastParent.target
+            } else {
+                base = try folder.appending(parent)
+                lastParent = (parent, base)
+            }
+            let target = try base.child(relative.name)
+            let relativeKey = relative.key
+            guard (folder.isRoot ? relativeKey : target.key) != archiveKey,
+                  seen.insert(relativeKey).inserted else { throw DeckFileError.duplicate }
             guard seen.count <= Self.maxCount else { throw DeckFileError.limit }
             if mode == S_IFDIR { try directory(target); continue }
 
@@ -50,7 +64,7 @@ extension DeckFileBatch {
                     let amount = buffer.withUnsafeMutableBytes { archive_read_data(archive, $0.baseAddress, $0.count) }
                     if amount == 0 { break }
                     guard amount > 0, amount <= remaining else { throw DeckFileError.archive }
-                    try output.write(contentsOf: Data(buffer.prefix(amount)))
+                    try output.write(contentsOf: buffer.prefix(amount))
                     remaining -= Int64(amount)
                     progress(length - remaining)
                 }

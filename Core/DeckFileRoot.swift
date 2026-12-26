@@ -346,13 +346,33 @@ struct DeckFileRoot: Sendable {
         return Int64(clamping: info.f_bavail) * Int64(info.f_bsize)
     }
 
+    /// FileHandle.read(upToCount:) can retain every chunk until the autorelease pool drains.
+    /// Consume the bytes synchronously, before the next read reuses the buffer.
+    static func forEachChunk(of file: FileHandle, sizeHint: Int64,
+                             _ consume: (UnsafeRawBufferPointer) throws -> Void) throws {
+        // Small files need less storage. Probe even a previously empty file for EOF.
+        var buffer = [UInt8](repeating: 0, count: Int(min(256 << 10, max(1, sizeHint))))
+        try buffer.withUnsafeMutableBytes { bytes in
+            while true {
+                let count = Darwin.read(file.fileDescriptor, bytes.baseAddress, bytes.count)
+                if count == 0 { return }
+                if count < 0 {
+                    guard errno == EINTR else { throw DeckFileError.system }
+                    try Task.checkCancellation()
+                    continue
+                }
+                try consume(UnsafeRawBufferPointer(rebasing: bytes[..<count]))
+            }
+        }
+    }
+
     func sha256(_ item: DeckFileItem) throws -> String {
         let handle = try read(item)
         defer { try? handle.close() }
         var digest = SHA256()
-        while let bytes = try handle.read(upToCount: 256 * 1024), !bytes.isEmpty {
+        try Self.forEachChunk(of: handle, sizeHint: item.stamp.size) { bytes in
             try Task.checkCancellation()
-            digest.update(data: bytes)
+            digest.update(bufferPointer: bytes)
         }
         guard try DeckFileStamp.read(handle.fileDescriptor) == item.stamp else { throw DeckFileError.changed }
         return digest.finalize().map { String(format: "%02x", $0) }.joined()

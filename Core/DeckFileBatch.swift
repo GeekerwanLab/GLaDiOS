@@ -93,11 +93,12 @@ final class DeckFileBatch {
     @discardableResult
     func directory(_ requested: DeckFilePath, requireNew: Bool = false) throws -> DeckFilePath {
         if requested.isRoot { return requested }
-        if let existing = folders[requested.key] {
+        let key = requested.key
+        if let existing = folders[key] {
             guard !requireNew else { throw DeckFileError.duplicate }
             return existing
         }
-        guard !files.contains(requested.key) else { throw DeckFileError.duplicate }
+        guard !files.contains(key) else { throw DeckFileError.duplicate }
         let parent = try directory(requested.parent)
         let path = try match(parent.child(requested.name))
         try root.check(path)
@@ -111,13 +112,14 @@ final class DeckFileBatch {
             changes.append(.init(path: path.string, from: nil, before: nil, after: stamp))
             created.insert(path)
         }
-        folders[requested.key] = path
+        folders[key] = path
         return path
     }
 
     func file(_ requested: DeckFilePath, size: Int64?, write: (FileHandle) throws -> Void) throws {
         try validate(requested)
-        guard files.insert(requested.key).inserted, folders[requested.key] == nil else { throw DeckFileError.duplicate }
+        let key = requested.key
+        guard files.insert(key).inserted, folders[key] == nil else { throw DeckFileError.duplicate }
         let parent = try directory(requested.parent)
         let path = try match(parent.child(requested.name))
         try validate(path)
@@ -150,11 +152,11 @@ final class DeckFileBatch {
     private func copy(_ input: FileHandle, stamp: DeckFileStamp, to target: DeckFilePath) throws {
         try file(target, size: stamp.size) { output in
             var copied: Int64 = 0
-            while let chunk = try input.read(upToCount: 256 * 1024), !chunk.isEmpty {
+            try DeckFileRoot.forEachChunk(of: input, sizeHint: stamp.size) { block in
                 try Task.checkCancellation()
-                copied += Int64(chunk.count)
+                copied += Int64(block.count)
                 guard copied <= stamp.size else { throw DeckFileError.changed }
-                try output.write(contentsOf: chunk)
+                try output.write(contentsOf: block)
                 progress(copied)
             }
             guard try DeckFileStamp.read(input.fileDescriptor) == stamp else { throw DeckFileError.changed }
