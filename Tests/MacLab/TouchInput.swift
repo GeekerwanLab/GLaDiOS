@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import UIKit
+import GameController
 
 // In-process responder tests only. Never post events to the system or a game.
 @MainActor private final class TestWindow: UIWindow {
@@ -11,12 +12,14 @@ import UIKit
     let testWindow = TestWindow(frame: .zero)
     override var window: UIWindow? { testWindow }
     var events = [String]()
+    var onKeyDown: (() -> Void)?
     private(set) var controllerActive = false
     func canRequestQuit() -> Bool { false }
     func requestQuit() { preconditionFailure("unexpected quit") }
     func setControllerActive(_ active: Bool) { controllerActive = active }
     func touchKey(_ code: UInt16, characters: String, pressed: Bool) {
         events.append("key \(code) \(pressed)")
+        if pressed { onKeyDown?() }
     }
     func touchModifier(_ usage: UInt32, pressed: Bool) { events.append("mod \(usage) \(pressed)") }
     func touchButton(_ button: UInt32, pressed: Bool) { events.append("mouse \(button) \(pressed)") }
@@ -30,6 +33,79 @@ import UIKit
 }
 
 @main enum TouchInputCheck {
+    @MainActor private static func externalPad() {
+        func adapters(_ game: UInt32) -> String {
+            String(cString: DeckMacAdapters(DeckMacSession.self, game))
+        }
+        precondition(adapters(1091500) == "GameController:MetalFX" && DeckMacSession.mapsGamepad)
+        precondition(adapters(1086940) == "MetalFX" && !DeckMacSession.mapsGamepad)
+        precondition(adapters(1145350) == "MetalFX" && !DeckMacSession.mapsGamepad)
+
+        let probe = InputProbe()
+        let input = DeckTouch()
+        input.target = probe
+        let device = GCController.withExtendedGamepad()
+        let pad = device.extendedGamepad!
+        pad.buttonA.setValue(1)
+        input.configure([])
+        input.follow(pad)
+        input.follow(pad)
+        input.configure([])
+        input.follow(nil)
+        probe.expect(["key 36 true", "key 36 false"])
+
+        pad.buttonA.setValue(0)
+        pad.leftThumbstick.setValueForXAxis(0, yAxis: 1)
+        input.follow(pad)
+        input.follow(nil)
+        probe.expect(["key 13 true", "key 13 false"])
+        pad.leftThumbstick.setValueForXAxis(0, yAxis: 0)
+        pad.rightTrigger.setValue(0.03)
+        input.follow(pad)
+        input.follow(nil)
+        probe.expect([])
+        pad.rightTrigger.setValue(1)
+        input.follow(pad)
+        input.send(.mouse(BCDTouchEvent.leftDown))
+        input.follow(nil)
+        probe.expect(["mouse 0 true"])
+        input.send(.mouse(BCDTouchEvent.leftUp))
+        probe.expect(["mouse 0 false"])
+        input.mappingPaused = true
+        input.follow(pad)
+        input.follow(nil)
+        probe.expect([])
+        input.mappingPaused = false
+        input.follow(pad)
+        input.discardButtons()
+        input.releaseButtons()
+        probe.expect(["mouse 0 true"])
+
+        pad.rightTrigger.setValue(0)
+        pad.leftThumbstick.setValueForXAxis(0.3, yAxis: 0)
+        let stick = BCDTouchItem(id: UUID(), x: 0.5, y: 0.3, scale: 1, action: .pad("LS"), padLink: nil)
+        input.configure([stick])
+        input.follow(pad)
+        input.touch(owner: UUID(), control: stick.id, value: TouchPadAction.sample("LS", x: 1))
+        input.interrupt()
+        probe.expect(["key 2 true", "key 2 false"])
+
+        pad.rightThumbstick.setValueForXAxis(1, yAxis: 0)
+        input.servicePrompt(true)
+        input.follow(pad)
+        input.configure([stick])
+        precondition(!input.acceptsPromptTap)
+        input.follow(nil)
+        precondition(input.acceptsPromptTap)
+        pad.buttonA.setValue(1)
+        pad.buttonB.setValue(1)
+        probe.onKeyDown = { input.discardButtons() }
+        input.follow(pad)
+        input.releaseButtons()
+        precondition(probe.events.count == 1 && probe.events[0].hasSuffix(" true"))
+        print("PASS Mac adapter selection, external pad, stick and trigger, shared holds, pause and teardown")
+    }
+
     @MainActor private static func preferences() {
         let name = "org.gladios.probe." + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
@@ -95,6 +171,7 @@ import UIKit
     }
 
     @MainActor static func main() {
+        externalPad()
         layouts()
         preferences()
         for (width, height) in [(874.0, 402.0), (1133.0, 744.0)] {

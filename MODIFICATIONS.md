@@ -28,3 +28,7 @@ headers, `BCD Material` notices, and upstream licenses are preserved intact.
 5. **Deployment & Optional JIT Tunnel (`Tools/Deploy/gladios-deploy/`, `Extensions/JITTunnel/`)**:
    - Unified macOS & Windows signing, memory-limit entitlement verification, and JIT/VPN troubleshooting tooling.
    - Kept `Extensions/JITTunnel/` (derived from `LocalDevVPN`, StosVPN License) isolated as an optional App Extension with original license preserved.
+
+## Wine host changes (2026-12-26 UTC)
+
+GLaDiOS now indexes anonymous JIT mappings, fetches vector registers on demand during Mach exception handling and samples ordinary Wine syscall returns in lean mode. The diagnostics switch can explicitly request full tracing. The source overlays and matching host checks are in `Runtime/Launch/` and `Tests/Runtime/`.

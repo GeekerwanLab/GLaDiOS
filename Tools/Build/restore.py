@@ -24,7 +24,11 @@ def require(ok, reason):
 
 def hash_file(path):
     if not path.exists(): return None
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with path.open('rb') as f:
+        for block in iter(lambda: f.read(64 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
 
 def run(*args, env=None):
     subprocess.run([sys.executable, '-B', *args], check=True, env=env)
@@ -196,6 +200,25 @@ def apply_wave10_runtime(native, env):
     apply_checked(rt / 'Launch/Wave10App.patch',
                   lambda ps: set(ps) == app_allowed)
 
+def apply_wine_host(native, env):
+    # virtual.sh replaces both objects in the restored archive. These patches
+    # need Wave 8's alias bounds and the per-thread StoreRetry fields.
+    signal = 'build/ntdll-unix/signal_arm64_ios.c'
+    fixtures = ['tests/host/check-' + name + '.py' for name in
+                ('alias-release', 'anon-adjacent', 'lean-diag', 'pool-low-images', 'self-write')]
+    for name, expected in (
+        ('JITAliasSlots.patch', ['build/ntdll-unix/virtual_ios.c']),
+        ('FaultState.patch', [signal]),
+        ('WineReturnTrace.patch', ['app/Madeira/BCDSettingsLive.swift', signal]),
+        ('WineHostChecks.patch', fixtures),
+    ):
+        patch = rt / 'Launch' / name
+        stats = subprocess.check_output(['git', 'apply', '--numstat', '-z', patch], cwd=native, env=env)
+        paths = [row.split(b'\t', 2)[-1].decode() for row in stats.split(b'\0') if row]
+        require(sorted(paths) == expected, 'Unexpected Wine host patch target in ' + name)
+        subprocess.run(['git', 'apply', '--whitespace=error', patch], check=True, cwd=native, env=env)
+
+
 def apply_wave13_stabilize(native, env):
     # Wave 13 (PR #10) commercial-game stabilization: opt-in Metal 4 / m4-rp-carry
     # defaults, f6-compute-open=1 restoration, two-phase M4->M3 sync, f6_npend
@@ -298,6 +321,23 @@ def restore_ea_pool_test(native):
     text = text.replace(before, info + before).replace(marker, marker + gate)
     test.write_text(text.replace(count, count.replace('six', 'ten')))
 
+def restore_pad_output_test(native):
+    # project.py writes an XML plist, so the OpenStep comments checked by the
+    # upstream fixture disappear. Check the actual app target and source phase.
+    test = native / 'tests/host/check-pad-output.py'
+    text = test.read_text()
+    old = """need(proj.count('PadOutput.m in Sources') == 2, 'PadOutput.m must be a build file and in the Sources phase')
+need('path = PadOutput.m;' in proj and 'path = PadOutput.h;' in proj, 'PadOutput file references missing')"""
+    require(text.count(old) == 1, 'Unexpected pad output project check')
+    test.write_text(text.replace(old, """import plistlib
+objects = plistlib.loads(proj.encode())['objects']
+target, = [v for v in objects.values() if v['isa'] == 'PBXNativeTarget' and v['name'] == 'Madeira']
+phase, = [objects[k] for k in target['buildPhases'] if objects[k]['isa'] == 'PBXSourcesBuildPhase']
+refs = {k: v.get('path') for k, v in objects.items() if v['isa'] == 'PBXFileReference'}
+sources = [refs[objects[k]['fileRef']] for k in phase['files']]
+need(sources.count('PadOutput.m') == 1, 'PadOutput.m must be compiled once in the app target')
+need('PadOutput.h' in refs.values(), 'PadOutput.h file reference missing')"""))
+
 def restore_hot_page_test(native):
     # The bundled host fixture extracts the tracker but omits the page mask
     # used by this version of IsHotSMCPage. Include its non-iOS implementation.
@@ -348,6 +388,7 @@ def main():
         import kosmickrisp
         kosmickrisp.install_series(native)
         restore_ea_pool_test(native)
+        restore_pad_output_test(native)
         restore_hot_page_test(native)
         app = native/'app/Madeira'
         adapted = tmp/'ui'
@@ -396,6 +437,7 @@ def main():
         apply_wave9_runtime(native, env)
         apply_wave10_runtime(native, env)
         apply_wave13_stabilize(native, env)
+        apply_wine_host(native, env)
         apply_cleanroom_overrides(native, env)
         if not opts.legacy_recorder:
             target = tmp/'recorder'
@@ -403,7 +445,8 @@ def main():
             for name in ('madeira_d3d12.c','DeckCommands.h','fx_encode.h','fx_record.h'):
                 shutil.copyfile(target/name,pe/name)
         shutil.copytree(fx,native/'iDeckBridge')
-        run(tools/'project.py',env=dict(os.environ,IDECK_STOCK=str(stock),IDECK_NATIVE=str(native)))
+        run(tools/'project.py', env=dict(os.environ, IDECK_STOCK=str(stock), IDECK_NATIVE=str(native),
+                                         _IDECK_FINAL_NATIVE=str(output)))
         subprocess.run(['bash',tools/'assets.sh','--catalog-only',app/'Assets.xcassets'],check=True)
         shutil.copytree(project/'Assets/AppIcon.icon',native/'app/AppIcon.icon')
         require(not output.exists() and not output.is_symlink(),'Destination appeared')

@@ -22,10 +22,16 @@ NS_SWIFT_UI_ACTOR
 @protocol DeckSessionBridge <NSObject>
 @property(class, nonatomic, readonly) BOOL usesPlayerMenu;
 @property(class, nonatomic, readonly) BOOL separatesTouchHover;
++ (BOOL)prepareGamepadForGame:(uint32_t)game NS_SWIFT_NAME(prepareGamepad(for:));
 + (void)runtimeIssue:(int32_t)kind code:(int32_t)code;
 + (CGSize)modeForPanel:(CGSize)panel pixelLimit:(NSInteger)limit NS_SWIFT_NAME(mode(panel:pixelLimit:));
 + (void)attachTo:(UIViewController *)parent input:(UIView<DeckInputTarget> *)view
     NS_SWIFT_NAME(attach(to:input:));
 @end
+
+// Only the keyboard/mouse route needs the adapter that hides native pads.
+static inline const char *DeckMacAdapters(Class<DeckSessionBridge> host, uint32_t game) {
+    return [host prepareGamepadForGame:game] ? "GameController:MetalFX" : "MetalFX";
+}
 
 NS_ASSUME_NONNULL_END

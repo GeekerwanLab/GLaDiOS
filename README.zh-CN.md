@@ -49,6 +49,8 @@ python3 -B scripts/sync.py --checkout mesa-kosmickrisp,dxmt
 python3 -B scripts/sync.py --verify
 ```
 
+`--verify` 会核对已检出的依赖仓库的 HEAD 和第三方声明。没有拉取的依赖可以省略，已创建但未完成检出的目录需要重新同步。修改 `vendor/` 中的源码不会自动改变默认的 IPA 构建。[`device.py`](Tools/Build/device.py) 使用校验过的基线归档、主仓的适配代码和 [引擎锁文件](Tools/Build/engine.lock.json) 指定的预编译组件。更换运行时输入前请核对相应的[构建步骤](Docs/构建.md)。
+
 ### 组织仓库总览
 
 | 分组 | 仓库 | 定位 |

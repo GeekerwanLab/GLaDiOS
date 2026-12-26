@@ -40,6 +40,11 @@ static uint8_t *buffer;
 static uint64_t transferred;
 static const char marker[] = "com.geekerwanlab.iDeck.temporary-pack";
 
+static pthread_mutex_t *cursorLock(Pack *pack) {
+    (void)pack;
+    return &ioLock;
+}
+
 static bool copyBytes(int fd, void *ptr, size_t size, bool output) {
     uint8_t *p = ptr;
     while (size) {
@@ -86,7 +91,7 @@ static int acceptOne(int server, NSData *ticket) {
     return fd;
 }
 
-static bool prepareFile(NSString *root, NSDictionary *record) {
+static bool prepareFile(NSString *root, NSDictionary *record, bool resize[]) {
     NSString *name = record[@"name"];
     NSString *prefix = @"Baldur's Gate 3.app/Contents/Data/";
     if (![name hasPrefix:prefix] || ![name.pathExtension isEqualToString:@"pak"] ||
@@ -115,7 +120,7 @@ static bool prepareFile(NSString *root, NSDictionary *record) {
     if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_nlink != 1 ||
         (fresh && fsetxattr(fd, marker, "1", 1, 0, XATTR_CREATE)) ||
         fgetxattr(fd, marker, &tag, 1, 0, 0) != 1 || tag != '1' ||
-        (info.st_size != size && ftruncate(fd, size))) {
+        (fresh && ftruncate(fd, size))) {
         close(fd);
         if (fresh) unlink(file);
         return false;
@@ -125,39 +130,66 @@ static bool prepareFile(NSString *root, NSDictionary *record) {
         close(fd);
         return false;
     }
+    size_t index = digests.count;
     [digests addObject:hash];
-    packs[count++] = (Pack){fd, info.st_dev, info.st_ino, size, hash.bytes, present};
-    fprintf(events, "[packs] %zu %s %lld bytes\n", count - 1, name.lastPathComponent.UTF8String, size);
+    packs[index] = (Pack){fd, info.st_dev, info.st_ino, size, hash.bytes, present};
+    resize[index] = !fresh && info.st_size != size;
+    fprintf(events, "[packs] %zu %s %lld bytes\n", index, name.lastPathComponent.UTF8String, size);
     return true;
 }
 
+// digests tracks prepared slots. Only count exposes them to guest reads.
+// Once published, the files must stay open for the guest's lifetime.
+static BOOL failPackSetup(NSDictionary *record) {
+    int saved = errno;
+    if (record) fprintf(events, "[packs] cache setup failed for %s errno=%d\n",
+                        [record[@"name"] lastPathComponent].UTF8String, saved);
+    for (size_t i = 0, n = digests.count; i < n; i++) {
+        close(packs[i].backing);
+        free(packs[i].present);
+        packs[i] = (Pack){0};
+    }
+    digests = nil;
+    free(buffer);
+    buffer = NULL;
+    events = NULL;
+    errno = saved;
+    return NO;
+}
+
 BOOL DeckStartPacks(NSArray *records, NSString *root, NSString *documents, NSString *source, FILE *log) {
-    if (count || !records.count || records.count > MaxPacks || !source.length || !log) return NO;
+    if (count || digests || !records.count || records.count > MaxPacks || !source.length || !log) return NO;
     root = root.stringByResolvingSymlinksInPath;
     events = log;
     digests = [NSMutableArray new];
+    if (!digests) return failPackSetup(nil);
+    bool resize[MaxPacks];
     for (NSDictionary *record in records) {
-        if (!prepareFile(root, record)) {
-            fprintf(events, "[packs] cache setup failed for %s errno=%d\n",
-                    [record[@"name"] lastPathComponent].UTF8String, errno);
-            return NO;
-        }
+        if (!prepareFile(root, record, resize)) return failPackSetup(record);
     }
     buffer = malloc(Block);
+    if (!buffer) return failPackSetup(nil);
+
+    // Don't truncate a reusable cache if a later record fails validation.
+    size_t prepared = digests.count;
+    for (size_t i = 0; i < prepared; i++) {
+        if (resize[i] && ftruncate(packs[i].backing, packs[i].size)) return failPackSetup(records[i]);
+    }
+
     uint8_t randomBytes[64];
-    if (!buffer || SecRandomCopyBytes(kSecRandomDefault, sizeof(randomBytes), randomBytes)) return NO;
+    if (SecRandomCopyBytes(kSecRandomDefault, sizeof(randomBytes), randomBytes)) return failPackSetup(nil);
     NSData *ticket = [NSData dataWithBytes:randomBytes length:sizeof(randomBytes)];
     NSMutableString *hex = [NSMutableString new];
     for (size_t i = 0; i < sizeof(randomBytes); i++) [hex appendFormat:@"%02x", randomBytes[i]];
     uint16_t port;
     int fd = listenLocally(&port);
-    if (fd < 0) return NO;
+    if (fd < 0) return failPackSetup(nil);
     NSDictionary *session = @{@"port": @(port), @"ticket": hex, @"source": source, @"pid": @(getpid())};
     NSData *data = [NSJSONSerialization dataWithJSONObject:session options:0 error:NULL];
     NSString *path = [documents stringByAppendingPathComponent:@"PackSession.json"];
     if (![data writeToFile:path atomically:YES]) {
         close(fd);
-        return NO;
+        return failPackSetup(nil);
     }
     connecting = dispatch_group_create();
     dispatch_group_async(connecting, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -165,6 +197,7 @@ BOOL DeckStartPacks(NSArray *records, NSString *root, NSString *documents, NSStr
         unlink(path.fileSystemRepresentation);
         fprintf(events, "[packs] USB %s\n", transport < 0 ? "unavailable" : "ready");
     });
+    count = prepared;
     return YES;
 }
 

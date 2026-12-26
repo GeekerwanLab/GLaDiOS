@@ -1,0 +1,266 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (c) 2026 GeekerwanLab
+# Applies to the new changes only. Upstream notices remain in force.
+
+--- a/build/ntdll-unix/signal_arm64_ios.c
++++ b/build/ntdll-unix/signal_arm64_ios.c
+@@ -1928,7 +1928,9 @@
+  * sits earlier in the file. */
+ static uintptr_t ios_subfloor_translate( uint64_t addr, void *peb );
+ extern void *ios_jit_current_peb(void);   /* virtual_ios.c */
+-static int ios_subfloor_service( ucontext_t *ctx, void *fault_addr, const char *via, void *peb );
++struct ios_fault_neon;
++static int ios_subfloor_service( ucontext_t *ctx, void *fault_addr, const char *via, void *peb,
++                                  struct ios_fault_neon *neon );
+
+ /* LSE read-modify-write atomics for the Mach alias-store emulator, each done as
+  * ONE host atomic on the RW alias, which maps the same physical pages as the
+@@ -1986,11 +1988,42 @@
+ }
+ #undef IOS_MACH_RMW
+
++/* One snapshot per Mach exception. Never carry a thread port or its
++ * registers over to the next message. A short or failed read remains
++ * unavailable for every fallback, including guest exception delivery. */
++struct ios_fault_neon {
++    thread_t thread;
++    arm_neon_state64_t *saved;
++    int attempted, valid;
++};
++
++static int ios_fault_neon_get( struct ios_fault_neon *neon )
++{
++    if (!neon->attempted)
++    {
++        mach_msg_type_number_t count = ARM_NEON_STATE64_COUNT;
++        neon->attempted = 1;
++        neon->valid = thread_get_state( neon->thread, ARM_NEON_STATE64,
++                                       (thread_state_t)neon->saved, &count ) == KERN_SUCCESS &&
++                      count == ARM_NEON_STATE64_COUNT;
++    }
++    return neon->valid;
++}
++
++/* Only SIMD loads can change the snapshot. Keep the original state
++ * for guest exception delivery if the register update fails. */
++static int ios_fault_neon_commit( struct ios_fault_neon *neon, arm_neon_state64_t *next )
++{
++    if (!neon->valid) return 0;
++    return !memcmp( next, neon->saved, sizeof(*next) ) ||
++           thread_set_state( neon->thread, ARM_NEON_STATE64,
++                             (thread_state_t)next, ARM_NEON_STATE64_COUNT ) == KERN_SUCCESS;
++}
++
+ /* ml974: is the ucontext's NEON state real?
+  *
+  * The Mach path builds a synthetic ucontext, memsets it to zero and fills
+- * __ns ONLY `if (have_neon)` -- i.e. only when
+- * thread_get_state(ARM_NEON_STATE64) succeeded. Every SIMD emulation path
++ * __ns only after a successful read. Every SIMD emulation path
+  * reads or writes __ns.__v[], so when that fetch fails the zeroed block is
+  * indistinguishable from genuinely zero vectors: a SIMD store would write
+  * zeros over guest data, and a SIMD load would write into a block that is
+@@ -3925,11 +3958,8 @@
+         mach_msg_type_number_t count = ARM_THREAD_STATE64_COUNT;
+         kr = thread_get_state( thread, ARM_THREAD_STATE64,
+                                (thread_state_t)&state, &count );
+-        /* Also fetch NEON (SIMD/FP) state for STR/STP-q emulation */
+         arm_neon_state64_t neon_state;
+-        mach_msg_type_number_t neon_count = ARM_NEON_STATE64_COUNT;
+-        int have_neon = (thread_get_state(thread, ARM_NEON_STATE64,
+-                                          (thread_state_t)&neon_state, &neon_count) == KERN_SUCCESS);
++        struct ios_fault_neon neon = { .thread = thread, .saved = &neon_state };
+         if (kr == KERN_SUCCESS)
+         {
+             uintptr_t fault_addr = (uintptr_t)req->code[1];
+@@ -4041,21 +4071,9 @@
+                     memset( &sf_mc, 0, sizeof(sf_mc) );
+                     memset( &sf_uc, 0, sizeof(sf_uc) );
+                     sf_mc.__ss = state;
+-                    if (have_neon) sf_mc.__ns = neon_state;
+                     sf_uc.uc_mcontext = &sf_mc;
+-                    /* ml974: tell the emulators whether __ns is real. */
+-                    ios_neon_valid = have_neon;
+-                    if (!have_neon)
+-                    {
+-                        static int nn;
+-                        if (nn++ < 8)
+-                            dprintf( 2, "[neon] ml974 ARM_NEON_STATE64 unavailable for this fault "
+-                                     "(addr=%#llx) -- SIMD emulation will DECLINE rather than "
+-                                     "read/write a zeroed vector block\n",
+-                                     (unsigned long long)fault_addr );
+-                    }
+-
+-                    if (ios_subfloor_service( &sf_uc, (void *)fault_addr, "mach", sf_peb ))
++
++                    if (ios_subfloor_service( &sf_uc, (void *)fault_addr, "mach", sf_peb, &neon ))
+                     {
+                         uint64_t sf_pc;
+
+@@ -4063,12 +4081,6 @@
+                         sf_pc = (uint64_t)__darwin_arm_thread_state64_get_pc( state );
+                         __darwin_arm_thread_state64_set_pc_fptr( state,
+                                                                  (void *)(uintptr_t)(sf_pc + 4) );
+-                        if (have_neon)
+-                        {
+-                            neon_state = sf_mc.__ns;
+-                            thread_set_state( thread, ARM_NEON_STATE64,
+-                                              (thread_state_t)&neon_state, neon_count );
+-                        }
+                         handled = 1;
+                     }
+                 }
+@@ -4094,19 +4106,21 @@
+              * mapped, KERN_PROTECTION_FAILURE(2) = mapped but access denied. That alone
+              * separates "wild pointer" from "protection" without any inference. */
+             int entry_prot = -1;
+-            unsigned long long entry_rbase = 0, entry_rsize = 0;
+             const unsigned long long fault_kr = (unsigned long long)req->code[0];
++            /* The only consumer is the unhandled fault report below. */
++            if (!handled && fault_addr)
+             {
+                 mach_vm_address_t ea = (mach_vm_address_t)fault_addr;
+                 mach_vm_size_t es = 0;
+                 vm_region_basic_info_data_64_t ebi;
+                 mach_msg_type_number_t ec2 = VM_REGION_BASIC_INFO_COUNT_64;
+                 mach_port_t eo = MACH_PORT_NULL;
+-                if (fault_addr &&
+-                    mach_vm_region( mach_task_self(), &ea, &es, VM_REGION_BASIC_INFO_64,
++                if (mach_vm_region( mach_task_self(), &ea, &es, VM_REGION_BASIC_INFO_64,
+                                     (vm_region_info_t)&ebi, &ec2, &eo ) == KERN_SUCCESS)
+-                { entry_prot = ebi.protection; entry_rbase = (unsigned long long)ea;
+-                  entry_rsize = (unsigned long long)es; }
++                {
++                    entry_prot = ebi.protection;
++                    if (MACH_PORT_VALID( eo )) mach_port_deallocate( mach_task_self(), eo );
++                }
+             }
+
+             /* 0. ml515: source-bitmap watch. MUST run before every other
+@@ -4584,25 +4598,26 @@
+                          * 0=store. Loads write neon_state.__v[rt] (zeroing
+                          * the upper lanes) and push it back immediately;
+                          * stores read from it. */
+-                        if (!emulated && have_neon &&
++                        if (!emulated &&
+                             ((insn & 0x3f200c00) == 0x3c200800 ||   /* SIMD register offset */
+-                             (insn & 0x3f000000) == 0x3d000000))    /* SIMD unsigned-offset imm */
++                             (insn & 0x3f000000) == 0x3d000000) &&  /* SIMD unsigned-offset imm */
++                            ios_fault_neon_get( &neon ))
+                         {
+                             int size = (insn >> 30) & 3;
+                             int opc  = (insn >> 22) & 3;
+                             int bytes = (size == 0 && (opc & 2)) ? 16 : (1 << size);
+                             if (opc & 1)   /* load */
+                             {
+-                                memset(&neon_state.__v[rt], 0, 16);
+-                                memcpy(&neon_state.__v[rt], (void *)ea, bytes);
+-                                thread_set_state(thread, ARM_NEON_STATE64,
+-                                                 (thread_state_t)&neon_state, neon_count);
++                                arm_neon_state64_t next = neon_state;
++                                memset(&next.__v[rt], 0, 16);
++                                memcpy(&next.__v[rt], (void *)ea, bytes);
++                                emulated = ios_fault_neon_commit( &neon, &next );
+                             }
+                             else           /* store */
+                             {
+                                 memcpy((void *)ea, &neon_state.__v[rt], bytes);
++                                emulated = 1;
+                             }
+-                            emulated = 1;
+                         }
+
+                         if (emulated)
+@@ -5557,6 +5572,8 @@
+                                     ++gpr_split_fail_n, insn, gs.bytes, (unsigned long long)fault_addr);
+                         }
+                     }
++                    /* The SIMD store families below (including STP) all have V=1. */
++                    const int have_neon = (insn & (1u << 26)) && ios_fault_neon_get( &neon );
+                     /* STP (SIMD&FP, signed offset, 128-bit Q): 10 101 1 1 0 0 0 imm7 Rt2 Rn Rt
+                      *   pattern bits 31-22: 10 1011 1000  → top10 = 0x2B8 (= bits 31..22)
+                      *   So mask 0xFFC00000 = top10. Match 0x2B8 << 22 = 0xAE000000? Hmm.
+@@ -7290,7 +7307,7 @@
+                              req->exception == EXC_BAD_INSTRUCTION))
+             {
+                 if (ios_mach_deliver_guest_exception( thread, &state,
+-                        &neon_state, have_neon, req->exception,
++                        &neon_state, ios_fault_neon_get( &neon ), req->exception,
+                         fault_addr, thread_teb ))
+                     handled = 1;
+             }
+@@ -10945,6 +10962,11 @@
+     }
+
+ dispatch:
++    /* Guard/watch retries and integer emulation above need no FP data.
++     * Guest dispatch saves CONTEXT_FULL, including all vector registers.
++     * Never publish the zero-filled placeholder after a missing or short read. */
++    if (!have_neon) return 0;
++
+     /* resolve the dispatcher for the TARGET's pseudo-process (this thread
+      * has no pseudo-process identity, so IOS_PFUNC would always fall back
+      * to the session ntdll) */
+@@ -12372,9 +12394,6 @@
+ }
+
+ #ifdef WINE_IOS
+-/* ml938: defined below next to the store emulator it reuses. */
+-static int ios_subfloor_service( ucontext_t *ctx, void *fault_addr, const char *via, void *peb );
+-
+ /* Round 630 (agent G1 S3; Call of Duty: Black Ops III NEXN61 and nine older logs): a guest call through NULL right after the
+  * program's start-up code walked the system DLLs' export tables; the code that looks the function up is in no log. The guest
+  * code around the faulting instruction (512 bytes before, 64 after; cpu_area [0x00] holds its RIP), read through the kernel so an
+@@ -13886,7 +13905,7 @@
+          * instead, which sets thread state directly. */
+         if (!(sg_rx && sg_pc >= sg_rx && sg_pc < sg_rx + sg_sz) &&
+             !ios_jit_low_contains( sg_pc ) &&   /* madeira-bcd pool-low: region C is a pool PC too */
+-            ios_subfloor_service( context, siginfo->si_addr, "segv", ios_jit_current_peb() ))
++            ios_subfloor_service( context, siginfo->si_addr, "segv", ios_jit_current_peb(), NULL ))
+         {
+             PC_sig(context) = PC_sig(context) + 4;
+             ios_fixup_x18_for_return( context );
+@@ -15412,7 +15431,8 @@
+     return 1;
+ }
+
+-static int ios_subfloor_service( ucontext_t *ctx, void *fault_addr, const char *via, void *peb )
++static int ios_subfloor_service( ucontext_t *ctx, void *fault_addr, const char *via, void *peb,
++                                  struct ios_fault_neon *neon )
+ {
+     uint64_t addr = (uint64_t)(uintptr_t)fault_addr;
+     uintptr_t real = ios_subfloor_translate( addr, peb );
+@@ -15566,11 +15586,33 @@
+      * the misservice observable instead of silent. */
+     {
+         char claimed = 0;
++        int prior_valid = ios_neon_valid;
++        if (neon)
++        {
++            /* Load/store bit 26 (V) covers both SIMD singles and pairs.
++             * The signal path already owns a complete kernel context. */
++            ios_neon_valid = (insn & (1u << 26)) && ios_fault_neon_get( neon );
++            if (ios_neon_valid) ctx->uc_mcontext->__ns = *neon->saved;
++            else if (insn & (1u << 26))
++            {
++                static unsigned int failures;
++                if (failures++ < 8)
++                    dprintf( 2, "[neon] ml974 ARM_NEON_STATE64 unavailable for this fault "
++                                "(addr=%#llx) -- SIMD emulation will DECLINE\n", (unsigned long long)addr );
++            }
++        }
+
+         ok = ios_emulate_load( ctx, insn, real );
+         if (ok) claimed = 'L';
+         if (!ok) { ok = ios_emulate_store_rel( ctx, insn, real ); if (ok) claimed = 'R'; }
+         if (!ok) { ok = ios_emulate_store( ctx, insn, real );     if (ok) claimed = 'S'; }
++
++        if (neon)
++        {
++            int used = ios_neon_valid;
++            ios_neon_valid = prior_valid;
++            if (ok && used && !ios_fault_neon_commit( neon, &ctx->uc_mcontext->__ns )) return 0;
++        }
+
+         if (ok && cls && ((is_write && claimed == 'L') || (!is_write && claimed != 'L')))
+         {

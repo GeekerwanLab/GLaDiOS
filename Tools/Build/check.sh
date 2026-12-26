@@ -14,7 +14,16 @@ xcrun swiftc -parse-as-library Core/DeckPoolLayout.swift \
     "$tests/LaunchLease.swift" -o "$tmp/lease"
 "$tmp/lease"
 python3 -B "$native/tests/host/check-anon-store-flush.py"
+for check in alias-release anon-adjacent self-write pool-low-images lean-diag ctx-fp thread-sample-syscall; do
+    python3 -B "$native/tests/host/check-$check.py"
+done
+python3 -B "$tests/check_jit_alias_slots.py" "$native"
+python3 -B "$tests/check_fault_state.py" "$native"
+python3 -B "$tests/check_wine_returns.py" "$native"
 python3 -B "$native/tests/host/check-touch-gamepad.py"
+python3 -B "$native/tests/host/check-gamepad.py"
+python3 -B "$native/tests/host/check-hidpad.py"
+python3 -B "$native/tests/host/check-pad-output.py"
 python3 -B "$tests/check_private_release.py" "$native"
 python3 -B "$tests/check_gpu_timestamps.py" "$native"
 python3 -B "$tests/check_xess_depth.py" "$native"
@@ -41,6 +50,11 @@ xcrun swiftc -parse-as-library -swift-version 6 -O \
     Core/{DeckFileRoot,DeckFileBatch,DeckFileChanges,DeckPatchDownload}.swift \
     "$tests/FileDownload.swift" -o "$tmp/file-download"
 python3 -B "$tests/download_files.py" "$tmp/file-download"
+# Cancel a finished staging job before its plan reaches the main actor.
+xcrun swiftc -swift-version 6 -O -parse-as-library \
+    Core/{DeckFileRoot,DeckFileBatch,DeckFileChanges,DeckFileFilter}.swift \
+    App/Integration/{DeckFileInbox,DeckFileModel}.swift "$tests/FileStage.swift" -o "$tmp/file-stage"
+"$tmp/file-stage"
 bash "$tests/windows_session.sh" "$app" "$tmp"
 xcrun swiftc -O -parse-as-library "$app"/{DockReset,BCDGameSetupRules,BCDGameSetup/BCDRegistryEdit}.swift \
     Core/DeckFileRoot.swift App/Integration/{DeckLauncherFont,DeckWineFonts}.swift \
@@ -80,6 +94,15 @@ xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" "$tests/NFSWindow.c" \
 xcrun swiftc -parse-as-library "$app"/{BCDGraphicsScan,BCDReadinessCore}.swift \
     "$tests/Readiness.swift" -o "$tmp/readiness"
 "$tmp/readiness"
+# Exercise the restored artwork loader, ImageIO decoder and glow on macOS with gated local input.
+{
+    cat "$tests/Artwork.swift"
+    sed -n '/^@MainActor final class BCDArt {/,/^}/p' "$app/BCDArt.swift" | sed '/^    static var budget:/,/^    }/d'
+    echo 'enum ArtworkDecoder {'
+    sed -n '/^    static func decode(_ data:/,/^}/p; /^struct BCDGlow {/,/^}/p' "$app/BCDArt.swift"
+} > "$tmp/Artwork.swift"
+xcrun swiftc -parse-as-library -swift-version 5 -O Core/DeckArtRetry.swift "$tmp/Artwork.swift" -o "$tmp/artwork"
+"$tmp/artwork"
 python3 -B - "$app/BCDStartingScreen.swift" "$tmp/StartStatus.swift" <<'PY'
 from pathlib import Path
 import sys

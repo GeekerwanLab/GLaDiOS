@@ -12,12 +12,17 @@ typedef struct { dev_t device; ino_t inode; off_t size; } Pack;
 typedef int (*Supply)(void *session, uint32_t file, uint64_t offset, uint64_t length);
 static Pack packs[MaxPacks];
 static size_t count;
-static pthread_mutex_t ioLock = PTHREAD_MUTEX_INITIALIZER;
 // pread/preadv/mmap don't share a cursor. The Swift supply callback
 // coalesces overlapping chunks and limits concurrent network transfers.
 static pthread_mutex_t *const rangeLock = NULL;
 static void *session;
 static Supply supply;
+
+static pthread_mutex_t *cursorLock(Pack *pack) {
+    // dup aliases resolve to the same slot. A failed bind can rewrite packs on retry.
+    static pthread_mutex_t locks[MaxPacks] = { [0 ... MaxPacks - 1] = PTHREAD_MUTEX_INITIALIZER };
+    return &locks[pack - packs];
+}
 
 __attribute__((visibility("default")))
 bool DeckBindSteamPacks(void *context, Supply fill, const int *files, const int64_t *sizes, size_t n) {

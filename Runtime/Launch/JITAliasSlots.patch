@@ -1,0 +1,355 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (c) 2026 GeekerwanLab
+# Applies to the new changes only. Upstream notices remain in force.
+
+--- a/build/ntdll-unix/virtual_ios.c
++++ b/build/ntdll-unix/virtual_ios.c
+@@ -3584,6 +3584,101 @@
+ static uintptr_t ios_jit_anon_alias_min_va = UINTPTR_MAX;
+ static uintptr_t ios_jit_anon_alias_max_va = 0;
+
++/* An exception can arrive with ios_pool_lock held. Bound its scan without
++ * locking, allocating or caching an RW/RX pointer. Each 64 KiB bucket holds
++ * the lowest and one past the highest slot ever published there.
++ * Collisions, retirement and reuse can leave extra candidates.
++ * Live entries still decide every match in their original slot order. */
++#define IOS_ALIAS_BUCKETS 8192u
++#define IOS_ALIAS_SHIFT 16
++static uint32_t ios_alias_slots[IOS_ALIAS_BUCKETS];
++_Static_assert( IOS_JIT_MAX_ANON_ALIASES <= UINT16_MAX, "alias slot bounds" );
++
++/* Mix in higher address bits so the same offsets in two WoW64 windows
++ * need not scan the slots of both processes. */
++static inline unsigned ios_alias_bucket( uintptr_t page )
++{
++    return (page ^ (page >> 7) ^ (page >> 13)) % IOS_ALIAS_BUCKETS;
++}
++
++/* Serialized by ios_pool_lock, before publishing the slot's range. */
++static void ios_alias_index_add( unsigned slot, uintptr_t lo, uintptr_t hi )
++{
++    uintptr_t first = lo >> IOS_ALIAS_SHIFT;
++    uintptr_t count = ((hi - 1) >> IOS_ALIAS_SHIFT) - first + 1;
++
++    for (unsigned i = 0; i < count && i < IOS_ALIAS_BUCKETS; ++i)
++    {
++        /* Long spans conservatively mark all buckets in one pass. */
++        unsigned key = count >= IOS_ALIAS_BUCKETS ? i : ios_alias_bucket( first + i );
++        uint32_t *bucket = &ios_alias_slots[key];
++        uint32_t old = __atomic_load_n( bucket, __ATOMIC_RELAXED );
++        unsigned begin = slot, end = slot + 1;
++        if (old && (old & UINT16_MAX) < begin) begin = old & UINT16_MAX;
++        if ((old >> 16) > end) end = old >> 16;
++        __atomic_store_n( bucket, begin | (end << 16), __ATOMIC_RELEASE );
++    }
++}
++
++static inline int ios_alias_candidates( uintptr_t addr, int *begin )
++{
++    int n = __atomic_load_n( &ios_jit_anon_alias_count, __ATOMIC_ACQUIRE );
++    if (n <= 4)
++    {
++        *begin = 0;
++        return n;
++    }
++    uint32_t *bucket = &ios_alias_slots[ios_alias_bucket( addr >> IOS_ALIAS_SHIFT )];
++    uint32_t bounds = __atomic_load_n( bucket, __ATOMIC_ACQUIRE );
++    int end = bounds >> 16;
++
++    *begin = bounds & UINT16_MAX;
++    return end < n ? end : n;
++}
++
++/* Only one writer can publish at a time (ios_pool_lock). Stage the
++ * whole new entry, then point an odd generation at it while copying
++ * it to the persistent slot. A fault on the publishing thread can
++ * read either stable copy without waiting for that thread to resume.
++ * A retired slot has zero bounds until the next publication. */
++static struct ios_jit_anon_alias ios_alias_pending;
++static uint64_t ios_alias_generation[IOS_JIT_MAX_ANON_ALIASES];
++
++static inline int ios_alias_snapshot( unsigned slot, uintptr_t first, uintptr_t last, struct ios_jit_anon_alias *value )
++{
++    for (unsigned pass = 0; pass < 8; ++pass)
++    {
++        uint64_t stamp = __atomic_load_n( &ios_alias_generation[slot], __ATOMIC_ACQUIRE );
++        const struct ios_jit_anon_alias *p = &ios_jit_anon_aliases[slot];
++        if (__builtin_expect( stamp & 1, 0 )) p = &ios_alias_pending;
++
++        value->user_va = __atomic_load_n( &p->user_va, __ATOMIC_ACQUIRE );
++        value->user_va_end = __atomic_load_n( &p->user_va_end, __ATOMIC_ACQUIRE );
++        if (!value->user_va || last < value->user_va || first >= value->user_va_end)
++        {
++            /* A miss in the persistent slot needs no translated pointer.
++             * The staging slot is shared, so validate its owner even on a miss. */
++            if (!(stamp & 1) || stamp == __atomic_load_n( &ios_alias_generation[slot], __ATOMIC_ACQUIRE )) return 0;
++            continue;
++        }
++        value->jit_rw_alias = __atomic_load_n( &p->jit_rw_alias, __ATOMIC_ACQUIRE );
++        value->jit_rx_alias = __atomic_load_n( &p->jit_rx_alias, __ATOMIC_ACQUIRE );
++        if (stamp == __atomic_load_n( &ios_alias_generation[slot], __ATOMIC_ACQUIRE )) return 1;
++    }
++    return -1;  /* Multiple overlapping replacements. Never mix two mappings. */
++}
++
++static inline int ios_alias_match( uintptr_t addr, struct ios_jit_anon_alias *value )
++{
++    int i, n = ios_alias_candidates( addr, &i );
++    for (; i < n; ++i)
++    {
++        int match = ios_alias_snapshot( i, addr, addr, value );
++        if (match) return match > 0 ? i : -1;
++    }
++    return -1;
++}
++
+ static int ios_jit_anon_alias_may_overlap(uintptr_t lo, uintptr_t hi)
+ {
+     uintptr_t mn = __atomic_load_n( &ios_jit_anon_alias_min_va, __ATOMIC_ACQUIRE );
+@@ -3627,11 +3722,11 @@
+
+ void ios_jit_anon_alias_note_write( unsigned long long addr )
+ {
+-    int n = ios_jit_anon_alias_count, i;
+-    for (i = 0; i < n; i++)
+-    {
+-        uintptr_t b = ios_jit_anon_aliases[i].user_va;
+-        if (!b || addr < b || addr >= ios_jit_anon_aliases[i].user_va_end) continue;
++    struct ios_jit_anon_alias found;
++    int i = ios_alias_match( addr, &found );
++    if (i >= 0)
++    {
++        uintptr_t b = found.user_va;
+         __sync_add_and_fetch( &ios_alias_write_gen[i], 1 );
+         {
+             unsigned chunk = (unsigned)((addr - b) >> 14);   /* 16KB chunks */
+@@ -5968,14 +6063,14 @@
+ }
+ /* ========================== end ml648 MONO BRIDGE ========================= */
+
+-int ios_jit_anon_alias_add(void *user_va, size_t size, void *jit_rw_alias)
++static int ios_jit_anon_alias_add_pair(void *user_va, size_t size, void *jit_rw_alias, void *jit_rx_alias)
+ {
+     int idx = -1, i;
+
+     /* Task #25: reuse slots cleared by pool reclamation (user_va==0) — FEX
+      * children each add aliases and the 32-slot table used to only grow.
+      * Serialized by the pool lock (adds are rare: CodeBuffer allocations).
+-     * Write user_va LAST — it's the match key for the lock-free readers. */
++     * Publish both aliases together, before allowing the next writer. */
+     pthread_mutex_lock( &ios_pool_lock );
+
+     if (!size || (uintptr_t)user_va > UINTPTR_MAX - size)
+@@ -6033,22 +6128,28 @@
+     }
+     {
+         uintptr_t new_lo = (uintptr_t)user_va, new_hi = new_lo + size;
++        ios_alias_index_add( idx, new_lo, new_hi );
+         uintptr_t cur_min = __atomic_load_n( &ios_jit_anon_alias_min_va, __ATOMIC_RELAXED );
+         uintptr_t cur_max = __atomic_load_n( &ios_jit_anon_alias_max_va, __ATOMIC_RELAXED );
+         if (size && new_lo < cur_min) __atomic_store_n( &ios_jit_anon_alias_min_va, new_lo, __ATOMIC_RELEASE );
+         if (size && new_hi > cur_max) __atomic_store_n( &ios_jit_anon_alias_max_va, new_hi, __ATOMIC_RELEASE );
+     }
+-    __atomic_store_n( &ios_jit_anon_aliases[idx].user_va_end, (uintptr_t)user_va + size, __ATOMIC_RELEASE );
+-    ios_jit_anon_aliases[idx].jit_rw_alias = (uintptr_t)jit_rw_alias;
+-    ios_jit_anon_aliases[idx].jit_rx_alias = 0;  /* set via _set_rx */
+-    __sync_synchronize();
+     /* ml648: retire the slot's previous occupant before it is overwritten, or a
+      * stale guest_rx would keep resolving to an RW alias that no longer backs it. */
+     {
+         uintptr_t prev_va = __atomic_load_n( &ios_jit_anon_aliases[idx].user_va, __ATOMIC_ACQUIRE );
+         if (prev_va && prev_va != (uintptr_t)user_va)
+             ios_mono_alias_retire( prev_va );
+-        __atomic_store_n( &ios_jit_anon_aliases[idx].user_va, (uintptr_t)user_va, __ATOMIC_RELEASE );
++        uint64_t version = __atomic_load_n( &ios_alias_generation[idx], __ATOMIC_RELAXED );
++        for (unsigned pass = 0; pass < 2; ++pass)
++        {
++            struct ios_jit_anon_alias *p = pass ? &ios_jit_anon_aliases[idx] : &ios_alias_pending;
++            __atomic_store_n( &p->user_va_end, (uintptr_t)user_va + size, __ATOMIC_RELEASE );
++            __atomic_store_n( &p->jit_rw_alias, (uintptr_t)jit_rw_alias, __ATOMIC_RELEASE );
++            __atomic_store_n( &p->jit_rx_alias, (uintptr_t)jit_rx_alias, __ATOMIC_RELEASE );
++            __atomic_store_n( &p->user_va, (uintptr_t)user_va, __ATOMIC_RELEASE );
++            __atomic_store_n( &ios_alias_generation[idx], ++version, __ATOMIC_RELEASE );
++        }
+         ios_mono_alias_publish( (uintptr_t)user_va, (uintptr_t)jit_rw_alias, size );
+         if (idx == ios_jit_anon_alias_count)
+             __atomic_store_n( &ios_jit_anon_alias_count, idx + 1, __ATOMIC_RELEASE );
+@@ -6074,6 +6175,12 @@
+     }
+     pthread_mutex_unlock( &ios_pool_lock );
+     return 1;
++}
++
++/* Retain the split registration ABI for callers that supply RX later. */
++int ios_jit_anon_alias_add(void *user_va, size_t size, void *jit_rw_alias)
++{
++    return ios_jit_anon_alias_add_pair(user_va, size, jit_rw_alias, NULL);
+ }
+
+ /* iOS-Madeira ml625: is [user_va, user_va+size) ALREADY backed by a live anon
+@@ -6154,13 +6261,16 @@
+     uintptr_t hi = (size > UINTPTR_MAX - lo) ? UINTPTR_MAX : lo + size;
+     int n, i;
+     if (!size || !ios_jit_anon_alias_may_overlap( lo, hi )) return 0;
+-    n = __atomic_load_n( &ios_jit_anon_alias_count, __ATOMIC_ACQUIRE );
+-    for (i = 0; i < n; i++)
+-    {
+-        uintptr_t b = __atomic_load_n( &ios_jit_anon_aliases[i].user_va, __ATOMIC_ACQUIRE ), e;
+-        if (!b) continue;
+-        e = __atomic_load_n( &ios_jit_anon_aliases[i].user_va_end, __ATOMIC_ACQUIRE );
+-        if (lo < e && b < hi)
++    i = 0;
++    if ((lo >> IOS_ALIAS_SHIFT) == ((hi - 1) >> IOS_ALIAS_SHIFT)) n = ios_alias_candidates( lo, &i );
++    else n = __atomic_load_n( &ios_jit_anon_alias_count, __ATOMIC_ACQUIRE );
++    for (; i < n; i++)
++    {
++        struct ios_jit_anon_alias row;
++        int match = ios_alias_snapshot( i, lo, hi - 1, &row );
++        if (match < 0) return 0;
++        uintptr_t b = row.user_va, e = row.user_va_end;
++        if (match > 0)
+         {
+             if (base_out) *base_out = b;
+             if (end_out)  *end_out  = e;
+@@ -6174,23 +6284,23 @@
+ {
+     uintptr_t lo = (uintptr_t)user_va;
+     uintptr_t hi = (size > UINTPTR_MAX - lo) ? lo : lo + size, cur = lo;
+-    int n = __atomic_load_n( &ios_jit_anon_alias_count, __ATOMIC_ACQUIRE );
+-    int i;
+-
+     if (hi <= lo) return 0;
+     while (cur < hi)
+     {
+         int found = 0;
+-        for (i = 0; i < n; i++)
+-        {
+-            uintptr_t base = __atomic_load_n( &ios_jit_anon_aliases[i].user_va, __ATOMIC_ACQUIRE );
+-            uintptr_t end  = __atomic_load_n( &ios_jit_anon_aliases[i].user_va_end, __ATOMIC_ACQUIRE );
+-            if (!base || cur < base || cur >= end) continue;
+-            if (!ios_jit_anon_aliases[i].jit_rx_alias) continue; /* incomplete registration */
++        int i, n = ios_alias_candidates( cur, &i );
++        for (; i < n; i++)
++        {
++            struct ios_jit_anon_alias row;
++            int match = ios_alias_snapshot( i, cur, cur, &row );
++            if (match < 0) return 0;
++            if (!match) continue;
++            uintptr_t base = row.user_va, end = row.user_va_end;
++            if (!row.jit_rx_alias) continue; /* incomplete registration */
+             if (cur == lo)
+             {
+-                if (rw_out) *rw_out = (void *)(ios_jit_anon_aliases[i].jit_rw_alias + (lo - base));
+-                if (rx_out) *rx_out = (void *)(ios_jit_anon_aliases[i].jit_rx_alias + (lo - base));
++                if (rw_out) *rw_out = (void *)(row.jit_rw_alias + (lo - base));
++                if (rx_out) *rx_out = (void *)(row.jit_rx_alias + (lo - base));
+             }
+             cur = end;
+             found = 1;
+@@ -6203,69 +6313,45 @@
+
+ void ios_jit_anon_alias_set_rx(void *user_va, void *jit_rx_alias)
+ {
+-    int n = ios_jit_anon_alias_count;
+-    int i;
+-    for (i = 0; i < n; i++) {
++    pthread_mutex_lock( &ios_pool_lock );
++    for (int i = 0; i < ios_jit_anon_alias_count; i++) {
+         if ((uintptr_t)user_va == ios_jit_anon_aliases[i].user_va) {
+-            ios_jit_anon_aliases[i].jit_rx_alias = (uintptr_t)jit_rx_alias;
+-            return;
+-        }
+-    }
++            __atomic_store_n( &ios_jit_anon_aliases[i].jit_rx_alias, (uintptr_t)jit_rx_alias, __ATOMIC_RELEASE );
++            break;
++        }
++    }
++    pthread_mutex_unlock( &ios_pool_lock );
+ }
+
+ static int ios_jit_anon_alias_lookup_span(uintptr_t fault_addr, uintptr_t *end_out)
+ {
+     uintptr_t mn = __atomic_load_n( &ios_jit_anon_alias_min_va, __ATOMIC_ACQUIRE );
+     uintptr_t mx = __atomic_load_n( &ios_jit_anon_alias_max_va, __ATOMIC_ACQUIRE );
+-    int n, i;
++    struct ios_jit_anon_alias found;
+     if (mn >= mx || fault_addr < mn || fault_addr >= mx) return 0;
+-    n = __atomic_load_n( &ios_jit_anon_alias_count, __ATOMIC_ACQUIRE );
+-    for (i = 0; i < n; i++) {
+-        uintptr_t b = __atomic_load_n( &ios_jit_anon_aliases[i].user_va, __ATOMIC_ACQUIRE );
+-        uintptr_t e = __atomic_load_n( &ios_jit_anon_aliases[i].user_va_end, __ATOMIC_ACQUIRE );
+-        if (b && fault_addr >= b && fault_addr < e) {
+-            if (end_out) *end_out = e;
+-            return 1;
+-        }
+-    }
+-    return 0;
++    if (ios_alias_match( fault_addr, &found ) < 0) return 0;
++    if (end_out) *end_out = found.user_va_end;
++    return 1;
+ }
+
+ uintptr_t ios_jit_anon_alias_lookup(uintptr_t fault_addr)
+ {
+     uintptr_t mn = __atomic_load_n( &ios_jit_anon_alias_min_va, __ATOMIC_ACQUIRE );
+     uintptr_t mx = __atomic_load_n( &ios_jit_anon_alias_max_va, __ATOMIC_ACQUIRE );
+-    int n, i;
++    struct ios_jit_anon_alias found;
+     if (mn >= mx || fault_addr < mn || fault_addr >= mx) return 0;
+-    n = __atomic_load_n( &ios_jit_anon_alias_count, __ATOMIC_ACQUIRE );
+-    for (i = 0; i < n; i++) {
+-        uintptr_t b = __atomic_load_n( &ios_jit_anon_aliases[i].user_va, __ATOMIC_ACQUIRE );
+-        if (b && fault_addr >= b &&
+-            fault_addr < __atomic_load_n( &ios_jit_anon_aliases[i].user_va_end, __ATOMIC_ACQUIRE )) {
+-            return ios_jit_anon_aliases[i].jit_rw_alias +
+-                   (fault_addr - b);
+-        }
+-    }
+-    return 0;
++    if (ios_alias_match( fault_addr, &found ) < 0) return 0;
++    return found.jit_rw_alias + (fault_addr - found.user_va);
+ }
+
+ uintptr_t ios_jit_anon_alias_lookup_rx(uintptr_t fault_addr)
+ {
+     uintptr_t mn = __atomic_load_n( &ios_jit_anon_alias_min_va, __ATOMIC_ACQUIRE );
+     uintptr_t mx = __atomic_load_n( &ios_jit_anon_alias_max_va, __ATOMIC_ACQUIRE );
+-    int n, i;
++    struct ios_jit_anon_alias found;
+     if (mn >= mx || fault_addr < mn || fault_addr >= mx) return 0;
+-    n = __atomic_load_n( &ios_jit_anon_alias_count, __ATOMIC_ACQUIRE );
+-    for (i = 0; i < n; i++) {
+-        uintptr_t b = __atomic_load_n( &ios_jit_anon_aliases[i].user_va, __ATOMIC_ACQUIRE );
+-        if (b && fault_addr >= b &&
+-            fault_addr < __atomic_load_n( &ios_jit_anon_aliases[i].user_va_end, __ATOMIC_ACQUIRE )) {
+-            if (!ios_jit_anon_aliases[i].jit_rx_alias) return 0;
+-            return ios_jit_anon_aliases[i].jit_rx_alias +
+-                   (fault_addr - b);
+-        }
+-    }
+-    return 0;
++    if (ios_alias_match( fault_addr, &found ) < 0 || !found.jit_rx_alias) return 0;
++    return found.jit_rx_alias + (fault_addr - found.user_va);
+ }
+
+ void ios_jit_set_reloc_info(void *pe_base, uint64_t pe_image_base, intptr_t delta,
+@@ -23360,10 +23446,7 @@
+                 }
+
+                 /* Record secondary alias for STR fault emulator and exec PC redirect. */
+-                extern int ios_jit_anon_alias_add(void *user_va, size_t size,
+-                                                  void *jit_rw_alias);
+-                extern void ios_jit_anon_alias_set_rx(void *user_va, void *jit_rx_alias);
+-                if (!ios_jit_anon_alias_add(base, alloc_size, (char *)jit_rw_base + offset))
++                if (!ios_jit_anon_alias_add_pair(base, alloc_size, (char *)jit_rw_base + offset, (char *)jit_rx_base + offset))
+                 {
+                     /* ml630: lost a race for the last slot. The remap already happened,
+                      * so the honest move is to fail loudly here rather than return an
+@@ -23375,7 +23458,6 @@
+                     errno = ENOMEM;
+                     return -1;
+                 }
+-                ios_jit_anon_alias_set_rx(base, (char *)jit_rx_base + offset);
+                 ios_seam_trace_note( (uintptr_t)base, alloc_size, offset );   /* G9 S1: MADEIRA_SEAM_TRACE */
+
+                 ERR("iOS JIT: anon RWX %p+0x%lx → pool offset 0x%lx (rx=%p rw=%p)"

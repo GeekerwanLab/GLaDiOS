@@ -58,6 +58,7 @@ struct DeckMacFiles: Sendable {
     }
 
     init(_ manifests: [DepotManifest], in root: URL) throws {
+        try Task.checkCancellation()
         try Self.checkRoot(root)
         var paths: [String: Kind] = [:]
         var aliases = [String: String]()
@@ -75,6 +76,7 @@ struct DeckMacFiles: Sendable {
             paths[name] = kind
         }
         for manifest in manifests {
+            try Task.checkCancellation()
             for file in manifest.files {
                 try Task.checkCancellation()
                 let name = file.filename
@@ -99,6 +101,7 @@ struct DeckMacFiles: Sendable {
         var visiting = Set<String>(), resolved = [String: String]()
         var ordered = [Link]()
         func resolve(_ name: String) throws -> String {
+            try Task.checkCancellation()
             if let path = resolved[name] { return path }
             guard visiting.count < 32, visiting.insert(name).inserted,
                   case let .link(target) = paths[name] else { throw Self.invalid }
@@ -124,24 +127,28 @@ struct DeckMacFiles: Sendable {
             ordered.append(.init(name: name, target: target, resolved: path))
             return path
         }
-        for (name, kind) in paths {
-            if case .link = kind { _ = try resolve(name) }
-        }
-        links = ordered
+
         // Steam can spell an app name differently in config.launch and the
         // Mac depot (e.g. Limbo.app and LIMBO.app). Only index regular
         // entries from the selected manifests, never old files on disk.
         let suffix = "/Contents/Info.plist"
-        var apps = [String](), executables = Set<String>()
-        for (name, kind) in paths where kind == .file {
+        var apps = [String: [String]](), executables = Set<String>()
+        for (name, kind) in paths {
+            try Task.checkCancellation()
+            if case .link = kind { _ = try resolve(name) }
+            guard kind == .file else { continue }
             if name.hasSuffix(suffix) {
                 let value = String(name.dropLast(suffix.count))
-                if DeckMacGame.bundle(value) == value { apps.append(value) }
+                if DeckMacGame.bundle(value) == value {
+                    apps[value.lowercased(), default: []].append(value)
+                }
             } else if name.contains("/Contents/MacOS/") {
                 executables.insert(name)
             }
         }
-        bundles = Dictionary(grouping: apps, by: { $0.lowercased() })
+        try Task.checkCancellation()
+        links = ordered
+        bundles = apps
         programs = executables
     }
 
@@ -160,30 +167,37 @@ struct DeckMacFiles: Sendable {
 
     /// A launch preflight must never recreate missing installation files.
     func verifyLinks(in root: URL) throws {
+        try Task.checkCancellation()
         let base = root.resolvingSymlinksInPath()
         for link in links {
+            try Task.checkCancellation()
             let url = base.appendingPathComponent(link.name)
             guard try Self.present(url, as: .link(link.target)),
                   url.resolvingSymlinksInPath().path == base.appendingPathComponent(link.resolved).path
             else { throw Self.invalid }
         }
+        try Task.checkCancellation()
     }
 
     func finish(in root: URL) throws {
+        try Task.checkCancellation()
         guard !links.isEmpty else { return }
         let fm = FileManager.default
         let base = root.resolvingSymlinksInPath()
         for link in links {
+            try Task.checkCancellation()
             let url = base.appendingPathComponent(link.name)
             let file = base.appendingPathComponent(link.resolved)
             guard fm.fileExists(atPath: file.path), file.resolvingSymlinksInPath().path == file.path,
                   url.deletingLastPathComponent().resolvingSymlinksInPath().path == url.deletingLastPathComponent().path
             else { throw Self.invalid }
             if try !Self.present(url, as: .link(link.target)) {
+                try Task.checkCancellation()
                 try fm.createSymbolicLink(atPath: url.path, withDestinationPath: link.target)
             }
             guard url.resolvingSymlinksInPath().path == file.path else { throw Self.invalid }
         }
+        try Task.checkCancellation()
     }
 }
 #endif

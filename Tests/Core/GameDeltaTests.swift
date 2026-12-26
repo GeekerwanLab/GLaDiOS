@@ -80,12 +80,58 @@ final class GameDeltaTests: XCTestCase {
         XCTAssertNil(try root.stamp(DeckFilePath("二/lang")))
     }
 
+    func testSingleRequiresTheSelectedPatchInTheSameFolder() throws {
+        let patch = try write("one/中文.XDELTA", fixture("before", "after"))
+        let folder = try DeckFilePath("one")
+        let wrongCase = DeckFileItem(path: try DeckFilePath("one/中文.xdelta"), stamp: patch.stamp)
+        let notPatch = try write("one/other.dat", fixture("before", "after"))
+        XCTAssertThrowsError(try DeckDeltaPackage.scan(root, folder: .root, single: patch))
+        XCTAssertThrowsError(try DeckDeltaPackage.scan(root, folder: folder, single: wrongCase))
+        XCTAssertThrowsError(try DeckDeltaPackage.scan(root, folder: folder, single: notPatch))
+        let replacement = try write(patch.id, fixture("before", "updated"))
+        XCTAssertThrowsError(try DeckDeltaPackage.scan(root, folder: folder, single: patch)) {
+            XCTAssertEqual($0 as? DeckFileError, .changed)
+        }
+        try fm.removeItem(at: game.appendingPathComponent(patch.id))
+        XCTAssertThrowsError(try DeckDeltaPackage.scan(root, folder: folder, single: replacement))
+    }
+
+    func testSingleMatchesFoldedNameButNeverPicksAnAmbiguousCopy() throws {
+        let source = try write("Écran.dat", Data("before".utf8))
+        let fields = Data("out//e\u{301}CRAN.DAT#\(digest("before"))/".utf8)
+        let patch = try write("中文.XDELTA", Data([0xd6,0xc3,0xc4,0,4]) + encode(fields.count) + fields)
+        try write("broken.vcdiff", Data())
+        try fm.createSymbolicLink(at: game.appendingPathComponent("link"), withDestinationURL: home)
+        let plan = try DeckDeltaPackage.scan(root, folder: .root, single: patch)
+        XCTAssertEqual(plan.mappings.map(\.id), [patch.id])
+        XCTAssertEqual(plan.mappings.first?.target?.id, source.id)
+        XCTAssertEqual(plan.ignored, 1)
+        XCTAssertTrue(plan.assets.isEmpty)
+
+        try write("other/écran.dat", Data("before".utf8))
+        XCTAssertFalse(try DeckDeltaPackage.scan(root, folder: .root, single: patch).ready)
+    }
+
+    func testSingleSkipsPatchTreeAndNestedInstallation() throws {
+        let target = try write("source.dat", Data("before".utf8))
+        let patch = try write("Patch/one.xdelta", fixture("before", "after"))
+        try write("Patch/source.dat", Data("before".utf8))
+        try write("Other/Game/SOURCE.DAT", Data("before".utf8))
+        let guarded = try DeckFileRoot(base: home, relative: DeckFilePath("Game"), windows: root.windows,
+                                       excluded: [DeckFilePath("other/game")])
+        let plan = try DeckDeltaPackage.scan(guarded, folder: patch.path.parent, single: patch)
+        XCTAssertEqual(plan.mappings.first?.target?.id, target.id)
+        XCTAssertTrue(plan.assets.isEmpty)
+    }
+
     func testIncompleteSearchCannotClaimAUniqueMatch() throws {
         let folder = try DeckFilePath("patch")
         try write("patch/diff.xdelta", fixture("one", "patched"))
-        for i in 0...256 {
-            try write("part-\(i)/source.dat", Data((i == 0 || i == 256 ? "one" : "different").utf8))
+        for i in 0..<256 {
+            try write("part-\(i)/source.dat", Data((i == 0 ? "one" : "different").utf8))
         }
+        XCTAssertTrue(try DeckDeltaPackage.scan(root, folder: folder).ready)
+        try write("part-256/source.dat", Data("different".utf8))
         let plan = try DeckDeltaPackage.scan(root, folder: folder)
         XCTAssertFalse(plan.ready)
         XCTAssertNil(plan.mappings.first?.target)

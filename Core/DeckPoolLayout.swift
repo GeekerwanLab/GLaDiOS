@@ -74,12 +74,19 @@ enum DeckPoolLayout {
         return phantomTail(lead: lead, following: following) == phantomLarge
     }
 
-    private static func keys(_ text: String) -> Set<String> {
+    private static func assignments(_ text: String) -> [String: Substring] {
         let space = CharacterSet.whitespaces.union(.init(charactersIn: "\u{FEFF}"))
-        return Set(text.split(whereSeparator: \.isNewline).compactMap { line in
-            guard let separator = line.firstIndex(of: "=") else { return nil }
-            return line[..<separator].trimmingCharacters(in: space)
-        })
+        var result: [String: Substring] = [:]
+        for line in text.split(whereSeparator: \.isNewline) {
+            guard let separator = line.firstIndex(of: "=") else { continue }
+            let key = line[..<separator].trimmingCharacters(in: space)
+            result[key] = line[line.index(after: separator)...]
+        }
+        return result
+    }
+
+    private static func keys(_ text: String) -> Set<String> {
+        Set(assignments(text).keys)
     }
 
     private static func controlsPool(_ key: String) -> Bool {
@@ -111,7 +118,8 @@ enum DeckPoolLayout {
                          dockGame: Int? = nil) -> String? {
         if steamID == phantomID, dockGame == phantomID {
             guard let profile = fileKeys(active), let general = fileKeys(global) else { return text }
-            let specified = keys(text ?? "").union(profile).union(general)
+            let launch = assignments(text ?? "")
+            let specified = Set(launch.keys).union(profile).union(general)
             // Stock auto-tune and per-game options may already set individual
             // switches. Do not append a second value, even for an empty key.
             // PBZ's voxelization shaders require the specialized vertex entry
@@ -127,11 +135,24 @@ enum DeckPoolLayout {
             // A zero GPU duration makes the startup benchmark increase its
             // workload until the GameThread can no longer finish within its budget.
             if !specified.contains("query-timestamps") { lines.append("query-timestamps = 2") }
+            // PFV-1A causes a yellow cast and missing shadows in PBZ's bamboo grove.
+            // Keep the base render-target compression policy and respect explicit overrides.
+            if !specified.contains("d3d12-pfv-1a"), !specified.contains("env.MADEIRA_D3D12_PFV_1A") {
+                lines.append("d3d12-pfv-1a = 0")
+            }
             if !specified.contains(where: controlsPool) {
                 lines.append(poolConfig(phantomMain))
                 if !specified.contains("pool-split-retry") { lines.append("pool-split-retry = 1") }
                 for key in ["env.MADEIRA_POOL_LOW_IMAGES", "env.MADEIRA_POOL_RECYCLE_IMAGES"]
                     where !specified.contains(key) { lines.append(key + " = 1") }
+            }
+            // Match the resolved session, since a saved XeSS preference may be inactive.
+            // The profile is applied last and can replace either part of the plan.
+            if !specified.contains("xess-psv"),
+               !profile.contains("bcd-fx-backend"), !profile.contains("bcd-fx-plan"),
+               launch["bcd-fx-backend"]?.trimmingCharacters(in: .whitespaces) == "xess",
+               launch["bcd-fx-plan"]?.trimmingCharacters(in: .whitespaces).isEmpty == false {
+                lines.append("xess-psv = 1")
             }
             guard !lines.isEmpty else { return text }
             return (text.map { $0 + "\n" } ?? "") + lines.joined(separator: "\n")

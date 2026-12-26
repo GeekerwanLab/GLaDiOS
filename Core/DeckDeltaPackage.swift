@@ -39,24 +39,21 @@ struct DeckDeltaPackage: Sendable {
         var assets: [Asset] = []
         var ignored = 0
         var seen = 0
-        func collect(_ path: DeckFilePath) throws {
-            let listing = try root.list(path)
+        func collect(_ listing: DeckFileListing) throws {
             ignored += listing.skipped
             for item in listing.items {
                 try Task.checkCancellation()
                 seen += 1
                 guard seen <= DeckFileBatch.maxCount else { throw DeckFileError.limit }
-                if let single, item.id != single.id { continue }
                 if item.patch {
-                    if let single, single.stamp != item.stamp { throw DeckFileError.changed }
                     guard mappings.count < 128 else { throw DeckFileError.limit }
                     let header = try DeckDeltaDecoder(item, in: root).header
                     mappings.append(.init(patch: item, header: header))
-                } else if single == nil, !folder.isRoot {
+                } else if !folder.isRoot {
                     if item.name.hasPrefix(".") || ["save","saves","saved","backup","backups","userdata","__macosx"]
                         .contains(item.name.lowercased()) {
                         ignored += 1
-                    } else if item.folder { try collect(item.path) }
+                    } else if item.folder { try collect(root.list(item.path)) }
                     else if item.archive || ["exe","dll","ocx","com","bat","cmd","reg","msi","ps1","vbs","scr","lnk",
                                              "sav","save","bak","url","dylib","sh"].contains(item.ext) {
                         ignored += 1
@@ -70,8 +67,26 @@ struct DeckDeltaPackage: Sendable {
                 }
             }
         }
-        try collect(folder)
-        guard !mappings.isEmpty else { throw DeckFileError.message("没有找到可用的 xdelta 或 VCDIFF 补丁。") }
+        try Task.checkCancellation()
+        let noPatch = DeckFileError.message("没有找到可用的 xdelta 或 VCDIFF 补丁。")
+        let listing: DeckFileListing
+        if let single {
+            guard single.path.parent == folder, single.patch else { throw noPatch }
+            guard try root.stamp(single.path) == single.stamp else { throw DeckFileError.changed }
+            // Keep the same sibling limit, exact spelling and skipped count
+            // even on a case-insensitive volume. Reuse this pass for matching.
+            listing = try root.list(folder, forDisplay: false)
+            guard listing.items.count <= DeckFileBatch.maxCount else { throw DeckFileError.limit }
+            guard listing.items.contains(where: { $0.name == single.name && $0.stamp == single.stamp })
+            else { throw DeckFileError.changed }
+            try Task.checkCancellation()
+            ignored = listing.skipped
+            mappings.append(.init(patch: single, header: try DeckDeltaDecoder(single, in: root).header))
+        } else {
+            listing = try root.list(folder)
+            try collect(listing)
+            guard !mappings.isEmpty else { throw noPatch }
+        }
         let names = Set(mappings.compactMap { row in
             row.header.original != nil ? row.header.hint.map(DeckFilePath.fold) : nil
         })
@@ -79,14 +94,16 @@ struct DeckDeltaPackage: Sendable {
         var matches = [String: [DeckFileItem]]()
         var candidates = 0, visited = 0, complete = true
         func search(_ path: DeckFilePath) throws {
-            for item in try root.list(path).items {
+            let items = path == folder ? listing.items : try root.list(path, forDisplay: false).items
+            for item in items {
                 try Task.checkCancellation()
                 visited += 1
                 if !complete || visited > 100_000 { complete = false; return }
+                guard item.folder || names.contains(DeckFilePath.fold(item.name)) else { continue }
                 if !folder.isRoot && folder.contains(item.path) { continue }
                 if item.folder {
                     try search(item.path)
-                } else if !item.patch, names.contains(DeckFilePath.fold(item.name)) {
+                } else if !item.patch {
                     if candidates >= 256 { complete = false; return }
                     candidates += 1
                     let digest = try root.sha256(item)

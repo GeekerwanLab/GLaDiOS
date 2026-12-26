@@ -16,6 +16,7 @@ import touch_controls
 
 SHARED = ("App/Views/DeckKit.swift", "App/Views/DeckPlayBar.swift", "Core/DeckSessionLayout.swift",
           "Core/DeckDisplayPolicy.swift", "Core/DeckMacInput.swift", "Core/DeckStick.swift",
+          "Core/DeckPadRoster.swift", "App/Integration/DeckPhysicalPad.swift",
           "App/Integration/DeckPadSurface.swift", "App/Views/DeckStickSettings.swift")
 
 # Preserve each source's notices. Exact boundary checks are intentional:
@@ -49,13 +50,6 @@ def extract(name: str, code: str) -> str:
     if begin:
         notices = code[:code.index("import ")]
         code = notices + "import SwiftUI\nimport UIKit\n\n" + code[code.index(begin):]
-    if name == "BCDTouchControls":
-        for proto in ("BCDTouchInput", "BCDTouchArranging"):
-            old = f"@MainActor protocol {proto}: AnyObject"
-            if code.count(old) != 1:
-                raise ValueError("虚拟按键的输入接口已变化。")
-            code = code.replace(old, old + ", Sendable")
-        code = code.replace("if editing, let arranging {", "if editing, arranging != nil {")
     if name == "TouchGamepad":
         code = touch_controls.pad_state(code)
     if name == "BCDTouchControls":

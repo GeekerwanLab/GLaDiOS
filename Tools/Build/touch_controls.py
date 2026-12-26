@@ -22,10 +22,17 @@ extension TouchGamepadState {
 
 
 def layer(code):
+    # The nonisolated == needs Sendable references for identity comparisons.
+    for name in ("BCDTouchInput", "BCDTouchArranging"):
+        declaration = f"@MainActor protocol {name}: AnyObject"
+        if code.count(declaration) != 1 or declaration + " {" not in code:
+            raise ValueError(f"Unexpected {name} declaration")
+        code = code.replace(declaration, declaration + ", Sendable")
+
     # Extension-only overloads on a protocol existential call the fallbacks
     # even for a live input adapter, silently losing follow and hold settings.
     before = "    func send(_ event: BCDTouchEvent)\n"
-    body = "    var body: some View {\n        ZStack(alignment: .topLeading) {\n            if editing, "
+    body = "    var body: some View {\n        ZStack(alignment: .topLeading) {\n            if editing, let arranging {"
     if code.count(before) != 1 or code.count(body) != 1:
         raise ValueError("Unexpected touch layer interface")
     code = code.replace(before, before + """    func padSurface(control: UUID, name: String, latches: Bool, changed: @escaping (CGSize, Bool) -> Void) -> AnyView
@@ -37,7 +44,7 @@ def layer(code):
     var body: some View {
         let items = DeckPadAreas.presented(self.items, size: screen, swipe: !editing && deckSticks.value.mode == .swipe)
         ZStack(alignment: .topLeading) {
-            if editing, """)
+            if editing, arranging != nil {""")
 
 
 def integrate(read, files, replace, section):

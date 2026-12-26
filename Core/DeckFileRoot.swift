@@ -91,7 +91,11 @@ struct DeckFilePath: Hashable, Sendable {
         try other.parts.reduce(self) { try $0.child($1) }
     }
 
-    func contains(_ other: Self) -> Bool { isRoot || other.key == key || other.key.hasPrefix(key + "/") }
+    fileprivate static func contains(_ parentKey: String, _ childKey: String) -> Bool {
+        parentKey.isEmpty || childKey == parentKey || childKey.hasPrefix(parentKey + "/")
+    }
+
+    func contains(_ other: Self) -> Bool { Self.contains(key, other.key) }
 }
 
 struct DeckFileStamp: Codable, Equatable, Sendable {
@@ -145,6 +149,7 @@ struct DeckFileRoot: Sendable {
     let windows: String
     let identity: DeckFileStamp
     private let excluded: [DeckFilePath]
+    private let excludedKeys: [String]
 
     init(base: URL, relative: DeckFilePath, windows: String, excluded: [DeckFilePath] = []) throws {
         guard base.isFileURL, !relative.isRoot, windows.count >= 3, windows.dropFirst().hasPrefix(":\\"),
@@ -152,6 +157,7 @@ struct DeckFileRoot: Sendable {
         let folder = try DeckFilePath(String(windows.dropFirst(3)))
         self.windows = String(drive).uppercased() + ":\\" + folder.parts.joined(separator: "\\")
         self.excluded = excluded
+        excludedKeys = excluded.map(\.key)
         let anchor = base.resolvingSymlinksInPath().standardizedFileURL
         url = relative.parts.reduce(anchor) { $0.appendingPathComponent($1, isDirectory: true) }
         let fd = try Self.walk(anchor, relative.parts)
@@ -183,8 +189,13 @@ struct DeckFileRoot: Sendable {
     }
 
     func check(_ path: DeckFilePath, subtree: Bool = false) throws {
-        guard !excluded.contains(where: { $0.contains(path) || (subtree && path.contains($0)) })
-        else { throw DeckFileError.path }
+        guard !excludedKeys.isEmpty else { return }
+        let key = path.key
+        for excludedKey in excludedKeys {
+            if DeckFilePath.contains(excludedKey, key) || (subtree && DeckFilePath.contains(key, excludedKey)) {
+                throw DeckFileError.path
+            }
+        }
     }
 
     func withRoot<T>(_ body: (Int32) throws -> T) throws -> T {
@@ -278,23 +289,31 @@ struct DeckFileRoot: Sendable {
     }
 
     func list(_ path: DeckFilePath) throws -> DeckFileListing {
+        try list(path, forDisplay: true)
+    }
+
+    func list(_ path: DeckFilePath, forDisplay: Bool) throws -> DeckFileListing {
         try withFolder(path) { dir in
             var items = [DeckFileItem]()
             var skipped = 0
             for name in try Self.names(dir) {
                 try Task.checkCancellation()
-                // A nested vault belongs to another installation. Keep it
-                // hidden, but count it so recursive operations fail closed.
-                if path.isRoot && DeckFilePath.fold(name) == DeckFilePath.vault { continue }
                 guard let child = try? path.child(name), (try? check(child)) != nil,
-                      let stamp = try? Self.stamp(dir, name) else { skipped += 1; continue }
+                      let stamp = try? Self.stamp(dir, name) else {
+                    // Only our own vault is invisible. A nested vault still
+                    // counts as skipped so recursive operations fail closed.
+                    if !path.isRoot || DeckFilePath.fold(name) != DeckFilePath.vault { skipped += 1 }
+                    continue
+                }
                 items.append(.init(path: child, stamp: stamp))
             }
-            items.sort {
-                if $0.folder != $1.folder { return $0.folder }
-                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            if forDisplay {
+                items.sort {
+                    if $0.folder != $1.folder { return $0.folder }
+                    return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                }
             }
-            return DeckFileListing(items: items, skipped: skipped, free: Self.free(dir))
+            return DeckFileListing(items: items, skipped: skipped, free: forDisplay ? Self.free(dir) : nil)
         }
     }
 
@@ -346,13 +365,33 @@ struct DeckFileRoot: Sendable {
         return Int64(clamping: info.f_bavail) * Int64(info.f_bsize)
     }
 
+    /// FileHandle.read(upToCount:) can retain every chunk until the autorelease pool drains.
+    /// Consume the bytes synchronously, before the next read reuses the buffer.
+    static func forEachChunk(of file: FileHandle, sizeHint: Int64,
+                             _ consume: (UnsafeRawBufferPointer) throws -> Void) throws {
+        // Small files need less storage. Probe even a previously empty file for EOF.
+        var buffer = [UInt8](repeating: 0, count: Int(min(256 << 10, max(1, sizeHint))))
+        try buffer.withUnsafeMutableBytes { bytes in
+            while true {
+                let count = Darwin.read(file.fileDescriptor, bytes.baseAddress, bytes.count)
+                if count == 0 { return }
+                if count < 0 {
+                    guard errno == EINTR else { throw DeckFileError.system }
+                    try Task.checkCancellation()
+                    continue
+                }
+                try consume(UnsafeRawBufferPointer(rebasing: bytes[..<count]))
+            }
+        }
+    }
+
     func sha256(_ item: DeckFileItem) throws -> String {
         let handle = try read(item)
         defer { try? handle.close() }
         var digest = SHA256()
-        while let bytes = try handle.read(upToCount: 256 * 1024), !bytes.isEmpty {
+        try Self.forEachChunk(of: handle, sizeHint: item.stamp.size) { bytes in
             try Task.checkCancellation()
-            digest.update(data: bytes)
+            digest.update(bufferPointer: bytes)
         }
         guard try DeckFileStamp.read(handle.fileDescriptor) == item.stamp else { throw DeckFileError.changed }
         return digest.finalize().map { String(format: "%02x", $0) }.joined()

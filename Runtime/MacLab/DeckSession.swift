@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
 import UIKit
+import GameController
 
 #if IDECK_MAC_LAB
 // Palette and haptic preferences read by the shared controls. This target
@@ -17,7 +18,14 @@ enum BCDTouchFeel {
 #endif
 
 @MainActor @objc(DeckMacSession) final class DeckMacSession: NSObject, DeckSessionBridge {
-    static var controlGame: UInt32?
+    private(set) static var controlGame: UInt32?
+    private(set) static var mapsGamepad = false
+
+    static func prepareGamepad(for game: UInt32) -> Bool {
+        controlGame = game
+        mapsGamepad = DeckMacPad.mapsToKeys(game)
+        return mapsGamepad
+    }
     fileprivate static let serviceChanged = Notification.Name("GLaDiOSMacServiceChanged")
     fileprivate static var serviceNote: String?
     fileprivate static var clientPrompt = false
@@ -75,6 +83,9 @@ enum BCDTouchFeel {
 private final class DeckMacSurface: UIView {
     let model = DeckMacLayout(game: DeckMacSession.controlGame)
     let keyboard = DeckKeyboard()
+    private var roster = DeckPadRoster<GCController, GCExtendedGamepad>()
+    private var profileTimer: Timer?
+    private var padObservers: [NSObjectProtocol] = []
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -88,8 +99,14 @@ private final class DeckMacSurface: UIView {
         super.didMoveToWindow()
         let nc = NotificationCenter.default
         nc.removeObserver(self)
+        stopMapping()
         model.touch.discardButtons()
         if let window {
+            if #available(iOS 18.0, *), !window.interactions.contains(where: { $0 is GCEventInteraction }) {
+                let claim = GCEventInteraction()
+                claim.handledEventTypes = .gamepad
+                window.addInteraction(claim)
+            }
             nc.addObserver(self, selector: #selector(closing),
                            name: Notification.Name("GLaDiOSMacWindowWillClose"), object: window)
             nc.addObserver(self, selector: #selector(serviceChanged), name: DeckMacSession.serviceChanged, object: nil)
@@ -98,7 +115,52 @@ private final class DeckMacSurface: UIView {
             nc.addObserver(self, selector: #selector(presented), name: UIWindow.didBecomeVisibleNotification, object: window)
             nc.addObserver(self, selector: #selector(interrupted), name: UIWindow.didResignKeyNotification, object: window)
             nc.addObserver(self, selector: #selector(interrupted), name: UIApplication.willResignActiveNotification, object: nil)
+            if DeckMacSession.mapsGamepad {
+                nc.addObserver(self, selector: #selector(startMapping), name: UIWindow.didBecomeKeyNotification, object: window)
+                nc.addObserver(self, selector: #selector(startMapping), name: UIApplication.didBecomeActiveNotification, object: nil)
+                startMapping()
+            }
         }
+    }
+
+    // The native route leaves both enumeration and callbacks to the game.
+    // Only a focused desktop mapping follows the most recently used pad.
+    @objc private func startMapping() {
+        guard profileTimer == nil, window?.isKeyWindow == true,
+              UIApplication.shared.applicationState == .active else { return }
+        for name in [Notification.Name.GCControllerDidConnect, .GCControllerDidDisconnect, .GCControllerDidBecomeCurrent] {
+            padObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let pad = note.object as? GCController
+                MainActor.assumeIsolated {
+                    self?.refreshPad(joining: name == .GCControllerDidConnect ? pad : nil,
+                                     leaving: name == .GCControllerDidDisconnect ? pad : nil)
+                }
+            })
+        }
+        // A profile can appear or be replaced after the connection event.
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshPad() }
+        }
+        profileTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        refreshPad()
+    }
+
+    private func refreshPad(joining: GCController? = nil, leaving: GCController? = nil) {
+        guard profileTimer != nil, window?.isKeyWindow == true else { return }
+        _ = roster.reconcile(GCController.controllers(), joining: joining, leaving: leaving,
+                             profile: { $0.extendedGamepad })
+        let current = GCController.current
+        let preferred = roster.entries.first { $0.device === current }?.profile
+        model.touch.follow(preferred ?? roster.entries.lazy.compactMap(\.profile).first)
+    }
+
+    private func stopMapping() {
+        profileTimer?.invalidate()
+        profileTimer = nil
+        for observer in padObservers { NotificationCenter.default.removeObserver(observer) }
+        padObservers.removeAll()
+        roster = .init()
     }
     @objc private func serviceChanged() {
         model.serviceNote = DeckMacSession.serviceNote
@@ -106,10 +168,13 @@ private final class DeckMacSurface: UIView {
     }
     @objc private func presented() { DeckMacSession.presented() }
     @objc private func closing() {
+        NotificationCenter.default.removeObserver(self)
+        stopMapping()
         model.touch.discardButtons()
     }
     @objc private func interrupted() {
-        model.touch.releaseButtons()
+        stopMapping()
+        model.touch.interrupt()
         keyboard.resignFirstResponder()
     }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -392,6 +457,9 @@ private struct DeckMacControls: View {
             }
         }
         .frame(width: bounds.width, height: bounds.height)
+        .onChange(of: model.editing || model.tuning || picking || helping || confirmQuit) { _, paused in
+            model.touch.mappingPaused = paused
+        }
         .environment(\.layoutDirection, .leftToRight)
     }
 }

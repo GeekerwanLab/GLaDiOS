@@ -13,8 +13,8 @@ import Combine
 
     let game: BCDGame
     @Published private(set) var root: DeckFileRoot?
-    @Published private(set) var path = DeckFilePath.root
-    @Published private(set) var items: [DeckFileItem] = []
+    let filter = DeckFileFilter()
+    var path: DeckFilePath { filter.snapshot.path }
     @Published private(set) var free: Int64?
     @Published private(set) var skipped = 0
     @Published private(set) var history: DeckFilePlan?
@@ -26,11 +26,11 @@ import Combine
     @Published var clipboard: Clipboard?
     private var completion: (() -> Void)?
     private var cancelWorker: (() -> Void)?
-    private var taskID: UUID?
+    private var stageID: UUID?
 
     init(_ game: BCDGame) { self.game = game }
 
-    var busy: Bool { taskID != nil }
+    var busy: Bool { cancelWorker != nil }
     var writable: Bool { root != nil && !busy && history?.interrupted != true && pending == nil && problem == nil }
     var windows: String { root?.windowsPath(path) ?? "" }
 
@@ -41,19 +41,18 @@ import Combine
     private func work<T: Sendable>(_ label: String, _ operation: @escaping @Sendable () throws -> T,
                                    then: @escaping (T) -> Void) {
         guard !busy else { return }
-        taskID = UUID()
-        progress = label
-        feedback = nil
         let worker = Task.detached(priority: .userInitiated) { try operation() }
         cancelWorker = { worker.cancel() }
+        progress = label
+        feedback = nil
         Task {
             let result = await worker.result
-            taskID = nil
-            progress = nil
             cancelWorker = nil
+            progress = nil
             switch result {
             case .success(let value): then(value)
             case .failure(let error):
+                self.stageID = nil
                 self.completion = nil
                 if error is CancellationError { self.feedback = "已取消" }
                 else { self.notice = DeckFileError.text(error) }
@@ -62,7 +61,11 @@ import Combine
         }
     }
 
-    func stop() { cancelWorker?() }
+    func stop() {
+        // A finished batch may already have returned a plan awaiting the UI actor.
+        stageID = nil
+        cancelWorker?()
+    }
 
     func load(_ to: DeckFilePath = .root, note: String? = nil) {
         guard !busy, pending == nil else { return }
@@ -80,12 +83,12 @@ import Combine
         work("正在读取文件", {
             let listing = try location.list(to)
             let receipt = Result { try DeckFilePlan.latest(location) }
-            return (listing, receipt)
-        }) { [self] listing, receipt in
-            items = listing.items
+            let snapshot = DeckFileFilter.Snapshot(listing.items, at: to)
+            return (listing, snapshot, receipt)
+        }) { [self] listing, snapshot, receipt in
+            filter.replace(snapshot)
             free = listing.free
             skipped = listing.skipped
-            path = to
             feedback = note
             switch receipt {
             case .success(let value): history = value
@@ -114,10 +117,12 @@ import Combine
             guard pending == nil else { throw DeckFileError.busy }
             let root = try available()
             let folder = path
+            let id = UUID()
+            stageID = id
             completion = onSuccess
             let update: DeckFileBatch.Progress = { [weak self] amount in
                 Task { @MainActor in
-                    guard let self, self.busy else { return }
+                    guard let self, self.stageID == id else { return }
                     self.progress = title + " · " + Self.size(amount)
                 }
             }
@@ -126,6 +131,8 @@ import Combine
                 try operation(batch, folder)
                 return try batch.finish()
             }) { [self] plan in
+                guard stageID == id else { discard(plan); return }
+                stageID = nil
                 if plan.conflicts.isEmpty { commit(plan, overwrite: false) }
                 else { pending = plan }
             }

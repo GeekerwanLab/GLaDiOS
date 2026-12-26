@@ -33,15 +33,21 @@ enum DeckMacProbe {
     private static func file(_ path: String, in manifests: [DepotManifest]) throws -> File {
         var candidate: File?
         for manifest in manifests {
-            for entry in manifest.files where entry.filename.caseInsensitiveCompare(path) == .orderedSame {
+            for (offset, entry) in manifest.files.enumerated() {
+                if offset.isMultiple(of: 256) { try Task.checkCancellation() }
+                guard entry.filename.caseInsensitiveCompare(path) == .orderedSame else { continue }
                 guard candidate == nil, !entry.isDirectory, entry.linkTarget == nil,
                       entry.flags & (0x200 | DepotManifest.customExecutableFlag) == 0,
                       entry.size <= 2 << 30, entry.chunks.count <= 8192,
                       let index = DeckMacChunkIndex(size: entry.size, spans: entry.chunks.map { ($0.offset, $0.uncompressedSize) })
-                else { throw Failure.unknown }
+                else {
+                    try Task.checkCancellation()
+                    throw Failure.unknown
+                }
                 candidate = File(depot: manifest.depotID, entry: entry, index: index)
             }
         }
+        try Task.checkCancellation()
         guard let candidate else { throw Failure.unknown }
         return candidate
     }
@@ -52,6 +58,7 @@ enum DeckMacProbe {
     /// normal download integrity setting even for an optional lookup.
     static func inspect(_ entry: DeckMacGame.Entry, manifests: [DepotManifest],
                         fetch: Fetch) async throws -> DeckMacBundle.Architecture {
+        try Task.checkCancellation()
         guard (1...8).contains(manifests.count), Set(manifests.map(\.depotID)).count == manifests.count
         else { throw Failure.unknown }
         var cache: [Data: Data] = [:]

@@ -58,6 +58,40 @@ final class GameFilesTests: XCTestCase {
         XCTAssertFalse(mapped.matches(root))
     }
 
+    func testNestedExclusionsRespectFoldedComponentBoundaries() throws {
+        let exclusions = try [DeckFilePath("Données/Sub/Game"), DeckFilePath("Other")]
+        let guarded = try DeckFileRoot(base: base, relative: DeckFilePath(game.lastPathComponent),
+                                       windows: root.windows, excluded: exclusions)
+        for name in ["DONNE\u{301}ES/sub/GAME", "données/SUB/game/save.dat", "other/a"] {
+            let path = try DeckFilePath(name)
+            XCTAssertThrowsError(try guarded.check(path))
+            XCTAssertThrowsError(try guarded.check(path, subtree: true))
+        }
+        for parent in try [DeckFilePath.root, DeckFilePath("DONNÉES"), DeckFilePath("données/sub")] {
+            XCTAssertNoThrow(try guarded.check(parent))
+            XCTAssertThrowsError(try guarded.check(parent, subtree: true))
+        }
+        for sibling in ["données/sub/Game2", "données/subtitle", "Otherwise"] {
+            XCTAssertNoThrow(try guarded.check(DeckFilePath(sibling), subtree: true))
+        }
+        XCTAssertFalse(guarded.matches(root))
+    }
+
+    func testListingKeepsNaturalOrderAndCountsOnlyNestedVaults() throws {
+        try fixture("file10", "")
+        try fixture("file2", "")
+        try fixture("z/nested", "")
+        for path in [".IDECK-changes", "z/.ideck-changes"] {
+            try fm.createDirectory(at: game.appendingPathComponent(path), withIntermediateDirectories: false)
+        }
+        let listing = try root.list(.root)
+        XCTAssertEqual(listing.items.map(\.name), ["z", "file2", "file10"])
+        XCTAssertEqual(listing.skipped, 0)
+        let nested = try root.list(DeckFilePath("z"))
+        XCTAssertEqual(nested.items.map(\.name), ["nested"])
+        XCTAssertEqual(nested.skipped, 1)
+    }
+
     func testWindowsNamesAndLinkBoundary() throws {
         for name in ["", ".", "..", "a/../file", "/tmp", #"\\server\share"#, "d:\\drive", "dir//entry",
                      ".IDECK-changes", "a\0b", "nUL.foo", "com¹.bat", "LPT2", "game:stream", "a.","a ", "C?",

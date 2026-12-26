@@ -1,5 +1,6 @@
 """Create a private GLaDiOS arm64 link cache from a trusted build, never a directory dump."""
-import io
+import errno
+import logging
 import os
 from pathlib import Path
 import re
@@ -11,8 +12,10 @@ import zipfile
 
 if __package__:
     from .engine_files import FILES
+    from .exclusive_copy import copy_exclusive
 else:
     from engine_files import FILES
+    from exclusive_copy import copy_exclusive
 
 MIB = 1024 * 1024
 
@@ -105,7 +108,7 @@ def _check_library(data):
                 cursor += length
             if not ios or cursor != limit:
                 raise ValueError(error)
-            members.append((name, data[start:end]))
+            members.append((name, start, end))
         index += 1
         pos = end + (size % 2)
     if index < 2 or pos != len(data):
@@ -123,8 +126,16 @@ def _strip_virtual(data, members):
         subprocess.run(["xcrun", "ar", "-d", lib, "virtual.o"], check=True,
                        env=dict(os.environ, ZERO_AR_DATE="1"))
         result = lib.read_bytes()
-    if _check_library(result) != keep:
-        raise ValueError("Unexpected changes outside virtual.o")
+    remaining = _check_library(result)
+    error = "Unexpected changes outside virtual.o"
+    if len(remaining) != len(keep):
+        raise ValueError(error)
+    view = memoryview(data)
+    for (name, start, end), (new_name, new_start, new_end) in zip(keep, remaining):
+        # Equal lengths make the bounded prefix check an exact, copy-free comparison.
+        if (name != new_name or end - start != new_end - new_start
+                or not result.startswith(view[start:end], new_start, new_end)):
+            raise ValueError(error)
     return result
 
 
@@ -144,7 +155,7 @@ def _read(native, workspace, name):
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or not 0 < st.st_size <= limit:
         raise ValueError(f"Unexpected file type or size for {name}")
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
-        data = stream.read(limit + 1)
+        data = stream.read(st.st_size + 1)
         after = os.fstat(stream.fileno())
         if (len(data) != st.st_size or not os.path.samestat(after, st)
                 or after.st_mtime_ns != st.st_mtime_ns or after.st_nlink != 1):
@@ -163,24 +174,41 @@ def pack(native: Path, dest: Path, workspace: Path, strip_virtual=False) -> None
         raise ValueError("Unexpected native root")
     if dest.exists() or dest.is_symlink():
         raise FileExistsError(dest)
-    result = io.BytesIO()
     total = 0
-    with zipfile.ZipFile(result, "w") as archive:
-        for name in FILES:
-            data = _read(native, workspace, name)
-            total += len(data)
-            if total > 128 * MIB:
-                raise ValueError("Engine cache too large")
-            if name.endswith(".a"):
-                members = _check_library(data)
-                if strip_virtual and name == "app/Madeira/libntdll_unix.a":
-                    data = _strip_virtual(data, members)
-                del members
-            elif (Path(name).suffix not in {".h", ".hpp", ".inl", ".inc"}
-                  or b"\0" in data or b"#" not in data):
-                raise ValueError(f"Expected generated header: {name}")
-            else:
-                data.decode("utf-8")
-            write_entry(archive, name, sanitize(data, workspace))
-    with os.fdopen(os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fp:
-        fp.write(result.getbuffer())
+    fd, temp = tempfile.mkstemp(dir=dest.parent)
+    try:
+        with os.fdopen(fd, "wb") as fp, zipfile.ZipFile(fp, "w") as archive:
+            for name in FILES:
+                data = _read(native, workspace, name)
+                total += len(data)
+                if total > 128 * MIB:
+                    raise ValueError("Engine cache too large")
+                if name.endswith(".a"):
+                    members = _check_library(data)
+                    if strip_virtual and name == "app/Madeira/libntdll_unix.a":
+                        data = _strip_virtual(data, members)
+                    del members
+                elif (Path(name).suffix not in {".h", ".hpp", ".inl", ".inc"}
+                      or b"\0" in data or b"#" not in data):
+                    raise ValueError(f"Expected generated header: {name}")
+                else:
+                    data.decode("utf-8")
+                write_entry(archive, name, sanitize(data, workspace))
+
+        # Publish the closed ZIP atomically without replacing a concurrent output.
+        try:
+            os.link(temp, dest)
+            return
+        except OSError as error:
+            if error.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM):
+                raise
+
+        copy_exclusive(temp, dest, mode=0o600)
+    finally:
+        try:
+            os.unlink(temp)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            # Neither hide the write error nor report an already published ZIP as failed.
+            logging.getLogger(__name__).warning("Could not remove temporary ZIP %s", Path(temp).name)
