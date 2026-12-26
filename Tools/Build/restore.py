@@ -24,7 +24,11 @@ def require(ok, reason):
 
 def hash_file(path):
     if not path.exists(): return None
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with path.open('rb') as f:
+        for block in iter(lambda: f.read(64 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
 
 def run(*args, env=None):
     subprocess.run([sys.executable, '-B', *args], check=True, env=env)
@@ -403,7 +407,8 @@ def main():
             for name in ('madeira_d3d12.c','DeckCommands.h','fx_encode.h','fx_record.h'):
                 shutil.copyfile(target/name,pe/name)
         shutil.copytree(fx,native/'iDeckBridge')
-        run(tools/'project.py',env=dict(os.environ,IDECK_STOCK=str(stock),IDECK_NATIVE=str(native)))
+        run(tools/'project.py', env=dict(os.environ, IDECK_STOCK=str(stock), IDECK_NATIVE=str(native),
+                                         _IDECK_FINAL_NATIVE=str(output)))
         subprocess.run(['bash',tools/'assets.sh','--catalog-only',app/'Assets.xcassets'],check=True)
         shutil.copytree(project/'Assets/AppIcon.icon',native/'app/AppIcon.icon')
         require(not output.exists() and not output.is_symlink(),'Destination appeared')

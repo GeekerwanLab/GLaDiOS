@@ -1,7 +1,8 @@
 """Generate an executable-only build project. Resources and extensions remain the verified release's."""
 from pathlib import Path
+from contextlib import suppress
 import json,subprocess,plistlib
-import os, uuid, shutil
+import io, os, stat, uuid, shutil
 ROOT=Path(__file__).resolve().parents[2]
 D=Path(os.getenv("IDECK_WORK",ROOT.parent/"work/bcd/r18")).resolve()
 stock=Path(os.getenv("IDECK_STOCK", D.parent/'r14/bcd-0.1.1023')).resolve()
@@ -22,11 +23,13 @@ for config in obj.values():
   if key in b:b['SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.1*]']=b.pop(key)
 app=next(o for o in obj.values() if o['isa']=='PBXNativeTarget' and o['name']=='Madeira')
 helper=next(o for o in obj.values() if o['isa']=='PBXNativeTarget' and o['name']=='MadeiraJITHelper')
+# restore.py stages files in native, then moves them to the final source directory.
+helper_map=(os.getenv('_IDECK_FINAL_NATIVE') or str(native))+'=/build'
 for k in obj[helper['buildConfigurationList']]['buildConfigurations']:
   settings=obj[k]['buildSettings']
   settings['GCC_GENERATE_DEBUGGING_SYMBOLS']='NO'
   settings['SWIFT_COMPILATION_MODE']='wholemodule'
-  settings['OTHER_SWIFT_FLAGS']=['$(inherited)','-file-prefix-map',str(native)+'=/build']
+  settings['OTHER_SWIFT_FLAGS']=['$(inherited)','-file-prefix-map',helper_map]
 app['buildPhases']=[k for k in app['buildPhases'] if obj[k]['isa'] in ('PBXSourcesBuildPhase','PBXFrameworksBuildPhase')]
 app['dependencies']=[]
 for k in obj[app['buildConfigurationList']]['buildConfigurations']:
@@ -59,25 +62,78 @@ folder=guid("group","GLaDiOS")
 group.append(folder)
 refs=[]
 obj[folder]={"isa":"PBXGroup","children":refs,"path":"GLaDiOS","sourceTree":"<group>"}
-for name in ('DeckCompression.h', 'module.modulemap'):
-    part=Path('Runtime/Files/DeckCompression')/name
-    dest=native/'app/GLaDiOS'/part
-    dest.parent.mkdir(parents=True,exist_ok=True)
-    shutil.copyfile(ROOT/part,dest)
-sources = sorted(f for name in ("App","Core") for f in (ROOT/name).rglob("*.swift"))
+headers = [ROOT / 'Runtime/Files/DeckCompression' / name
+           for name in ('DeckCompression.h', 'module.modulemap')]
+sources = []
+for name in ("App", "Core"):
+    files = list((ROOT / name).rglob("*.swift"))
+    if not files:
+        raise FileNotFoundError(f'No Swift sources in {ROOT / name}')
+    sources.extend(files)
+sources.sort()
 sources += [ROOT / "Runtime/MacLab" / name for name in ("DeckSession.swift", "DeckTouch.swift")]
 assert len(sources)>8 and len({f.name for f in sources})==len(sources)
+inputs = headers + sources
+for f in inputs:
+    if not f.is_file():
+        raise FileNotFoundError(f'Missing project input: {f}')
+    if not os.access(f, os.R_OK):
+        raise PermissionError(f'Cannot read project input: {f}')
 for f in sources:
     part=f.relative_to(ROOT)
-    dest=native/"app/GLaDiOS"/part
-    dest.parent.mkdir(parents=True,exist_ok=True)
-    if not dest.is_file() or dest.read_bytes()!=f.read_bytes(): shutil.copyfile(f,dest)
     ref,bid=guid("ref",part),guid("build",part)
     obj[ref]={"isa":"PBXFileReference","path":str(part),"lastKnownFileType":"sourcecode.swift","sourceTree":"<group>"}
     obj[bid]={"isa":"PBXBuildFile","fileRef":ref}
     refs.append(ref)
     phase["files"].append(bid)
-print("GLaDiOS",len(sources),"app and core files")
+
+
+CHUNK_SIZE = 128 * 1024
+
+
+def same_contents(src, current):
+    while True:
+        chunk = src.read(CHUNK_SIZE)
+        if chunk != current.read(CHUNK_SIZE):
+            return False
+        if not chunk:
+            return True
+
+
+def write_if_changed(src, dest):
+    try:
+        current = dest.open('rb')
+    except FileNotFoundError:
+        mode = None
+        dest.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        with current:
+            if same_contents(src, current):
+                return
+            mode = stat.S_IMODE(os.fstat(current.fileno()).st_mode)
+        if not os.access(dest, os.W_OK):
+            raise PermissionError(f'Cannot update project output: {dest}')
+        src.seek(0)
+
+    # Exclusive creation honors the umask for new files. Replace only after close.
+    temp = dest.with_name(f'.{uuid.uuid4().hex}.tmp')
+    output = temp.open('xb')
+    try:
+        with output:
+            if mode is not None:
+                temp.chmod(mode)
+            shutil.copyfileobj(src, output, CHUNK_SIZE)
+        os.replace(temp, dest)
+    except BaseException:
+        with suppress(OSError):
+            temp.unlink()
+        raise
+
+
 target=native/path
 out=plistlib.dumps(project,fmt=plistlib.FMT_XML)
-if target.read_bytes()!=out:target.write_bytes(out)
+for f in inputs:
+    with f.open('rb') as src:
+        write_if_changed(src, native / 'app/GLaDiOS' / f.relative_to(ROOT))
+write_if_changed(io.BytesIO(out), target)
+print("GLaDiOS",len(sources),"app and core files")
