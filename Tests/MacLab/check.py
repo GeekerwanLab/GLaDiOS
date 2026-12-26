@@ -129,7 +129,7 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                        str(ROOT / "Tests/MacLab/MetalStartup.m"), "-o", "akMetal.dylib"], cwd=source, check=True)
         viewport = (prepare.LAB / "Adapters/DeckViewport.inc").read_text()
         (source / "DirectTouch.inc").write_text(viewport[:viewport.index("- (void)layoutTouchControlsIn:")])
-        for test in ("DirectTouch", "PlayerStartup", "PowerPort", "ManagedEntry", "ManagedNative", "SteamStatus", "MonoLibraries", "ManagedHost", "MetalStartup", "Readback", "DesktopSession", "CppOperators", "AudioFrames", "ImageList"):
+        for test in ("DirectTouch", "PlayerStartup", "PowerPort", "ManagedEntry", "ManagedNative", "SteamStatus", "MonoImports", "MonoLibraries", "ManagedHost", "MetalStartup", "Readback", "DesktopSession", "CppOperators", "AudioFrames", "ImageList"):
             subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation",
                            str(ROOT / f"Tests/MacLab/{test}.m"), "-o", test], cwd=source, check=True)
             execute(test)
