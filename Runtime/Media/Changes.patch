@@ -106,7 +106,7 @@ index 1879f89..155e651 100644
          /* madeira-stdout-pipe: hand the guest's stdout to a pipe, and leave
           * stderr on the log.
 diff --git a/build/ntdll-unix/audio_null_ios.c b/build/ntdll-unix/audio_null_ios.c
-index a836719..cb29493 100644
+index a836719..f75074a 100644
 --- a/build/ntdll-unix/audio_null_ios.c
 +++ b/build/ntdll-unix/audio_null_ios.c
 @@ -41,6 +41,8 @@
@@ -143,7 +143,7 @@ index a836719..cb29493 100644
      int failed;                   /* setup failed once; do not retry */
      UINT32 rate;                  /* canonical output rate */
      UINT32 channels;              /* canonical output channel count */
-@@ -451,6 +455,23 @@ struct ios_audio_device {
+@@ -451,7 +455,26 @@ struct ios_audio_device {
      _Atomic uint64_t clamped;     /* ml1230: output samples clamped to +-1 */
  };
  static struct ios_audio_device g_dev;
@@ -165,9 +165,12 @@ index a836719..cb29493 100644
 +    return ideck_audio_status().output;
 +}
  static pthread_mutex_t g_dev_lock = PTHREAD_MUTEX_INITIALIZER;
++static _Atomic int g_dev_suspended;   /* iOS holds the endpoint stopped; set and cleared under g_dev_lock */
++static uint64_t g_dev_suspend_mach;   /* earliest time to drain from, under g_dev_lock */
  /* BCD in the background (app/Madeira/BackgroundRun.swift, through
   * madeira_audio_background; Madeira #498, 7a158d4 and 1dbd877). BCD declares the "audio"
-@@ -704,6 +725,7 @@ static void ios_build_mix_gains(struct ios_stream *s, UINT32 mask)
+  * background mode, so iOS keeps the app running while this endpoint runs:
+@@ -704,6 +727,7 @@ static void ios_build_mix_gains(struct ios_stream *s, UINT32 mask)
      };
      UINT32 ch = s->channels > 12 ? 12 : s->channels, c, bit, i;
 
@@ -175,7 +178,7 @@ index a836719..cb29493 100644
      memset(s->mix_gain, 0, sizeof(s->mix_gain));
      if (!ch) return;
 
-@@ -810,8 +832,7 @@ static void ios_mix_stream(struct ios_stream *s, float *out, UInt32 nframes,
+@@ -810,8 +834,7 @@ static void ios_mix_stream(struct ios_stream *s, float *out, UInt32 nframes,
          if (sidx >= need) break;
          fr = s->ring + (size_t)((play + sidx) % cap) * fb;
 
@@ -185,7 +188,7 @@ index a836719..cb29493 100644
          for (c = 0; c < mch; c++) {
              float v;
              if (s->is_float) {
-@@ -825,8 +846,13 @@ static void ios_mix_stream(struct ios_stream *s, float *out, UInt32 nframes,
+@@ -825,8 +848,13 @@ static void ios_mix_stream(struct ios_stream *s, float *out, UInt32 nframes,
                  memcpy(&i32, fr + (size_t)c * 4, 4);
                  v = (float)i32 * (1.0f / 2147483648.0f);
              }
@@ -201,7 +204,22 @@ index a836719..cb29493 100644
          }
 
          out[(size_t)f * dev_ch + 0] += l;
-@@ -864,7 +890,8 @@ static OSStatus ios_audio_render_cb(void *refcon, AudioUnitRenderActionFlags *fl
+@@ -852,7 +880,13 @@ static _Atomic int g_ios_audio_paused;
+
+ void madeira_audio_set_paused(int paused)
+ {
+-    atomic_store_explicit(&g_ios_audio_paused, paused ? 1 : 0, memory_order_relaxed);
++    pthread_mutex_lock(&g_dev_lock);
++    int was_paused = atomic_exchange_explicit(&g_ios_audio_paused, paused != 0, memory_order_relaxed);
++    /* The timer may never have run during the pause. On resume, count
++     * only time from here for every stream still waiting for iOS. */
++    if (was_paused && !paused && atomic_load_explicit(&g_dev_suspended, memory_order_relaxed))
++        g_dev_suspend_mach = mach_absolute_time();
++    pthread_mutex_unlock(&g_dev_lock);
+ }
+
+ /* Core Audio real-time thread. See ios_mix_stream for the constraints. */
+@@ -864,7 +898,8 @@ static OSStatus ios_audio_render_cb(void *refcon, AudioUnitRenderActionFlags *fl
      UINT32 dev_rate = g_dev.rate ? g_dev.rate : 48000;
      size_t total = (size_t)nframes * dev_ch;
      size_t k, cap_floats, clamped = 0;
@@ -211,7 +229,7 @@ index a836719..cb29493 100644
      (void)refcon; (void)flags; (void)ts; (void)bus;
 
      /* Never write past what Core Audio handed us: the format is packed
-@@ -881,13 +908,36 @@ static OSStatus ios_audio_render_cb(void *refcon, AudioUnitRenderActionFlags *fl
+@@ -881,13 +916,36 @@ static OSStatus ios_audio_render_cb(void *refcon, AudioUnitRenderActionFlags *fl
 
      memset(out, 0, total * sizeof(float));
      if (atomic_load_explicit(&g_ios_audio_paused, memory_order_relaxed)) {   /* madeira-bcd (round 604): paused, silence */
@@ -249,7 +267,7 @@ index a836719..cb29493 100644
      {   /* madeira-bcd MADEIRA_AUDIO_GAIN: the game's volume (100%: this is one comparison) */
          int gain = atomic_load_explicit(&g_gain_permille, memory_order_relaxed);
          if (gain != 1000) ios_apply_gain(out, total, gain);
-@@ -917,10 +967,8 @@ static int ios_fmt_is_float(const struct WAVEFORMATEX_stub *fmt) {
+@@ -917,10 +975,8 @@ static int ios_fmt_is_float(const struct WAVEFORMATEX_stub *fmt) {
      return 0;
  }
 
@@ -262,7 +280,7 @@ index a836719..cb29493 100644
  {
      AudioComponentDescription desc = {0};
      AudioComponent comp;
-@@ -932,7 +980,7 @@ static int ios_dev_create_locked(const struct ios_stream *s)
+@@ -932,7 +988,7 @@ static int ios_dev_create_locked(const struct ios_stream *s)
      if (g_dev.failed) return -1;
 
      g_dev.rate = s->sample_rate ? s->sample_rate : 48000;
@@ -271,7 +289,7 @@ index a836719..cb29493 100644
      ios_audio_gain_init();   /* madeira-bcd MADEIRA_AUDIO_GAIN: read once, when the first endpoint is made */
 
      desc.componentType = kAudioUnitType_Output;
-@@ -967,6 +1015,10 @@ static int ios_dev_create_locked(const struct ios_stream *s)
+@@ -967,6 +1023,10 @@ static int ios_dev_create_locked(const struct ios_stream *s)
          goto fail;
      }
 
@@ -282,17 +300,16 @@ index a836719..cb29493 100644
      cb.inputProc = ios_audio_render_cb;
      cb.inputProcRefCon = NULL;     /* the callback walks g_mix, not one stream */
      err = AudioUnitSetProperty(g_dev.au, kAudioUnitProperty_SetRenderCallback,
-@@ -987,6 +1039,9 @@ fail:
+@@ -987,6 +1047,8 @@ fail:
      return -1;
  }
 
-+static _Atomic int g_dev_suspended;
 +#include "../../iDeckMedia/DeckAudioEndpoint.h"
 +
  /* Describe this stream's ring for the mixer and publish it. Failure leaves the
   * stream unmixed, which is the pre-existing null-mode behaviour: the position
   * clock still runs off the wall clock, so the game keeps making progress. */
-@@ -1017,7 +1072,7 @@ static int ios_dev_attach(struct ios_stream *s, const struct WAVEFORMATEX_stub *
+@@ -1017,7 +1079,7 @@ static int ios_dev_attach(struct ios_stream *s, const struct WAVEFORMATEX_stub *
          fprintf(stderr, "[ios_audio] ml1026 mixer full -- client stays silent\n");
          return -1;
      }
@@ -301,7 +318,7 @@ index a836719..cb29493 100644
          char gains[160];
          size_t n = 0;
          UINT32 c, mch = s->channels > 12 ? 12 : s->channels;
-@@ -1029,7 +1084,7 @@ static int ios_dev_attach(struct ios_stream *s, const struct WAVEFORMATEX_stub *
+@@ -1029,7 +1091,7 @@ static int ios_dev_attach(struct ios_stream *s, const struct WAVEFORMATEX_stub *
              n += (size_t)w;
          }
          fprintf(stderr, "[ios_audio] ml1026 MIX slot=%d rate=%u ch=%u fb=%u float=%d "
@@ -310,7 +327,7 @@ index a836719..cb29493 100644
                  slot, s->sample_rate, s->channels, s->frame_bytes, s->is_float,
                  g_dev.rate, g_dev.channels, s->channel_mask,
                  ios_downmix_enabled() ? "" : "(off)", gains);
-@@ -1050,11 +1105,15 @@ static void ios_dev_detach(struct ios_stream *s)
+@@ -1050,11 +1112,15 @@ static void ios_dev_detach(struct ios_stream *s)
      int cleared = 0;
      uint64_t e0;
 
@@ -326,15 +343,16 @@ index a836719..cb29493 100644
      if (!cleared || !g_dev.running) return;
 
      e0 = atomic_load_explicit(&g_dev.cb_epoch, memory_order_acquire);
-@@ -1081,7 +1140,6 @@ static void ios_dev_detach(struct ios_stream *s)
+@@ -1081,8 +1147,6 @@ static void ios_dev_detach(struct ios_stream *s)
   * position keeps moving, padding drains and the client keeps being woken. The
   * endpoint starts again when the session is back. Without the switch
   * g_dev_suspended is never set, and the driver works exactly as before. */
 -static _Atomic int g_dev_suspended;   /* iOS holds the endpoint stopped; set and cleared under g_dev_lock */
- static uint64_t g_dev_suspend_mach;   /* mach time it stopped; under g_dev_lock */
+-static uint64_t g_dev_suspend_mach;   /* mach time it stopped; under g_dev_lock */
 
  static int ios_audio_resume_on(void)
-@@ -1108,7 +1166,7 @@ static void ios_dev_start(void)
+ {
+@@ -1108,7 +1172,7 @@ static void ios_dev_start(void)
       * the endpoint (BCD in the background without a reason to keep running), so a start is unchanged. */
      if (g_dev.au && !g_dev.running && !g_bg_halt
          && !atomic_load_explicit(&g_dev_suspended, memory_order_acquire)) {
@@ -343,7 +361,7 @@ index a836719..cb29493 100644
          if (err) {
              fprintf(stderr, "[ios_audio] ml1026 AudioOutputUnitStart: %d -- null-mode\n", (int)err);
              if (ios_audio_resume_on()) {   /* madeira-bcd: the clock runs on until the session is back */
-@@ -1168,7 +1226,7 @@ int madeira_audio_background(int keepalive, int mute, int halt)
+@@ -1168,7 +1232,7 @@ int madeira_audio_background(int keepalive, int mute, int halt)
      /* Not while iOS holds the endpoint (MADEIRA_AUDIO_RESUME): the session event starts it. */
      if (g_dev.au && !g_dev.running && !g_bg_halt && (any || g_bg_keepalive)
          && !atomic_load_explicit(&g_dev_suspended, memory_order_acquire)) {
@@ -352,7 +370,7 @@ index a836719..cb29493 100644
          if (err) fprintf(stderr, "[ios_audio] bg AudioOutputUnitStart: %d\n", (int)err);
          else g_dev.running = 1;
      } else if (g_dev.au && g_dev.running && (g_bg_halt || (!any && !g_bg_keepalive))) {
-@@ -1201,7 +1259,7 @@ int madeira_audio_check(void)
+@@ -1201,7 +1265,7 @@ int madeira_audio_check(void)
          if (last_valid && e == last_epoch) {
              OSStatus err;
              AudioOutputUnitStop(g_dev.au);
@@ -361,7 +379,7 @@ index a836719..cb29493 100644
              if (err) { g_dev.running = 0; fprintf(stderr, "[ios_audio] endpoint stalled; restart failed: %d\n", (int)err); }
              else { restarted = 1; fprintf(stderr, "[ios_audio] endpoint stalled; restarted\n"); }
          }
-@@ -1224,7 +1282,7 @@ void madeira_audio_resume_after_interruption(void)
+@@ -1224,7 +1288,7 @@ void madeira_audio_resume_after_interruption(void)
      if (g_dev.au && g_dev.running) {
          OSStatus err;
          AudioOutputUnitStop(g_dev.au);
@@ -370,7 +388,7 @@ index a836719..cb29493 100644
          if (err) { g_dev.running = 0; fprintf(stderr, "[ios_audio] restart after interruption: %d\n", (int)err); }
          else fprintf(stderr, "[ios_audio] restarted after an interruption\n");
      }
-@@ -1236,7 +1294,7 @@ void madeira_audio_resume_after_interruption(void)
+@@ -1236,7 +1300,7 @@ void madeira_audio_resume_after_interruption(void)
   * synthesis exactly as before. */
  static int ios_stream_is_live(const struct ios_stream *s)
  {
@@ -379,7 +397,22 @@ index a836719..cb29493 100644
  }
 
  /* madeira-bcd MADEIRA_AUDIO_RESUME: while iOS holds the endpoint stopped, play
-@@ -1316,20 +1374,7 @@ int madeira_audio_session_event(int what)
+@@ -1253,11 +1317,12 @@ static void ios_stream_drain(struct ios_stream *s)
+     UINT32 rate;
+
+     pthread_mutex_lock(&g_dev_lock);
+-    rate = s->sample_rate ? s->sample_rate : IOS_AUDIO_SAMPLE_RATE;
+-    if (!atomic_load_explicit(&g_dev_suspended, memory_order_relaxed) || !s->started || !ios_stream_is_live(s)) {
++    if (!atomic_load_explicit(&g_dev_suspended, memory_order_relaxed) ||
++        atomic_load_explicit(&g_ios_audio_paused, memory_order_relaxed) || !s->started || !ios_stream_is_live(s)) {
+         pthread_mutex_unlock(&g_dev_lock);
+         return;
+     }
++    rate = s->sample_rate ? s->sample_rate : IOS_AUDIO_SAMPLE_RATE;
+     now = mach_absolute_time();
+     if (s->drain_mach < g_dev_suspend_mach) s->drain_mach = g_dev_suspend_mach;
+     if (now <= s->drain_mach) { pthread_mutex_unlock(&g_dev_lock); return; }
+@@ -1316,20 +1381,7 @@ int madeira_audio_session_event(int what)
                          "the clients' rings play out by the clock\n");
          return 0;
      }
@@ -401,7 +434,7 @@ index a836719..cb29493 100644
      for (i = 0; i < IOS_MAX_STREAMS; i++) {
          struct ios_stream *m = atomic_load_explicit(&g_mix[i], memory_order_relaxed);
          if (m && m->started) { any = 1; break; }
-@@ -1359,8 +1404,8 @@ int madeira_audio_session_event(int what)
+@@ -1359,8 +1411,8 @@ int madeira_audio_session_event(int what)
              if (m && m->started) { any = 1; break; }
          }
      }
@@ -412,7 +445,7 @@ index a836719..cb29493 100644
          if (!err) { g_dev.running = 1; restarted = 1; }
      }
      if (!g_dev.au || !any || g_dev.running)
-@@ -1629,8 +1674,8 @@ static NTSTATUS ios_create_stream(void *args) {
+@@ -1629,8 +1681,8 @@ static NTSTATUS ios_create_stream(void *args) {
      s->fb_frames = 0;
      s->fb_mach = mach_absolute_time();
 
@@ -423,7 +456,7 @@ index a836719..cb29493 100644
 
      if (p->channel_count) *p->channel_count = s->channels;
      if (p->stream) *p->stream = (stream_handle)(uintptr_t)s;
-@@ -2151,6 +2196,7 @@ static NTSTATUS ios_release_render_buffer(void *args) {
+@@ -2151,6 +2203,7 @@ static NTSTATUS ios_release_render_buffer(void *args) {
                          float a = v < 0 ? -v : v;
                          st[slot].sum_abs += a; if (a > st[slot].peak) st[slot].peak = a; if (a >= 0.99f) st[slot].clip++;
                          if (a > bpeak) bpeak = a;
@@ -431,7 +464,7 @@ index a836719..cb29493 100644
                          st[slot].frames++;
                      }
                  }
-@@ -2162,9 +2208,11 @@ static NTSTATUS ios_release_render_buffer(void *args) {
+@@ -2162,9 +2215,11 @@ static NTSTATUS ios_release_render_buffer(void *args) {
                              w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11]);
                  }
                  if (time(NULL) - st[slot].last >= 10 && st[slot].frames) {
@@ -445,7 +478,7 @@ index a836719..cb29493 100644
                      st[slot].frames = 0; st[slot].sum_abs = 0; st[slot].peak = 0; st[slot].clip = 0; st[slot].last = time(NULL);
                  }
              }
-@@ -2227,19 +2275,19 @@ static NTSTATUS ios_get_mix_format(void *args) {
+@@ -2227,19 +2282,19 @@ static NTSTATUS ios_get_mix_format(void *args) {
          memset(p->fmt, 0, 40);
          struct WAVEFORMATEX_stub *f = p->fmt;
          f->wFormatTag = 0xFFFE; /* WAVE_FORMAT_EXTENSIBLE */
@@ -471,7 +504,7 @@ index a836719..cb29493 100644
          static const uint8_t pcm_guid[16] = {   /* KSDATAFORMAT_SUBTYPE_IEEE_FLOAT (ml1068; was PCM) */
              0x03,0x00,0x00,0x00, 0x00,0x00, 0x10,0x00,
              0x80,0x00, 0x00,0xAA, 0x00,0x38,0x9B,0x71
-@@ -2431,7 +2479,7 @@ static NTSTATUS ios_is_started(void *args) {
+@@ -2431,7 +2486,7 @@ static NTSTATUS ios_is_started(void *args) {
 
  static NTSTATUS ios_get_prop_value(void *args) {
      struct get_prop_value_params *p = args;
@@ -480,7 +513,7 @@ index a836719..cb29493 100644
      return STATUS_SUCCESS;
  }
 
-@@ -3018,28 +3066,9 @@ static NTSTATUS ios_wow64_get_prop_value(void *args)
+@@ -3018,28 +3073,9 @@ static NTSTATUS ios_wow64_get_prop_value(void *args)
          PTR32 buffer;
          PTR32 buffer_size;
      } *params32 = args;

@@ -41,11 +41,17 @@ with (out / 'AudioClient.h').open('x') as output:
         start = src.index('static BOOL ' + function + '(')
         output.write(src[start:src.index('\n}', start)+2] + '\n')
 PY
-for test in AudioClientTests AudioOutputTests SwapchainTests MediaTests; do
+for test in AudioClientTests AudioOutputTests AudioRouteTests AudioResumeTests AudioSignalTests SwapchainTests MediaTests; do
     xcrun clang -O1 -g -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
         -I"$out" -I"$media" -I"$dx/winemetal" -I"$native/build/ntdll-unix" \
         "Tests/Media/$test.c" -framework AudioToolbox -o "$out/$test"
-    "$out/$test"
+    if [[ "$test" == AudioSignalTests ]]; then
+        # The driver caches the diagnostic setting on the first packet.
+        MADEIRA_AUDIO_DIAG=0 "$out/$test"
+        MADEIRA_AUDIO_DIAG=1 "$out/$test"
+    else
+        "$out/$test"
+    fi
 done
 xcrun clang++ -std=c++20 -O1 -g -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I"$out" -I"$media" -I"$dx/winemetal" Tests/Media/D3D11Tests.cpp -o "$out/D3D11Tests"
