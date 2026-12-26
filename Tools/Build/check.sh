@@ -80,6 +80,15 @@ xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" "$tests/NFSWindow.c" \
 xcrun swiftc -parse-as-library "$app"/{BCDGraphicsScan,BCDReadinessCore}.swift \
     "$tests/Readiness.swift" -o "$tmp/readiness"
 "$tmp/readiness"
+# Exercise the restored artwork loader, ImageIO decoder and glow on macOS with gated local input.
+{
+    cat "$tests/Artwork.swift"
+    sed -n '/^@MainActor final class BCDArt {/,/^}/p' "$app/BCDArt.swift" | sed '/^    static var budget:/,/^    }/d'
+    echo 'enum ArtworkDecoder {'
+    sed -n '/^    static func decode(_ data:/,/^}/p; /^struct BCDGlow {/,/^}/p' "$app/BCDArt.swift"
+} > "$tmp/Artwork.swift"
+xcrun swiftc -parse-as-library -swift-version 5 -O Core/DeckArtRetry.swift "$tmp/Artwork.swift" -o "$tmp/artwork"
+"$tmp/artwork"
 python3 -B - "$app/BCDStartingScreen.swift" "$tmp/StartStatus.swift" <<'PY'
 from pathlib import Path
 import sys
