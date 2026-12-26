@@ -99,6 +99,72 @@ extension SteamMacCheck {
             launch.stop()
         }
 
+        // Uppercase is failure, lowercase is recovery. N = native init,
+        // C = client discovery. Insert visibility and first press at each
+        // legal position, including a launch that never reached a window.
+        func sequence(_ order: [Character], reason: Int32, window: Int, press: Int) {
+            startup.begin(62, build: 105)
+            launch.start(startup, id: 62, build: 105)
+            for index in 0...order.count {
+                if index == window { launch.opened() }
+                if index == press { DeckMacLaunchObservation.observe(4, result: 1) }
+                guard index < order.count else { break }
+                switch order[index] {
+                case "N": DeckMacLaunchObservation.observe(1, result: reason)
+                case "n": DeckMacLaunchObservation.observe(1, result: 0)
+                case "C": DeckMacLaunchObservation.observe(5, result: 0)
+                case "c": DeckMacLaunchObservation.observe(5, result: 1)
+                default: preconditionFailure()
+                }
+            }
+            let opened = window <= order.count
+            precondition(!launch.clientPrompt && launch.manualHelp == nil)
+            precondition(launch.claimRecent(blocked: false) == opened)
+            launch.stop()
+            let expected: DeckMacTrial.Startup.Issue? = opened ? nil : .interrupted
+            precondition(startup.lastIssue(62, build: 105) == expected, "stale recovered launch hint")
+        }
+        for reason: Int32 in [1, 2, 3] {
+            for order in ["NnCc", "NCnc", "NCcn", "CNnc", "CNcn", "CcNn"] {
+                for window in 0...order.count {
+                    for press in window...order.count {
+                        sequence(Array(order), reason: reason, window: window, press: press)
+                    }
+                }
+                sequence(Array(order), reason: reason, window: .max, press: .max)
+            }
+        }
+
+        // A partial recovery before the window still needs its own hint.
+        startup.begin(62, build: 106)
+        launch.start(startup, id: 62, build: 106)
+        worker(0)
+        DeckMacLaunchObservation.observe(1, result: 1)
+        worker(1)
+        precondition(startup.lastIssue(62, build: 106) == .steamInit)
+        launch.opened()
+        precondition(startup.lastIssue(62, build: 106) == nil && launch.manualHelp != nil)
+        DeckMacLaunchObservation.observe(3, result: 2)
+        precondition(startup.lastIssue(62, build: 106) == .steamInit)
+        launch.stop()
+        startup.begin(62, build: 107, issue: .managedEntry)
+        launch.start(startup, id: 62, build: 107)
+        worker(0)
+        DeckMacLaunchObservation.observe(1, result: 2)
+        launch.opened()
+        worker(1)
+        DeckMacLaunchObservation.observe(1, result: 0)
+        precondition(startup.lastIssue(62, build: 107) == .managedEntry)
+        launch.stop()
+        startup.begin(62, build: 108)
+        launch.start(startup, id: 62, build: 108)
+        startup.begin(62, build: 109, issue: .unity)
+        worker(0)
+        launch.opened()
+        worker(1)
+        precondition(startup.lastIssue(62, build: 109) == .unity)
+        launch.stop()
+
         startup.begin(60, build: 102, issue: .unity)
         launch.start(startup, id: 60, build: 102)
         worker(0)
@@ -117,6 +183,8 @@ extension SteamMacCheck {
         // A fast exit must persist the result even if that launch never
         // drained its UI queue. Reusing the observer must not revive it.
         observed = []
+        // The engine records the current build before registering the observer.
+        startup.begin(60, build: 103)
         launch.start(startup, id: 60, build: 103, onChange: refresh)
         launch.opened()
         worker(0)

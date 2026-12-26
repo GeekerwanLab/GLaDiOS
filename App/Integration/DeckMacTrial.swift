@@ -548,6 +548,7 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     private var onChange: (@MainActor @Sendable () -> Void)?
     private var steamResult: Int32?
     private var missingClient = false
+    private var initialStage: Startup.Issue = .interrupted
     private var beforeClientFailure: Startup.Issue?
     private var generation: UInt64 = 0
     private var refreshPending = false
@@ -589,6 +590,8 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         openedAt = nil
         generation &+= 1
         self.onChange = onChange
+        let stage = record.lastIssue(Int(id), build: build)
+        initialStage = stage == .unity ? .unity : .interrupted
         refreshPending = false
         missingClient = false
         beforeClientFailure = nil
@@ -603,8 +606,11 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         defer { lock.unlock() }
         guard let a = attempt, !visible else { return }
         openedAt = time
-        if !keepingIssue, !missingClient, a.record.lastIssue(Int(a.id), build: a.build) != nil {
-            a.record.finish(a.id)
+        guard !keepingIssue, let last = a.record.lastIssue(Int(a.id), build: a.build) else { return }
+        switch last {
+        case .interrupted, .unity, .monoLoading, .steamInit, .steamClient, .desktopGL, .codeSpace:
+            if !missingClient { a.record.finish(a.id) }
+        default: break // Independent engine failures survive a splash window.
         }
     }
 
@@ -614,7 +620,10 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard let a = attempt else { return }
-        if issue == .monoLoading && missingClient { return }
+        if issue == .monoLoading {
+            initialStage = issue
+            if missingClient || nativeHint != nil { return }
+        }
         a.record.begin(a.id, build: a.build, issue: issue)
     }
 
@@ -654,31 +663,44 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         refresh?()
     }
 
-    // A managed client-presence query has different semantics from a
-    // native init error. Persist a missing client before the worker can
-    // exit, and restore only the hint this query actually displaced.
+    // Pre-window hints are provisional. Recompute from the most recent
+    // native result when a concurrent managed client check recovers.
+    private var nativeHint: Startup.Issue? {
+        guard let result = steamResult, result != 0 else { return nil }
+        return result == 2 ? .steamClient : .steamInit
+    }
+
     private func clientChanged(_ absent: Bool, during a: Attempt) {
         guard missingClient != absent else { return }
         missingClient = absent
+        defer { requestRefresh() }
         let last = a.record.lastIssue(Int(a.id), build: a.build)
         if absent {
             switch last {
-            case nil, .interrupted, .unity, .monoLoading:
-                beforeClientFailure = last ?? .interrupted
-                a.record.begin(a.id, build: a.build, issue: .steamClient)
-            default: break
+            case nil:
+                // A marker for a different build is never ours to replace.
+                guard !FileManager.default.fileExists(atPath: a.record.file(a.id).path) else { return }
+                beforeClientFailure = initialStage
+            case .interrupted, .unity, .monoLoading, .desktopGL:
+                beforeClientFailure = last
+            case .steamInit, .steamClient:
+                // An early native failure can already have written the same
+                // category. Once visible it may be confirmed exit evidence.
+                guard !visible else { return }
+                beforeClientFailure = initialStage
+            default: return
             }
+            if last != .steamClient { a.record.begin(a.id, build: a.build, issue: .steamClient) }
         } else {
-            if let previous = beforeClientFailure, last == .steamClient {
-                if !visible {
-                    a.record.begin(a.id, build: a.build, issue: previous)
-                } else {
-                    a.record.finish(a.id)
-                }
+            defer { beforeClientFailure = nil }
+            guard let previous = beforeClientFailure, last == .steamClient else { return }
+            if visible {
+                a.record.finish(a.id)
+            } else {
+                let next = nativeHint ?? previous
+                if next != last { a.record.begin(a.id, build: a.build, issue: next) }
             }
-            beforeClientFailure = nil
         }
-        requestRefresh()
     }
 
     private func note(_ service: Int32, result: Int32) {
@@ -704,9 +726,8 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         if service == 3 {
             guard result != 0, !marked, let openedAt,
                   (0...60).contains(ProcessInfo.processInfo.systemUptime - openedAt),
-                  let steamResult, steamResult != 0,
-                  !FileManager.default.fileExists(atPath: a.record.file(a.id).path) else { return }
-            a.record.begin(a.id, build: a.build, issue: steamResult == 2 ? .steamClient : .steamInit)
+                  let nativeHint, !FileManager.default.fileExists(atPath: a.record.file(a.id).path) else { return }
+            a.record.begin(a.id, build: a.build, issue: nativeHint)
             return
         }
         guard !visible, !missingClient, let last = a.record.lastIssue(Int(a.id), build: a.build) else { return }
@@ -715,9 +736,10 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         // ESteamAPIInitResult. NoSteamClient alone identifies an absent client.
         case (1, 0):
             guard last == .steamInit || last == .steamClient else { return }
-            next = .interrupted
-        case (1, 2): next = .steamClient
-        case (1, 1), (1, 3): next = .steamInit
+            next = initialStage
+        case (1, 1...3):
+            guard let nativeHint else { return }
+            next = nativeHint
         case (2, 1): next = .desktopGL
         default: return
         }
