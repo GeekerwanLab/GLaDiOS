@@ -554,6 +554,7 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     private var refreshPending = false
     private var firstPress = false
     private var marked = false
+    private var menuTest = false
 
     // A Unity splash screen is a window too. Count real guest interaction
     // straight away, with a fallback for cutscenes and hardware controllers
@@ -562,7 +563,7 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     func claimRecent(blocked: Bool, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard let openedAt, !blocked, !missingClient, !marked,
+        guard let openedAt, !blocked, !missingClient, !marked, !menuTest,
               firstPress || ((steamResult ?? 0) == 0 && time - openedAt >= Self.recentDelay)
         else { return false }
         marked = true
@@ -578,6 +579,9 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     var manualHelp: String? {
         lock.lock()
         defer { lock.unlock() }
+        if visible && menuTest {
+            return "本次仅通过 USB 测试启动。请停在主菜单，不要开始游戏或读取存档。测试期间不转发存档和成就写入。"
+        }
         guard visible, let result = steamResult, result != 0 else { return nil }
         let reason = result == 2 ? "游戏未找到桌面 Steam 客户端。" : "游戏的 Steam 组件初始化失败。"
         return reason + "应用内登录可下载游戏，无法提供桌面客户端的全部服务。能进入游戏时可继续单机游玩。若一直停在加载画面，可能需要桌面 Steam 客户端，反复修复文件通常无效。"
@@ -596,6 +600,7 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         missingClient = false
         beforeClientFailure = nil
         firstPress = false
+        menuTest = false
         marked = false
         steamResult = nil
         attempt = Attempt(record: record, id: id, build: build)
@@ -707,6 +712,10 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard let a = attempt else { return }
+        if service == 6 {
+            if result == 1 && !visible { menuTest = true }
+            return
+        }
         if service == 5 {
             if result == 0 || result == 1 { clientChanged(result == 0, during: a) }
             return

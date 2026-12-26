@@ -4,6 +4,7 @@
 // Development builds only. A single USB-mux stream to the paired Mac that
 // prepared this launch. No interface on the LAN, no persistent preference.
 #import <Foundation/Foundation.h>
+#import "DeckLaunchEvent.h"
 #import <CommonCrypto/CommonHMAC.h>
 #import <CommonCrypto/CommonDigest.h>
 #include <arpa/inet.h>
@@ -209,7 +210,10 @@ bool DeckUSBBegin(uint32_t app, NSDictionary *verified) {
     NSString *match = nil;
     if (valid && removed && DeckUSBMatch(&plan, app, verified, &match)) {
         deckUSBStream = DeckUSBAccept(&plan);
-        if (deckUSBStream >= 0) deckUSBImage = [match copy];
+        if (deckUSBStream >= 0) {
+            deckUSBImage = [match copy];
+            DeckObserveService(DeckServiceMenuTest, 1);
+        }
     }
     memset_s(&plan, sizeof plan, 0, sizeof plan);
     return expired || deckUSBImage != nil;
