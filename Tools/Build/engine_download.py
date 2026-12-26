@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-import time
+from threading import Event
 
 API_BASE = 'https://api.github.com/repos/GeekerwanLab/GLaDiOS/releases/'
 CHUNK = 512 * 1024
@@ -17,7 +17,7 @@ class Interrupted(ValueError):
     """Network failure, as distinct from an invalid asset."""
 
 
-def _request(url, env, span=None):
+def _request(url, env, span=None, *, stop=None):
     # Public HTTPS Range/metadata fetch with no gh CLI requirement.
     cmd = ['curl', '-q', '--silent', '--fail', '--location', '--http1.1',
            '--proto', '=https', '--proto-redir', '=https', '--connect-timeout', '20',
@@ -27,9 +27,13 @@ def _request(url, env, span=None):
     else:
         cmd += ['-H', 'Accept: application/vnd.github+json']
     cmd.append(url)
+    if stop is None:
+        stop = Event()
     for attempt in range(3):
         if attempt:
-            time.sleep(2 ** attempt)
+            stop.wait(2 ** attempt)
+        if stop.is_set():
+            break
         try:
             result = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, env=env, timeout=60)
@@ -47,9 +51,10 @@ def _write_ranges(read, size, staged):
     digest = hashlib.sha256()
     offsets = range(0, size, CHUNK)
     ready = {}
+    stop = Event()
     pool = ThreadPoolExecutor(max_workers=WORKERS)
     try:
-        pending = {pool.submit(read, offset): offset for offset in offsets[:WORKERS]}
+        pending = {pool.submit(read, offset, stop): offset for offset in offsets[:WORKERS]}
         for first in offsets:
             # Check all completed requests for errors before refilling the window.
             while first not in ready or any(f.done() for f in pending):
@@ -60,11 +65,13 @@ def _write_ranges(read, size, staged):
             # Refill only as the writer takes a block, overlapping its hash and I/O.
             following = first + WORKERS * CHUNK
             if following < size:
-                pending[pool.submit(read, following)] = following
+                pending[pool.submit(read, following, stop)] = following
             digest.update(block)
             staged.write(block)
     finally:
-        # Workers only fetch bytes. A slow peer need not delay an error or cleanup.
+        # Wake retries before returning. An in-flight curl may still finish but
+        # must not start another attempt alongside the caller's fallback.
+        stop.set()
         pool.shutdown(wait=False, cancel_futures=True)
     return digest.hexdigest()
 
@@ -95,9 +102,9 @@ def download(tag: str, dest: Path, size: int, sha256: str, env: dict):
         if digest.hexdigest() == sha256:
             return
 
-    def read(first):
+    def read(first, stop):
         last = min(first + CHUNK, size) - 1
-        block = _request(endpoint, env, (first, last))
+        block = _request(endpoint, env, (first, last), stop=stop)
         if len(block) != last - first + 1:
             raise ValueError('下载区段不完整。')
         return block

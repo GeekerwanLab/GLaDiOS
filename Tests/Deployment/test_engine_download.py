@@ -33,13 +33,13 @@ class EngineDownloadTests(unittest.TestCase):
         self.spans = []
 
     def fetch(self, read):
-        def request(url, env, span=None):
+        def request(url, env, span=None, *, stop=None):
             if span is None:
                 return json.dumps(self.release).encode()
             self.spans.append(span)
             return read(*span)
 
-        with patch.object(engine, '_request', request), patch('time.sleep'):
+        with patch.object(engine, '_request', request):
             engine.download(self.tag, self.dest, len(self.data), self.sha, {})
 
     def test_reassembles_out_of_order_including_short_tail_with_sibling_sha256sums(self):
@@ -134,6 +134,51 @@ class EngineDownloadTests(unittest.TestCase):
         self.assertEqual(self.dest.read_bytes(), self.data)
         self.assertEqual(original.read_bytes(), stale)
 
+    def test_failed_range_stops_inflight_and_sleeping_retries(self):
+        inflight, sleeping, release = Event(), Event(), Event()
+        done = [Event(), Event()]
+        attempts = []
+        request = engine._request
+
+        class ObserveBackoff(Event):
+            def wait(self, timeout=None):
+                sleeping.set()
+                return super().wait(timeout)
+
+        def run(cmd, **kwargs):
+            header = next((s for s in cmd if s.startswith('Range: bytes=')), None)
+            if header is None:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(self.release).encode())
+            part = int(header.split('=')[1].split('-')[0]) // engine.CHUNK
+            attempts.append(part)
+            if part == 0:
+                inflight.set()
+                self.assertTrue(release.wait(5))
+            elif part == 2:
+                self.assertTrue(inflight.wait(3) and sleeping.wait(3))
+                raise OSError('failed third range')
+            return subprocess.CompletedProcess(cmd, 22, b'')
+
+        def observe(url, env, span=None, **kwargs):
+            try:
+                return request(url, env, span, **kwargs)
+            finally:
+                if span and span[0] < 2 * engine.CHUNK:
+                    done[span[0] // engine.CHUNK].set()
+
+        with patch.object(engine, 'Event', ObserveBackoff), patch.object(engine, '_request', observe), \
+                patch.object(engine.subprocess, 'run', run):
+            try:
+                with self.assertRaises(engine.Interrupted):
+                    engine.download(self.tag, self.dest, len(self.data), self.sha, {})
+                self.assertTrue(done[1].wait(3))
+                self.assertFalse(done[0].is_set())
+                self.assertEqual(list(self.dest.parent.iterdir()), [])
+            finally:
+                release.set()
+                self.assertTrue(done[0].wait(3))
+        self.assertCountEqual(attempts, [0, 1, 2])
+
     def test_valid_existing_download_is_reused(self):
         self.dest.write_bytes(self.data)
         self.fetch(lambda *_: self.fail('unexpected asset request'))
@@ -142,9 +187,11 @@ class EngineDownloadTests(unittest.TestCase):
     def test_single_range_retries_only_the_requested_interval(self):
         short = subprocess.CompletedProcess([], 0, b'x')
         ok = subprocess.CompletedProcess([], 0, b'xyz')
+        stop = Event()
         with patch.object(engine.subprocess, 'run', side_effect=[
-                subprocess.TimeoutExpired('curl', 1), short, ok]) as get, patch('time.sleep'):
-            self.assertEqual(engine._request('https://example.invalid/asset', {}, (4, 6)), b'xyz')
+                subprocess.TimeoutExpired('curl', 1), short, ok]) as get, patch.object(stop, 'wait') as delay:
+            self.assertEqual(engine._request('https://example.invalid/asset', {}, (4, 6), stop=stop), b'xyz')
+            self.assertEqual([call.args[0] for call in delay.call_args_list], [2, 4])
             self.assertEqual(get.call_count, 3)
             for entry in get.call_args_list:
                 self.assertEqual(entry.args[0][0], 'curl')
