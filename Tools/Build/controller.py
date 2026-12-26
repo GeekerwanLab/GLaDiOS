@@ -102,6 +102,9 @@ def settings(read,files,replace,section):
     // Ordinary cards use laid-out frames, unaffected by nested subview groups.
     var navigationOrder:[String] {
         if selected == .all { return order }
+        // Only the recommended list publishes search first, even with no matches.
+        // A rule's detail uses ordinary cards and keeps their visual order.
+        if selected == .recommended, order.first == BCDSettingsID.control(.recommended, "search") { return order }
         let rows=focus?.visibleControls("settings."+selected.rawValue+".") ?? []
         return rows.isEmpty ? order : rows
     }
