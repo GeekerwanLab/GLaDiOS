@@ -111,10 +111,22 @@ struct DeckFilePlan: Sendable, Identifiable {
         }
     }
 
-    private func clean(_ slots: Int32) {
+    private func clean(_ slots: Int32, receipt: DeckFileStamp? = nil) throws {
         for (i, change) in record.changes.enumerated() where change.from == nil {
-            guard let s = change.after, (try? DeckFileRoot.stamp(slots, "\(i).in")) == s else { continue }
-            _ = unlinkat(slots, "\(i).in", s.directory ? AT_REMOVEDIR : 0)
+            guard let expected = change.after else { continue }
+            let slot = "\(i).in"
+            do {
+                guard let found = try DeckFileRoot.stamp(slots, slot) else { continue }
+                guard found == expected, unlinkat(slots, slot, expected.directory ? AT_REMOVEDIR : 0) == 0
+                else { throw DeckFileError.recovery }
+            } catch {
+                // Discarding an uncommitted batch is best effort. Undo can retry.
+                if receipt != nil { throw DeckFileError.recovery }
+            }
+        }
+        if let receipt {
+            guard try DeckFileRoot.stamp(slots, "cleaning") == receipt,
+                  unlinkat(slots, "cleaning", 0) == 0 else { throw DeckFileError.recovery }
         }
     }
 
@@ -124,8 +136,9 @@ struct DeckFilePlan: Sendable, Identifiable {
 
     func discard() {
         try? withSlots { slots in
-            guard try DeckFileRoot.stamp(slots, "pending") == nil, try DeckFileRoot.stamp(slots, "done") == nil else { return }
-            clean(slots)
+            guard try DeckFileRoot.stamp(slots, "pending") == nil, try DeckFileRoot.stamp(slots, "done") == nil,
+                  try DeckFileRoot.stamp(slots, "cleaning") == nil else { return }
+            try clean(slots)
         }
         removeEmpty()
     }
@@ -194,20 +207,44 @@ struct DeckFilePlan: Sendable, Identifiable {
             try Task.checkCancellation()
             let path = try DeckFilePath(change.path)
             try root.check(path, subtree: true)
-            guard try root.stamp(path) == change.after,
-                  try DeckFileRoot.stamp(slots, "\(i).old") == change.before else { throw DeckFileError.recovery }
+            let original = try DeckFileRoot.stamp(slots, "\(i).old")
+            let source: DeckFileStamp?
             if let from = change.from {
                 let origin = try DeckFilePath(from)
                 try root.check(origin, subtree: true)
-                guard try root.stamp(origin) == nil else { throw DeckFileError.recovery }
-                if let after = change.after, after.directory {
-                    guard try root.inventory(.init(path: path, stamp: after)) == change.tree else {
-                        throw DeckFileError.recovery
-                    }
-                }
-            } else if let after = change.after {
+                source = try root.stamp(origin)
+            } else if interrupted, change.after != nil {
+                source = try DeckFileRoot.stamp(slots, "\(i).in")
+            } else {
+                source = nil
+            }
+            if interrupted, let before = change.before, original == nil {
+                // An intact original needs no work. A later save can also be
+                // left alone if the incoming file is still at its source or
+                // has moved back. A missing backup alone is not proof.
+                guard let current = try root.stamp(path),
+                      current == before || (source != nil && source == change.after)
+                else { throw DeckFileError.recovery }
+                continue
+            }
+            guard original == change.before else { throw DeckFileError.recovery }
+            if let original, original.directory, change.after == nil, let members = change.tree {
+                try inspectBackupTree(slots, "\(i).old", original, members: members)
+            }
+            if let source {
+                // The incoming item hasn't moved yet or has moved back. Only a
+                // displaced original still needs a vacant destination.
+                guard interrupted, source == change.after else { throw DeckFileError.recovery }
+                if original == nil { continue }
+            }
+            let installed = source == nil ? change.after : nil
+            guard try root.stamp(path) == installed else { throw DeckFileError.recovery }
+            guard let after = installed else { continue }
+            if change.from == nil {
                 if after.directory { children[path] = [] }
                 children[path.parent]?.insert(path.name)
+            } else if after.directory, try root.inventory(.init(path: path, stamp: after)) != change.tree {
+                throw DeckFileError.recovery
             }
         }
         for (folder, expected) in children {
@@ -221,16 +258,42 @@ struct DeckFilePlan: Sendable, Identifiable {
     func undo() throws {
         guard !discarding else { throw DeckFileError.recovery }
         try withSlots { slots in
+            // Rollback is complete. The game may already have created new files.
+            if interrupted, let receipt = try DeckFileRoot.stamp(slots, "cleaning") {
+                try Task.checkCancellation()
+                return try clean(slots, receipt: receipt)
+            }
+
+            guard let marker = try DeckFileRoot.stamp(slots, interrupted ? "pending" : "done") else {
+                throw DeckFileError.changed
+            }
+            try checkUndo(slots)
+            try Task.checkCancellation()
             if !interrupted {
-                guard let done = try DeckFileRoot.stamp(slots, "done") else { throw DeckFileError.changed }
-                try checkUndo(slots)
-                try Self.move(slots, "done", slots, "pending", done)
-            } else if try DeckFileRoot.stamp(slots, "pending") == nil { throw DeckFileError.changed }
-            do { try rollback(slots, through: count) } catch { throw DeckFileError.recovery }
-            guard unlinkat(slots, "pending", 0) == 0 else { throw DeckFileError.recovery }
-            clean(slots)
+                try Self.move(slots, "done", slots, "pending", marker)
+            }
+            do {
+                try rollback(slots, through: count)
+                try Self.move(slots, "pending", slots, "cleaning", marker)
+                try clean(slots, receipt: marker)
+            } catch { throw DeckFileError.recovery }
         }
         removeEmpty()
+    }
+
+    private func inspectBackupTree(_ slots: Int32, _ slot: String, _ expected: DeckFileStamp,
+                                   members: [String: DeckFileStamp],
+                                   remove: ((Int32, String, DeckFileStamp) throws -> Void)? = nil) throws {
+        try DeckFileRoot.folder(slots, slot) { parent in
+            guard try DeckFileStamp.read(parent) == expected else { throw DeckFileError.changed }
+            var seen = 0
+            try DeckFileRoot.walkFiles(parent, parent: .root) { fd, path, stamp in
+                guard members[path.string] == stamp else { throw DeckFileError.changed }
+                seen += 1
+                try remove?(fd, path.name, stamp)
+            }
+            if !discarding && seen != members.count { throw DeckFileError.changed }
+        }
     }
 
     /// Only invoked after the player explicitly gives up this undo point.
@@ -258,16 +321,7 @@ struct DeckFilePlan: Sendable, Identifiable {
                     guard found == change.before else { throw DeckFileError.changed }
                     if found.directory {
                         guard let members = change.tree, change.after == nil else { throw DeckFileError.recovery }
-                        try DeckFileRoot.folder(slots, slot) { parent in
-                            guard try DeckFileStamp.read(parent) == found else { throw DeckFileError.changed }
-                            var seen = 0
-                            try DeckFileRoot.walkFiles(parent, parent: .root) { fd, path, stamp in
-                                guard members[path.string] == stamp else { throw DeckFileError.changed }
-                                seen += 1
-                                if clearing { try remove(fd, path.name, stamp) }
-                            }
-                            if !discarding && seen != members.count { throw DeckFileError.changed }
-                        }
+                        try inspectBackupTree(slots, slot, found, members: members, remove: clearing ? remove : nil)
                     }
                     if clearing { try remove(slots, slot, found) }
                 }
@@ -304,7 +358,7 @@ struct DeckFilePlan: Sendable, Identifiable {
             for name in try DeckFileRoot.names(vault) {
                 guard let id = UUID(uuidString: name), name == id.uuidString else { continue }
                 let pending = try DeckFileRoot.folder(vault, name) { dir -> String? in
-                    for marker in ["pending", "discarding"] where try DeckFileRoot.stamp(dir, marker) != nil {
+                    for marker in ["pending", "discarding", "cleaning"] where try DeckFileRoot.stamp(dir, marker) != nil {
                         return marker
                     }
                     if let stamp = try DeckFileRoot.stamp(dir, "done"),
