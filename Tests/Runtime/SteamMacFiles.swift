@@ -21,7 +21,19 @@ extension SteamMacCheck {
                                            mac: mac, onDemand: onDemand)
     }
 
-    static func testFiles(_ root: URL) throws {
+    private static func expectCancellation(_ operation: @escaping @Sendable () throws -> Void) async throws {
+        // Cancel the operation before it starts, without cancelling the test runner.
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try operation()
+        }
+        do {
+            try await task.value
+            preconditionFailure("cancelled file operation succeeded")
+        } catch is CancellationError { }
+    }
+
+    static func testFiles(_ root: URL) async throws {
         let fm = FileManager.default
         let directory = root.appendingPathComponent("files")
         let journal = root.appendingPathComponent("journal")
@@ -52,10 +64,31 @@ extension SteamMacCheck {
             ("Kit/Versions/A/Resources/Info.plist", nil),
             ("Kit/Versions/A/Resources/Main", "../Kit")
         ])
-        for _ in 0..<2 {
+        let empty = try DeckMacFiles([], in: directory)
+        try await expectCancellation { _ = try DeckMacFiles([], in: directory) }
+        try await expectCancellation { try empty.finish(in: directory) }
+        try await expectCancellation { try empty.verifyLinks(in: directory) }
+        for pass in 0..<2 {
             let result = try prepare([manifest], root: directory, journal: journal)
             precondition(result.fileCount == 2 && result.totalUncompressed == 24)
-            try result.macFiles!.finish(in: directory)
+            let files = result.macFiles!
+            try await expectCancellation { try files.finish(in: directory) }
+            try await expectCancellation { try files.verifyLinks(in: directory) }
+            if pass == 0 {
+                do {
+                    try files.verifyLinks(in: directory)
+                    preconditionFailure("missing links passed verification")
+                } catch SteamFileError.invalid { }
+                for entry in manifest.files where entry.linkTarget != nil {
+                    var status = stat()
+                    let path = directory.appendingPathComponent(entry.filename).path
+                    precondition(lstat(path, &status) == -1 && errno == ENOENT)
+                }
+            } else {
+                try files.verifyLinks(in: directory)
+            }
+            try files.finish(in: directory)
+            try files.verifyLinks(in: directory)
             precondition(fm.fileExists(atPath: marker.path))
             let link = directory.appendingPathComponent("Kit/Resources/Main")
             let target = directory.appendingPathComponent("Kit/Versions/A/Kit")
