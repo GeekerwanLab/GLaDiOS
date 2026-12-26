@@ -89,8 +89,56 @@ final class PoolLayoutTests: XCTestCase {
             }
             try Data().write(to: file)
         }
-        try Data("bcd-fx-backend = ngx".utf8).write(to: active)
-        XCTAssertFalse(launch(xess).contains("xess-psv"))
+        XCTAssertFalse(launch(xess + "\nbcd-fx-mode = off").contains("xess-psv"))
+        for override in ["bcd-fx-mode = off", "bcd-fx-backend = ngx", "bcd-fx-plan = disabled"] {
+            try Data(override.utf8).write(to: active)
+            XCTAssertFalse(launch(xess).contains("xess-psv"))
+        }
+    }
+
+    func testPhantomXeSSIgnoresInvalidPlans() {
+        let good = "956,440,1434,660,2868,1320"
+        func output(_ value: String, extra: String = "") -> String {
+            let lines = "bcd-fx-backend = xess\nbcd-fx-plan = " + value + extra
+            return Plan.settings(lines, steamID: Plan.phantomID, active: nil, global: nil,
+                                 dockGame: Plan.phantomID) ?? ""
+        }
+        for plan in ["disabled", "1,2,3", "0,0,0,0,0,0", "640,360,2000,1000,3000,1500",
+                     "255,160,510,320,1020,640", "256,159,512,318,1024,636", "3000,3000,5000,5000,8193,8192",
+                     "640,360,639,360,1200,720", "640,360,960,540,960,539", "00640,360,960,540,1920,1080",
+                     "640,360,960,540,2000,1080", "a,b,c,d,e,f", good + "x", "640,360,,540,1920,1080"] {
+            XCTAssertFalse(output(plan).contains("xess-psv"), plan)
+        }
+        XCTAssertFalse(output(good, extra: "\nbcd-fx-plan = invalid").contains("xess-psv"))
+        XCTAssertTrue(output("invalid", extra: "\nbcd-fx-plan = " + good).contains("xess-psv = 1"))
+        XCTAssertTrue(output("256,160,512,320,1024,640").contains("xess-psv = 1"))
+        XCTAssertTrue(output("2048,2048,4096,4096,8192,8192").contains("xess-psv = 1"))
+        XCTAssertTrue(output("invalid", extra: "\nxess-psv = 0").contains("xess-psv = 0"))
+    }
+
+    func testPhantomXeSSPreservesLastNativeSetting() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let profile = folder.appendingPathComponent("0123456789abcdef.cfg")
+        let tail = "rt-compress-ext = 0\n"
+        let plan = "\nbcd-fx-plan = 956,440,1434,660,2868,1320\nbcd-fx-backend = xess"
+        let header = "# BCD: the game's own file (\(profile.lastPathComponent)), after the lines above so it wins\n"
+        func padding(_ count: Int) -> String {
+            let line = "# 临时配置测试\n"
+            let block = String(repeating: line, count: count / line.utf8.count)
+            let rest = count - block.utf8.count
+            return block + (rest == 0 ? "" : String(repeating: "#", count: rest - 1) + "\n")
+        }
+        for (prefix, length) in [(0, 64_913), (33_000, 31_913), (0, 64_930), (33_000, 31_930)] {
+            let source = padding(length - tail.utf8.count) + tail
+            try Data(source.utf8).write(to: profile)
+            let lines = try XCTUnwrap(Plan.settings(padding(prefix) + plan, steamID: Plan.phantomID,
+                                                     active: profile, global: nil, dockGame: Plan.phantomID))
+            let file = lines + "\n" + header + source
+            XCTAssertTrue(file.utf8.prefix(65_535).suffix(tail.utf8.count).elementsEqual(tail.utf8))
+            XCTAssertEqual(try Data(contentsOf: profile), Data(source.utf8))
+        }
     }
 
     func testPhantomOnlyForTheGameAndKeepsUserSettings() throws {
@@ -195,6 +243,34 @@ final class PoolLayoutTests: XCTestCase {
             XCTAssertFalse(launch().contains(key))
             XCTAssertTrue(launch().contains("pool = 448"))
             try Data().write(to: global)
+        }
+    }
+
+    func testPhantomLightingDefaultDoesNotDisplaceTrailingProfileKey() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let profile = folder.appendingPathComponent("0123456789abcdef.cfg")
+        let tail = "rt-compress-ext = 0\n"
+        func comments(_ count: Int) -> String {
+            let line = "# 保留原配置\n"
+            let lines = String(repeating: line, count: count / line.utf8.count)
+            let spare = count - lines.utf8.count
+            return lines + (spare == 0 ? "" : String(repeating: "#", count: spare - 1) + "\n")
+        }
+        for (launchBytes, profileBytes) in [(0, 64_990), (33_000, 31_989)] {
+            let text = launchBytes == 0 ? nil : comments(launchBytes)
+            let user = comments(profileBytes - tail.utf8.count) + tail
+            XCTAssertEqual(user.utf8.count, profileBytes)
+            try Data(user.utf8).write(to: profile)
+            let lines = Plan.settings(text, steamID: Plan.phantomID, active: profile, global: nil,
+                                      dockGame: Plan.phantomID) ?? ""
+            // Mirror MadeiraConfig.applyGame's separator. The native reader reserves
+            // one byte of its 64 KiB buffer for the terminating NUL.
+            let header = "# BCD: the game's own file (\(profile.lastPathComponent)), after the lines above so it wins\n"
+            let merged = lines.isEmpty ? user : lines + "\n" + header + user
+            XCTAssertTrue(merged.utf8.prefix(65_535).suffix(tail.utf8.count).elementsEqual(tail.utf8))
+            XCTAssertEqual(try Data(contentsOf: profile), Data(user.utf8))
         }
     }
 
