@@ -221,6 +221,7 @@ import os
         let previousIdle = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true
         LibraryController.shared.configure(enabled: true, ownsInput: false)
+        GamepadInput.shared.beginMacSession()
         SteamOwnedLibrary.shared.sessionChanged(active: true)
         let previousWindow = scene.keyWindow
         let cover = UIWindow(windowScene: scene)
@@ -231,7 +232,6 @@ import os
         // cover would leave a perfectly live modal behind the spinner.
         cover.makeKeyAndVisible()
         let id = install.match.appID
-        DeckMacSession.controlGame = UInt32(exactly: id)
         DeckStickPreferences.shared.select("mac." + String(id), pointer: true)
         LogStore.shared.log("[mac] preparing JIT app=\(id) build=\(install.match.buildID)")
         let lock = BCDOrientationLock.shared
@@ -251,6 +251,7 @@ import os
                 lock.apply(previousOrientation)
                 UIApplication.shared.isIdleTimerDisabled = previousIdle
                 LibraryController.shared.configure(enabled: true, ownsInput: true)
+                GamepadInput.shared.endMacSession()
                 SteamOwnedLibrary.shared.sessionChanged(active: false)
             }
             do {

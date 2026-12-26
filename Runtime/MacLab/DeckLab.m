@@ -285,7 +285,7 @@ static void heartbeat(void) {
     fprintf(report, "[deck] panel=%.0fx%.0f desktop=%s\n", panel.width, panel.height, mode.UTF8String);
     setenv("IDECK_MAC_DISPLAY", mode.UTF8String, 1);
     setenv("TOLKARA_BACKING_SCALE", "1", 1);
-    setenv("TOLKARA_ADAPTERS", "GameController:MetalFX", 1);
+    setenv("TOLKARA_ADAPTERS", DeckMacAdapters(bridge, DECK_BG3 ? 1086940 : 1091500), 1);
     setenv("TOLKARA_LOCAL_SHADERS_ONLY", "1", 1);
     heartbeat();
     enableDiagnosticRequests();

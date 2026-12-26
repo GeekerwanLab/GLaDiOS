@@ -298,6 +298,23 @@ def restore_ea_pool_test(native):
     text = text.replace(before, info + before).replace(marker, marker + gate)
     test.write_text(text.replace(count, count.replace('six', 'ten')))
 
+def restore_pad_output_test(native):
+    # project.py writes an XML plist, so the OpenStep comments checked by the
+    # upstream fixture disappear. Check the actual app target and source phase.
+    test = native / 'tests/host/check-pad-output.py'
+    text = test.read_text()
+    old = """need(proj.count('PadOutput.m in Sources') == 2, 'PadOutput.m must be a build file and in the Sources phase')
+need('path = PadOutput.m;' in proj and 'path = PadOutput.h;' in proj, 'PadOutput file references missing')"""
+    require(text.count(old) == 1, 'Unexpected pad output project check')
+    test.write_text(text.replace(old, """import plistlib
+objects = plistlib.loads(proj.encode())['objects']
+target, = [v for v in objects.values() if v['isa'] == 'PBXNativeTarget' and v['name'] == 'Madeira']
+phase, = [objects[k] for k in target['buildPhases'] if objects[k]['isa'] == 'PBXSourcesBuildPhase']
+refs = {k: v.get('path') for k, v in objects.items() if v['isa'] == 'PBXFileReference'}
+sources = [refs[objects[k]['fileRef']] for k in phase['files']]
+need(sources.count('PadOutput.m') == 1, 'PadOutput.m must be compiled once in the app target')
+need('PadOutput.h' in refs.values(), 'PadOutput.h file reference missing')"""))
+
 def restore_hot_page_test(native):
     # The bundled host fixture extracts the tracker but omits the page mask
     # used by this version of IsHotSMCPage. Include its non-iOS implementation.
@@ -348,6 +365,7 @@ def main():
         import kosmickrisp
         kosmickrisp.install_series(native)
         restore_ea_pool_test(native)
+        restore_pad_output_test(native)
         restore_hot_page_test(native)
         app = native/'app/Madeira'
         adapted = tmp/'ui'

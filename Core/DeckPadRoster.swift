@@ -6,7 +6,7 @@ import Foundation
 /// input queue. There is no polling of buttons here.
 struct DeckPadRoster<Device: AnyObject, Profile: AnyObject> {
     typealias Attachment = (device: Device, profile: Profile?)
-    private var previous: [Attachment] = []
+    private(set) var entries: [Attachment] = []
     private var pending: [(device: Device, connected: Bool, until: TimeInterval)] = []
 
     /// A stale list must not undo a notification on the very next scan. Keep
@@ -36,10 +36,10 @@ struct DeckPadRoster<Device: AnyObject, Profile: AnyObject> {
         for event in pending where event.connected {
             current.append((event.device, profile(event.device)))
         }
-        guard !current.elementsEqual(previous, by: {
+        guard !current.elementsEqual(entries, by: {
             $0.device === $1.device && $0.profile === $1.profile
         }) else { return nil }
-        previous = current
+        entries = current
         return current
     }
 }

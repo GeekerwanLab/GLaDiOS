@@ -252,6 +252,7 @@ class BG3Tests(unittest.TestCase):
         self.assertEqual(included, {
             "DeckLab.m", "DeckPacks.m", "Guest", xcode.NAME + ".app",
             "DeckKit.swift", "DeckPlayBar.swift", "DeckSessionLayout.swift", "DeckMacInput.swift",
+            "DeckPadRoster.swift", "DeckPhysicalPad.swift",
             "DeckDisplayPolicy.swift", "DeckSession.swift", "DeckTouch.swift", "TouchGamepad.swift",
             "DeckStick.swift", "DeckPadSurface.swift", "DeckStickSettings.swift",
             "BCDFloatingStick.swift", "BCDTouchCore.swift", "BCDTouchLook.swift", "BCDTouchLookViews.swift",
