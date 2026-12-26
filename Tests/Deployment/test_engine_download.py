@@ -1,11 +1,13 @@
 """Exercise the public release asset fallback without GitHub or a developer cache."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from threading import Event
+from threading import Barrier, Event
 import unittest
 from unittest.mock import patch
 
@@ -55,6 +57,88 @@ class EngineDownloadTests(unittest.TestCase):
         self.assertCountEqual(self.spans, [(0, n - 1), (n, 2 * n - 1), (2 * n, len(self.data) - 1)])
         self.assertEqual(self.dest.read_bytes(), self.data)
 
+    def test_blocked_first_range_bounds_all_unwritten_ranges(self):
+        release = Event()
+        full = Event()
+        drained = Event()
+
+        def read(first, last):
+            if len(self.spans) >= 5:
+                full.set()
+            if first == 0:
+                self.assertTrue(release.wait(5))
+            elif last == len(self.data) - 1:
+                drained.set()
+            return self.data[first:last + 1]
+
+        with patch.object(engine, 'CHUNK', 16 * 1024), ThreadPoolExecutor(1) as pool:
+            download = pool.submit(self.fetch, read)
+            try:
+                self.assertTrue(full.wait(3))
+                drained.wait(0.1)  # An eager reader reaches the last of 65 ranges.
+                self.assertEqual(len(self.spans), 5)
+            finally:
+                release.set()
+            download.result(timeout=3)
+        self.assertEqual(self.dest.read_bytes(), self.data)
+
+    def test_five_concurrent_ranges_refill_without_waiting_for_a_batch(self):
+        started = Barrier(5, timeout=3)
+        sixth = Event()
+
+        def read(first, last):
+            if first < 5 * engine.CHUNK:
+                started.wait()
+            if first == 4 * engine.CHUNK:
+                self.assertTrue(sixth.wait(3))
+            elif first == 5 * engine.CHUNK:
+                sixth.set()
+            return self.data[first:last + 1]
+
+        with patch.object(engine, 'CHUNK', 16 * 1024):
+            self.fetch(read)
+        self.assertEqual(self.dest.read_bytes(), self.data)
+
+    def test_later_failure_is_reported_while_first_range_is_blocked(self):
+        started = Barrier(5, timeout=3)
+        release = Event()
+        finished = Event()
+
+        def read(first, last):
+            if first < 5 * engine.CHUNK:
+                started.wait()
+            if first == 0:
+                self.assertTrue(release.wait(5))
+                finished.set()
+            elif first == engine.CHUNK:
+                raise engine.Interrupted('second range')
+            return self.data[first:last + 1]
+
+        with patch.object(engine, 'CHUNK', 16 * 1024), ThreadPoolExecutor(1) as pool:
+            download = pool.submit(self.fetch, read)
+            try:
+                with self.assertRaisesRegex(engine.Interrupted, 'second range'):
+                    download.result(timeout=3)
+                self.assertEqual(len(self.spans), 5)
+                self.assertEqual(list(self.dest.parent.iterdir()), [])
+            finally:
+                release.set()
+                self.assertTrue(finished.wait(3))
+
+    def test_verified_download_replaces_only_the_private_curl_partial(self):
+        original = self.dest.with_suffix('.original')
+        stale = b'x' * len(self.data)
+        original.write_bytes(stale)
+        os.link(original, self.dest)
+        self.fetch(lambda first, last: self.data[first:last + 1])
+        self.assertEqual(self.dest.read_bytes(), self.data)
+        self.assertEqual(original.read_bytes(), stale)
+
+    def test_valid_existing_download_is_reused(self):
+        self.dest.write_bytes(self.data)
+        self.fetch(lambda *_: self.fail('unexpected asset request'))
+        self.assertEqual(self.dest.read_bytes(), self.data)
+
     def test_single_range_retries_only_the_requested_interval(self):
         short = subprocess.CompletedProcess([], 0, b'x')
         ok = subprocess.CompletedProcess([], 0, b'xyz')
@@ -83,10 +167,17 @@ class EngineDownloadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.fetch(read)
         self.assertIn((engine.CHUNK, 2 * engine.CHUNK - 1), self.spans)
-        self.assertFalse(self.dest.exists())
+        self.assertEqual(list(self.dest.parent.iterdir()), [])
 
     def test_corruption_even_with_correct_size_is_rejected(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, 'SHA-256'):
             self.fetch(lambda first, last: b'x' * (last - first + 1))
         self.assertTrue(self.spans)
-        self.assertFalse(self.dest.exists())
+        self.assertEqual(list(self.dest.parent.iterdir()), [])
+
+    def test_bad_digest_preserves_existing_partial_and_cleans_staging(self):
+        self.dest.write_bytes(b'partial')
+        with self.assertRaisesRegex(ValueError, 'SHA-256'):
+            self.fetch(lambda first, last: b'x' * (last - first + 1))
+        self.assertEqual(list(self.dest.parent.iterdir()), [self.dest])
+        self.assertEqual(self.dest.read_bytes(), b'partial')

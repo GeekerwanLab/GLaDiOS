@@ -1,16 +1,16 @@
 """Bounded retries for public release downloads on unstable connections."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import time
 
 API_BASE = 'https://api.github.com/repos/GeekerwanLab/GLaDiOS/releases/'
 CHUNK = 512 * 1024
+WORKERS = 5
 
 
 class Interrupted(ValueError):
@@ -43,6 +43,32 @@ def _request(url, env, span=None):
     raise Interrupted('无法读取 Release 或下载区段。')
 
 
+def _write_ranges(read, size, staged):
+    digest = hashlib.sha256()
+    offsets = range(0, size, CHUNK)
+    ready = {}
+    pool = ThreadPoolExecutor(max_workers=WORKERS)
+    try:
+        pending = {pool.submit(read, offset): offset for offset in offsets[:WORKERS]}
+        for first in offsets:
+            # Check all completed requests for errors before refilling the window.
+            while first not in ready or any(f.done() for f in pending):
+                for future in wait(pending, return_when=FIRST_COMPLETED).done:
+                    offset = pending.pop(future)
+                    ready[offset] = future.result()
+            block = ready.pop(first)
+            # Refill only as the writer takes a block, overlapping its hash and I/O.
+            following = first + WORKERS * CHUNK
+            if following < size:
+                pending[pool.submit(read, following)] = following
+            digest.update(block)
+            staged.write(block)
+    finally:
+        # Workers only fetch bytes. A slow peer need not delay an error or cleanup.
+        pool.shutdown(wait=False, cancel_futures=True)
+    return digest.hexdigest()
+
+
 def download(tag: str, dest: Path, size: int, sha256: str, env: dict):
     release = json.loads(_request(API_BASE + 'tags/' + tag, env))
     if (not isinstance(release, dict) or release.get('tag_name') != tag
@@ -60,6 +86,15 @@ def download(tag: str, dest: Path, size: int, sha256: str, env: dict):
         raise ValueError('预编译引擎附件与锁文件不符。')
     endpoint = asset.get('browser_download_url') or (API_BASE + 'assets/' + str(asset['id']))
 
+    # dest is the caller's private curl output, which can survive a timeout.
+    if not dest.is_symlink() and dest.is_file() and dest.stat().st_size == size:
+        digest = hashlib.sha256()
+        with dest.open('rb') as existing:
+            for block in iter(lambda: existing.read(CHUNK), b''):
+                digest.update(block)
+        if digest.hexdigest() == sha256:
+            return
+
     def read(first):
         last = min(first + CHUNK, size) - 1
         block = _request(endpoint, env, (first, last))
@@ -67,19 +102,12 @@ def download(tag: str, dest: Path, size: int, sha256: str, env: dict):
             raise ValueError('下载区段不完整。')
         return block
 
-    with tempfile.NamedTemporaryFile(dir=dest.parent) as staged:
-        digest = hashlib.sha256()
-        pool = ThreadPoolExecutor(max_workers=5)
-        try:
-            for block in pool.map(read, range(0, size, CHUNK)):
-                digest.update(block)
-                staged.write(block)
-        finally:
-            pool.shutdown(wait=True, cancel_futures=True)
-        if digest.hexdigest() != sha256:
+    staged = tempfile.NamedTemporaryFile(dir=dest.parent, delete=False)
+    try:
+        with staged:
+            actual = _write_ranges(read, size, staged)
+        if actual != sha256:
             raise ValueError('预编译引擎分段下载的 SHA-256 不符。')
-        staged.flush()
-        try:
-            os.link(staged.name, dest)
-        except OSError:
-            shutil.copyfile(staged.name, dest)
+        os.replace(staged.name, dest)
+    finally:
+        Path(staged.name).unlink(missing_ok=True)
