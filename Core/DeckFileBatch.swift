@@ -107,9 +107,14 @@ final class DeckFileBatch {
         } else {
             try validate(path)
             let slot = "\(changes.count).in"
-            guard mkdirat(slots, slot, 0o700) == 0, let stamp = try DeckFileRoot.stamp(slots, slot)
-            else { throw DeckFileError.system }
-            changes.append(.init(path: path.string, from: nil, before: nil, after: stamp))
+            guard mkdirat(slots, slot, 0o700) == 0 else { throw DeckFileError.system }
+            do {
+                guard let stamp = try DeckFileRoot.stamp(slots, slot) else { throw DeckFileError.system }
+                changes.append(.init(path: path.string, from: nil, before: nil, after: stamp))
+            } catch {
+                _ = unlinkat(slots, slot, AT_REMOVEDIR)
+                throw error
+            }
             created.insert(path)
         }
         folders[key] = path
@@ -119,7 +124,25 @@ final class DeckFileBatch {
     func file(_ requested: DeckFilePath, size: Int64?, write: (FileHandle) throws -> Void) throws {
         try validate(requested)
         let key = requested.key
-        guard files.insert(key).inserted, folders[key] == nil else { throw DeckFileError.duplicate }
+        guard folders[key] == nil, files.insert(key).inserted else { throw DeckFileError.duplicate }
+        let start = changes.count
+        do {
+            try stageFile(requested, size: size, write: write)
+        } catch {
+            files.remove(key)
+            // Until the file succeeds, only its new parent directories have been appended.
+            while changes.count > start {
+                let change = changes.removeLast()
+                _ = unlinkat(slots, "\(changes.count).in", AT_REMOVEDIR)
+                if let path = folders.removeValue(forKey: DeckFilePath.fold(change.path)) {
+                    created.remove(path)
+                }
+            }
+            throw error
+        }
+    }
+
+    private func stageFile(_ requested: DeckFilePath, size: Int64?, write: (FileHandle) throws -> Void) throws {
         let parent = try directory(requested.parent)
         let path = try match(parent.child(requested.name))
         try validate(path)
