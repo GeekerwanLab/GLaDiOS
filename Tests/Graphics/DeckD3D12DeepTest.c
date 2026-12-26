@@ -1016,8 +1016,10 @@ static int w8_vget(struct w8_vmap *d, UINT64 id, UINT32 *a, UINT32 *b) {
     for (unsigned s = 0; s < 4; s++) {
         UINT64 v0 = __atomic_load_n(&d->ver, __ATOMIC_ACQUIRE);
         if (v0 & 1ull) continue;
-        struct w8_vrec *tbl = __atomic_load_n(&d->tbl, __ATOMIC_ACQUIRE);
+        // Growth publishes tbl before cap. Acquire cap first so it never exceeds
+        // the table we index, even if the version check later forces a retry.
         unsigned cap = __atomic_load_n(&d->cap, __ATOMIC_ACQUIRE);
+        struct w8_vrec *tbl = __atomic_load_n(&d->tbl, __ATOMIC_ACQUIRE);
         UINT32 la = 0, lb = 0; int hit = 0;
         if (tbl && cap) {
             unsigned i = w8_vslot(id, cap);
@@ -1061,7 +1063,16 @@ static void test_w8_vmap_seqlock_tls(void) {
     pthread_t th[4];
     for (int i = 0; i < 4; i++) assert(!pthread_create(&th[i], NULL, w8_vreader, &d));
     for (UINT64 round = 0; round < 8; round++) {
-        for (UINT64 k = 1; k <= 256; k++) w8_vput(&d, k, (UINT32)(k * 3), (UINT32)k);
+        for (UINT64 k = 1; k <= 256; k++) {
+            struct w8_vrec *old = d.tbl;
+            w8_vput(&d, k, (UINT32)(k * 3), (UINT32)k);
+            if (old && old != d.tbl) {
+                UINT32 a, b;
+                assert(d.old && d.old->tbl == old);
+                assert(w8_vget(&d, k - 1, &a, &b));
+                assert(a == (k - 1) * 3 && b == k - 1);
+            }
+        }
         for (UINT64 k = 1; k <= 128; k += 2) w8_vdel(&d, k);
         for (UINT64 k = 1; k <= 128; k += 2) w8_vput(&d, k, (UINT32)(k * 3), (UINT32)k);
     }

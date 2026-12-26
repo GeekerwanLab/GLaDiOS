@@ -1803,27 +1803,35 @@ static void run_wave8_lock_decouple_and_bloom_test(id<MTLDevice> dev, id<MTLLibr
 
 struct w10_closing_ctx {
   struct deck_pipeline_archive *inst;
-  _Atomic int *start;
+  dispatch_group_t ready;
+  dispatch_group_t closed;
   _Atomic uint64_t *acquired;
   _Atomic uint64_t *null_after_close;
 };
 
 static void *w10_acquire_worker(void *arg) {
   struct w10_closing_ctx *c = (struct w10_closing_ctx *)arg;
-  while (!atomic_load_explicit(c->start, memory_order_acquire)) sched_yield();
-  for (int i = 0; i < 64; i++) {
+  /* Start all four acquisition loops and the closer together. */
+  dispatch_group_leave(c->ready);
+  dispatch_group_wait(c->ready, DISPATCH_TIME_FOREVER);
+
+  enum { attempts = 64 };
+  for (int i = 0; i < attempts; i++) {
+    /* Reserve the last attempt on each racing worker for the completed teardown. */
+    if (i == attempts - 1) dispatch_group_wait(c->closed, DISPATCH_TIME_FOREVER);
     int was_closing = atomic_load_explicit(&c->inst->closing, memory_order_acquire);
+    if (i == attempts - 1) assert(was_closing);
     struct deck_arch_m4_comp_slot *s = NULL;
     if (@available(iOS 26.0, macOS 26.0, *)) {
       s = deck_arch_m4_acquire_comp_slot(c->inst);
     }
     if (s) {
+      assert(!was_closing);
       atomic_fetch_add_explicit(c->acquired, 1ull, memory_order_relaxed);
       deck_arch_m4_comp_slot_release(s);
     } else if (was_closing) {
       atomic_fetch_add_explicit(c->null_after_close, 1ull, memory_order_relaxed);
     }
-    usleep(50);
   }
   return NULL;
 }
@@ -1997,14 +2005,16 @@ static void run_wave10_warmup_conc_and_closing_test(id<MTLDevice> dev, id<MTLLib
     deck_arch_m4_comp_slot_wait_and_destroy(old_cap);
     deck_arch_m4_comp_slot_wait_and_destroy(old_comp);
 
-    _Atomic int start = 0;
     _Atomic uint64_t acquired = 0, null_after_close = 0;
-    struct w10_closing_ctx ctx = { &c_inst, &start, &acquired, &null_after_close };
-    pthread_t th[4];
-    for (int t = 0; t < 4; t++)
+    struct w10_closing_ctx ctx = { &c_inst, dispatch_group_create(), dispatch_group_create(),
+                                  &acquired, &null_after_close };
+    enum { workers = 4 };
+    pthread_t th[workers];
+    dispatch_group_enter(ctx.closed);
+    for (int t = 0; t < workers; t++) dispatch_group_enter(ctx.ready);
+    for (int t = 0; t < workers; t++)
       assert(pthread_create(&th[t], NULL, w10_acquire_worker, &ctx) == 0);
-    atomic_store_explicit(&start, 1, memory_order_release);
-    usleep(200);
+    dispatch_group_wait(ctx.ready, DISPATCH_TIME_FOREVER);
 
     atomic_store_explicit(&c_inst.closing, 1, memory_order_release);
     pthread_rwlock_wrlock(&c_inst.capture_lock);
@@ -2021,8 +2031,11 @@ static void run_wave10_warmup_conc_and_closing_test(id<MTLDevice> dev, id<MTLLib
     /* RT-3: mirror deck_arch_destroy releasing device_ref while workers may still be
      * creating a compile-only compiler after releasing capture_lock. */
     DECK_ARCH_RELEASE_VOID(c_inst.device_ref);
+    dispatch_group_leave(ctx.closed);
 
-    for (int t = 0; t < 4; t++) pthread_join(th[t], NULL);
+    for (int t = 0; t < workers; t++) pthread_join(th[t], NULL);
+    DECK_ARCH_OBJ_RELEASE(ctx.ready);
+    DECK_ARCH_OBJ_RELEASE(ctx.closed);
     /* After closing == 1 and slot teardown, no worker may install a fresh slot or acquire one. */
     pthread_rwlock_rdlock(&c_inst.capture_lock);
     assert(c_inst.m4_cap_slot == NULL && c_inst.m4_comp_slot == NULL);
