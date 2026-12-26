@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 GeekerwanLab
+# Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+"""Differential test for two arm64 macOS FEXCore builds. No game files or device."""
+import argparse
+import json
+from pathlib import Path
+import shlex
+import subprocess
+import tempfile
+
+
+def fixtures(width, avx):
+    other = 'sd' if width == 'ss' else 'ss'
+    wide = 'vmovups ymm0' if avx else 'movups xmm0'
+    store = 'vmovups' if avx else 'movups'
+    reg = 'ymm' if avx else 'xmm'
+    ops = ['1:', f'{wide},[rdi+32]', f'mov{width} xmm0,[rdi]', 'movups xmm3,[rdi+32]']
+    ops += [f'{op}{width} xmm0,xmm3' for op in ('add', 'sub', 'mul', 'div') * 3]
+    ops += [f'{store} [rsi],{reg}0']
+    # A register merge keeps the old upper lanes. A narrow memory load
+    # followed by a differently sized operation must not drop live bits.
+    ops += ['movups xmm1,[rdi+32]', f'mov{width} xmm1,xmm0', f'add{width} xmm1,xmm0',
+            'movups [rsi+32],xmm1', f'mov{other} xmm2,[rdi+64]', f'sub{width} xmm2,xmm0',
+            'movups [rsi+64],xmm2']
+    # The copy's source is rewritten after each copy, in opposite directions.
+    ops += ['movaps xmm8,xmm1', 'pxor xmm1,xmm1', f'mul{width} xmm8,xmm1', 'movups [rsi+96],xmm8',
+            'xorps xmm3,xmm3', 'movaps xmm15,xmm3', 'movups xmm3,[rdi+32]',
+            f'add{width} xmm15,xmm3', 'movups [rsi+128],xmm15']
+    # At the join only one predecessor guarantees zeros.
+    ops += ['movups xmm0,[rdi+32]', 'test byte ptr [rdi+124],1', 'jnz 2f', f'mov{width} xmm0,[rdi]',
+            '2:', f'div{width} xmm0,xmm3', 'movups [rsi+160],xmm0']
+    if avx:
+        # The destination aliases the RHS. Bits below 128 come from source 1.
+        ops += ['vmovups ymm2,[rdi+32]', 'vxorps xmm1,xmm1,xmm1', f'vsub{width} xmm2,xmm1,xmm2',
+                'vmovups [rsi+192],ymm2', f'vadd{width} xmm2,xmm3,xmm2', 'vmovups [rsi+224],ymm2']
+    ops += ['add rdi,128', 'add rsi,256', 'dec rcx', 'jnz 1b']
+    return ops
+
+
+def vector_fixtures(avx):
+    # The legacy copy/shuffle pair leaves the high half of YMM2 live.
+    load, store, reg = ('vmovups', 'vmovups', 'ymm') if avx else ('movups', 'movups', 'xmm')
+    ops = ['1:', f'{load} {reg}1,[rdi]', f'{load} {reg}2,[rdi+32]', 'movaps xmm2,xmm1',
+           'shufps xmm2,xmm1,231', f'{store} [rsi],{reg}2']
+    if avx:
+        ops += ['vpshufd xmm2,xmm1,36', 'vmovups [rsi+32],ymm2',
+                'vshufps ymm2,ymm1,ymm1,231', 'vmovups [rsi+64],ymm2']
+    else:
+        ops += ['pshufd xmm2,xmm1,36', 'movups [rsi+32],xmm2',
+                'pshufd xmm2,xmm1,231', 'movups [rsi+64],xmm2']
+    # The copy ceases to be equivalent as soon as its source changes.
+    ops += ['movaps xmm4,xmm1', 'movups xmm1,[rdi+32]', 'shufps xmm4,xmm1,228', 'movups [rsi+96],xmm4',
+            'movups xmm5,[rdi+64]', 'pcmpgtb xmm5,xmm1', 'pmovmskb eax,xmm5', 'mov [rsi+112],eax',
+            'movups xmm5,[rdi+64]', 'pmovmskb eax,xmm5', 'mov [rsi+116],eax']
+    # Neither the compare nor the copy holds on both paths to this join.
+    ops += ['movups xmm6,[rdi]', 'movups xmm7,[rdi+64]', 'test byte ptr [rdi+124],1', 'jnz 2f',
+            'pcmpgtb xmm6,xmm1', 'movaps xmm7,xmm1', '2:', 'pmovmskb eax,xmm6', 'mov [rsi+120],eax',
+            'shufps xmm7,xmm1,228', 'movups [rsi+128],xmm7']
+    if avx:
+        ops += ['vmovups ymm8,[rdi]', 'vmovups ymm15,[rdi+32]',
+                'vpcmpgtb xmm9,xmm8,xmm15', 'vpmovmskb eax,xmm9', 'mov [rsi+144],eax',
+                'vpcmpgtb ymm15,ymm8,ymm15', 'vpmovmskb eax,ymm15', 'mov [rsi+148],eax']
+    return ops + ['add rdi,128', 'add rsi,256', 'dec rcx', 'jnz 1b']
+
+
+def check_vector(x, y, avx):
+    def gt_mask(left, right):
+        return sum(int((a ^ 128) > (b ^ 128)) << k for k, (a, b) in enumerate(zip(left, right)))
+
+    shuffled = x[12:16] + x[4:16]
+    assert y[:16] == y[64:80] == shuffled
+    assert y[32:48] == x[:12] + x[:4]
+    assert y[96:112] == x[:8] + x[40:48]
+    assert int.from_bytes(y[112:116], 'little') == gt_mask(x[64:80], x[32:48])
+    assert int.from_bytes(y[116:120], 'little') == sum((a >> 7) << k for k, a in enumerate(x[64:80]))
+    mask = gt_mask(x[:16], x[32:48])
+    other = sum((a >> 7) << k for k, a in enumerate(x[:16]))
+    assert int.from_bytes(y[120:124], 'little') == (other if x[124] & 1 else mask)
+    assert y[128:144] == (x[64:72] if x[124] & 1 else x[32:40]) + x[40:48]
+    if avx:
+        assert y[16:32] == x[48:64] and y[48:64] == bytes(16)
+        assert y[80:96] == x[28:32] + x[20:32]
+        assert int.from_bytes(y[144:148], 'little') == mask
+        assert int.from_bytes(y[148:152], 'little') == gt_mask(x[:32], x[32:64])
+
+
+def assemble(folder, mingw, kernels, reference):
+    programs = {('avx-' if avx else 'sse-') + w: fixtures(w, avx)
+                for w in ('ss', 'sd') for avx in (False, True)}
+    programs['sse-vector'] = vector_fixtures(False)
+    programs['avx-vector'] = vector_fixtures(True)
+    # Positive SHL/SHR and negatives for a live sign, a sparse mask,
+    # mismatched widths, prior carry, parity and nonzero high halves.
+    programs['fields'] = ['1:', 'mov r9,[rdi]', '.rept 6', 'shr r9,2', 'and r9,0x1ffff', '.endr',
+                          'mov [rsi+56],r9', 'mov rax,[rdi]', 'shr eax,5', 'and eax,511', 'mov [rsi],rax',
+                          'mov rax,[rdi]', 'shl rax,7', 'and rax,0x3ff80', 'mov [rsi+8],rax',
+                          'mov rax,[rdi]', 'sar eax,28', 'and eax,511', 'mov [rsi+16],rax',
+                          'mov rax,[rdi]', 'shr rax,9', 'and rax,0x5505', 'mov [rsi+24],rax',
+                          'mov rax,[rdi]', 'shr rax,29', 'and eax,255', 'mov [rsi+32],rax',
+                          'mov rax,[rdi]', 'shr eax,3', 'setc [rsi+40]', 'and eax,31', 'setp [rsi+41]',
+                          'pushfq', 'pop qword ptr [rsi+48]', 'add rdi,128', 'add rsi,256', 'dec rcx', 'jnz 1b']
+    # Forty branches join one block. Carry the result and parity
+    # through the join after both worklist and predecessor storage grew.
+    graph = ['1:', 'movzx edx,byte ptr [rdi+124]', 'xor eax,eax']
+    for n in range(40):
+        graph += [f'cmp edx,{n}', 'je 2f', f'add eax,{n+1}']
+    graph += ['2:', 'test eax,eax', 'setp [rsi+4]', 'mov [rsi],eax',
+              'add rdi,128', 'add rsi,256', 'dec rcx', 'jnz 1b']
+    programs['graph'] = graph
+    # LEA r32 zero-extends the low 32 bits of the address. Check
+    # signed extremes, aliasing, untouched flags and other operand widths.
+    programs['lea'] = [
+        '1:', 'mov r8,[rdi]', 'mov r9,[rdi+8]', 'cmp r8,r9', 'pushfq', 'pop qword ptr [rsi]',
+        'lea r10d,[r8+8*r9-2147483648]', 'mov [rsi+8],r10',
+        'lea r10d,[r8+4*r9+2147483647]', 'mov [rsi+16],r10',
+        'lea r10d,[r8-129]', 'mov [rsi+24],r10', 'lea r10d,[4*r9]', 'mov [rsi+32],r10',
+        'lea r10,[r8+2*r9]', 'mov [rsi+40],r10', 'lea r10w,[r9-1]', 'mov [rsi+48],r10',
+        'lea r10,[r8d+2*r9d-1]', 'mov [rsi+56],r10',
+        'lea r10d,fs:[r8+2*r9]', 'mov [rsi+64],r10',
+        'lea r8d,[r8+2*r8]', 'mov [rsi+72],r8', 'lea r9d,[r8+2*r9]', 'mov [rsi+80],r9',
+        'pushfq', 'pop qword ptr [rsi+88]',
+        'lea r10d,[rip+2f]', 'lea r11,[rip+2f]', '2:', 'mov r11d,r11d', 'sub r10,r11',
+        'mov [rsi+96],r10', 'add rdi,128', 'add rsi,256', 'dec rcx', 'jnz 1b']
+    # Both parity branches require a second emission pass (TBZ range < 32 KiB).
+    # Odd parity falls through to the first load, which must fault at guest +16.
+    programs['retry'] = ['mov al,1', 'test al,al', 'jp 1f', 'jp 1f', '.rept 4500',
+                         'mov eax,[r8]', '.endr', '1:']
+    programs['guard'] = ['movups xmm3,[rdi+32]', 'movss xmm3,[rdi]', 'addss xmm3,[r8-4]', 'mulss xmm3,[r8]']
+    for name, body in programs.items():
+        asm = '.intel_syntax noprefix\n.text\n' + '\n'.join(body) + '\nmov eax,60\nsyscall\n'
+        subprocess.run(['xcrun', 'clang', '--target=x86_64-linux-gnu', '-x', 'assembler', '-c', '-', '-o', 'guest.o'],
+                       input=asm.encode(), cwd=folder, check=True)
+        subprocess.run([mingw / 'llvm-objcopy', '--only-section=.text', '-O', 'binary', 'guest.o', 'guest.bin'],
+                       cwd=folder, check=True)
+        programs[name] = (folder / 'guest.bin').read_bytes()
+    write_cases(folder, {**programs, **kernels}, reference)
+
+
+def write_cases(folder, programs, reference):
+    header = ['struct Guest { const char *name; bool avx; unsigned width; const unsigned char *bytes; size_t size; };']
+    entries = []
+    for i, (name, program) in enumerate(programs.items()):
+        data = ','.join(map(str, program))
+        header.append(f'static const unsigned char guest{i}[] = {{{data}}};')
+        width = len(reference[name]) // 16384 if name in reference else 0
+        entries.append(f'{{"{name}", {int(name.startswith("avx-"))}, {width}, guest{i}, sizeof guest{i}}}')
+    header.append('static const Guest cases[] = {' + ','.join(entries) + '};')
+    (folder / 'scalar_cases.h').write_text('\n'.join(header) + '\n')
+
+
+def build(directory, target, candidate, *, source=Path(__file__).with_suffix('.cpp').resolve()):
+    # Take definitions and include paths from the actual build, including unity builds.
+    commands = json.loads((directory / 'compile_commands.json').read_bytes())
+    row = next(row for row in commands if 'FEXCore_object.dir/' in row['command'])
+    flags = [flag for flag in shlex.split(row['command']) if flag.startswith(('-I', '-D'))]
+    if candidate:
+        flags.append('-DCHECK_SCALAR_FOLD=1')
+    archives = ['FEXCore', 'FEXCore_Base', 'JemallocLibs', 'fmt', 'cephes_128bit', 'softfloat_3e', 'xxhash']
+    libs = [next(directory.rglob(f'lib{name}.a')) for name in archives]
+    subprocess.run(['xcrun', 'clang++', '-std=gnu++20', '-O2', '-fno-exceptions', '-arch', 'arm64',
+                    '-I', target.parent, *flags, source, *libs,
+                    '-o', target], cwd=directory, check=True)
+
+
+def check(program, mode, tools, sections):
+    rows = []
+    for exe in tools:
+        raw = subprocess.check_output([exe, program, mode], cwd=exe.parent, timeout=15)
+        if program == 'guard':
+            assert raw == b'guard\n'
+            continue
+        header, data = raw.split(b'\n', 1)
+        calls, size, status = map(int, header.split())
+        assert len(data) == 256 * (128 + 256)
+        rows.append((calls, size, status, data))
+    if not rows:
+        return
+    a, b = rows
+    assert a[2:] == b[2:], (program, mode, 'different output or FPSR')
+    if sections:
+        assert a[0] > 0 and b[0] == (a[0] if mode in ('map', 'disk') else 0), (program, mode, a[:2], b[:2])
+    if program == 'graph':
+        assert a[1] == b[1]
+        for i in range(256):
+            row = b[3][32768+256*i:32768+256*i+5]
+            n = min(i, 40)
+            total = n * (n+1) // 2
+            assert int.from_bytes(row[:4], 'little') == total and row[4] == (bin(total & 255).count('1') % 2 == 0)
+        return
+    if mode == 'on':
+        assert b[1] < a[1], (program, 'no fold', a[1], b[1])
+    if program.endswith('-vector'):
+        for i in range(256):
+            check_vector(b[3][i*128:(i+1)*128], b[3][32768+i*256:32768+(i+1)*256], program.startswith('avx'))
+        return
+    if program == 'lea':
+        m32, m64 = (1 << 32) - 1, (1 << 64) - 1
+        for i in range(256):
+            base = i * 128
+            x = int.from_bytes(b[3][base:base+8], 'little')
+            y = int.from_bytes(b[3][base+8:base+16], 'little')
+            start = 32768 + i * 256
+            row = [int.from_bytes(b[3][j:j+8], 'little') for j in range(start, start+104, 8)]
+            full = (x + 2*y) & m64
+            assert row[0] == row[11] and row[12] == 0
+            assert row[1:11] == [(x + 8*y - 2**31) & m32, (x + 4*y + 2**31 - 1) & m32,
+                                 (x - 129) & m32, (4*y) & m32, full, (full & ~65535) | ((y-1) & 65535),
+                                 (full - 1) & m32, full & m32, (3*x) & m32, (3*x + 2*y) & m32]
+        return
+    if program == 'fields':
+        for i in range(256):
+            x = int.from_bytes(b[3][128*i:128*i+8], 'little')
+            row = b[3][32768+256*i:32768+256*i+256]
+            signed = (x & 0x7fffffff) - (x & 0x80000000)
+            assert [int.from_bytes(row[j:j+8], 'little') for j in range(0, 40, 8)] == [
+                x >> 5 & 511, x << 7 & 0x3ff80, signed >> 28 & 511, x >> 9 & 0x5505, x >> 29 & 255]
+            assert int.from_bytes(row[56:64], 'little') == x >> 12 & 127
+            parity = bin(x >> 3 & 31).count('1') % 2 == 0
+            assert row[40] == x >> 2 & 1 and row[41] == parity
+            flags = int.from_bytes(row[48:56], 'little')
+            assert flags & 0x8c5 == (parity << 2) | ((x >> 3 & 31 == 0) << 6)
+        return
+    # Independent upper-lane checks keep baseline bugs from validating a broken merge.
+    width = 4 if program.endswith('ss') else 8
+    zeros = bytes(16 - width)
+    for i in range(256):
+        x = b[3][128*i:128*(i+1)]
+        y = b[3][32768+256*i:32768+256*(i+1)]
+        dirty = x[32+width:48]
+        mixed = x[68:72] + bytes(8) if width == 4 else zeros
+        expected = [zeros, dirty, mixed, dirty, zeros, dirty if i & 1 else zeros]
+        if program.startswith('avx'):
+            expected += [zeros, dirty]
+            assert y[16:32] == x[48:64] and y[208:224] == y[240:256] == bytes(16)
+        for slot, high in enumerate(expected):
+            assert y[slot*32+width:slot*32+16] == high, (program, mode, i, slot)
+
+
+def main():
+    if not __debug__:
+        raise SystemExit('Run without -O')
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('baseline', type=Path)
+    p.add_argument('candidate', type=Path)
+    p.add_argument('mingw_bin', type=Path)
+    p.add_argument('--check-sections', action='store_true')
+    p.add_argument('--wow64', action='store_true', help='Run i686 kernels on two guest-window builds')
+    p.add_argument('--bcdec', type=Path, help='Also benchmark BC1–5 with the pinned Wine header in this directory')
+    p.add_argument('--pairs', type=int, default=0, help='Also benchmark this many pairs of matched runs')
+    p.add_argument('--results', type=Path, help='Record every matched pair as JSON')
+    a = p.parse_args()
+    if a.pairs < 0:
+        p.error('--pairs cannot be negative')
+    if a.results and (not a.pairs or a.results.exists()):
+        p.error('--results requires --pairs > 0 and an unused output path')
+    with tempfile.TemporaryDirectory(prefix='gladios-scalar-') as temp:
+        folder = Path(temp).resolve()
+        kernels, reference = {}, {}
+        if a.pairs or a.wow64:
+            import benchmark
+            kernels, reference = benchmark.compile_kernels(folder, a.mingw_bin.resolve(), a.bcdec, wow64=a.wow64)
+        if a.wow64:
+            write_cases(folder, kernels, reference)
+        else:
+            assemble(folder, a.mingw_bin.resolve(), kernels, reference)
+        tools = folder / 'before', folder / 'after'
+        build(a.baseline.resolve(), tools[0], False)
+        build(a.candidate.resolve(), tools[1], True)
+        if a.wow64:
+            benchmark.run(reference, tools, a.pairs or 1, a.results)
+            print('Passed i686 nonzero guest-window output and FPSR checks.')
+            return
+        for prefix in ('sse', 'avx'):
+            for width in ('ss', 'sd', 'vector'):
+                for mode in ('on', 'off', 'tso', 'smc', 'map'):
+                    check(f'{prefix}-{width}', mode, tools, a.check_sections)
+        for mode in ('on', 'off', 'smc', 'map'):
+            check('fields', mode, tools, a.check_sections)
+            check('lea', mode, tools, a.check_sections)
+        check('graph', 'on', tools, a.check_sections)
+        check('guard', 'on', tools, a.check_sections)
+        (folder / 'disk').mkdir()
+        check('sse-ss', 'disk', tools, a.check_sections)
+        # Both variants keep their files in one machine directory. The process
+        # identifier must differ so a rollback still sees the original cache.
+        dbs = [path for path in (folder / 'disk').glob('*/RWCacheDB_*.foz') if not path.name.endswith('_idx.foz')]
+        assert len(dbs) == 2 and dbs[0].parent == dbs[1].parent, dbs
+        # The old binary can report the second load. Require the first on the candidate.
+        fault = subprocess.check_output([tools[1], 'retry', 'on'], cwd=folder, timeout=15)
+        assert len(fault) == 8 and int.from_bytes(fault, 'little') == 16, 'wrong RIP after JIT retry'
+        if a.pairs:
+            benchmark.run(reference, tools, a.pairs, a.results)
+        print('Passed scalar lane, bitfields, LEA, shuffle, mask, FPSR, branch, SMC, TSO, code map and page fault checks.')
+
+
+if __name__ == '__main__':
+    main()
