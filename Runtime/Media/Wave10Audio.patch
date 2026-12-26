@@ -1,8 +1,27 @@
 diff --git a/build/ntdll-unix/audio_null_ios.c b/build/ntdll-unix/audio_null_ios.c
-index 40b7be8..c80199c 100644
+index 40b7be8..aaae65a 100644
 --- a/build/ntdll-unix/audio_null_ios.c
 +++ b/build/ntdll-unix/audio_null_ios.c
-@@ -393,6 +393,7 @@ struct ios_stream {
+@@ -343,7 +343,7 @@ struct ios_stream {
+     _Atomic int started;
+     uint64_t start_mach;        /* mach_absolute_time() at start() (null-mode clock) */
+     uint64_t accumulated_frames; /* null-mode: frames "played" before last stop */
+-    UINT32 sample_rate;
++    _Atomic UINT32 sample_rate; /* ios_set_sample_rate may run during a render pass */
+     UINT32 channels;
+     UINT32 frame_bytes;          /* nBlockAlign of the stream format */
+     UINT32 buffer_frames;        /* ring capacity in frames */
+@@ -367,6 +367,9 @@ struct ios_stream {
+     BYTE *ring;
+     _Atomic uint64_t write_pos;  /* frames produced by the game (monotonic) */
+     _Atomic uint64_t play_pos;   /* frames consumed by the RT callback */
++    _Atomic int mixing;         /* reset must let an in-flight reader finish */
++    _Atomic UINT32 mix_phase;  /* fractional source frame at play_pos, in units of 1/mix_dev_rate */
++    UINT32 mix_dev_rate;
+     /* ml1230: what the RT callback asked of this stream and could not get.
+      * Written by the RT callback only (relaxed), read by the timer loop. */
+     _Atomic uint64_t st_short;     /* stream frames the device asked for and the ring did not have */
+@@ -393,6 +396,7 @@ struct ios_stream {
      uint64_t create_mach;
      int audible_logged;
      unsigned active_inputs; /* channel indices above -60 dBFS in the current diagnostic window */
@@ -10,7 +29,7 @@ index 40b7be8..c80199c 100644
      /* madeira-bcd (night round 2026-11-11, G2 S2, MADEIRA_AUDIO_CAPTURE): a recording stream. It is never mixed, never starts the output
       * endpoint and always answers "no data yet" (ios_get_capture_buffer). Only a keyed session has one. */
      int capture;
-@@ -797,12 +798,14 @@ static void ios_build_mix_gains(struct ios_stream *s, UINT32 mask)
+@@ -797,12 +801,14 @@ static void ios_build_mix_gains(struct ios_stream *s, UINT32 mask)
   * WASAPI-correct: padding drains to 0 and the position clock pauses. */
  /* Wave 8: gate ml1065/ml1067/ml2303 per-packet diagnostics behind MADEIRA_AUDIO_DIAG=1. */
  static int ios_audio_diag_enabled(void) {
@@ -29,16 +48,124 @@ index 40b7be8..c80199c 100644
  }
  
  static void ios_mix_stream(struct ios_stream *s, float *out, UInt32 nframes,
-@@ -831,7 +834,7 @@ static void ios_mix_stream(struct ios_stream *s, float *out, UInt32 nframes,
-     if (avail < need) need = avail;
- 
-     if (s->sample_rate == dev_rate) {
+@@ -810,10 +816,18 @@ static void ios_mix_stream(struct ios_stream *s, float *out, UInt32 nframes,
+ {
+     UINT32 cap = s->buffer_frames, sch = s->channels, fb = s->frame_bytes;
+     UINT32 mch = sch > 12 ? 12 : sch;   /* channels with a gain; the rest are dropped (ml1227: 12) */
+-    uint64_t play, wr, avail, need, want;
++    uint64_t play, wr, avail, need, want, phase = 0;
+     UInt32 f;
++    UINT32 rate;
+
+-    if (!s->started || !s->mixable || !s->ring || !cap || !sch || !fb) return;
++    if (!s->mixable || !s->ring || !cap || !sch || !fb || !dev_rate || !nframes) return;
++    /* Pair with ios_reset: either it observes us or we observe the stop. */
++    atomic_store(&s->mixing, 1);
++    rate = s->started ? atomic_load_explicit(&s->sample_rate, memory_order_relaxed) : 0;
++    if (!rate) {
++        atomic_store_explicit(&s->mixing, 0, memory_order_release);
++        return;
++    }
+
+     play  = atomic_load_explicit(&s->play_pos, memory_order_relaxed);
+     wr    = atomic_load_explicit(&s->write_pos, memory_order_acquire);
+@@ -824,14 +838,23 @@ static void ios_mix_stream(struct ios_stream *s, float *out, UInt32 nframes,
+     else if (avail > cap)
+         atomic_fetch_add_explicit(&s->st_ring_lap, 1, memory_order_relaxed);
+
+-    /* frames of THIS stream that cover nframes of device time */
+-    if (s->sample_rate == dev_rate) need = nframes;
+-    else need = ((uint64_t)nframes * s->sample_rate + dev_rate - 1) / dev_rate;
+-    want = need;
+-    if (avail < need) need = avail;
+-
+-    if (s->sample_rate == dev_rate) {
 -        /* Wave 8: same-rate fast path splits at ring wrap (at most 2 spans),
++    want = nframes;
++    if (rate != dev_rate) {
++        /* The source position survives changes in the input rate.
++         * Only a new denominator needs conversion. Equal rates step by one
++         * whole frame and can leave the fraction untouched. */
++        phase = atomic_load_explicit(&s->mix_phase, memory_order_relaxed);
++        if (phase && s->mix_dev_rate != dev_rate)
++            phase = phase * dev_rate / s->mix_dev_rate;
++        uint64_t end = phase + (uint64_t)nframes * rate;
++        /* Count whole frames crossed, plus the last frame if sampled
++         * without crossing its end (end - rate is the last sample). */
++        want = end / dev_rate + (end % dev_rate >= rate);
++    }
++    need = avail < want ? avail : want;
++
++    if (rate == dev_rate) {
 +        /* Wave 8/10: same-rate fast path splits at ring wrap (<=2 spans when avail <= cap; loops if avail > cap),
           * eliminating per-frame 64-bit modulo in the real-time audio callback. */
          UInt32 to_mix = (UInt32)need;
          UINT32 ridx = (UINT32)(play % cap);
-@@ -1948,17 +1951,7 @@ static void ios_audio_io_auto_window(const void *stream, uint32_t *windows, uint
+@@ -871,9 +894,9 @@ static void ios_mix_stream(struct ios_stream *s, float *out, UInt32 nframes,
+             done += chunk;
+             ridx = 0;
+         }
+-    } else for (f = 0; f < nframes; f++)
++    } else for (f = 0; f < nframes; f++, phase += rate)
+     {
+-        uint64_t sidx = ((uint64_t)f * s->sample_rate) / dev_rate;
++        uint64_t sidx = phase / dev_rate;
+         const BYTE *fr;
+         float l = 0.0f, r = 0.0f;
+         UINT32 c;
+@@ -908,12 +931,21 @@ static void ios_mix_stream(struct ios_stream *s, float *out, UInt32 nframes,
+         if (dev_ch > 1) out[(size_t)f * dev_ch + 1] += r;
+     }
+
++    if (rate != dev_rate && avail) {
++        /* Only mixed output advances phase. Keep a partly used frame in
++         * the ring. A downsampling step past the writer stops at write_pos. */
++        uint64_t whole = phase / dev_rate;
++        need = whole < avail ? whole : avail;
++        atomic_store_explicit(&s->mix_phase, whole > avail ? 0 : (UINT32)(phase % dev_rate), memory_order_relaxed);
++        s->mix_dev_rate = dev_rate;
++    }
+     atomic_store_explicit(&s->play_pos, play + need, memory_order_release);
++    atomic_store_explicit(&s->mixing, 0, memory_order_release);
+
+     /* ml1230: an underrun is heard as a click; count them */
+     atomic_fetch_add_explicit(&s->st_cbs, 1, memory_order_relaxed);
+-    if (need < want) {
+-        atomic_fetch_add_explicit(&s->st_short, want - need, memory_order_relaxed);
++    if (avail < want) {
++        atomic_fetch_add_explicit(&s->st_short, want - avail, memory_order_relaxed);
+         atomic_fetch_add_explicit(&s->st_short_cbs, 1, memory_order_relaxed);
+     }
+     if (nframes > atomic_load_explicit(&s->st_cb_max, memory_order_relaxed))
+@@ -1381,6 +1413,8 @@ static void ios_stream_drain(struct ios_stream *s)
+     avail = ios_frames_ahead(wr, play);
+     if (frames >= avail) {
+         next = play + avail;
++        /* The refill starts on a fresh frame. Reset can clear this concurrently. */
++        atomic_store_explicit(&s->mix_phase, 0, memory_order_relaxed);
+         s->drain_mach = now;   /* the rest of the interval was an underrun */
+     } else {
+         next = play + frames;
+@@ -1813,9 +1847,17 @@ static NTSTATUS ios_reset(void *args) {
+     struct ios_stream *s = stream_from_handle(p->stream);
+     if (!s) { p->result = AUDCLNT_E_NOT_INITIALIZED; return STATUS_SUCCESS; }
+     s->started = 0;
++    /* Another client can keep the endpoint running after Stop. Let an
++     * in-flight reader finish before clearing the queue. As in detach,
++     * bound the wait, but leave this queue intact on timeout. */
++    for (unsigned waits = 0; atomic_load(&s->mixing); waits++) {
++        if (waits == 500) { p->result = E_FAIL; return STATUS_SUCCESS; }
++        usleep(1000);
++    }
+     s->accumulated_frames = 0;
+     s->start_mach = 0;
+-    /* Drop queued-but-unplayed audio (only legal while stopped). */
++    atomic_store_explicit(&s->mix_phase, 0, memory_order_relaxed);
++    s->mix_dev_rate = 0;
+     atomic_store(&s->write_pos, 0);
+     atomic_store(&s->play_pos, 0);
+     atomic_store(&s->pos_reported, 0);
+@@ -1948,17 +1990,7 @@ static void ios_audio_io_auto_window(const void *stream, uint32_t *windows, uint
                                       uint32_t short_passes, double wrote_s, double secs, uint32_t rate, uint32_t dev_rate, uint32_t channels)
  {
      const char *own;
@@ -57,7 +184,7 @@ index 40b7be8..c80199c 100644
      if (!ios_audio_underrun_window(pad_max, cb_max, passes, short_passes, wrote_s, secs, rate, dev_rate, channels)) { *windows = 0; return; }
      if (++*windows < 2) return;
      own = getenv("MADEIRA_AUDIO_IO_MS");   /* the game's own value (any, 0 too) settles the IO buffer at the start of the session */
-@@ -1985,7 +1978,7 @@ static NTSTATUS ios_timer_loop(void *args) {
+@@ -1985,7 +2017,7 @@ static NTSTATUS ios_timer_loop(void *args) {
      /* ml1230 report, one line per ~10 s per live stream */
      uint64_t rep_ns = 0, rep_wr = 0;
      uint32_t rep_cbs = 0, rep_short_cbs = 0, unanswered = 0;
@@ -66,7 +193,7 @@ index 40b7be8..c80199c 100644
      uint32_t underrun_windows = 0;   /* madeira-bcd T3 S5: pacing windows in a row that are the "queue shorter than one pass" signature */
  
      if (!s) return STATUS_SUCCESS;
-@@ -2001,7 +1994,7 @@ static NTSTATUS ios_timer_loop(void *args) {
+@@ -2001,7 +2033,7 @@ static NTSTATUS ios_timer_loop(void *args) {
      if (ios_audio_lead_ms()) ios_audio_timer_thread_rt();
      while (s->valid) {
          UINT32 rate = s->sample_rate ? s->sample_rate : IOS_AUDIO_SAMPLE_RATE;
@@ -75,7 +202,7 @@ index 40b7be8..c80199c 100644
  
          if (observe) {
              trace.loops++;
-@@ -2022,7 +2015,7 @@ static NTSTATUS ios_timer_loop(void *args) {
+@@ -2022,7 +2054,7 @@ static NTSTATUS ios_timer_loop(void *args) {
          if (!s->event || !s->started || !ios_stream_is_live(s) || !ios_audio_lead_ms()) {
              /* null-mode, nothing to drive yet, or MADEIRA_AUDIO_LEAD_MS=0: the plain 10 ms beat */
              if (observe) trace.beats++;
@@ -84,7 +211,7 @@ index 40b7be8..c80199c 100644
              if (s->event && s->started) {
                  if (observe) trace.signals++;
                  NtSetEvent(s->event, NULL);
-@@ -2044,7 +2037,6 @@ static NTSTATUS ios_timer_loop(void *args) {
+@@ -2044,7 +2076,6 @@ static NTSTATUS ios_timer_loop(void *args) {
          play = atomic_load_explicit(&s->play_pos, memory_order_acquire);
          wr   = atomic_load_explicit(&s->write_pos, memory_order_acquire);
          pad  = wr > play ? wr - play : 0;
@@ -92,7 +219,7 @@ index 40b7be8..c80199c 100644
          if (pad > pad_max) pad_max = pad;
  
          if (pad < lead) {
-@@ -2080,7 +2072,7 @@ static NTSTATUS ios_timer_loop(void *args) {
+@@ -2080,7 +2111,7 @@ static NTSTATUS ios_timer_loop(void *args) {
                  ios_audio_io_auto_window((void *)s, &underrun_windows, pad_max, atomic_load_explicit(&s->st_cb_max, memory_order_relaxed),
                                           cbs - rep_cbs, scbs - rep_short_cbs, wrote, secs, rate, g_dev.rate ? g_dev.rate : rate, s->channels);
              rep_ns = now; rep_wr = wr; rep_cbs = cbs; rep_short_cbs = scbs;
@@ -101,7 +228,7 @@ index 40b7be8..c80199c 100644
              {
                  int32_t src_now = atomic_load_explicit(&s->pos_src, memory_order_relaxed);
                  int32_t prev_src = atomic_exchange_explicit(&s->pos_last_src, src_now, memory_order_relaxed);
-@@ -2091,8 +2083,6 @@ static NTSTATUS ios_timer_loop(void *args) {
+@@ -2091,8 +2122,6 @@ static NTSTATUS ios_timer_loop(void *args) {
  
          deadline = mach_absolute_time() + ns_to_mach(sleep_ns);
          mach_wait_until(deadline);
@@ -110,7 +237,7 @@ index 40b7be8..c80199c 100644
      }
      if (observe) {
          unsigned live = atomic_fetch_sub_explicit(&ios_timer_live, 1, memory_order_relaxed) - 1;
-@@ -2189,10 +2179,17 @@ static NTSTATUS ios_release_render_buffer(void *args) {
+@@ -2189,10 +2218,17 @@ static NTSTATUS ios_release_render_buffer(void *args) {
              i += chunk;
          }
          /* ml1065: full stats/time(NULL)/fprintf gated behind MADEIRA_AUDIO_DIAG=1;
