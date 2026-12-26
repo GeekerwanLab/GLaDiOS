@@ -223,6 +223,13 @@ def visible(report,bottom=0,step=None):
 def check_recommended(name,report,ids):
     prefix="settings.recommended."
     path=report["steps"]
+    if name=="recommended-empty":
+        # The first result can be recycled as we move back up. Epic has no match.
+        expected="search filter rule.rdr2-other filter filter filter filter filter search filter filter"
+        verify(ids[1:]==[prefix+k for k in expected.split()],ids)
+        verify([s["key"] for s in path if s["editing"]]==["a","right","right"],"filter edit mode")
+        verify(not any(k.startswith(prefix+"rule.") for k in report["actions"]),report["actions"])
+        return
     if name=="recommended-filter":
         # The query matches two rules. Select Steam, touch, then wake the ring.
         down=[s["id"] for s in path if s["key"]=="down"]
@@ -329,6 +336,8 @@ def main():
             "right "+"down "*15+"wait a wait down wait down wait b wait "+"up "*15,section="recommended")
         add("recommended-filter","settings.list.recommended","right down down up a right touch down down down",
             flags="-BCDSection recommended+q=rdr2",section="recommended",end="settings.recommended.rule.rdr2-steam")
+        add("recommended-empty","settings.list.recommended","right down down up a right right down up down",
+            flags="-BCDSection recommended+q=rdr2",section="recommended",end="settings.recommended.filter")
     if args.portrait_sections:
         for page in PAGES:
             add("vertical-"+page,"settings.list."+page,"right "+"down "*15,section=page,portrait=True)
@@ -411,7 +420,7 @@ def main():
                 verify(last.startswith("library.game.") and last!=seed and len(set(ids))>=4,ids)
             elif name=="advanced":
                 verify(last.startswith("settings.all.key.") and len(set(ids))>=30,ids)
-            elif name in ("page-recommended","vertical-recommended","recommended-return","recommended-filter"):
+            elif name in ("page-recommended","vertical-recommended","recommended-return","recommended-filter","recommended-empty"):
                 check_recommended(name,report,ids)
             elif name=="game-options":
                 verify(last.startswith("game.panel.") and len(set(ids))>=9,ids)
