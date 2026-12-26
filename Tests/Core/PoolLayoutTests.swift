@@ -58,6 +58,41 @@ final class PoolLayoutTests: XCTestCase {
         XCTAssertFalse(choose(below: false))
     }
 
+    func testPhantomXeSSBindingsRequireAnActiveXeSSPlan() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let active = folder.appendingPathComponent("game.cfg")
+        let global = folder.appendingPathComponent("bcd.cfg")
+        let plan = "bcd-fx-plan = 956,440,1434,660,2868,1320\n"
+        let xess = plan + "bcd-fx-backend = xess"
+        func launch(_ text: String, id: Int? = Plan.phantomID, dock: Int? = Plan.phantomID) -> String {
+            Plan.settings(text, steamID: id, active: active, global: global, dockGame: dock) ?? ""
+        }
+        let applied = launch(xess)
+        XCTAssertTrue(applied.contains("xess-psv = 1"))
+        XCTAssertEqual(launch(applied), applied)
+        XCTAssertEqual(launch(xess, dock: nil), xess)
+        XCTAssertEqual(launch(xess, id: 42, dock: 42), xess)
+        for backend in ["ngx", "native", "dual", "off", ""] {
+            XCTAssertFalse(launch(xess + "\nbcd-fx-backend = " + backend).contains("xess-psv"))
+        }
+        XCTAssertFalse(launch("bcd-fx-source = xess").contains("xess-psv"))
+        XCTAssertFalse(launch("bcd-fx-backend = xess").contains("xess-psv"))
+        XCTAssertFalse(launch(xess + "\nbcd-fx-plan = ").contains("xess-psv"))
+        XCTAssertTrue(launch(xess + "\n# xess-psv = 0").contains("xess-psv = 1"))
+        XCTAssertFalse(launch(xess + "\nxess-psv=0").contains("xess-psv = 1"))
+        for file in [active, global] {
+            for value in ["0", "1", ""] {
+                try Data(("\u{feff}xess-psv = " + value).utf8).write(to: file)
+                XCTAssertFalse(launch(xess).contains("xess-psv"))
+            }
+            try Data().write(to: file)
+        }
+        try Data("bcd-fx-backend = ngx".utf8).write(to: active)
+        XCTAssertFalse(launch(xess).contains("xess-psv"))
+    }
+
     func testPhantomOnlyForTheGameAndKeepsUserSettings() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
