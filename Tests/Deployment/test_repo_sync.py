@@ -98,6 +98,90 @@ class RepoSyncTests(unittest.TestCase):
         self.sync("--checkout", "first", success=False)
         self.assertFalse(self.vendor.exists())
 
+    def test_duplicate_paths_block_sync_before_creating_either_checkout(self):
+        self.deps["first"]["commit"] = self.commit("base")
+        self.deps["second"]["commit"] = self.commit("other")
+        (self.root / "alias").symlink_to("vendor", target_is_directory=True)
+        aliases = ["vendor/first", "vendor/./first/", "vendor/missing/../first", "alias/first"]
+        if (self.root / "SCRIPTS").exists():
+            aliases.append("VENDOR/First")
+        else:
+            self.deps["second"]["path"] = "VENDOR/First"
+            self.save_lock()
+            self.sync("--verify")
+        for alias in aliases:
+            with self.subTest(alias=alias):
+                self.deps["second"]["path"] = alias
+                self.save_lock()
+                for args in (("--profile", "full"), ("--checkout", "first"), ("--verify",)):
+                    output = self.sync(*args, success=False)
+                    self.assertIn("duplicate", output)
+                    self.assertIn("first", output)
+                    self.assertIn("second", output)
+                    self.assertNotIn("[OK]", output)
+                self.assertFalse(self.vendor.exists())
+
+    def test_symlink_to_existing_checkout_blocks_fetch(self):
+        old = self.commit("base")
+        self.git(self.root, "clone", "-q", str(self.remote), str(self.first))
+        self.second.symlink_to(self.first, target_is_directory=True)
+        fetch_head = self.first / ".git/FETCH_HEAD"
+        fetch_head.write_text(old + "\n")
+        self.save_lock(self.commit("other"))
+        self.assertIn("duplicate", self.sync("--profile", "full", success=False))
+        self.assertEqual(self.git(self.first, "rev-parse", "HEAD"), old)
+        self.assertEqual(fetch_head.read_text(), old + "\n")
+
+    def test_no_checkout_is_incomplete_even_with_untracked_files(self):
+        self.save_lock(self.commit("base"))
+        self.git(self.root, "clone", "-q", "--no-checkout", str(self.remote), str(self.first))
+        notes = self.first / "notes"
+        for with_notes in (False, True):
+            with self.subTest(with_notes=with_notes):
+                if with_notes:
+                    notes.write_text("mine")
+                self.assertIn("INCOMPLETE", self.sync("--list"))
+                self.assertIn("--no-checkout", self.sync("--verify", success=False))
+                self.assertIn("INCOMPLETE", self.sync("--checkout", "first", success=False))
+                self.assertFalse((self.first / "base").exists())
+                self.assertEqual(self.git(self.first, "symbolic-ref", "--short", "HEAD"), "main")
+        self.assertEqual(notes.read_text(), "mine")
+        self.assertFalse(self.second.exists())
+
+    def test_matching_checkout_preserves_edits_and_reports_missing_working_files(self):
+        self.save_lock(self.commit("base"))
+        self.git(self.remote, "worktree", "add", "-q", "--detach", str(self.first))
+        self.sync("--verify")
+        base = self.first / "base"
+        base.write_text("staged")
+        self.git(self.first, "add", "base")
+        base.write_text("local")
+        self.sync("--verify")
+        self.sync("--checkout", "first")
+        self.assertEqual(self.git(self.first, "show", ":base"), "staged")
+        self.assertEqual(base.read_text(), "local")
+        base.unlink()
+        self.assertIn("no working files", self.sync("--verify", success=False))
+        self.assertIn("INCOMPLETE", self.sync("--checkout", "first", success=False))
+        self.assertFalse(base.exists())
+        self.assertEqual(self.git(self.first, "show", ":base"), "staged")
+        notes = self.first / "notes"
+        notes.write_text("keep this")
+        self.assertIn("INCOMPLETE", self.sync("--verify", success=False))
+        self.assertIn("INCOMPLETE", self.sync("--checkout", "first", success=False))
+        self.assertEqual(notes.read_text(), "keep this")
+        self.assertFalse(base.exists())
+        self.assertEqual(self.git(self.first, "show", ":base"), "staged")
+
+    def test_empty_commit_needs_no_working_files(self):
+        self.git(self.root, "init", "-q", "-b", "main", str(self.remote))
+        self.git(self.remote, "commit", "-qm", "empty", "--allow-empty")
+        self.save_lock(self.git(self.remote, "rev-parse", "HEAD"))
+        self.git(self.root, "clone", "-q", "--no-checkout", str(self.remote), str(self.first))
+        self.sync("--verify")
+        self.sync("--checkout", "first")
+        self.assertEqual(list(self.first.iterdir()), [self.first / ".git"])
+
     def test_interrupted_init_can_resume_without_origin(self):
         self.save_lock(self.commit("base"))
         self.git(self.root, "init", "-q", str(self.first))

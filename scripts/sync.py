@@ -10,15 +10,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import unicodedata
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_PATH = ROOT / "deps.lock.json"
 GENERATOR = ROOT / "scripts/gen_notices.py"
 SHA = re.compile(r"[0-9a-fA-F]{40}")
+DARWIN_PC_CASE_SENSITIVE = 11  # sys/unistd.h, omitted from Python's os.pathconf_names
 
 
 def load_lock() -> dict:
@@ -41,6 +45,39 @@ def dependency_error(dep: dict) -> str | None:
     return None
 
 
+def checkout_key(path: Path) -> tuple[int, int, str]:
+    # Compare existing directories by identity, even through symlinks. For a
+    # fresh clone, compare the remaining names on the destination filesystem.
+    dest = Path(os.path.realpath(path))
+    parent = dest
+    while parent != parent.parent and not parent.exists():
+        parent = parent.parent
+    info = parent.stat()
+    suffix = os.path.normcase(str(dest.relative_to(parent)))
+    if sys.platform == "darwin" and parent != dest:
+        suffix = unicodedata.normalize("NFC", suffix)
+        try:
+            sensitive = os.pathconf(parent, DARWIN_PC_CASE_SENSITIVE)
+        except (OSError, ValueError):  # Some network filesystems do not advertise this.
+            sensitive = -1
+        if sensitive == 0:
+            suffix = suffix.casefold()
+    return info.st_dev, info.st_ino, suffix
+
+
+def checked_dependencies(lock: dict) -> Iterator[tuple[str, dict, str | None]]:
+    owners = {}
+    for name, dep in lock["dependencies"].items():
+        error = dependency_error(dep)
+        if not error:
+            key = checkout_key(ROOT / dep["path"])
+            if key in owners:
+                error = f"duplicate checkout path {dep['path']} (also used by {owners[key]})"
+            else:
+                owners[key] = name
+        yield name, dep, error
+
+
 def git(path: Path, *args: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
     # Never let a broken .git directory fall back to the enclosing GLaDiOS repository.
     return subprocess.run(["git", "-C", str(path), "--git-dir=.git", *args],
@@ -54,6 +91,25 @@ def git_commit(path: Path, ref: str = "HEAD") -> str | None:
     return res.stdout.strip() if res.returncode == 0 else None
 
 
+def worktree_error(path: Path) -> str | None:
+    # A pinned HEAD and even a populated index can coexist with a completely
+    # absent worktree. Compare top-level names only, without refreshing the
+    # index, enumerating large subtrees or counting unrelated local files.
+    roots = git(path, "ls-tree", "-z", "--name-only", "HEAD", capture=True).stdout
+    if not roots:
+        return None
+    index = path / ".git/index"
+    if (path / ".git").is_file():  # linked worktree
+        index = path / git(path, "rev-parse", "--git-path", "index", capture=True).stdout.rstrip("\n")
+    if not index.is_file():
+        reason = "missing Git index, as with git clone --no-checkout"
+    elif any(os.path.lexists(path / name) for name in roots.split("\0") if name):
+        return None
+    else:
+        reason = "no working files from HEAD"
+    return f"INCOMPLETE checkout at {path} ({reason}). Inspect local changes before restoring files."
+
+
 def checkout_status(dep: dict) -> tuple[bool, str]:
     path = ROOT / dep["path"]
     if not path.exists():
@@ -63,6 +119,8 @@ def checkout_status(dep: dict) -> tuple[bool, str]:
         return False, f"INCOMPLETE checkout at {dep['path']} (no valid Git HEAD)"
     if head != dep["commit"].lower():
         return False, f"checked out @ {head[:10]} (DRIFTED != {dep['commit'][:10]})"
+    if error := worktree_error(path):
+        return False, error
     return True, f"checked out @ {head[:10]} (OK)"
 
 
@@ -74,8 +132,8 @@ def cmd_list(lock: dict) -> int:
     print("\nDependencies:")
     print(f"  {'NAME':<22} {'VISIBILITY':<10} {'BRANCH':<14} {'LOCKED SHA':<12} {'LOCAL STATUS'}")
     print("  " + "-" * 80)
-    for name, dep in lock["dependencies"].items():
-        if error := dependency_error(dep):
+    for name, dep, error in checked_dependencies(lock):
+        if error:
             print(f"  {name:<22} INVALID: {error}")
             continue
         _, status = checkout_status(dep)
@@ -98,6 +156,8 @@ def needs_sync(name: str, dep: dict) -> bool:
             raise ValueError(f"{name}: refusing to initialize non-empty path {dep['path']}")
         return True
     if git_commit(dest) == dep["commit"].lower():
+        if error := worktree_error(dest):
+            raise ValueError(f"{name}: {error}")
         print(f"  [OK] {name} already at {dep['commit'][:10]}")
         return False
     require_clean(name, dest)
@@ -126,8 +186,8 @@ def fetch_repo(name: str, dep: dict, protocol: str, depth: int) -> None:
 
 def cmd_verify(lock: dict) -> int:
     errors = []
-    for name, dep in lock["dependencies"].items():
-        if error := dependency_error(dep):
+    for name, dep, error in checked_dependencies(lock):
+        if error:
             errors.append(f"{name}: {error}")
             continue
         ok, status = checkout_status(dep)
@@ -196,8 +256,8 @@ def main() -> int:
 
     dependencies = lock["dependencies"]
     targets: list[str] = []
-    for name, dep in dependencies.items():
-        if error := dependency_error(dep):
+    for name, dep, error in checked_dependencies(lock):
+        if error:
             raise ValueError(f"deps.lock.json: {name}: {error}")
         if args.profile and args.profile in dep.get("profiles", []):
             targets.append(name)
