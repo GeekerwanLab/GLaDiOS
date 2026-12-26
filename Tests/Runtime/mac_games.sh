@@ -32,6 +32,9 @@ xcrun swiftc -parse-as-library -swift-version 5 \
     echo '}'
 } >"$out/SteamFiles.swift"
 xcrun clang -fobjc-arc -DIDECK_RELEASE=1 -c Runtime/MacLab/DeckSteamPacks.m -o "$out/packs.o"
+xcrun clang -fobjc-arc -DIDECK_RELEASE=1 -IRuntime/MacLab -framework Foundation \
+    Tests/Runtime/SteamMacPackCursors.m "$out/packs.o" -o "$out/pack-cursors"
+"$out/pack-cursors"
 xcrun swiftc -O -whole-module-optimization -parse-as-library Core/DeckMac{Game,Bundle,JIT,Packs}.swift Core/DeckSteamRecovery.swift App/Integration/DeckMac{Catalog,Port,Files,Storage,Stream,Trial,Probe}.swift \
     "$app"/SwiftSteam/{Library/SteamAppInfo,Install/AppManifestWriter}.swift "$app/SteamKeyValues.swift" \
     "$app"/SwiftSteam/{Core/SteamError,Content/DepotManifest}.swift \

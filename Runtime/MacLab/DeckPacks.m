@@ -40,6 +40,11 @@ static uint8_t *buffer;
 static uint64_t transferred;
 static const char marker[] = "com.geekerwanlab.iDeck.temporary-pack";
 
+static pthread_mutex_t *cursorLock(Pack *pack) {
+    (void)pack;
+    return &ioLock;
+}
+
 static bool copyBytes(int fd, void *ptr, size_t size, bool output) {
     uint8_t *p = ptr;
     while (size) {
