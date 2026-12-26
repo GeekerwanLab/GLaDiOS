@@ -102,7 +102,8 @@ enum DeckPoolLayout {
             guard data.count <= 65536, let text = String(data: data, encoding: .utf8) else { return nil }
             // MadeiraConfig.applyGame appends the profile after this separator.
             let header = "# BCD: the game's own file (\(url.lastPathComponent)), after the lines above so it wins\n"
-            let suffix = header.utf8.count + data.count + (text.isEmpty || text.hasSuffix("\n") ? 0 : 1)
+            // Count the decoded UTF-8 text, since a leading BOM can be consumed on read.
+            let suffix = header.utf8.count + text.utf8.count + (text.isEmpty || text.hasSuffix("\n") ? 0 : 1)
             return (assignments(text), suffix)
         } catch { return nil }
     }

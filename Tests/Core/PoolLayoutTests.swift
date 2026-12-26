@@ -141,6 +141,32 @@ final class PoolLayoutTests: XCTestCase {
         }
     }
 
+    func testPhantomDefaultsShareTheLastBytesOfAMergedProfile() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("竹林.cfg")
+        let plan = "bcd-fx-plan = 956,440,1434,660,2868,1320\nbcd-fx-backend = xess"
+        func settings() throws -> String {
+            try XCTUnwrap(Plan.settings(plan, steamID: Plan.phantomID, active: file,
+                                        global: nil, dockGame: Plan.phantomID))
+        }
+        let complete = try settings()
+        let header = "# BCD: the game's own file (\(file.lastPathComponent)), after the lines above so it wins\n"
+        let tail = "\nrt-compress-ext = 0"
+        let available = 65_535 - (complete + "\n" + header + tail + "\n").utf8.count
+        // The writer decodes the BOM and supplies the final LF. PFV takes 17 bytes, PSV takes 13.
+        for (extra, pfv, psv) in [(0, true, true), (1, true, false), (13, true, false),
+                                  (14, false, true), (17, false, true), (18, false, false)] {
+            let profile = String(repeating: "#", count: available + extra) + tail
+            try Data(("\u{feff}" + profile).utf8).write(to: file)
+            let text = try settings()
+            XCTAssertEqual(text.contains("d3d12-pfv-1a = 0"), pfv)
+            XCTAssertEqual(text.contains("xess-psv = 1"), psv)
+            XCTAssertLessThanOrEqual((text + "\n" + header + profile + "\n").utf8.count, 65_535)
+        }
+    }
+
     func testPhantomOnlyForTheGameAndKeepsUserSettings() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
