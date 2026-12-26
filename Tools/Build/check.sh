@@ -50,6 +50,11 @@ xcrun swiftc -parse-as-library -swift-version 6 -O \
     Core/{DeckFileRoot,DeckFileBatch,DeckFileChanges,DeckPatchDownload}.swift \
     "$tests/FileDownload.swift" -o "$tmp/file-download"
 python3 -B "$tests/download_files.py" "$tmp/file-download"
+# Cancel a finished staging job before its plan reaches the main actor.
+xcrun swiftc -swift-version 6 -O -parse-as-library \
+    Core/{DeckFileRoot,DeckFileBatch,DeckFileChanges,DeckFileFilter}.swift \
+    App/Integration/{DeckFileInbox,DeckFileModel}.swift "$tests/FileStage.swift" -o "$tmp/file-stage"
+"$tmp/file-stage"
 bash "$tests/windows_session.sh" "$app" "$tmp"
 xcrun swiftc -O -parse-as-library "$app"/{DockReset,BCDGameSetupRules,BCDGameSetup/BCDRegistryEdit}.swift \
     Core/DeckFileRoot.swift App/Integration/{DeckLauncherFont,DeckWineFonts}.swift \

@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+import XCTest
+
+@MainActor final class FileFilterTests: XCTestCase {
+    private let app = XCUIApplication(bundleIdentifier: "local.ideck.preview")
+    private let language = "@LANGUAGE@"
+    private var field: XCUIElement { app.textFields.firstMatch }
+    private var folder: XCUIElement { app.buttons["AAA_Directory"] }
+    private var clear: XCUIElement { app.buttons[text("清空筛选", "Clear Filter")] }
+
+    private func text(_ chinese: String, _ english: String) -> String {
+        language == "en" ? english : chinese
+    }
+
+    private func actions(_ name: String) -> String {
+        text("\(name) 的操作", "Actions for \(name)")
+    }
+
+    private func row(_ name: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label != %@", name, actions(name))).firstMatch
+    }
+
+    private func expect(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: 15), file: file, line: line)
+    }
+
+    private func tapAfterTyping(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        // On iPad the sheet moves when the software keyboard returns after typeText.
+        // A matching row can already exist while its controls are still moving.
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5), file: file, line: line)
+        XCTAssertTrue(button.isEnabled, file: file, line: line)
+        button.tap()
+    }
+
+    private func openFilter() {
+        continueAfterFailure = false
+        app.launchArguments = ["-BCDTab", "home", "-AppleLanguages", "(\(language))", "-AppleLocale", text("zh_CN", "en_US"),
+                               "-BCDOrientation", "portrait", "-DeckOpenID", "steam.2358720", "-DeckFiles", "YES"]
+        app.launch()
+        XCUIDevice.shared.orientation = .portrait
+        expect(app.navigationBars[text("管理游戏文件", "Manage Game Files")])
+        expect(folder)
+        XCTAssertEqual(field.placeholderValue, text("筛选当前目录", "Filter this folder"))
+        field.tap()
+    }
+
+    func testSplitTyping() {
+        openFilter()
+        field.typeText("n")
+        expect(row("ZZ_Needle42.dat"))
+        XCTAssertFalse(folder.exists)
+        field.typeText("e")
+        XCTAssertEqual(field.value as? String, "ne")
+        field.typeText("edle42")
+        XCTAssertEqual(field.value as? String, "needle42")
+        expect(row("ZZ_Needle42.dat"))
+        tapAfterTyping(app.buttons[actions("ZZ_Needle42.dat")])
+        expect(app.buttons[text("计算 SHA-256", "Calculate SHA-256")])
+    }
+
+    func testClearAndChangeDirectory() {
+        openFilter()
+        field.typeText("nEeDlE42")
+        expect(row("ZZ_Needle42.dat"))
+        field.typeText("q")
+        expect(app.staticTexts[text("没有匹配项", "No Matches")])
+        XCTAssertFalse(row("ZZ_Needle42.dat").exists)
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertEqual(field.value as? String, "nEeDlE42")
+        expect(row("ZZ_Needle42.dat"))
+        field.typeText("qx")
+        XCTAssertEqual(field.value as? String, "nEeDlE42qx")
+        expect(app.staticTexts[text("没有匹配项", "No Matches")])
+        tapAfterTyping(clear)
+        expect(folder)
+        XCTAssertFalse(clear.exists)
+        field.typeText("needle")
+        expect(row("ZZ_Needle42.dat"))
+        XCTAssertFalse(folder.exists)
+        tapAfterTyping(clear)
+        expect(folder)
+        XCTAssertFalse(clear.exists)
+        field.typeText("directory")
+        XCTAssertEqual(field.value as? String, "directory")
+        expect(folder)
+        XCTAssertFalse(row("Item00000.dat").exists)
+        tapAfterTyping(folder)
+        expect(row("NestedOnly.dat"))
+        XCTAssertFalse(clear.exists)
+        app.buttons[text("上一级", "Up One Level")].tap()
+        expect(folder)
+        XCTAssertFalse(row("NestedOnly.dat").exists)
+    }
+
+    func testScrollDismissesKeyboard() {
+        openFilter()
+        expect(app.keyboards.firstMatch)
+        let originalY = field.frame.midY
+        row("Item00000.dat").swipeUp()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(folder.exists && folder.isHittable)
+        XCTAssertTrue(field.isHittable)
+        XCTAssertLessThan(field.frame.midY, originalY)
+    }
+}

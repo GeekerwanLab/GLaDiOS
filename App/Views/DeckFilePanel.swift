@@ -24,7 +24,6 @@ struct DeckFilePanel: View {
     @State private var removal: DeckFileItem?
     @State private var restoring: DeckFilePlan?
     @State private var inspecting: DeckFilePlan?
-    @State private var query = ""
     @State private var copied: String?
 
     init(_ game: BCDGame, submit: @escaping (DeckToolRun) -> Void) {
@@ -117,8 +116,9 @@ struct DeckFilePanel: View {
         }
         .interactiveDismissDisabled(files.busy || files.pending != nil || download.hasWork)
         .task { inbox.open = true; files.load() }
+        .task(id: files.filter.requestID) { await files.filter.search() }
         .onDisappear { inbox.open = false }
-        .onChange(of: files.path) { _,_ in query = ""; copied = nil }
+        .onChange(of: files.path) { _,_ in copied = nil }
         .tint(DeckInk.active)
         .labelStyle(.titleAndIcon)
         .preferredColorScheme(.dark)
@@ -168,7 +168,7 @@ struct DeckFilePanel: View {
             }
             if files.writable {
                 if !inbox.items.isEmpty { shared }
-                if files.items.contains(where: \.patch) {
+                if files.filter.snapshot.hasPatch {
                     Button { delta = .init(single: nil) } label: {
                         Label("批量应用此文件夹的差分补丁", systemImage: "doc.badge.gearshape")
                     }
@@ -184,6 +184,19 @@ struct DeckFilePanel: View {
         }
         .listStyle(.plain)
         .scrollDismissesKeyboard(.immediately)
+        // List can replace a pinned header when the results change. Keep the
+        // editor mounted on the list and let the header supply only its position.
+        .overlayPreferenceValue(FilterBounds.self) { bounds in
+            if let bounds {
+                GeometryReader { proxy in
+                    let frame = proxy[bounds]
+                    FilterField(filter: files.filter)
+                        .font(.headline)
+                        .frame(width: frame.width)
+                        .position(x: frame.midX, y: frame.midY)
+                }
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             if let progress = files.progress {
                 HStack {
@@ -291,33 +304,62 @@ struct DeckFilePanel: View {
     }
 
     private var listing: some View {
-        Section {
+        let filter = files.filter
+        let items = filter.snapshot.items
+        return Section {
             if !files.path.isRoot {
                 Button { files.load(files.path.parent) } label: { Label("上一级", systemImage: "arrow.turn.up.left") }
                     .disabled(files.busy)
             }
-            if files.items.isEmpty && !files.busy {
+            if items.isEmpty && !files.busy {
                 Text("此文件夹为空").foregroundStyle(.secondary)
+            } else if filter.requestID != nil {
+                ProgressView("正在筛选")
+            } else if !items.isEmpty && filter.rows.isEmpty {
+                Text("没有匹配项").foregroundStyle(.secondary)
             } else {
-                ForEach(files.items.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { item in
+                ForEach(filter.rows) { item in
                     row(item)
                 }
             }
         } header: {
             HStack {
-                Text("\(files.items.count) 项")
-                Spacer()
-                if !files.items.isEmpty {
-                    TextField("筛选当前目录", text: $query)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .multilineTextAlignment(.trailing).textCase(nil)
-                    if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("清空筛选") }
-                }
+                Text("\(items.count) 项")
+                Spacer(minLength: 0)
+                    .anchorPreference(key: FilterBounds.self, value: .bounds) { items.isEmpty ? nil : $0 }
             }
         } footer: {
             VStack(alignment: .leading, spacing: 5) {
                 if files.skipped > 0 { Text("已隐藏 \(files.skipped) 个不受支持的链接、受保护目录或特殊文件。") }
                 Text("右上角可从链接下载文件或修复字体。点 EXE 可选择运行一次，长按文件或点右侧菜单查看更多操作。")
+            }
+        }
+    }
+
+    private struct FilterBounds: PreferenceKey {
+        static var defaultValue: Anchor<CGRect>? { nil }
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+            value = nextValue() ?? value
+        }
+    }
+
+    private struct FilterField: View {
+        @Bindable var filter: DeckFileFilter
+
+        var body: some View {
+            HStack {
+                TextField("筛选当前目录", text: $filter.query)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .multilineTextAlignment(.trailing).textCase(nil)
+                if !filter.query.isEmpty {
+                    Button { filter.query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("清空筛选")
+                }
             }
         }
     }
