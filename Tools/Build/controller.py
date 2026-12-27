@@ -114,8 +114,9 @@ def settings(read,files,replace,section):
         // A rule's detail uses ordinary cards and keeps their visual order.
         selected == .recommended && order.first == BCDSettingsID.control(.recommended, "search")
     }
-    private func retainsRule(_ id:String) -> Bool {
-        recommendedList && id.hasPrefix(BCDSettingsID.control(.recommended, "rule.")) && order.contains(id)
+    private func retainsLazyRow(_ id:String) -> Bool {
+        if selected == .all { return id.hasPrefix(BCDConfigRow.focusID("")) && order.contains(id) }
+        return recommendedList && id.hasPrefix(BCDSettingsID.control(.recommended, "rule.")) && order.contains(id)
     }
     // Virtualized pages publish an explicit order including unmaterialized rows.
     // Ordinary cards use laid-out frames, unaffected by nested subview groups.
@@ -138,7 +139,7 @@ def settings(read,files,replace,section):
     }''')
     patch('        self.close = close\n        focus.steer', '''        self.close = close
         if !retainsDetail { focus.openLayer("settings.") }
-        focus.retainsRow = { [weak self] id in self?.retainsRule(id) == true }
+        focus.retainsRow = { [weak self] id in self?.retainsLazyRow(id) == true }
         focus.steer''')
     patch('        focus.steer = nil\n        focus.setHandlers([])','''        focus.steer = nil
         focus.retainsRow = nil
@@ -147,7 +148,7 @@ def settings(read,files,replace,section):
         if !retainsDetail { focus.closeLayer("settings.") }''')
     patch('''        order = ids
         guard focusFirst, let first = ids.first else { return }''','''        // A filter or the detail page can remove a recycled row without another onDisappear.
-        if let focus, let id = focus.focused, retainsRule(id), !ids.contains(id) {
+        if let focus, let id = focus.focused, retainsLazyRow(id), !ids.contains(id) {
             focus.focused = nil
         }
         order = DeckFocusLayout.unique(ids)
@@ -224,11 +225,16 @@ def settings(read,files,replace,section):
                     guard !Task.isCancelled,model.selected == section else {return}
                     model.orderChanged([])
                 }''')
-    patch('            .onPreferenceChange(BCDSettingsOrderKey.self) { ids in','''            .onScrollPhaseChange { _,phase in if phase == .interacting { focus.touched() } }
+    patch('            .onPreferenceChange(BCDSettingsOrderKey.self) { ids in','''            .onScrollPhaseChange { _,phase in
+                if phase == .interacting { focus.touched() }
+                // Recheck the final target after overlapping scrolls recycle variable-height rows.
+                if phase == .idle, section == .all { keepRingInView(proxy) }
+            }
             .onPreferenceChange(BCDSettingsOrderKey.self) { ids in''')
-    patch('        let anchor: UnitPoint','''        // A queued layout correction may belong to a previous row or the rule detail.
-        if section == .recommended {
-            guard model.selected == section, focus.controllerActive, focus.focused == id, model.order.contains(id) else { return }
+    patch('        let anchor: UnitPoint','''        // A queued layout correction may belong to a previous row or page.
+        if section == .all || section == .recommended {
+            guard model.selected == section, focus.controllerActive, focus.focused == id, model.order.contains(id),
+                  focus.ownsLayer("settings.") || focus.ownsRoot("settings.") else { return }
         }
         let anchor: UnitPoint''')
     s=read(unit)
