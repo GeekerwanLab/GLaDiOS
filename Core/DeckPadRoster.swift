@@ -28,12 +28,23 @@ struct DeckPadRoster<Device: AnyObject, Profile: AnyObject> {
             pending.append((joining, true, now + 1))
         }
         var current: [Attachment] = []
+        // Until all joins are visible, keep surviving pads in their previous
+        // order. A repeated notification or a later pad appearing first in
+        // the list should not change players. New pads follow the survivors.
+        if pending.contains(where: { $0.connected }) {
+            for (device, _) in entries {
+                let event = pending.first { $0.device === device }
+                guard event?.connected ?? listed(device) else { continue }
+                current.append((device, profile(device)))
+            }
+        }
         for device in devices {
             if pending.contains(where: { !$0.connected && $0.device === device }) ||
                 current.contains(where: { $0.device === device }) { continue }
             current.append((device, profile(device)))
         }
         for event in pending where event.connected {
+            if current.contains(where: { $0.device === event.device }) { continue }
             current.append((event.device, profile(event.device)))
         }
         guard !current.elementsEqual(entries, by: {
