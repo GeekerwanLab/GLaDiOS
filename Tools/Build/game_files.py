@@ -38,7 +38,88 @@ def install_native(app):
         file.write_text(text)
 
 
+def _integrate_library_batch(replace):
+    # Zero means there was nothing new. A failed library save sets the existing
+    # error and passes nil to both callers, including the picker behind a sheet.
+    anchor = '    func save(_ entry: LibraryEntry) {'
+    replace('Library', anchor, '''    @MainActor
+    func saveScannedGames(_ found: [LibraryEntry]) -> Int? {
+        guard !found.isEmpty else { return 0 }
+        var known = Set(entries.map { $0.relativePath.lowercased() })
+        let additions = found.filter { known.insert($0.relativePath.lowercased()).inserted }
+        guard !additions.isEmpty else { return 0 }
+        guard !readOnly else {
+            error = "GLaDiOS could not read the library file. Keep a copy or fix it before you change anything."
+            return nil
+        }
+        var next = entries
+        next.reserveCapacity(entries.count + additions.count)
+        for var entry in additions {
+            GameRecommendations.prepare(&entry, new: true)
+            next.append(entry)
+        }
+        return persist(next) ? additions.count : nil
+    }
+
+''' + anchor)
+    replace('LibraryBCD', 'static func run(done: @escaping (Int) -> Void)',
+            'static func run(done: @escaping (Int?) -> Void)')
+    replace('LibraryBCD', '''            DispatchQueue.main.async {
+                let model = LibraryModel.shared
+                let known = Set(model.entries.map { $0.relativePath.lowercased() })
+                var added = 0
+                for entry in found where !known.contains(entry.relativePath.lowercased()) {
+                    model.save(entry)
+                    added += 1
+                }''', '''            DispatchQueue.main.async { [found] in
+                guard let added = LibraryModel.shared.saveScannedGames(found) else { done(nil); return }''')
+    replace('BCDAddGame', 'func addEveryGame() async -> Int', 'func addEveryGame() async throws -> Int')
+    replace('BCDAddGameLive', '''    func addEveryGame() async -> Int {
+        await withCheckedContinuation { done in
+            BCDLibraryImport.run { added in done.resume(returning: added) }''',
+            '''    func addEveryGame() async throws -> Int {
+        try await withCheckedThrowingContinuation { done in
+            BCDLibraryImport.run { added in
+                if let added { done.resume(returning: added) }
+                else {
+                    let message = LibraryModel.shared.error ?? "GLaDiOS couldn't add the game to the library."
+                    done.resume(throwing: BCDGameError(message))
+                }
+            }''')
+    # Leaving the picker detaches its UI, not the library import. A later
+    # picker can own the same focus layer when the old scan finishes.
+    replace('BCDAddGame', '    @State private var busy = false',
+            '''    @State private var batchID: UUID?
+    private var busy: Bool { batchID != nil }''')
+    replace('BCDAddGame', '        .onDisappear { focus.closeLayer(Self.layer) }',
+            '''        .onDisappear {
+            if busy { batchID = nil; everyGame = nil }
+            focus.closeLayer(Self.layer)
+        }''')
+    replace('BCDAddGame', '        busy = true',
+            '''        let id = UUID()
+        batchID = id''')
+    replace('BCDAddGame', '''            let count = await backend.addEveryGame()
+            busy = false''', '''            let count: Int
+            do { count = try await backend.addEveryGame() }
+            catch {
+                guard batchID == id else { return }
+                batchID = nil
+                everyGame = error.localizedDescription
+                return
+            }
+            guard batchID == id else { return }
+            batchID = nil''')
+    # A successful scan can finish after the user opened a folder or a program.
+    replace('BCDAddGame', '            load(folder)\n        }\n    }',
+            '            if folder.isEmpty, picked == nil, problem == nil, focus.ownsLayer(Self.layer) { load(folder) }\n        }\n    }')
+    replace('BCDSettingsLive', '            self?.addingGames = false',
+            '''            self?.addingGames = false
+            guard let added else { self?.addGamesMessage = LibraryModel.shared.error; return }''')
+
+
 def integrate(replace):
+    _integrate_library_batch(replace)
     # Reuse the existing bounded PE reader with an already validated fd.
     anchor = '        defer { try? h.close() }\n        func read(_ offset: UInt64, _ count: Int) -> Data {'
     replace('BCDGraphicsScan', anchor, '''        defer { try? h.close() }
