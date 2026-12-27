@@ -86,9 +86,7 @@ import MetalFX
         let file = GameProfile(windowsPath: entry.windowsPath)
         do {
             guard let url = file.url else { throw DeckFXWriteError.unavailable }
-            let text = try DeckFXFile.load(url)
-            let updated = mode.updating(text, global: MadeiraConfig.all())
-            if text != updated { try Data(updated.utf8).write(to: url, options: .atomic) }
+            try DeckFXFile.write(url, frameMode: mode, global: MadeiraConfig.all())
         } catch {
             LibraryModel.shared.error = "无法保存帧生成设置，请检查可用存储空间。"
             return false
