@@ -58,7 +58,9 @@ import Observation
         precondition(hub.results.first === card)
         game.store = .local
         hub.progress(game)
+        precondition(card.game.store == .steam)
         load()
+        precondition(hub.item(game.id) === card && card.game == game)
         precondition(hub.results.isEmpty && hub.indexOfSteam(42) == nil && hub.sources == [.local, .steam])
         game.store = .steam
         load()
@@ -98,10 +100,29 @@ import Observation
         hub.load([empty, local, game, game, other], differences: [])
         precondition(hub.total == 2 && hub.item("") == nil && card.game == local)
         precondition(hub.indexOfSteam(42) == 2 && hub.indexOfSteam(7) == 4)
+
+        // The transfer offset belongs to a different store than the visible card.
+        var tick = game
+        tick.state = .downloading(progress: 0.5)
+        hub.progress(tick)
+        precondition(card.game == local && hub.indexOfSteam(42) == 2)
+        tick.store = .epic
+        hub.progress(tick)
+        precondition(card.game == local)
+        tick.store = .local
+        tick.id = "missing"
+        hub.progress(tick)
+        precondition(card.game == local && hub.item(tick.id) == nil)
+        tick.id = local.id
+        hub.progress(tick)
+        precondition(card.game == tick && hub.item(other.id)?.game == other)
+
         hub.load([local, other], differences: [])
         precondition(hub.indexOfSteam(42) == nil && hub.indexOfSteam(7) == 1)
         hub.load([other, game], differences: [])
         precondition(hub.item(game.id) === card && hub.indexOfSteam(42) == 1 && hub.indexOfSteam(7) == 0)
+        hub.progress(local)
+        precondition(card.game == game)
         hub.load([other, other], differences: [])
         precondition(hub.item(game.id) == nil && hub.indexOfSteam(42) == nil && hub.total == 1)
 
