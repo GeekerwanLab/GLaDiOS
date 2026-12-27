@@ -63,7 +63,9 @@ static NSView *mouseTarget(NSView *view, NSPoint point) {
 // Keep the relative trackpad for gameplay. A launcher button, like its
 // neighboring native UIKit controls, should respond directly under a finger.
 BOOL DeckModalTouch(NSWindow *window) {
-    return window && window == NSApp.modalWindow && window == NSApp.keyWindow;
+    // The standalone host without the launcher adapters has no modal sessions.
+    return window && [NSApp respondsToSelector:@selector(modalWindow)] &&
+        window == NSApp.modalWindow && window == NSApp.keyWindow;
 }
 
 BOOL DeckHandlePointer(NSWindow *window, NSEvent *event) {

@@ -56,8 +56,10 @@ static void attach(NSView *view, NSView *parent, CGRect frame, BOOL flipped) {
 }
 int main(void) {
     @autoreleasepool {
-        NSApp = [NSApplication new];
         NSWindow *window = [NSWindow new];
+        NSApp = (NSApplication *)(id)[NSObject new];
+        assert(!DeckModalTouch(window));
+        NSApp = [NSApplication new];
         NSApp.keyWindow = window;
         NSView *root = [NSView new], *label = [NSView new];
         Button *button = [Button new];

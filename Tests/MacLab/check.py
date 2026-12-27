@@ -87,7 +87,14 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
         for mode in ("enabled", "disabled"):
             execute("spans", mode)
 
+        # The standalone default host builds without the optional launcher.
+        # Check the actual generated viewport before and after adding it.
+        appkit = ["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios18.0",
+                  "-fsyntax-only", "-fobjc-arc", "-Itranslation/AppKit", "-Itranslation/AKSupport",
+                  "-Wno-deprecated-declarations", "translation/AppKit/AppKit.m", "translation/AppKit/DeckViews.m"]
+        subprocess.run(appkit, cwd=source, check=True)
         prepare.configure_bg3(source)
+        subprocess.run(appkit, cwd=source, check=True)
         subprocess.run(common + ["-fobjc-arc", "-Itranslation/Metal", "-framework", "Foundation",
                        "-framework", "Metal", "translation/Metal/LibraryContainer.m",
                        str(ROOT / "Tests/MacLab/ShaderFiles.m"), "-Wl,-export_dynamic", "-o", "shaders"],
