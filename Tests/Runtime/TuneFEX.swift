@@ -7,11 +7,63 @@ extension SessionTrial {
     static var fexBuild: String?
     static var fexSeries: String?
 
+    // A fresh host process simulates launch defaults before any Wine session.
+    static func inheritedFEX() throws {
+        let supplied = [
+            "GLADIOS_FEX_SCALAR": "0", "GLADIOS_FEX_SIMD": "", "GLADIOS_FEX_BITFIELDS": "01",
+            "GLADIOS_FEX_LEA": "1", "gladios_fex_Lea": "+0", "gLaDios_fex_setcc": "false",
+            "GLADIOS_FEX_BRANCH_MOVES_EXTRA": "1"
+        ]
+        for (name, value) in supplied { setenv(name, value, 1) }
+        DeckFEXOptions.captureInheritedEnvironment()
+        fexBuild = "standard"
+        fexSeries = DeckTuneFEX.reviewedSeries
+        precondition(Set(DeckTuneFEX.allCases.map(\.key)) == DeckFEXOptions.keys)
+        let available = DeckTuneLive.fexChoices(entry)!
+        precondition(available.available == [.branchMoves] && available.inherited != nil)
+        var wow = entry
+        wow.bits = 32
+        precondition(DeckTuneLive.fexChoices(wow)?.available.isEmpty == true)
+
+        // A completed or failed launch may have exported every switch. Neither
+        // residue nor cleanup should change what the UI offers on a retry.
+        for control in DeckFEXOptions.controls { setenv(control.name, "1", 1) }
+        DeckFEXOptions.captureInheritedEnvironment()
+        precondition(DeckTuneLive.fexChoices(entry) == available)
+        DeckFEXOptions.restoreEnvironment()
+        precondition(DeckTuneLive.fexChoices(entry) == available)
+        for (name, value) in supplied { precondition(String(cString: getenv(name)) == value) }
+        precondition(getenv("GLADIOS_FEX_BRANCH_MOVES") == nil && getenv("GLADIOS_FEX_SETCC") == nil)
+
+        // A trial approved before the launcher took control must be blocked at
+        // export as well as in the UI. A free key still works in this process.
+        try Data(own.utf8).write(to: GameProfile(windowsPath: path).url!)
+        let base = try session(40, expects: [])
+        let enabled = try file.change(.toggle, expecting: base.revision)
+        let old = DeckTuneFEX.Context(build: fexBuild, series: fexSeries, bits: 64, keys: [],
+                                      inherited: available.inherited)!
+        for option in DeckTuneFEX.allCases {
+            var saved = enabled
+            saved.change(.startFEX(option, old))
+            saved.fex?.baseline = base.baseline
+            saved.change(.approveFEX(saved.fex!.descriptor))
+            precondition(saved.fex?.approved == true)
+            try JSONEncoder().encode(saved).write(to: file.url, options: .atomic)
+            let run = DeckTuneLive.prepare(entry, state: AutoTune.state(path), blockedKeys: [])!.run
+            let free = option == .branchMoves
+            precondition(run.lines == (free ? [option.line] : []))
+            precondition((run.blocked == nil) == free)
+        }
+        print("PASS: inherited FEX settings, explicit zero, empty, aliases, cleanup and stale approvals")
+    }
+
     static func fexExperiments() throws {
-        let series = String(repeating: "a", count: 64)
+        let series = DeckTuneFEX.reviewedSeries
         defer { fexBuild = nil; fexSeries = nil; AutoTune.reset(path) }
         precondition(DeckTuneLive.fexChoices(entry) == nil)
         fexBuild = "standard"
+        precondition(DeckTuneLive.fexChoices(entry) == nil)
+        fexSeries = String(repeating: "a", count: 64)
         precondition(DeckTuneLive.fexChoices(entry) == nil)
         fexSeries = series
         fexBuild = "experimental"
@@ -23,6 +75,13 @@ extension SessionTrial {
                      GameProfile.directory!.standardizedFileURL.path && !MadeiraConfig.present)
         try Data("\u{FEFF}env.GLADIOS_FEX_SIMD = 1\r\nenv.GLADIOS_FEX_SIMD = 0\r\n".utf8).write(to: global)
         precondition(DeckTuneLive.fexChoices(entry)?.available.contains(.simd) == false)
+        try Data("# line\renv. GLADIOS_FEX_SIMD =\r# env.GLADIOS_FEX_SETCC = 1".utf8).write(to: global)
+        let config = GameProfile(windowsPath: path).url!
+        try Data((own + "env.\tGLADIOS_FEX_LEA = +0\r").utf8).write(to: config)
+        var special = entry
+        special.gameConfigText = "# entry\u{2028}ENV.gladios_fex_scalar = false"
+        precondition(DeckTuneLive.fexChoices(special)?.available == [.bitfields, .branchMoves, .setCC])
+        try Data(own.utf8).write(to: config)
         try FileManager.default.removeItem(at: global)
         AutoTune.save(AutoTuneState(kept: ["env.GLADIOS_FEX_LEA = 0"]), path)
         precondition(DeckTuneLive.fexChoices(entry)?.available.contains(.lea) == false)

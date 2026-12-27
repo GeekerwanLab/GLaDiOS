@@ -228,7 +228,7 @@ struct DeckTunePanel: View {
                 }
             }
             if context.available.count != DeckTuneFEX.allCases.filter({ $0.supports(context.bits) }).count {
-                note("已跳过全局设置、游戏配置、推荐或兼容性修复指定的项目。")
+                note("已跳过启动环境、全局设置、游戏配置、推荐或兼容性修复指定的项目。")
             }
         }
     }

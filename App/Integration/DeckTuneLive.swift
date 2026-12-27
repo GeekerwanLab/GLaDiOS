@@ -62,10 +62,9 @@ enum DeckTuneLive {
         // need not change the performance sidecar or the temporary file.
         func stillCurrent() -> Bool {
             guard let request = launch.plan.run.fex else { return true }
-            guard MadeiraConfig.parse(entry.gameConfigText ?? "").keys.allSatisfy({
-                $0.lowercased() != request.option.key.lowercased()
-            }), let checked = prepare(launch.entry, state: AutoTune.state(entry.windowsPath),
-                                     blockedKeys: AutoTune.userKeys(launch.entry)) else { return false }
+            guard !fexKeys(in: entry.gameConfigText ?? "").contains(request.option.key),
+                  let checked = prepare(launch.entry, state: AutoTune.state(entry.windowsPath),
+                                        blockedKeys: AutoTune.userKeys(launch.entry)) else { return false }
             return checked.run.profile == launch.plan.run.profile && checked.run.fex == request
         }
         if allow, matches, !overlay || stillExported(launch.text), stillCurrent() {
@@ -112,24 +111,59 @@ enum DeckTuneLive {
         state.candidate != nil || !["ok", "found", "baseline"].contains(state.status)
     }
 
-    private static func translator(_ entry: LibraryEntry, keys: Set<String>) -> DeckTuneFEX.Context? {
+    // WineProcessBridge splits on every newline and trims the name after
+    // "env.". Keep these aliases out of trials even when the settings UI
+    // parses the assignment differently (for example a CR-only config).
+    private static func fexKeys(in text: String) -> Set<String> {
+        var keys = Set<String>()
+        for raw in MadeiraConfig.profileBody(text).components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.prefix(4).lowercased() == "env.", let eq = line.firstIndex(of: "=") else { continue }
+            let name = line[..<eq].dropFirst(4).trimmingCharacters(in: .whitespaces)
+            let key = "env." + name.uppercased()
+            if DeckFEXOptions.keys.contains(key) { keys.insert(key) }
+        }
+        return keys
+    }
+
+    private static func protectedFEXKeys(_ entry: LibraryEntry, state: AutoTuneState) -> Set<String> {
+        var keys = DeckFEXOptions.inheritedKeys
+        keys.formUnion(fexKeys(in: entry.gameConfigText ?? ""))
+        keys.formUnion(fexKeys(in: GameProfile(windowsPath: entry.windowsPath).text))
+        for line in state.layerLines { keys.formUnion(fexKeys(in: line)) }
+        if MadeiraConfig.present {
+            guard let url = MadeiraConfig.url, let data = try? Data(contentsOf: url) else { return DeckFEXOptions.keys }
+            keys.formUnion(fexKeys(in: String(decoding: data, as: UTF8.self)))
+        }
+        return keys
+    }
+
+    // An inherited sibling switch can change between the control and a
+    // later trial. Remember its effective setting only in the experiment.
+    private static let inheritedFEX: UInt64? = {
+        let keys = DeckFEXOptions.inheritedKeys
+        guard !keys.isEmpty else { return nil }
+        let states = keys.sorted().map { $0 + (DeckFEXOptions.inheritedEnabledKeys.contains($0) ? "=1" : "=0") }
+        return LibraryPrefs.stableHash(states.joined(separator: "\n"))
+    }()
+
+    private static func translator(_ entry: LibraryEntry, state: AutoTuneState,
+                                   keys: Set<String> = []) -> DeckTuneFEX.Context? {
         #if targetEnvironment(simulator)
         return nil
         #else
         return DeckTuneFEX.Context(build: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String,
                                    series: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXSeries") as? String,
-                                   bits: entry.bits, keys: keys)
+                                   bits: entry.bits, keys: keys.union(protectedFEXKeys(entry, state: state)),
+                                   inherited: inheritedFEX)
         #endif
     }
 
     static func fexChoices(_ entry: LibraryEntry) -> DeckTuneFEX.Context? {
-        guard translator(entry, keys: []) != nil else { return nil }
+        guard eligible(entry) else { return nil }
         let state = AutoTune.state(entry.windowsPath)
-        guard eligible(entry), !waitingForRepair(state) else { return nil }
-        var keys = AutoTune.userKeys(entry)
-        keys.formUnion(MadeiraConfig.parse(GameProfile(windowsPath: entry.windowsPath).text).keys)
-        keys.formUnion(state.layerLines.map(AutoTuneRules.key))
-        return translator(entry, keys: keys)
+        guard !waitingForRepair(state) else { return nil }
+        return translator(entry, state: state)
     }
 
     static func prepare(_ entry: LibraryEntry, state: AutoTuneState, blockedKeys: Set<String>) -> DeckTuneStore.Preparation? {
@@ -172,7 +206,7 @@ enum DeckTuneLive {
         }
         do {
             return try file.prepare(profile, ask: AutoTuneAsk.on, repair: repair, blocked: blocked,
-                                    translator: translator(entry, keys: keys))
+                                    translator: translator(entry, state: state, keys: keys))
         } catch {
             LogStore.shared.log("[autotune] performance record unavailable; no performance settings exported", level: .error)
             return nil

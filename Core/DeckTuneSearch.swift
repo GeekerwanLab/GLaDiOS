@@ -172,7 +172,7 @@ struct DeckTuneSearch: Codable, Equatable {
             guard canSelectFEX, context.bits == profile?.bits, context.available.contains(option) else { return }
             hold = true
             pausedByFEX = true
-            fex = DeckTuneFEX.Experiment(option: option, series: context.series)
+            fex = DeckTuneFEX.Experiment(option: option, series: context.series, inherited: context.inherited)
         case .approveFEX(let request):
             guard enabled, activeRun == nil, request.stage.isTest, fex?.descriptor == request else { return }
             fex?.approved = true

@@ -206,6 +206,11 @@ struct LogStore {
     static func main() throws {
         defaults.setVolatileDomain([AutoTune.globalKey: true, AutoTuneAsk.key: false], forName: UserDefaults.argumentDomain)
         precondition(AutoTune.enabled)
+        for name in ProcessInfo.processInfo.environment.keys where DeckFEXOptions.keys.contains("env." + name.uppercased()) {
+            unsetenv(name)
+        }
+        if CommandLine.arguments.last == "inherited" { try inheritedFEX(); return }
+        DeckFEXOptions.captureInheritedEnvironment()
         receipts()
         var installer = entry
         installer.windowsPath = #"C:\setup.exe"#

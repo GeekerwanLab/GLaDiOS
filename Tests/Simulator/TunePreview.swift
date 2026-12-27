@@ -12,7 +12,7 @@ import Foundation
 
     static var fexContext: DeckTuneFEX.Context? {
         guard scenario == "tuningFEX" || scenario == "tuningFEX32" else { return nil }
-        return DeckTuneFEX.Context(build: "standard", series: String(repeating: "a", count: 64),
+        return DeckTuneFEX.Context(build: "standard", series: DeckTuneFEX.reviewedSeries,
                                    bits: bits, keys: [])
     }
 

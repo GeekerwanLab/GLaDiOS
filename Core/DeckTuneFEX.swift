@@ -36,18 +36,25 @@ enum DeckTuneFEX: String, CaseIterable, Codable {
         }
     }
 
+    // Only this reviewed series has the option set and module diagnostics
+    // understood by the manual trials. Unknown builds keep ordinary tuning.
+    static let reviewedSeries = "ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6"
+
     struct Context: Equatable {
         let bits: Int
         let series: String
         let available: [DeckTuneFEX]
+        let inherited: UInt64?
 
-        init?(build: String?, series: String?, bits: Int, keys: Set<String>) {
-            guard build == "standard", let series, series.utf8.count == 64,
-                  series.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+        // Defer the configuration reads until the bundled translator is known.
+        init?(build: String?, series: String?, bits: Int, keys: @autoclosure () -> Set<String>,
+              inherited: UInt64? = nil) {
+            guard build == "standard", let series, series == DeckTuneFEX.reviewedSeries,
                   bits == 32 || bits == 64 else { return nil }
             self.series = series
             self.bits = bits
-            let taken = Set(keys.map { $0.lowercased() })
+            self.inherited = inherited
+            let taken = Set(keys().map { $0.lowercased() })
             available = DeckTuneFEX.allCases.filter { $0.supports(bits) && !taken.contains($0.key.lowercased()) }
         }
     }
@@ -78,6 +85,7 @@ enum DeckTuneFEX: String, CaseIterable, Codable {
     struct Experiment: Codable, Equatable {
         let option: DeckTuneFEX
         let series: String
+        let inherited: UInt64?
         var approved = false
         var baseline: DeckTuneSample?
         var first: DeckTuneSample?
@@ -87,7 +95,7 @@ enum DeckTuneFEX: String, CaseIterable, Codable {
 
         func valid(in context: Context?, search: DeckTuneSearch) -> Bool {
             guard let context, context.bits == search.profile?.bits, context.series == series,
-                  context.available.contains(option), (0...1).contains(misses),
+                  context.inherited == inherited, context.available.contains(option), (0...1).contains(misses),
                   search.hold, search.reference != nil, !search.capped,
                   search.choice == nil, search.confirmation == nil, search.approved == nil else { return false }
             guard let baseline else { return winner == nil && first == nil }
