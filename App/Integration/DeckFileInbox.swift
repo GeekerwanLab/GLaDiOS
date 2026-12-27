@@ -37,6 +37,7 @@ final class DeckPickedFile: Identifiable, Sendable {
     var open = false
 
     func receive(_ url: URL) {
+        guard !items.contains(where: { $0.url == url }) else { return }
         guard url.isFileURL, items.count < 32, (try? DeckFilePath.component(url.lastPathComponent)) != nil,
               ["zip","7z","exe","xdelta","xdelta3","vcdiff","ttf","ttc","otf"].contains(url.pathExtension.lowercased()) else {
             message = "请在游戏详情的「管理游戏文件」里直接选择要导入的文件。"
@@ -48,7 +49,6 @@ final class DeckPickedFile: Identifiable, Sendable {
             message = "系统未授予读取权限。请打开游戏详情，点「管理游戏文件 → 导入文件」。"
             return
         }
-        guard !items.contains(where: { $0.url == url }) else { return }
         items.append(file)
         if !open { message = "收到 \(items.count) 个文件。请在游戏库选择已安装的 Windows 游戏，打开「管理游戏文件」，进入目标文件夹后点「导入分享文件」。" }
     }
