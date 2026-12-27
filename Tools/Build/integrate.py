@@ -108,6 +108,51 @@ replace('SteamGames', search, '''        return byID
 
     static func sortedItems(_ byID: [Int: Item], search: String) -> [Item] {
 ''' + search)
+# Old Steam entries can hold a previous catalog title. Only an explicit
+# rename overrides localization. Choosing the current catalog name resets it.
+replace('Library', '    var steamAppID: Int?', '''    var steamAppID: Int?
+    var hasCustomSteamTitle: Bool?''')
+replace('BCDLiveStore', '    private var lastSteamNames:', '    private(set) var lastSteamNames:')
+replace('BCDGamePageLive', '                change(game) { $0.title = name }',
+        '''                change(game) { entry in
+                    if let id = entry.steamAppID, name != entry.title {
+                        entry.hasCustomSteamTitle = name == BCDLiveStore.shared.lastSteamNames[id] ? nil : true
+                    }
+                    entry.title = name
+                }''')
+replace('BCDLiveStore',
+        '        game.searchAliases = BCDSteamNames.aliases(item.id,raw:item.owned?.name,installed:installed?.name,alternate:entry?.title)',
+        '''        var alternate = entry?.title
+        if let entry, entry.hasCustomSteamTitle == true {
+            game.title = entry.title
+            alternate = item.name
+        }
+        game.searchAliases = BCDSteamNames.aliases(item.id, raw: item.owned?.name, installed: installed?.name, alternate: alternate)''')
+# A catalog refresh can change setting.value while the text field keeps
+# its draft. An unchanged draft must not become a custom Steam title.
+replace('BCDGamePage', 'BCDGameTextPage(setting: setting, prompt: prompt,',
+        '''BCDGameTextPage(setting: setting, prompt: prompt,
+                                    steamTitle: game.store == .steam && id == "title",''')
+replace('BCDGamePage', '    @State private var draft: String\n',
+        '    @State private var draft: String\n    @State private var originalSteamTitle: String?\n')
+replace('BCDGamePage', '    init(setting: BCDGameSetting, prompt: String, save:',
+        '    init(setting: BCDGameSetting, prompt: String, steamTitle: Bool, save:')
+replace('BCDGamePage', '''        _draft = State(initialValue: setting.value)
+    }''', '''        _draft = State(initialValue: setting.value)
+        _originalSteamTitle = State(initialValue: steamTitle ? setting.value : nil)
+    }
+
+    private func commit() {
+        let trim = CharacterSet.whitespacesAndNewlines
+        if let originalSteamTitle, draft.trimmingCharacters(in: trim) == originalSteamTitle.trimmingCharacters(in: trim) {
+            cancel()
+        } else {
+            save(draft)
+        }
+    }''')
+replace('BCDGamePage', 'Button("Save") { save(draft) }', 'Button("Save", action: commit)')
+replace('BCDGamePage', '.bcdFocusable("game.panel.save", cornerRadius: 27) { save(draft) }',
+        '.bcdFocusable("game.panel.save", cornerRadius: 27, action: commit)')
 replace('BCDLiveStore','    let store = BCDStore()', '''    let store = BCDStore()
     private let deckBadges = DeckSteamBadges()
     private var deckOrder = DeckSteamOrder()''')
