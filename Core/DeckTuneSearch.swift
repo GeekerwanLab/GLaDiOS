@@ -15,8 +15,10 @@ struct DeckTuneRun: Codable, Equatable {
     let repair: Bool
     let blocked: String?
     var rejectedByPlayer: Bool?
-    var applied: [DeckTuneOption] { kept + [trial].compactMap { $0 } }
-    var lines: [String] { applied.map(\.line) }
+    var fex: DeckTuneFEX.Request?
+    var options: [DeckTuneOption] { kept + [trial].compactMap { $0 } }
+    var applied: [String] { options.map(\.line) + (fex?.lines ?? []) }
+    var lines: [String] { applied }
 }
 
 struct DeckTuneEvent: Codable, Equatable, Identifiable {
@@ -48,7 +50,9 @@ struct DeckTuneEvent: Codable, Equatable, Identifiable {
     let sample: DeckTuneSample?
     let reference: DeckTuneSample?
 
-    var title: String { trial?.title ?? (applied.isEmpty ? "原配置" : "已验证组合") }
+    var fex: DeckTuneFEX.Request?
+    var lines: [String] { applied.map(\.line) + (fex?.lines ?? []) }
+    var title: String { fex?.title ?? trial?.title ?? (applied.isEmpty ? "原配置" : "已验证组合") }
     var delta: String? {
         guard let reference else { return nil }
         return sample?.difference(from: reference)
@@ -77,10 +81,18 @@ struct DeckTuneSearch: Codable, Equatable {
     var history: [DeckTuneEvent] = []
     var revision: UUID?
     var inFlight: UUID?
+    var fex: DeckTuneFEX.Experiment?
+    var fexHistory: [DeckTuneEvent]?
+
+    var activeRun: UUID? { inFlight ?? fex?.running }
+    var records: [DeckTuneEvent] {
+        guard let fexHistory else { return history }
+        return Array((history + fexHistory).sorted { $0.date < $1.date }.suffix(Self.historyLimit))
+    }
 
     var kept: [DeckTuneOption] { wins.map(\.option) }
     var reference: DeckTuneSample? { wins.last?.sample ?? baseline }
-    var latest: DeckTuneEvent? { history.last }
+    var latest: DeckTuneEvent? { records.last }
     var capped: Bool { goal == .speed && reference?.nearCap == true }
     var candidates: [DeckTuneOption] {
         guard let profile, let base = reference, !capped else { return [] }
@@ -99,6 +111,7 @@ struct DeckTuneSearch: Codable, Equatable {
         }
     }
     var next: DeckTuneOption? {
+        guard fex == nil else { return nil }
         let available = candidates
         for option in [confirmation?.option, choice].compactMap({ $0 }) where available.contains(option) {
             return option
@@ -116,6 +129,7 @@ struct DeckTuneSearch: Codable, Equatable {
     /// Keep reports, but never carry wins or approvals into a new baseline.
     mutating func resetSearch() {
         clearPlan()
+        fex = nil
         profile = nil
         baseline = nil
         wins = []
@@ -125,6 +139,12 @@ struct DeckTuneSearch: Codable, Equatable {
 
     /// An unscored overlay must never be silently applied on another launch.
     mutating func abandonTrial() {
+        if fex?.running != nil && inFlight == nil {
+            fex = nil
+            hold = true
+            enabled = false
+            return
+        }
         resetSearch()
         enabled = false
         inFlight = nil
@@ -132,12 +152,31 @@ struct DeckTuneSearch: Codable, Equatable {
 
     enum Action: Equatable {
         case toggle, hold, restart, undo, geometry, skip
+        case startFEX(DeckTuneFEX, DeckTuneFEX.Context), approveFEX(DeckTuneFEX.Request), cancelFEX
         case goal(DeckTuneGoal), source(DeckTuneSample.Source), select(DeckTuneOption)
     }
 
     mutating func change(_ action: Action) {
+        if fex != nil {
+            switch action {
+            case .approveFEX, .cancelFEX, .toggle: break
+            default: return
+            }
+        }
         switch action {
+        case .startFEX(let option, let context):
+            guard canSelectFEX, context.bits == profile?.bits, context.available.contains(option) else { return }
+            hold = true
+            fex = DeckTuneFEX.Experiment(option: option, series: context.series)
+        case .approveFEX(let request):
+            guard enabled, activeRun == nil, request.stage.isTest, fex?.descriptor == request else { return }
+            fex?.approved = true
+        case .cancelFEX:
+            guard fex != nil else { return }
+            fex = nil
+            hold = true
         case .toggle:
+            if fex?.winner == nil { fex = nil }
             enabled.toggle()
             clearPlan()
         case .hold:
@@ -189,10 +228,11 @@ struct DeckTuneSearch: Codable, Equatable {
     /// Called afresh before every export. A profile on disk is evidence about
     /// the past only. Revalidate every key and capability at the point of use.
     mutating func prepare(_ fresh: DeckTuneProfile, ask: Bool, repair: Bool,
-                          blocked: String? = nil, id: UUID = UUID()) -> DeckTuneRun {
+                          blocked: String? = nil, id: UUID = UUID(),
+                          translator: DeckTuneFEX.Context? = nil) -> DeckTuneRun {
         var current = fresh
         var reason = blocked
-        if inFlight != nil {
+        if activeRun != nil {
             abandonTrial()
             reason = "上次性能试验未完成分析，已停用所有性能改动。"
         }
@@ -210,15 +250,30 @@ struct DeckTuneSearch: Codable, Equatable {
             resetSearch()
         }
         profile = current
+        if let plan = fex, !plan.valid(in: translator, search: self) {
+            fex = nil
+            hold = true
+            reason = "FEX 构建或设置已变化，已取消实验。"
+        }
         let mayApply = enabled && !repair && reason == nil
-        let test = mayApply && !hold && (!ask || approved == next) ? next : nil
+        let test = mayApply && fex == nil && !hold && (!ask || approved == next) ? next : nil
         if test != nil { approved = nil }
-        let run = DeckTuneRun(id: id, profile: current, kept: mayApply ? kept : [], trial: test,
+        var run = DeckTuneRun(id: id, profile: current, kept: mayApply ? kept : [], trial: test,
                               source: source, testing: enabled, repair: repair, blocked: reason)
         // Durable at session start. A lost marker or unreadable log cannot
         // silently run a risky candidate over and over on subsequent starts.
-        inFlight = run.applied.isEmpty ? nil : id
-        revision = id
+        if mayApply, let request = fex?.request {
+            run.fex = request
+            fex?.approved = false
+            // A downgraded build ignores the FEX ticket. A different
+            // revision also stops its analyzer from scoring this marker
+            // as an ordinary run with just the previously kept options.
+            fex?.running = id
+            revision = UUID()
+        } else {
+            inFlight = run.applied.isEmpty ? nil : id
+            revision = id
+        }
         return run
     }
 
@@ -227,17 +282,30 @@ struct DeckTuneSearch: Codable, Equatable {
     @discardableResult
     mutating func finish(_ run: DeckTuneRun, sample: DeckTuneSample?, played: Bool,
                          compatible: Bool, verified: Bool, now: Date = Date()) -> DeckTuneEvent? {
-        guard revision == run.id else { return nil }
+        guard (fex?.running ?? revision) == run.id,
+              (run.fex != nil) == (fex?.running != nil) else { return nil }
         revision = UUID()
         inFlight = nil
-        let old = reference
-        let verdict = judge(run, sample: sample, played: played, compatible: compatible, verified: verified)
+        let old = run.fex == nil ? reference : fex?.baseline
+        let verdict: (DeckTuneEvent.Result, String)
+        if let request = run.fex {
+            fex?.running = nil
+            verdict = judgeFEX(request, sample: sample, verified: verified && profile == run.profile,
+                               stable: played && compatible && run.rejectedByPlayer != true)
+        } else {
+            verdict = judge(run, sample: sample, played: played, compatible: compatible, verified: verified)
+        }
         let event = DeckTuneEvent(id: run.id, date: now, resolution: run.profile.resolution, api: run.profile.api,
-                                 applied: run.applied, trial: run.trial, goal: goal, result: verdict.0,
+                                 applied: run.options, trial: run.trial, goal: goal, result: verdict.0,
                                  reason: verdict.1, sample: sample,
-                                 reference: run.trial != nil && played && compatible && run.rejectedByPlayer != true &&
-                                     verdict.0 != .skipped ? old : nil)
-        history = Array((history + [event]).suffix(Self.historyLimit))
+                                 reference: (run.trial != nil || run.fex?.stage.isTest == true) && played &&
+                                     compatible && run.rejectedByPlayer != true && verdict.0 != .skipped ? old : nil,
+                                 fex: run.fex)
+        if run.fex != nil {
+            fexHistory = Array(((fexHistory ?? []) + [event]).suffix(Self.historyLimit))
+        } else {
+            history = Array((history + [event]).suffix(Self.historyLimit))
+        }
         return event
     }
 

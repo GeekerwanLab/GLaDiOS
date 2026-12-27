@@ -58,7 +58,17 @@ enum DeckTuneLive {
         pending = nil
         let overlay = !launch.plan.run.applied.isEmpty
         let matches = launch.entry.windowsPath == entry.windowsPath
-        if allow, matches, !overlay || stillExported(launch.text) {
+        // A config edit while waiting for the asynchronous Dock handoff
+        // need not change the performance sidecar or the temporary file.
+        func stillCurrent() -> Bool {
+            guard let request = launch.plan.run.fex else { return true }
+            guard MadeiraConfig.parse(entry.gameConfigText ?? "").keys.allSatisfy({
+                $0.lowercased() != request.option.key.lowercased()
+            }), let checked = prepare(launch.entry, state: AutoTune.state(entry.windowsPath),
+                                     blockedKeys: AutoTune.userKeys(launch.entry)) else { return false }
+            return checked.run.profile == launch.plan.run.profile && checked.run.fex == request
+        }
+        if allow, matches, !overlay || stillExported(launch.text), stillCurrent() {
             do { return try launch.plan.begin() }
             catch { LogStore.shared.log("[autotune] performance record changed or could not be saved", level: .error) }
         }
@@ -102,6 +112,26 @@ enum DeckTuneLive {
         state.candidate != nil || !["ok", "found", "baseline"].contains(state.status)
     }
 
+    private static func translator(_ entry: LibraryEntry, keys: Set<String>) -> DeckTuneFEX.Context? {
+        #if targetEnvironment(simulator)
+        return nil
+        #else
+        return DeckTuneFEX.Context(build: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String,
+                                   series: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXSeries") as? String,
+                                   bits: entry.bits, keys: keys)
+        #endif
+    }
+
+    static func fexChoices(_ entry: LibraryEntry) -> DeckTuneFEX.Context? {
+        guard translator(entry, keys: []) != nil else { return nil }
+        let state = AutoTune.state(entry.windowsPath)
+        guard eligible(entry), !waitingForRepair(state) else { return nil }
+        var keys = AutoTune.userKeys(entry)
+        keys.formUnion(MadeiraConfig.parse(GameProfile(windowsPath: entry.windowsPath).text).keys)
+        keys.formUnion(state.layerLines.map(AutoTuneRules.key))
+        return translator(entry, keys: keys)
+    }
+
     static func prepare(_ entry: LibraryEntry, state: AutoTuneState, blockedKeys: Set<String>) -> DeckTuneStore.Preparation? {
         let path = entry.windowsPath
         guard eligible(entry), let file = store(path), !AutoTune.analysisPending(path) else { return nil }
@@ -141,7 +171,8 @@ enum DeckTuneLive {
             blocked = "启动时设备温度较高，未加载性能设置。"
         }
         do {
-            return try file.prepare(profile, ask: AutoTuneAsk.on, repair: repair, blocked: blocked)
+            return try file.prepare(profile, ask: AutoTuneAsk.on, repair: repair, blocked: blocked,
+                                    translator: translator(entry, keys: keys))
         } catch {
             LogStore.shared.log("[autotune] performance record unavailable; no performance settings exported", level: .error)
             return nil
@@ -166,7 +197,7 @@ enum DeckTuneLive {
             let event = try file.finish(run, sample: sample, played: report.played, compatible: compatible,
                                         verified: verified)
             if let event {
-                LogStore.shared.log("[autotune] performance \(event.result.rawValue) trial=\(run.trial?.rawValue ?? "-") verified=\(verified)")
+                LogStore.shared.log("[autotune] performance \(event.result.rawValue) trial=\(run.fex?.option.rawValue ?? run.trial?.rawValue ?? "-") verified=\(verified)")
                 DispatchQueue.main.async { NotificationCenter.default.post(name: changed, object: nil) }
             }
             return event

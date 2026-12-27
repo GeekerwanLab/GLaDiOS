@@ -83,20 +83,23 @@ struct LogStore {
 
     static func session(_ fps: Int, expects: [DeckTuneOption], crash: Bool = false, gpuError: Bool = false, rejected: Bool = false,
                         receipts: Bool = true, record: LibraryEntry = entry, loseLog: Bool = false,
-                        profile: String = own) throws -> DeckTuneSearch {
+                        profile: String = own, fex: DeckTuneFEX.Request? = nil,
+                        module: String = "") throws -> DeckTuneSearch {
         unsetenv("MADEIRA_CFG_GAME")
         let layer = AutoTune.exportLayer(for: record)
         for option in DeckTuneOption.allCases {
             precondition((layer[option.key] == option.value) == expects.contains(option), option.line)
         }
+        if let fex { precondition(layer[fex.option.key] == (fex.applies ? "1" : nil)) }
         let prefix = "[bcd] library launch game.exe\nGame is presenting (#1\n[madeira-d3d12] command queue: type 0\n"
-        let echoes = expects.map { AutoTune.echo($0.line) }.joined(separator: "\n")
+        let applied = expects.map(\.line) + (fex?.lines ?? [])
+        let echoes = applied.map(AutoTune.echo).joined(separator: "\n")
         let lines = expects.map(\.receipt).joined(separator: "\n")
-        let data = prefix + echoes + "\n" + (receipts ? lines : "") + "\n" + (gpuError ? "Device error at frame 6\n" : "")
+        let data = prefix + echoes + "\n" + (receipts ? lines : "") + "\n" + module + "\n" + (gpuError ? "Device error at frame 6\n" : "")
         try Data(data.utf8).write(to: LogStore.shared.logFileURL, options: .atomic)
         AutoTune.sessionBegan(record, remember: true, dockWithoutEntry: false)
         if loseLog { try FileManager.default.removeItem(at: LogStore.shared.logFileURL) }
-        precondition(AutoTune.deckRun?.applied == expects)
+        precondition(AutoTune.deckRun?.applied == applied && AutoTune.deckRun?.fex == fex)
         if !expects.isEmpty {
             precondition(String(cString: getenv("MADEIRA_CFG_GAME")) == AutoTune.launchURL!.path)
             precondition(layer["sched-hints"] == "0")
@@ -197,6 +200,7 @@ struct LogStore {
         try Data(own.utf8).write(to: GameProfile(windowsPath: path).url!)
         try preflight()
         try lostLogs()
+        try fexExperiments()
         var state = try session(40, expects: [])
         precondition(state.baseline?.fps == 40 && !state.enabled)
         precondition(state.next == .submission && !state.candidates.contains(.hints))

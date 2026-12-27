@@ -20,7 +20,7 @@ extension DeckTuneRun {
         if profile.bits == 64 {
             items += Self.instructions.map { [Self.host, ",\($0)=1,"] }
         }
-        for option in applied {
+        for option in options {
             items.append([AutoTune.echo(option.line)])
             switch option {
             case .instructions:
@@ -31,6 +31,7 @@ extension DeckTuneRun {
             default: items.append([option.receipt])
             }
         }
+        if let fex { items += FEXSignals(fex, bits: profile.bits).items }
         return items.map { AutoTuneSignal(has: $0, sinceLaunch: true) }
     }
 
@@ -45,10 +46,10 @@ extension DeckTuneRun {
         profile.appleFeatures = Self.instructions.contains { seen([Self.host, ",\($0)=1,"]) }
         // Learn workload hints from an unmodified baseline. A successful
         // section-skip trial directly reduces the old unmap count.
-        if applied.isEmpty && (hits[[Self.unmap]] ?? 0) >= 128 { profile.frequentUnmaps = true }
+        if fex == nil && options.isEmpty && (hits[[Self.unmap]] ?? 0) >= 128 { profile.frequentUnmaps = true }
 
         guard !seen(Self.refusedHelpers), !seen(Self.refusedHints) else { return false }
-        for option in applied {
+        for option in options {
             guard seen([AutoTune.echo(option.line)]) else { return false }
             if option == .instructions {
                 guard Self.instructions.contains(where: {
@@ -56,7 +57,65 @@ extension DeckTuneRun {
                 }) else { return false }
             } else if !seen([option.receipt]) { return false }
         }
+        if let fex { return FEXSignals(fex, bits: profile.bits).matches(hits) }
         return true
+    }
+}
+
+/// Do not combine a request from the game with an activation from another
+/// architecture. The FEX information messages use true/false, the bridge 1/0.
+private struct FEXSignals {
+    let request: DeckTuneFEX.Request
+    let bits: Int
+    let module: String
+    let field: String
+
+    init(_ request: DeckTuneFEX.Request, bits: Int) {
+        self.request = request
+        self.bits = bits
+        let wow = bits == 32
+        switch request.option {
+        case .branchMoves, .setCC: module = "GLaDiOS: branch moves="
+        default: module = wow ? "GLaDiOS: WoW64 bitfields=" : "GLaDiOS: scalar fold="
+        }
+        field = switch request.option {
+        case .scalar: wow ? " scalar=" : "scalar fold="
+        case .simd: " simd="
+        case .bitfields: " bitfields="
+        case .lea: " lea="
+        case .branchMoves: "branch moves="
+        case .setCC: " setcc="
+        }
+    }
+
+    private var echo: String { AutoTune.echo(request.option.line) }
+    private var gameKey: String { String(echo.dropLast()) }
+    private var globalKey: String { "[madeira-env] ml1062 " + String(request.option.key.dropFirst(4)) + "=" }
+    private var requested: String { field + (request.applies ? "true" : "false") }
+    private var opposite: String { field + (request.applies ? "false" : "true") }
+
+    // ARM64EC may disable AFP on a chip that reports hardware support.
+    // WoW64 only clears it on an explicit negative probe.
+    private var probe: String {
+        bits == 32 ? "[WineProc] FEX host feature probe: AFP=" : "FEX: ml1231 iOS ARM64EC host features:"
+    }
+    private var noAFP: String { bits == 32 ? "AFP=0," : " AFP=false (probe " }
+    private var checkAFP: Bool { !request.applies && request.option == .scalar }
+
+    var items: [[String]] {
+        var result = [[gameKey], [echo], [globalKey], [module], [module, requested], [module, opposite]]
+        if checkAFP { result += [[probe], [probe, noAFP]] }
+        return result
+    }
+
+    func matches(_ hits: [[String]: Int]) -> Bool {
+        func count(_ keys: String...) -> Int { hits[keys] ?? 0 }
+        guard request.option.supports(bits), count(globalKey) == 0,
+              count(module) > 0, count(module, requested) == count(module),
+              count(module, opposite) == 0 else { return false }
+        if checkAFP && (count(probe) == 0 || count(probe, noAFP) != count(probe)) { return false }
+        if request.applies { return count(gameKey) == 1 && count(echo) == 1 }
+        return count(gameKey) == 0
     }
 }
 #endif

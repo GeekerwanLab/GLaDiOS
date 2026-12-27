@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+import Foundation
+
+/// These are never DeckTuneOption values. Older builds can ignore the optional
+/// experiment fields without encountering unknown enum cases in their own data.
+enum DeckTuneFEX: String, CaseIterable, Codable {
+    case scalar = "SCALAR", simd = "SIMD", bitfields = "BITFIELDS"
+    case lea = "LEA", branchMoves = "BRANCH_MOVES", setCC = "SETCC"
+
+    var key: String { "env.GLADIOS_FEX_" + rawValue }
+    var line: String { key + " = 1" }
+    func supports(_ bits: Int) -> Bool {
+        bits == 64 || (bits == 32 && (self == .scalar || self == .simd || self == .bitfields))
+    }
+
+    var title: String {
+        switch self {
+        case .scalar: "FEX 标量运算"
+        case .simd: "FEX 向量运算（SIMD）"
+        case .bitfields: "FEX 位域运算"
+        case .lea: "FEX 地址计算（LEA）"
+        case .branchMoves: "FEX 条件复制"
+        case .setCC: "FEX 条件写入（SETcc）"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .scalar: "精简浮点运算后的合并。仅在转译器关闭 AFP 时可用。"
+        case .simd: "简化部分向量重排和比较。"
+        case .bitfields: "合并部分移位和掩码运算。"
+        case .lea: "精简只需要低 32 位的地址计算。"
+        case .branchMoves: "用条件选择替代部分跳转。分支容易预测时可能更慢。"
+        case .setCC: "直接向已清零的寄存器写入条件结果。"
+        }
+    }
+
+    struct Context: Equatable {
+        let bits: Int
+        let series: String
+        let available: [DeckTuneFEX]
+
+        init?(build: String?, series: String?, bits: Int, keys: Set<String>) {
+            guard build == "standard", let series, series.utf8.count == 64,
+                  series.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  bits == 32 || bits == 64 else { return nil }
+            self.series = series
+            self.bits = bits
+            let taken = Set(keys.map { $0.lowercased() })
+            available = DeckTuneFEX.allCases.filter { $0.supports(bits) && !taken.contains($0.key.lowercased()) }
+        }
+    }
+
+    enum Stage: String, Codable {
+        case baseline, trial, confirmation, retained
+        var isTest: Bool { self == .trial || self == .confirmation }
+    }
+
+    struct Request: Codable, Equatable {
+        let option: DeckTuneFEX
+        let stage: Stage
+        let series: String
+        var applies: Bool { stage != .baseline }
+        var lines: [String] { applies ? [option.line] : [] }
+        var title: String {
+            switch stage {
+            case .baseline: option.title + " · 关闭时的对照"
+            case .trial: option.title + " · 首测"
+            case .confirmation: option.title + " · 复测"
+            case .retained: option.title + " · 已保留"
+            }
+        }
+    }
+
+    /// A manual experiment is always the last layer. The existing search and
+    /// its wins stay paused, so no later change can depend on this layer.
+    struct Experiment: Codable, Equatable {
+        let option: DeckTuneFEX
+        let series: String
+        var approved = false
+        var baseline: DeckTuneSample?
+        var first: DeckTuneSample?
+        var winner: DeckTuneSample?
+        var misses = 0
+        var running: UUID?
+
+        func valid(in context: Context?, search: DeckTuneSearch) -> Bool {
+            guard let context, context.bits == search.profile?.bits, context.series == series,
+                  context.available.contains(option), (0...1).contains(misses),
+                  search.hold, search.reference != nil, !search.capped,
+                  search.choice == nil, search.confirmation == nil, search.approved == nil else { return false }
+            guard let baseline else { return winner == nil && first == nil }
+            guard baseline.source == search.source, baseline.exclusion == nil,
+                  !(search.goal == .speed && baseline.nearCap) else { return false }
+            guard let first else { return winner == nil }
+            guard search.goal.compare(first, to: baseline) == .improved else { return false }
+            return winner.map { search.goal.compare($0, to: baseline) == .improved } ?? true
+        }
+
+        var stage: Stage {
+            if winner != nil { return .retained }
+            if baseline == nil { return .baseline }
+            return first == nil ? .trial : .confirmation
+        }
+        var descriptor: Request { Request(option: option, stage: stage, series: series) }
+        var request: Request? { stage.isTest && !approved ? nil : descriptor }
+        var nextStep: String {
+            let step: String
+            switch stage {
+            case .baseline: step = "下次用此前配置测对照，不开启实验。"
+            case .trial: step = approved ? "已确认下次试用。" : "等待确认试用。"
+            case .confirmation: step = approved ? "已确认下次复测。" : "首次达标，等待确认复测。"
+            case .retained: step = "连续两次达标，只对此游戏生效。"
+            }
+            return option.title + " · " + step
+        }
+    }
+}
+
+extension DeckTuneSearch {
+    var canSelectFEX: Bool {
+        enabled && reference != nil && !capped && fex == nil && activeRun == nil &&
+            choice == nil && confirmation == nil && approved == nil && misses == 0
+    }
+
+    mutating func judgeFEX(_ request: DeckTuneFEX.Request, sample: DeckTuneSample?,
+                           verified: Bool, stable: Bool) -> (DeckTuneEvent.Result, String) {
+        // Never continue the automatic queue on a manual trial's failure.
+        hold = true
+        guard var plan = fex, plan.option == request.option, plan.series == request.series,
+              plan.stage == request.stage else {
+            fex = nil
+            return (.skipped, "实验记录已变化，已取消 FEX 调整。")
+        }
+        guard stable else {
+            fex = nil
+            if !request.applies && !wins.isEmpty {
+                enabled = false
+                return (.stopped, "未开启 FEX 实验的对照也出现异常，已停用性能修改并保留记录。")
+            }
+            return (.rejected, "本次运行异常或已标记问题，已撤回 FEX 调整。")
+        }
+        guard verified else {
+            fex = nil
+            return (.skipped, "未确认本次配置与转译器状态，已取消 FEX 调整。")
+        }
+        if request.stage == .retained { return (.retained, "本次沿用已验证的 FEX 设置。") }
+
+        func miss(_ why: String) -> (DeckTuneEvent.Result, String) {
+            plan.first = nil
+            plan.misses += 1
+            if plan.misses >= 2 {
+                fex = nil
+                return (.skipped, why + " 连续两次无法比较，已取消 FEX 调整。")
+            }
+            fex = plan
+            return (.skipped, why)
+        }
+        guard let sample, sample.source == source else { return miss("未取得所选采样方式的帧数据。") }
+        if let reason = sample.exclusion { return miss(reason) }
+        guard let baseline = plan.baseline else {
+            guard goal != .speed || !sample.nearCap else {
+                fex = nil
+                return (.skipped, "已接近帧率上限，已取消 FEX 调整。")
+            }
+            plan.baseline = sample
+            plan.misses = 0
+            fex = plan
+            return (.baseline, "已测量此前配置。请确认是否试用这一项。")
+        }
+        switch goal.compare(sample, to: baseline) {
+        case .incomparable(let why): return miss(why)
+        case .reject(let why):
+            fex = nil
+            return (.rejected, why + " 已撤回 FEX 调整。")
+        case .improved:
+            plan.misses = 0
+            guard let first = plan.first, goal.compare(first, to: baseline) == .improved else {
+                plan.first = sample
+                fex = plan
+                return (.pending, "首次达标。请确认复测，仍与开启实验前的对照比较。")
+            }
+            plan.winner = sample
+            fex = plan
+            return (.accepted, "连续两次达标，已为本游戏保留该项。")
+        }
+    }
+}

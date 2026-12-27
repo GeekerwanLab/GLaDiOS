@@ -49,7 +49,7 @@ import SwiftUI
     var feedback: BCDMenuRow? {
         guard let run, !run.applied.isEmpty, LibraryModel.shared.current == game else { return nil }
         let rejected = run.rejectedByPlayer == true
-        let setting = run.trial?.title ?? "已验证组合"
+        let setting = run.fex?.title ?? run.trial?.title ?? "已验证组合"
         return BCDMenuRow(id: "mm.tune.reject", title: "标记本次性能调整有问题",
                           detail: setting + (rejected
                             ? " · 退出后撤回，暂停新试验。本局保持不变。"
@@ -67,7 +67,7 @@ import SwiftUI
     var row: BCDMenuRow? {
         guard let run, run.source == .scene, !run.repair, run.blocked == nil,
               LibraryModel.shared.current == game else { return nil }
-        let name = run.trial?.title ?? (run.kept.isEmpty ? "原配置" : "已验证组合")
+        let name = run.fex?.title ?? run.trial?.title ?? (run.kept.isEmpty ? "原配置" : "已验证组合")
         let detail: String
         if let result, !result.interrupted {
             detail = "\(name) · \(result.rates)。再次采样将替换本次结果。"

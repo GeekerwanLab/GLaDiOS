@@ -25,6 +25,8 @@ adapt(app / "MadeiraConfig.swift", [
 ])
 adapt(app / "AutoTune.swift", [("import Foundation", "import Foundation\nimport Combine")])
 adapt(Path("App/Integration/DeckTuneLive.swift"), [
+    ('Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String', 'SessionTrial.fexBuild'),
+    ('Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXSeries") as? String', 'SessionTrial.fexSeries'),
     ("if process.isLowPowerModeEnabled", "if false"),
     ("if process.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue", "if false"),
 ])
@@ -38,7 +40,7 @@ xcrun swiftc -parse-as-library -import-objc-header "$app/../../build/madeira_cfg
     Core/DeckTune*.swift Core/{DeckPoolLayout,DeckProductText}.swift \
     "$app"/{AutoTuneCore,AutoTuneRules.generated,AutoTuneAsk}.swift \
     "$temp"/{AutoTune,MadeiraConfig,DeckTuneLive,Partner}.swift \
-    App/Integration/{DeckTuneEvidence,DeckTuneSteam}.swift Tests/Runtime/{TuneSession,TuneLaunch}.swift -o "$temp/trial"
+    App/Integration/{DeckTuneEvidence,DeckTuneSteam}.swift Tests/Runtime/{TuneSession,TuneLaunch,TuneFEX}.swift -o "$temp/trial"
 HOME="$temp" CFFIXED_USER_HOME="$temp" MADEIRA_DOCS_DIR="$profiles" "$temp/trial" "$profiles"
 
 # The same native ring as the HUD, two independent readers. Only the test

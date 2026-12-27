@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+import Foundation
+
+extension SessionTrial {
+    static var fexBuild: String?
+    static var fexSeries: String?
+
+    static func fexExperiments() throws {
+        let series = String(repeating: "a", count: 64)
+        defer { fexBuild = nil; fexSeries = nil; AutoTune.reset(path) }
+        precondition(DeckTuneLive.fexChoices(entry) == nil)
+        fexBuild = "standard"
+        precondition(DeckTuneLive.fexChoices(entry) == nil)
+        fexSeries = series
+        fexBuild = "experimental"
+        precondition(DeckTuneLive.fexChoices(entry) == nil)
+        fexBuild = "standard"
+
+        let global = MadeiraConfig.url!
+        precondition(global.deletingLastPathComponent().standardizedFileURL.path ==
+                     GameProfile.directory!.standardizedFileURL.path && !MadeiraConfig.present)
+        try Data("\u{FEFF}env.GLADIOS_FEX_SIMD = 1\r\nenv.GLADIOS_FEX_SIMD = 0\r\n".utf8).write(to: global)
+        precondition(DeckTuneLive.fexChoices(entry)?.available.contains(.simd) == false)
+        try FileManager.default.removeItem(at: global)
+        AutoTune.save(AutoTuneState(kept: ["env.GLADIOS_FEX_LEA = 0"]), path)
+        precondition(DeckTuneLive.fexChoices(entry)?.available.contains(.lea) == false)
+        AutoTune.reset(path)
+        let start = try session(40, expects: [])
+        _ = try file.change(.toggle, expecting: start.revision)
+        _ = try session(46, expects: [.submission])
+        let before = try session(47, expects: [.submission])
+        let context = DeckTuneLive.fexChoices(entry)!
+        precondition(context.available == DeckTuneFEX.allCases)
+        var edited = entry
+        edited.gameConfigText = "env.GLADIOS_FEX_SCALAR = 0"
+        precondition(DeckTuneLive.fexChoices(edited)?.available == DeckTuneFEX.allCases.filter { $0 != .scalar })
+        _ = try file.change(.startFEX(.scalar, context), expecting: before.revision)
+        let off = "GLaDiOS: scalar fold=false bitfields=false simd=false lea=false"
+        let on = "GLaDiOS: scalar fold=true bitfields=false simd=false lea=false"
+        let probe = "FEX: ml1231 iOS ARM64EC host features: LRCPC2=true AFP=false (probe AFP=1,FLAGM=1)"
+        func play(_ stage: DeckTuneFEX.Stage, _ fps: Int, _ receipt: String) throws -> DeckTuneSearch {
+            try session(fps, expects: [.submission],
+                        fex: .init(option: .scalar, stage: stage, series: series), module: receipt)
+        }
+        let reference = try play(.baseline, 45, off + "\n" + probe)
+        precondition(reference.fex?.baseline?.fps == 45 && reference.next == nil && reference.hold)
+        _ = try file.change(.approveFEX(reference.fex!.descriptor), expecting: reference.revision)
+        let first = try play(.trial, 49, on)
+        precondition(first.latest?.result == .pending && first.fex?.approved == false)
+        precondition(first.history == before.history && first.wins == before.wins)
+        let waiting = try session(50, expects: [.submission])
+        precondition(waiting.fex?.first?.fps == 49 && waiting.fex?.approved == false)
+        _ = try file.change(.approveFEX(waiting.fex!.descriptor), expecting: waiting.revision)
+        let done = try play(.confirmation, 51, on)
+        precondition(done.latest?.result == .accepted && done.fex?.winner?.fps == 51)
+        precondition(done.latest?.reference?.fps == 45 && done.wins == before.wins)
+        let active = try play(.retained, 51, on)
+        precondition(active.latest?.result == .retained)
+        let reverted = try play(.retained, 56, on + "\n" + off)
+        precondition(reverted.latest?.result == .skipped && reverted.fex == nil)
+        precondition(reverted.hold && reverted.wins == before.wins && reverted.reference == before.reference)
+        precondition(reverted.tried == before.tried && !reverted.report(ask: false).contains(series))
+        try receiptBoundaries()
+        try editedDuringHandoff(context, state: reverted, receipt: off + "\n" + probe)
+        print("PASS: standard-only manual FEX, fresh control, explicit retry, kept wins and receipt conflict")
+    }
+
+    static func editedDuringHandoff(_ context: DeckTuneFEX.Context, state: DeckTuneSearch,
+                                    receipt: String) throws {
+        _ = try file.change(.startFEX(.scalar, context), expecting: state.revision)
+        let baseline = try session(45, expects: [.submission],
+                                   fex: .init(option: .scalar, stage: .baseline, series: context.series), module: receipt)
+        let approved = try file.change(.approveFEX(baseline.fex!.descriptor), expecting: baseline.revision)
+        let config = GameProfile(windowsPath: path).url!
+        let fallback = own + "env.GLADIOS_FEX_SCALAR = 0\r\n"
+        let prepared = AutoTune.exportLayer(for: entry)
+        precondition(prepared[DeckTuneFEX.scalar.key] == "1")
+        try Data(fallback.utf8).write(to: config, options: .atomic)
+        AutoTune.sessionBegan(entry, remember: true, dockWithoutEntry: false)
+        precondition(AutoTune.deckRun == nil)
+        let active = String(cString: getenv("MADEIRA_CFG_GAME"))
+        precondition(active == config.path)
+        let original = try Data(contentsOf: config)
+        let latest = try file.load()
+        precondition(original == Data(fallback.utf8) && latest == approved)
+        AutoTune.sessionEnded(AutoTuneSessionEnd(quitRequested: true, presents: 2400, seconds: 90))
+        waitForAnalysis()
+        try Data(own.utf8).write(to: config, options: .atomic)
+    }
+
+    static func receiptBoundaries() throws {
+        let launch = "[bcd] library launch game.exe\n"
+        for bits in [32, 64] {
+            let profile = DeckTuneProfile(fingerprint: "test", resolution: "1280x720", bits: bits,
+                                          processors: 8, api: nil, keys: [], cpuOverride: false)
+            for option in DeckTuneFEX.allCases {
+                let scalar = option == .scalar, fields = option == .bitfields, simd = option == .simd
+                let ec = "GLaDiOS: scalar fold=\(scalar) bitfields=\(fields) simd=\(simd) lea=\(option == .lea)\n"
+                    + "GLaDiOS: branch moves=\(option == .branchMoves) setcc=\(option == .setCC)\n"
+                let wow = "GLaDiOS: WoW64 bitfields=\(fields) simd=\(simd) scalar=\(scalar)\n"
+                let correct = bits == 64 ? ec : wow
+                let other = bits == 64 ? wow : ec
+                let off = correct.replacingOccurrences(of: "true", with: "false")
+                let echo = AutoTune.echo(option.line) + "\n"
+                let req = DeckTuneFEX.Request(option: option, stage: .trial, series: String(repeating: "b", count: 64))
+                func verify(_ text: String, baseline: Bool = false) -> Bool {
+                    let request = baseline ? DeckTuneFEX.Request(option: option, stage: .baseline, series: req.series) : req
+                    var ticket = DeckTuneRun(id: UUID(), profile: profile, kept: [], trial: nil, source: .session,
+                                             testing: true, repair: false, blocked: nil, fex: request)
+                    let scanner = AutoTuneLogScanner(signals: ticket.signals)
+                    for byte in text.utf8 { scanner.feed(Data([byte])) }
+                    scanner.finish()
+                    return ticket.check(scanner.counts[...])
+                }
+                if bits == 32 && (option == .lea || option == .branchMoves || option == .setCC) {
+                    precondition(!verify(launch + echo + ec))
+                    continue
+                }
+                let noAFP = bits == 32 ? "[WineProc] FEX host feature probe: AFP=0,FLAGM=1\n"
+                    : "FEX: ml1231 iOS ARM64EC host features: LRCPC2=true AFP=false (probe AFP=1,FLAGM=1)\n"
+                precondition(verify(launch + off + noAFP, baseline: true))
+                precondition(!verify(launch + correct + noAFP, baseline: true))
+                if scalar { precondition(!verify(launch + off, baseline: true)) }
+                precondition(verify(launch + echo + correct))
+                precondition(!verify(launch + echo + correct + "[madeira-env] ml1062 GLADIOS_FEX_\(option.rawValue)=0\n"))
+                precondition(!verify(launch + echo + other))
+                precondition(!verify(launch + echo + correct + off))
+                precondition(!verify(launch + echo + off + other))
+                precondition(!verify(launch + echo + correct + "[madeira-env] game GLADIOS_FEX_\(option.rawValue)=0\n"))
+                precondition(!verify(launch + echo))
+                precondition(!verify(launch + correct))
+                let previous = correct.split(separator: "\n").map { "[prev-tail] " + $0 + "\n" }.joined()
+                precondition(!verify(launch + echo + previous))
+                precondition(!verify(launch + echo + correct + launch + echo + other))
+            }
+        }
+    }
+}

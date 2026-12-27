@@ -66,8 +66,9 @@ extension DeckTuneEvent {
 
 extension DeckTuneSearch {
     var headline: String {
-        if inFlight != nil { return "等待运行结果" }
+        if activeRun != nil { return "等待运行结果" }
         if !enabled { return "仅记录" }
+        if let fex { return fex.winner == nil ? "手选 FEX 实验" : "已保留 FEX 设置" }
         if reference == nil { return "等待基准" }
         if hold { return "已暂停探索" }
         if capped { return "接近帧率上限" }
@@ -77,8 +78,9 @@ extension DeckTuneSearch {
     }
 
     func nextStep(ask: Bool) -> String {
-        if inFlight != nil { return "本次分析完成后再决定下一项。" }
+        if activeRun != nil { return "本次分析完成后再决定下一项。" }
         if !enabled { return "记录帧率与卡顿，暂不加载性能设置。开启后每次启动只试一项。" }
+        if let fex { return fex.nextStep }
         if reference == nil {
             return source == .scene ? "进入同一游戏场景，打开游戏菜单，点「开始场景采样」。" : "先按原设置游玩至少 45 秒并正常退出，作为比较基准。"
         }
@@ -107,11 +109,14 @@ extension DeckTuneSearch {
                 lines.append("相对初始基准 · " + delta)
             }
         }
-        for event in history.reversed() {
+        if let fex, let winner = fex.winner {
+            lines += ["", "手选实验" + (enabled ? "" : "（当前未启用）"), fex.option.line, winner.rates]
+        }
+        for event in records.reversed() {
             let time = event.date.formatted(date: .numeric, time: .standard)
             lines += ["", "\(time) · \(event.api.rawValue) · 目标 \(event.resolution) · \(event.goal.title)",
                       "\(event.title) · \(event.result.title)", event.reason]
-            lines += event.applied.map(\.line)
+            lines += event.lines
             if let base = event.reference { lines.append("对照 · \(base.rates)") }
             if let delta = event.delta { lines.append(delta) }
             if let sample = event.sample {
