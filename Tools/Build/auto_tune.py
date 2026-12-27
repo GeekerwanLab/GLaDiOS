@@ -10,10 +10,28 @@ def integrate(replace, section):
     def patch(old, new):
         replace(unit, old, new)
 
-    # The ticket is prepared from the *actual* FX-adjusted launch entry, but
-    # Library.begin records the original. Bind by game, not by global last run.
+    # Reuse the real writer for the native read limit. A profile's leading
+    # BOM is only valid at byte zero, not after an inserted comment.
+    anchor = "    /// Makes `text` the running game's lines: written and exported as"
+    replace("MadeiraConfig", anchor, r'''    static func profileBody(_ text: String) -> String {
+        text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+    }
+
+    static func mergedGame(_ text: String, profile: String, url: URL) -> String {
+        let merged = (text.hasSuffix("\n") ? text : text + "\n")
+            + "# BCD: the game's own file (\(url.lastPathComponent)), after the lines above so it wins\n"
+            + profileBody(profile)
+        return merged.hasSuffix("\n") ? merged : merged + "\n"
+    }
+
+''' + anchor)
+    section("MadeiraConfig", '                let merged = (text.hasSuffix(',
+            '                try FileManager.default.createDirectory',
+            '                let merged = mergedGame(text, profile: profileText, url: profileURL)\n')
+    replace("MadeiraConfig", r'try (merged.hasSuffix("\n") ? merged : merged + "\n").write(to: u,',
+            'try merged.write(to: u,')
+
     patch("    private static var armed: Marker?", """    private static var armed: Marker?
-    private static var deckPrepared: (path: String, run: DeckTuneRun)?
     static var deckRun: DeckTuneRun? { armed?.deckRun }
     static func deckSample(_ sample: DeckTuneSample?, rejected: Bool = false) {
         armed?.deckSample = sample
@@ -23,28 +41,78 @@ def integrate(replace, section):
         var deckRun: DeckTuneRun?
         var deckSample: DeckTuneSample?""")
     patch("    static func exportLayer(for entry: LibraryEntry) -> [String: String] {",
-          """    static func exportLayer(for entry: LibraryEntry) -> [String: String] {
-        deckPrepared = nil""")
+          """    static func exportLayer(for entry: LibraryEntry, measure: Bool = true) -> [String: String] {
+        DeckTuneLive.clearPreparation(for: entry)""")
     replace("LibraryBCD", "static func applyLibrary(_ entry: LibraryEntry, sessionLog: Bool = true)",
             "static func applyLibrary(_ entry: LibraryEntry, sessionLog: Bool = true, measure: Bool = true)")
     replace("LibraryBCD", "AutoTune.exportLayer(for: entry)", "AutoTune.exportLayer(for: entry, measure: measure)")
     replace("ContentView", "let layer = BCDLaunch.applyLibrary(profile, sessionLog: false)",
             "let layer = BCDLaunch.applyLibrary(profile, sessionLog: false, measure: originalProfile != nil)")
-    patch("static func exportLayer(for entry: LibraryEntry)", "static func exportLayer(for entry: LibraryEntry, measure: Bool = true)")
+    replace("ContentView", "        let launchLayer = BCDLaunch.applyLibrary(entry, sessionLog: false)",
+            """        let launchLayer = BCDLaunch.applyLibrary(entry, sessionLog: false)
+        let preparation = DeckTuneLive.preparationID""")
+    replace("ContentView", """            do { try entry.prepareServicesScript() }
+            catch {""", """            do { try entry.prepareServicesScript() }
+            catch {
+                DeckTuneLive.cancelPreparation(path: entry.windowsPath, id: preparation)""")
+    replace("ContentView", "        } else { dockTuned = [] }",
+            """        } else { dockTuned = [] }
+        let preparation = DeckTuneLive.preparationID""")
+    replace("ContentView", """            } catch { fail(error); return }
+            MadeiraDock.configure(game,""", """            } catch {
+                if let profile { DeckTuneLive.cancelPreparation(path: profile.windowsPath, id: preparation) }
+                fail(error)
+                return
+            }
+            MadeiraDock.configure(game,""")
+    replace("ContentView", "        library.begin(savedEntry, remember: !BCDLaunchersLive.isSetup(savedEntry))",
+            """        DeckTuneLive.checkSteamLaunch(preparation)
+        library.begin(savedEntry, remember: !BCDLaunchersLive.isSetup(savedEntry))""")
+    replace("ContentView", "            beginRecordedSession(originalProfile)",
+            """            DeckTuneLive.checkSteamLaunch(preparation, dockGame: game.id,
+                installing: DockInstallers.installsOnly || DockInstallers.script != nil,
+                ea: DeckPartnerPlan.usesEA(options, app: game.id, selected: launchOption), tuned: dockTuned)
+            beginRecordedSession(originalProfile)""")
     patch("        let lines = layer.filter { !blocked.contains(AutoTuneRules.key($0)) }",
-          """        let performance = measure ? DeckTuneLive.prepare(entry, state: s, blockedKeys: blocked) : nil
-        deckPrepared = performance.map { (path, $0) }
-        let lines = layer.filter { !blocked.contains(AutoTuneRules.key($0)) } + (performance?.lines ?? [])""")
-    patch(r'var text = "# BCD auto-tune, attempt \(s.attempts.count) for \(entry.title)\n"',
-          r'var text = "# BCD auto-tune, attempt \(s.attempts.count)\n"')
-    patch("        guard enabled, eligible(entry), !dockWithoutEntry, isOn(entry.windowsPath), let url = markerURL else { return }",
-          """        defer { deckPrepared = nil }
-        guard enabled, eligible(entry), !dockWithoutEntry, isOn(entry.windowsPath), let url = markerURL else { return }""")
-    anchor = "        if let d = try? JSONEncoder().encode(m) { try? d.write(to: url, options: .atomic) }\n        armed = m"
-    patch(anchor, """        if remember, let prepared = deckPrepared, prepared.path == entry.windowsPath {
-            m.deckRun = prepared.run
+          """        let compatibility = layer.filter { !blocked.contains(AutoTuneRules.key($0)) }
+        var performance = measure ? DeckTuneLive.prepare(entry, state: s, blockedKeys: blocked) : nil
+        var lines = compatibility + (performance?.run.lines ?? [])
+        if lines.isEmpty { DeckTuneLive.stage(performance, for: entry) }""")
+    patch("        var own = profile.text", "        var own = MadeiraConfig.profileBody(profile.text)")
+    patch("        let raised = Set(lines.filter { line in", "        let raised = Set(compatibility.filter { line in")
+    # Swift treats CRLF as a single Character. Splitting by LF Character
+    # could drop every following setting along with a raised recommendation.
+    patch(r'own = own.split(separator: "\n", omittingEmptySubsequences: false).filter { raw in',
+          '''let rows = own.utf8.split(separator: 10, omittingEmptySubsequences: false)
+            own = rows.map { String(decoding: $0, as: UTF8.self) }.filter { raw in''')
+    section(unit, '        var text = "# BCD auto-tune, attempt ', '            LogStore.shared.log("[autotune]',
+            r'''        func render(_ lines: [String]) -> String {
+            var text = "# BCD auto-tune, attempt \(s.attempts.count)\n" + lines.joined(separator: "\n") + "\n"
+            if !own.isEmpty {
+                text += "# the game's own file (\(profile.url?.lastPathComponent ?? "")), after the lines above so it wins\n" + own
+            }
+            return text.hasSuffix("\n") ? text : text + "\n"
         }
-""" + anchor)
+        var text = render(lines)
+        if performance?.run.applied.isEmpty == false,
+           DeckTuneLive.launchConfig(text, at: launch, launch: entry.gameConfigText).utf8.count > DeckTuneLive.nativeLimit {
+            LogStore.shared.log("[autotune] launch config exceeds native read limit; skipping all performance settings")
+            performance = nil
+            lines = compatibility
+            guard !lines.isEmpty else { return [:] }
+            text = render(lines)
+        }
+        do {
+            try text.write(to: launch, atomically: true, encoding: .utf8)
+            guard setenv("MADEIRA_CFG_GAME", launch.path, 1) == 0 else { return [:] }
+            DeckTuneLive.stage(performance, for: entry, text: text)
+''')
+    patch("        guard enabled, eligible(entry), !dockWithoutEntry, isOn(entry.windowsPath), let url = markerURL else { return }",
+          """        let url = enabled && eligible(entry) && !dockWithoutEntry && isOn(entry.windowsPath) ? markerURL : nil
+        let run = DeckTuneLive.begin(entry, allow: remember && url != nil)
+        guard let url else { return }""")
+    anchor = "        if let d = try? JSONEncoder().encode(m) { try? d.write(to: url, options: .atomic) }\n        armed = m"
+    patch(anchor, "        m.deckRun = run\n" + anchor)
     patch("    static func reset(_ windowsPath: String) {", """    static func reset(_ windowsPath: String) {
         try? DeckTuneLive.store(windowsPath)?.reset()""")
     replace("LibraryBCD", "(AutoTune.stateURL(old), AutoTune.stateURL(new))]",

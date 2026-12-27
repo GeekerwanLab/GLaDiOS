@@ -63,13 +63,28 @@ struct DeckTuneStore {
         }
     }
 
-    func prepare(_ profile: DeckTuneProfile, ask: Bool, repair: Bool, blocked: String?) throws -> DeckTuneRun {
-        try Self.lock.withLock {
-            var state = try read()
-            let ticket = state.prepare(profile, ask: ask, repair: repair, blocked: blocked)
-            try save(state)
-            return ticket
+    /// A launch can still fail during local setup or the asynchronous Dock
+    /// handoff. Until begin(), even a one-shot approval stays on disk intact.
+    struct Preparation {
+        let run: DeckTuneRun
+        fileprivate let store: DeckTuneStore
+        fileprivate let revision: UUID?
+        fileprivate let proposed: DeckTuneSearch
+
+        func begin() throws -> DeckTuneRun {
+            try DeckTuneStore.lock.withLock {
+                guard try store.read().revision == revision else { throw Failure.changed }
+                try store.save(proposed)
+                return run
+            }
         }
+    }
+
+    func prepare(_ profile: DeckTuneProfile, ask: Bool, repair: Bool, blocked: String?) throws -> Preparation {
+        var state = try load()
+        let revision = state.revision
+        let run = state.prepare(profile, ask: ask, repair: repair, blocked: blocked)
+        return Preparation(run: run, store: self, revision: revision, proposed: state)
     }
 
     @discardableResult

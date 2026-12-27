@@ -6,7 +6,8 @@ set -euo pipefail
 app=$1
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
-mkdir "$temp/profiles"
+profiles="$temp/Library/Application Support/GameConfigs"
+mkdir -p "$profiles"
 # Only redirect filesystem roots and thermal inputs. Use the device's actual
 # marker, launch export, config parser, compatibility and streaming log code.
 python3 -B - "$app" "$temp" <<'PY'
@@ -27,12 +28,18 @@ adapt(Path("App/Integration/DeckTuneLive.swift"), [
     ("if process.isLowPowerModeEnabled", "if false"),
     ("if process.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue", "if false"),
 ])
+# Keep the real settings projection and final partner writer. Only the
+# installer planner below them needs the rest of the Steam client.
+partner = Path("App/Integration/DeckPartnerPlan.swift").read_text()
+end = partner.index("    /// Only inspect Steam's public Windows handoff")
+(out / "Partner.swift").write_text(partner[:end] + "}\n#endif\n")
 PY
-xcrun swiftc -parse-as-library Core/DeckTune*.swift Core/DeckProductText.swift \
+xcrun swiftc -parse-as-library -import-objc-header "$app/../../build/madeira_cfg.h" \
+    Core/DeckTune*.swift Core/{DeckPoolLayout,DeckProductText}.swift \
     "$app"/{AutoTuneCore,AutoTuneRules.generated,AutoTuneAsk}.swift \
-    "$temp"/{AutoTune,MadeiraConfig,DeckTuneLive}.swift \
-    App/Integration/DeckTuneEvidence.swift Tests/Runtime/TuneSession.swift -o "$temp/trial"
-"$temp/trial" "$temp/profiles"
+    "$temp"/{AutoTune,MadeiraConfig,DeckTuneLive,Partner}.swift \
+    App/Integration/{DeckTuneEvidence,DeckTuneSteam}.swift Tests/Runtime/{TuneSession,TuneLaunch}.swift -o "$temp/trial"
+HOME="$temp" CFFIXED_USER_HOME="$temp" MADEIRA_DOCS_DIR="$profiles" "$temp/trial" "$profiles"
 
 # The same native ring as the HUD, two independent readers. Only the test
 # clock, the menu and system services are substitutes.

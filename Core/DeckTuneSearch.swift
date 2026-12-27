@@ -215,7 +215,7 @@ struct DeckTuneSearch: Codable, Equatable {
         if test != nil { approved = nil }
         let run = DeckTuneRun(id: id, profile: current, kept: mayApply ? kept : [], trial: test,
                               source: source, testing: enabled, repair: repair, blocked: reason)
-        // Durable before export. A lost marker or unreadable log cannot
+        // Durable at session start. A lost marker or unreadable log cannot
         // silently run a risky candidate over and over on subsequent starts.
         inFlight = run.applied.isEmpty ? nil : id
         revision = id

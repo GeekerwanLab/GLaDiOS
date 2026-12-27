@@ -17,6 +17,7 @@ struct LibraryEntry {
     var programArguments = "--private-value"
     var fpsMode = 1
     var gameConfigText: String?
+    var steamAppID: Int?
     var steamStart: String?, steamMetadataInstall: String?, workingDirectory: String?, launchMode: String?
     var steamLaunchOption: Int?, cpuCount: Int?, anisotropyLimit: Int?
     var fastSync: Bool?, semaphoreFastPath: Bool?, reportNVIDIA: Bool?, avx: Bool?, frameGeneration: Bool?
@@ -25,6 +26,8 @@ struct LibraryEntry {
 
 struct BCDLauncherSpec {
     static var all: [Self] = []
+    static let eaApp = Self(entryID: "ea", setupEntryID: "install")
+    var launcherOnlyConfig: [String] { ["env.MADEIRA_SC_PA_POOLS = 2", "env.MADEIRA_EA_CEF = 1"] }
     var entryID: String
     var setupEntryID: String
 }
@@ -79,7 +82,8 @@ struct LogStore {
     }
 
     static func session(_ fps: Int, expects: [DeckTuneOption], crash: Bool = false, gpuError: Bool = false, rejected: Bool = false,
-                        receipts: Bool = true, record: LibraryEntry = entry, loseLog: Bool = false) throws -> DeckTuneSearch {
+                        receipts: Bool = true, record: LibraryEntry = entry, loseLog: Bool = false,
+                        profile: String = own) throws -> DeckTuneSearch {
         unsetenv("MADEIRA_CFG_GAME")
         let layer = AutoTune.exportLayer(for: record)
         for option in DeckTuneOption.allCases {
@@ -97,7 +101,8 @@ struct LogStore {
             precondition(String(cString: getenv("MADEIRA_CFG_GAME")) == AutoTune.launchURL!.path)
             precondition(layer["sched-hints"] == "0")
         }
-        precondition(GameProfile(windowsPath: path).text == own)
+        let original = try Data(contentsOf: GameProfile(windowsPath: path).url!)
+        precondition(original == Data(profile.utf8))
         AutoTune.deckSample(DeckTuneSample(source: .session, seconds: 60, frames: UInt64(fps * 60),
                                            p99: 1200 / Double(fps), worst: 120, stalls: 0, stallSeconds: 0,
                                            generated: 0, cap: 60, thermal: 0, lowPower: false), rejected: rejected)
@@ -188,7 +193,9 @@ struct LogStore {
         installer.desktop = true
         installer.windowsPath = entry.windowsPath
         precondition(!DeckTuneLive.eligible(installer))
+        try launchLimits()
         try Data(own.utf8).write(to: GameProfile(windowsPath: path).url!)
+        try preflight()
         try lostLogs()
         var state = try session(40, expects: [])
         precondition(state.baseline?.fps == 40 && !state.enabled)

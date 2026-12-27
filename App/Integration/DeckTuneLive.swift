@@ -7,6 +7,79 @@ import Foundation
 enum DeckTuneLive {
     static let changed = Notification.Name("GLaDiOS.performance.changed")
 
+    // Main-thread launch hooks only. The launch entry includes the temporary
+    // FX plan, while Library.begin receives the original library entry.
+    private static var pending: (entry: LibraryEntry, plan: DeckTuneStore.Preparation, text: String?)?
+    static var preparationID: UUID? { pending?.plan.run.id }
+
+    static func preparedOverlay(_ id: UUID?) -> (entry: LibraryEntry, text: String)? {
+        guard let pending, pending.plan.run.id == id, let text = pending.text else { return nil }
+        return (pending.entry, text)
+    }
+
+    private static var usingLaunchFile: Bool {
+        guard let active = getenv("MADEIRA_CFG_GAME"), let file = AutoTune.launchURL else { return false }
+        return String(cString: active) == file.path
+    }
+
+    private static func stillExported(_ text: String?) -> Bool {
+        guard let text, usingLaunchFile, let url = AutoTune.launchURL,
+              let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: nativeLimit + 1) else { return false }
+        return data.elementsEqual(text.utf8)
+    }
+
+    static func clearPreparation(for entry: LibraryEntry) {
+        pending = nil
+        // applyExtras normally already did this. Never inherit a previous
+        // trial on a retry that has no layer or cannot write its launch file.
+        guard usingLaunchFile else { return }
+        let profile = GameProfile(windowsPath: entry.windowsPath)
+        if let url = profile.url, !profile.values.isEmpty {
+            setenv("MADEIRA_CFG_GAME", url.path, 1)
+        } else {
+            unsetenv("MADEIRA_CFG_GAME")
+        }
+    }
+
+    static func stage(_ plan: DeckTuneStore.Preparation?, for entry: LibraryEntry, text: String? = nil) {
+        pending = plan.map { (entry, $0, $0.run.applied.isEmpty ? nil : text) }
+    }
+
+    static func cancelPreparation(path: String, id: UUID?) {
+        guard let pending, pending.entry.windowsPath == path, pending.plan.run.id == id else { return }
+        self.pending = nil
+        if usingLaunchFile { unsetenv("MADEIRA_CFG_GAME") }
+    }
+
+    static func begin(_ entry: LibraryEntry, allow: Bool) -> DeckTuneRun? {
+        guard let launch = pending else { return nil }
+        pending = nil
+        let overlay = !launch.plan.run.applied.isEmpty
+        let matches = launch.entry.windowsPath == entry.windowsPath
+        if allow, matches, !overlay || stillExported(launch.text) {
+            do { return try launch.plan.begin() }
+            catch { LogStore.shared.log("[autotune] performance record changed or could not be saved", level: .error) }
+        }
+        // A changed revision or failed save must also withdraw the actual
+        // experimental settings before the launch worker reads the file.
+        if overlay && usingLaunchFile {
+            clearPreparation(for: entry)
+            if matches { AutoTune.exportLayer(for: launch.entry, measure: false) }
+        }
+        return nil
+    }
+
+    // The native reader reserves one byte of MADEIRA_CFG_MAX for NUL.
+    static let nativeLimit = 64 * 1024 - 1
+
+    /// Use applyGame's writer, including the separator and both filenames.
+    static func launchConfig(_ profile: String, at url: URL, launch: String?) -> String {
+        guard let launch, !MadeiraConfig.parse(launch).isEmpty else { return profile }
+        return MadeiraConfig.mergedGame(launch, profile: profile, url: url)
+    }
+
     static func store(_ path: String) -> DeckTuneStore? {
         GameProfile(windowsPath: path).url.map {
             DeckTuneStore(url: $0.deletingPathExtension().appendingPathExtension("performance.json"))
@@ -29,7 +102,7 @@ enum DeckTuneLive {
         state.candidate != nil || !["ok", "found", "baseline"].contains(state.status)
     }
 
-    static func prepare(_ entry: LibraryEntry, state: AutoTuneState, blockedKeys: Set<String>) -> DeckTuneRun? {
+    static func prepare(_ entry: LibraryEntry, state: AutoTuneState, blockedKeys: Set<String>) -> DeckTuneStore.Preparation? {
         let path = entry.windowsPath
         guard eligible(entry), let file = store(path), !AutoTune.analysisPending(path) else { return nil }
         let process = ProcessInfo.processInfo

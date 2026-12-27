@@ -114,7 +114,7 @@ enum DeckPoolLayout {
     }
 
     static func settings(_ text: String?, steamID: Int?, active: URL?, global: URL?,
-                         dockGame: Int? = nil) -> String? {
+                         dockGame: Int? = nil, previewAllDefaults: Bool = false) -> String? {
         if steamID == phantomID, dockGame == phantomID {
             guard let profile = fileSettings(active), let general = fileSettings(global) else { return text }
             let launch = assignments(text ?? "")
@@ -146,7 +146,9 @@ enum DeckPoolLayout {
             var used = lines.reduce(prefix + profile.mergedBytes) { $0 + $1.utf8.count + 1 }
             func appendIfRoom(_ option: String) {
                 let bytes = option.utf8.count + 1
-                guard used + bytes <= 65_535 else { return }
+                // A performance trial must fit alongside the defaults. Count
+                // them before deciding whether the trial itself has room.
+                guard previewAllDefaults || used + bytes <= 65_535 else { return }
                 lines.append(option)
                 used += bytes
             }

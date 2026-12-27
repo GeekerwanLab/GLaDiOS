@@ -143,12 +143,12 @@ final class TuneStoreTests: XCTestCase {
     func testAtomicEditsLateResultsAndReset() throws {
         try temporary { store in
             XCTAssertEqual(try store.load(), DeckTuneSearch())
-            let first = try store.prepare(profile, ask: false, repair: false, blocked: nil)
+            let first = try store.prepare(profile, ask: false, repair: false, blocked: nil).begin()
             let next = try store.change(.toggle, expecting: first.id)
             XCTAssertThrowsError(try store.change(.toggle, expecting: first.id))
             XCTAssertNil(try store.finish(first, sample: nil, played: false, compatible: true, verified: false))
             XCTAssertEqual(try store.load(), next)
-            let trial = try store.prepare(profile, ask: false, repair: false, blocked: nil)
+            let trial = try store.prepare(profile, ask: false, repair: false, blocked: nil).begin()
             try store.reset()
             XCTAssertNil(try store.finish(trial, sample: nil, played: false, compatible: true, verified: false))
             XCTAssertFalse(FileManager.default.fileExists(atPath: store.url.path))
@@ -157,18 +157,54 @@ final class TuneStoreTests: XCTestCase {
 
     func testTicketCanOnlyBeConsumedOnceAndReportsOmitInputs() throws {
         try temporary { store in
-            let first = try store.prepare(profile, ask: false, repair: false, blocked: nil)
+            let first = try store.prepare(profile, ask: false, repair: false, blocked: nil).begin()
             XCTAssertNotNil(try store.finish(first, sample: nil, played: false, compatible: true, verified: false))
             XCTAssertNil(try store.finish(first, sample: nil, played: true, compatible: true, verified: true))
             let state = try store.load()
             XCTAssertEqual(state.history.count, 1)
             XCTAssertFalse(state.report(ask: false).contains("fingerprint"))
             XCTAssertFalse(try String(contentsOf: store.url, encoding: .utf8).contains("env.NOT_EXPORTED"))
-            let next = try store.prepare(profile, ask: false, repair: false, blocked: nil)
+            let next = try store.prepare(profile, ask: false, repair: false, blocked: nil).begin()
             try store.cancel(first.id)
             XCTAssertEqual(try store.load().revision, next.id)
             try store.cancel(next.id)
             XCTAssertNotEqual(try store.load().revision, next.id)
+        }
+    }
+
+    func testPreparationOnlyCommitsAtHandoffAndCannotReplaceANewerRun() throws {
+        try temporary { store in
+            let first = try store.prepare(profile, ask: false, repair: false, blocked: nil)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: store.url.path))
+            let value = DeckTuneSample(source: .session, seconds: 60, frames: 2400, p99: 40,
+                                       worst: 120, stalls: 0, stallSeconds: 0, generated: 0,
+                                       thermal: 0, lowPower: false)
+            try store.finish(first.begin(), sample: value, played: true, compatible: true, verified: true)
+            let base = try store.load()
+            let enabled = try store.change(.toggle, expecting: base.revision)
+            let approved = try store.change(.select(.park), expecting: enabled.revision)
+            let stale = try store.prepare(profile, ask: true, repair: false, blocked: nil)
+            let next = try store.prepare(profile, ask: true, repair: false, blocked: nil)
+            XCTAssertEqual(stale.run.trial, .park)
+            XCTAssertEqual(try store.load(), approved)
+            let current = try next.begin()
+            XCTAssertEqual(current.trial, .park)
+            XCTAssertThrowsError(try stale.begin())
+            XCTAssertThrowsError(try next.begin())
+            try store.cancel(stale.run.id, lostLog: true)
+            let active = try store.load()
+            XCTAssertEqual(active.inFlight, current.id)
+            XCTAssertNil(active.approved)
+            XCTAssertTrue(active.enabled)
+            try store.cancel(current.id)
+            let cancelled = try store.prepare(profile, ask: false, repair: false, blocked: nil)
+            let changed = try store.change(.hold, expecting: store.load().revision)
+            XCTAssertThrowsError(try cancelled.begin())
+            XCTAssertEqual(try store.load(), changed)
+            let reset = try store.prepare(profile, ask: false, repair: false, blocked: nil)
+            try store.reset()
+            XCTAssertThrowsError(try reset.begin())
+            XCTAssertEqual(try store.load(), DeckTuneSearch())
         }
     }
 
@@ -183,12 +219,12 @@ final class TuneStoreTests: XCTestCase {
             XCTAssertFalse(fixed.enabled)
             XCTAssertTrue(try store.change(.toggle, expecting: fixed.revision).enabled)
 
-            let base = try store.prepare(profile, ask: false, repair: false, blocked: nil)
+            let base = try store.prepare(profile, ask: false, repair: false, blocked: nil).begin()
             let value = DeckTuneSample(source: .session, seconds: 60, frames: 2400, p99: 40,
                                        worst: 120, stalls: 0, stallSeconds: 0, generated: 0,
                                        thermal: 0, lowPower: false)
             try store.finish(base, sample: value, played: true, compatible: true, verified: true)
-            let trial = try store.prepare(profile, ask: false, repair: false, blocked: nil)
+            let trial = try store.prepare(profile, ask: false, repair: false, blocked: nil).begin()
             XCTAssertNotNil(trial.trial)
             try store.cancel(base.id, lostLog: true)
             XCTAssertEqual(try store.load().inFlight, trial.id)
