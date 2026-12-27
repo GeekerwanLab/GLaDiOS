@@ -83,6 +83,27 @@ bash Tests/Runtime/mac_install_scan.sh "$native"
 } >"$tmp/LAN.swift"
 xcrun swiftc -parse-as-library "$tmp/LAN.swift" "$tests/SteamLAN.swift" -o "$tmp/lan"
 "$tmp/lan"
+# Run the restored settings reader without the device memory probe.
+{
+    echo 'import Foundation'
+    echo 'import Combine'
+    sed -n '/^enum SyncEngine:/,/^}/p; /^enum RuntimeMemorySyncSettings {/,/^}/p' "$app/Library.swift"
+    sed -n '/^enum BCDMemoryKey:/,/^}/p' "$app/BCDSettingsSections.swift"
+    sed -n '/^private enum BCDLiveKey {/,/^    static let backgroundCPU =/p' "$app/BCDSettingsLive.swift"
+    echo '}'
+    echo '@MainActor final class BCDMemoryLive {'
+    echo '    private static func measure() -> Int { 0 }'
+    sed -n '/^@MainActor final class BCDMemoryLive:/,/^}/p' "$app/BCDSettingsLive.swift" | sed -En '
+        /^    (@Published |init\(\)|func value\()/p
+        /^    private (static )?func (key|read|minutes)\(/,/^    }/p
+        /^    func (refresh|setSchedHints)\(/,/^    }/p'
+    echo '}'
+} > "$tmp/MemorySettings.swift"
+xcrun swiftc -j1 -parse-as-library "$app"/{MadeiraConfig,BCDBackgroundCPU,BCDSchedHints}.swift \
+    "$tmp/MemorySettings.swift" "$tests/ConfigOverrides.swift" -o "$tmp/config-overrides"
+config_home="$(cd "$tmp" && pwd -P)/config-home"
+mkdir "$config_home"
+HOME="$config_home" CFFIXED_USER_HOME="$config_home" "$tmp/config-overrides" "$config_home"
 xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" "$tests/StackWatch.c" \
     "$app/BCDFrameRing.c" "$app/BCDPauseGate.c" -pthread -o "$tmp/stack-watch"
 "$tmp/stack-watch"
