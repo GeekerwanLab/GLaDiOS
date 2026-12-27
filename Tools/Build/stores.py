@@ -42,6 +42,23 @@ def integrate(read, files, replace, section):
     replace(ea, "downloads, after itch.io's.", "downloads, after Epic's.")
     replace(ea, "after itch.io's: an EA game", "after Epic's: an EA game")
 
+    # A failed library write must leave the previous store link and Epic's argument baseline intact.
+    epic = 'BCDEpic/BCDEpicDriver'
+    replace(epic, '''        if entry.arguments.isEmpty || entry.arguments == record.arguments {
+            entry.arguments = launch.arguments
+            record.arguments = launch.arguments
+        }''', '''        let useDefaultArguments = entry.arguments.isEmpty || entry.arguments == record.arguments
+        if useDefaultArguments { entry.arguments = launch.arguments }''')
+    link = '        record.entryID = entry.id'
+    checked = '        guard LibraryModel.shared.entries.contains(where: { $0.id == entry.id }) else { return }\n' + link
+    replace('BCDGOG/BCDGOG', link, checked)
+    replace(epic, link, checked + '\n        if useDefaultArguments { record.arguments = launch.arguments }')
+    replace(epic, '''                LibraryModel.shared.save(changed)
+                record.arguments = launch.arguments''', '''                LibraryModel.shared.save(changed)
+                if LibraryModel.shared.entries.contains(where: { $0.id == changed.id && $0.arguments == changed.arguments }) {
+                    record.arguments = launch.arguments
+                }''')
+
     live = 'BCDLiveStore'
     drop(live, 'itchChanges,', 'itchAppeared()', 'itchBecameActive()', 'itchMerge(', 'if let entry = itchPlayEntry(',
          'if itchAccountAction(signIn: true', 'if itchAccountAction(signIn: false', 'itchRefresh()',
