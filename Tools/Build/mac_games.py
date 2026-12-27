@@ -486,25 +486,51 @@ def integrate(replace, read):
     var deckMacDiskBytes: Int64?
     var deckDepotIDs = Set<Int>()
     let customExecutables: Bool''')
-    # Include the bytes cached during previous play sessions. Use the ACF
-    # already parsed in the background install scan, never stat the archives
-    # on each SwiftUI refresh. The saved library row can predate the cache.
-    replace("MadeiraDock", 'static func game(manifest data: Data, library: String)',
-            'static func game(manifest data: Data, library: String, apps: URL? = nil)')
+    # Only retain the full record for the one app whose cached packs need sizing.
+    # Other installs need just their public-build eligibility after filtering.
+    game_signature = 'static func game(manifest data: Data, library: String) -> DockGame? {'
+    replace("MadeiraDock", game_signature, game_signature + '''
+        gameAndState(manifest: data, library: library)?.game
+    }
+
+    private static func gameAndState(manifest data: Data, library: String) -> (game: DockGame, state: SteamValue)? {''')
+    replace("MadeiraDock", 'return DockGame(id: appID,', 'let game = DockGame(id: appID,')
+    custom = 'customExecutables: !(state["CheckGuid"]?.fields.isEmpty ?? true))'
+    replace("MadeiraDock", '                        installed: flags & 4 != 0, ' + custom,
+            '''                            installed: flags & 4 != 0, deckMac: state["iDeckPlatform"]?.string == "macos",
+                            deckMacReady: DeckMacPorts.matches(state, appID: appID, folder: folder),
+                            deckMacBuildID: state["buildid"]?.string.flatMap(UInt32.init) ?? 0,
+                            deckMacOnDemand: state[DeckMacPacks.field] != nil,
+                            deckDepotIDs: Set((state["InstalledDepots"]?.fields ?? [:]).keys.compactMap { Int($0) }),
+                            ''' + custom + '''
+        return (game, state)''')
+    replace("MadeiraDock", 'var result: [DockGame] = []', '''var result: [DockGame] = []
+        var cacheableMacIDs = Set<Int>()
+        var packRecord: SteamValue?''')
     replace("MadeiraDock", 'guard let game = game(manifest: data, library: library),',
-            'guard let game = game(manifest: data, library: library, apps: folder),')
-    replace("MadeiraDock", 'installed: flags & 4 != 0, customExecutables:',
-            '''installed: flags & 4 != 0, deckMac: state["iDeckPlatform"]?.string == "macos",
-                        deckMacReady: DeckMacPorts.matches(state, appID: appID, folder: folder),
-                        deckMacBuildID: state["buildid"]?.string.flatMap(UInt32.init) ?? 0,
-                        deckMacArchitecture: flags & 4 != 0 && state["iDeckPlatform"]?.string == "macos" ?
-                            apps.flatMap { DeckMacInstall.scan(state, in: $0.appendingPathComponent("common")
-                                .appendingPathComponent(folder)) } : nil,
-                        deckMacOnDemand: state[DeckMacPacks.field] != nil,
-                        deckMacDiskBytes: appID == Int(DeckMacPacks.build.appID) ?
-                            apps.flatMap { DeckMacStorage.allocated(state, apps: $0) } : nil,
-                        deckDepotIDs: Set((state["InstalledDepots"]?.fields ?? [:]).keys.compactMap { Int($0) }),
-                        customExecutables:''')
+            'guard let (game, state) = gameAndState(manifest: data, library: library),')
+    replace("MadeiraDock", '                result.append(game)', '''                result.append(game)
+                if game.id == Int(DeckMacPacks.build.appID) { packRecord = state }
+                if game.deckMac, DeckMacInstall.canRemember(state) {
+                    cacheableMacIDs.insert(game.id)
+                }''')
+    sort = '        return result.sorted { $0.name.localizedCaseInsensitiveCompare'
+    replace("MadeiraDock", sort, '''        // Only probe installs that survived both library precedence and shared-depot filtering.
+        for index in result.indices {
+            let game = result[index]
+            if let packRecord, game.id == Int(DeckMacPacks.build.appID) {
+                let apps = drive.appendingPathComponent(game.library, isDirectory: true)
+                result[index].deckMacDiskBytes = DeckMacStorage.allocated(packRecord, apps: apps)
+            }
+            guard game.deckMac, game.installed else { continue }
+            let folder = drive.appendingPathComponent(game.library + "/common/" + game.installDir, isDirectory: true)
+            let architecture = DeckMacBundle.installedArchitecture(in: folder)
+            result[index].deckMacArchitecture = architecture
+            if cacheableMacIDs.contains(game.id) {
+                DeckMacInstall.remember(architecture, id: UInt32(game.id), build: game.deckMacBuildID)
+            }
+        }
+''' + sort)
     replace("BCDLiveStore", '        var size = entry?.folderBytes',
             '        var size = installed?.deckMacDiskBytes ?? entry?.folderBytes')
     save = "            LibraryModel.shared.upsertSteam(DockGame(id: appID, name: info.name, installDir: folder.lastPathComponent,"

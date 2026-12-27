@@ -60,18 +60,36 @@ enum DeckMacBundle {
         }
         // A Steam Mac depot may put a Mach-O directly next to its libraries.
         // Inspect only a bounded set of top-level candidates, never recurse.
-        let candidates = names.filter {
-            !$0.hasPrefix(".") && ["", "bin", "sh"].contains(($0 as NSString).pathExtension.lowercased())
+        let limit = 32
+        let visible = names.lazy.filter { !$0.hasPrefix(".") }
+        func isCandidate(_ name: String) -> Bool {
+            ["", "bin", "sh"].contains((name as NSString).pathExtension.lowercased())
         }
-        guard candidates.count <= 32 else { return nil }
+        var candidates = [String]()
+        for name in visible where isCandidate(name) {
+            guard candidates.count < limit else { return nil }
+            candidates.append(name)
+        }
+
+        func regularFile(_ name: String) -> URL? {
+            let file = root.appendingPathComponent(name)
+            return isRegularFile(file, under: root) ? file : nil
+        }
         var result: Architecture?
         for name in candidates {
-            let file = root.appendingPathComponent(name)
-            guard isRegularFile(file, under: root) else { continue }
+            guard let file = regularFile(name) else { continue }
             let type = architecture(of: file)
             guard type != .unknown else { continue }
             guard result == nil else { return nil }
             result = type
+        }
+        // A lone script may be a utility next to a Mac executable with an
+        // unusual suffix. Check for conflicts only if all visible names fit
+        // the same budget. Never promote these extra files to launchers.
+        guard result == .script, visible.prefix(limit + 1).count <= limit else { return result }
+        for name in visible where !isCandidate(name) {
+            guard case .standalone = DeckMacGame.Entry(name), let file = regularFile(name) else { continue }
+            if machArchitecture(of: file) != .unknown { return nil }
         }
         return result
     }
@@ -99,9 +117,19 @@ enum DeckMacBundle {
         architecture(of: file) == .apple
     }
 
+    static func architecture(of file: URL) -> Architecture {
+        let type = machArchitecture(of: file)
+        if type != .unknown { return type }
+        if let stream = try? FileHandle(forReadingFrom: file) {
+            defer { try? stream.close() }
+            if (try? stream.read(upToCount: 2)) == Data([35, 33]) { return .script }
+        }
+        return .unknown
+    }
+
     /// Let the system validate fat slices. An Intel slice in a universal
     /// app is no obstacle when it also contains a macOS ARM64 executable.
-    static func architecture(of file: URL) -> Architecture {
+    private static func machArchitecture(of file: URL) -> Architecture {
         var arm = false, x64 = false, x86 = false, other = false
         let status = macho_for_each_slice(file.path) { header, _, size, stop in
             switch thin(UnsafeRawBufferPointer(start: header, count: size)) {
@@ -115,10 +143,6 @@ enum DeckMacBundle {
             if arm { return .apple }
             if !other && x64 { return .intel64 }
             if !other && x86 { return .intel32 }
-        }
-        if let stream = try? FileHandle(forReadingFrom: file) {
-            defer { try? stream.close() }
-            if (try? stream.read(upToCount: 2)) == Data([35, 33]) { return .script }
         }
         return .unknown
     }

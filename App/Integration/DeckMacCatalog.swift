@@ -235,15 +235,11 @@ enum DeckMacInstall {
         if defaults.string(forKey: key) != value { defaults.set(value, forKey: key) }
     }
 
-    static func scan(_ state: SteamValue, in directory: URL) -> DeckMacBundle.Architecture? {
-        let architecture = DeckMacBundle.installedArchitecture(in: directory)
-        if let id = state["appid"]?.string.flatMap(UInt32.init),
-           let build = state["buildid"]?.string.flatMap(UInt32.init),
-           state["StateFlags"]?.string == "4", state["iDeckPlatform"]?.string == "macos",
-           state["CheckGuid"]?.fields.isEmpty != false, SteamInstallFiles.betaKey(in: state) == nil {
-            remember(architecture, id: id, build: build)
-        }
-        return architecture
+    /// Evaluate the record before releasing it. Only the selected installation
+    /// may update the public build hint after duplicate and shared depot filtering.
+    static func canRemember(_ state: SteamValue) -> Bool {
+        state["StateFlags"]?.string == "4" && state["iDeckPlatform"]?.string == "macos" &&
+        state["CheckGuid"]?.fields.isEmpty != false && SteamInstallFiles.betaKey(in: state) == nil
     }
 
     static func observed(_ id: UInt32, build: UInt32, defaults: UserDefaults = .standard) -> DeckMacBundle.Architecture? {
