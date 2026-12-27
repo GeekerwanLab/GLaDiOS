@@ -65,7 +65,7 @@ def measure(program, executable, expected):
     return float(cold), median(timings), int(size), int(fpsr), timings
 
 
-def run(programs, binaries, pairs, results=None):
+def paired(programs, binaries, pairs):
     # Counterbalance A/B order within each workload, shuffle workload order.
     rng = random.Random(2204)
     rows = {name: [] for name in programs}
@@ -79,6 +79,11 @@ def run(programs, binaries, pairs, results=None):
             if a[3] != b[3]:
                 raise ValueError(f'{name} changed FPSR')
             rows[name].append((a, b))
+    return rows
+
+
+def run(programs, binaries, pairs, results=None):
+    rows = paired(programs, binaries, pairs)
     if results:
         results.write_text(json.dumps({
             'columns': ['cold_ns_per_copy', 'hot_ns_per_iteration', 'bytes_per_copy', 'fpsr', 'hot_samples'],

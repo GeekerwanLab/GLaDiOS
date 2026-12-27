@@ -22,7 +22,7 @@ RUNTIME = Path(__file__).resolve().parents[2] / 'Runtime'
 BASE = RUNTIME / 'Base'
 # Pin just the opt-in, source-only review bundle. The default engine
 # and dependency locks continue to select the regular binary releases.
-SERIES_SHA256 = '3f631560ba04ef1ab834c0c1294dd45895b1988340c8839bc57a537dc21f3bf4'
+SERIES_SHA256 = '20ce9ab00e8e0b4833a75100198ebb3d36fe02f2d6449693839047719fb5aa1d'
 MODULES = {
     'arm64ec': ('arm64ec-windows/xtajit64.dll', 'arm64ec-windows/xtajit64-avx.dll'),
     'wow64': ('aarch64-windows/xtajit.dll',),

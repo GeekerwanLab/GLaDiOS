@@ -46,6 +46,7 @@ def main():
                         help='GLaDiOS-fex checkout containing the GLaDiOS 1023 kit')
     parser.add_argument('--cache', type=Path, default=fetch_inputs.CACHE)
     parser.add_argument('--pairs', type=int, default=0, help='Benchmark paired runs after correctness checks')
+    parser.add_argument('--windows-bc', action='store_true', help='Also test Windows x64 BC1–5 in three code generation modes')
     parser.add_argument('--wow64', action='store_true', help='Also compile both WoW64 cores and run i686 kernels')
     parser.add_argument('--sanitize', action='store_true', help='Also check the extracted cache methods under ASan and UBSan')
     parser.add_argument('--link-rounds', type=int, default=4, help='Number of 1024-link rewrite cycles per process')
@@ -92,6 +93,10 @@ def main():
             '--bcdec', stock / 'wine/dlls/d3dx9_36', *pairs, *(['--results', kernels] if args.results else []))
         run(*python, HERE / 'check_invalidation.py', *compare, '--link-rounds', str(args.link_rounds), *pairs,
             *(['--results', cache_ops] if args.results else []))
+        windows = root / 'windows.json'
+        if args.windows_bc:
+            run(*python, HERE / 'check_scalar.py', *compare, root / fetch_inputs.MINGW_DIR / 'bin', '--windows-bc',
+                '--bcdec', stock / 'wine/dlls/d3dx9_36', *pairs, *(['--results', windows] if args.results else []))
         wow = root / 'wow64.json'
         if args.wow64:
             before32, after32 = root / 'wow-original-build', root / 'wow-downstream-build'
@@ -107,6 +112,8 @@ def main():
                 'kernels': json.loads(kernels.read_bytes()),
                 'invalidation': json.loads(cache_ops.read_bytes()),
             }
+            if args.windows_bc:
+                data['windows'] = json.loads(windows.read_bytes())
             if args.wow64:
                 data['wow64'] = json.loads(wow.read_bytes())
             with args.results.open('x') as f:

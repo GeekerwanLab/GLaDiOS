@@ -135,7 +135,32 @@ static bool feature(const char* key) {
     return sysctlbyname(key, &value, &size, nullptr, 0) == 0 && value == 1;
 }
 
-static constexpr size_t Iterations = 1 << 20;
+// The Windows compiler may outline part of a decoder. Resolve the direct
+// CALLs in the emitted code before switching the test allocation to RX.
+// Ignore the never-executed syscall continuation, even if it is adjacent
+// to a helper. Only trusted kernels produced by windows_bc.py reach here.
+static void resolveCalls(Context::Context* ctx, Thread* thread, uintptr_t base, size_t textSize) {
+    using Record = Context::ExitFunctionLinkData;
+    using Linker = uint64_t (*)(Core::CpuStateFrame*, Record*);
+    auto* frame = thread->CurrentFrame;
+    auto link = reinterpret_cast<Linker>(frame->Pointers.ExitFunctionLink);
+    auto buffer = static_cast<Context::ContextImpl*>(ctx)->GetLatest();
+    for (size_t i = 16; i + sizeof(Record) <= buffer->AllocatedSpaceUsed(); i += 8) {
+        auto* data = buffer->GetBufferBase() + i;
+        Record record {};
+        std::memcpy(&record, data, sizeof(record));
+        if (record.GuestRIP - base >= textSize) continue;
+        uint32_t branch;
+        std::memcpy(&branch, data - 16, 4);
+        if (branch != 0x14000002u) continue;
+        const int64_t delta = record.CallerOffset;
+        if (delta >= 0 || delta % 4 || delta < -int64_t(i - 16)) fail("link offset");
+        std::memcpy(&branch, data - 16 + delta, 4);
+        if ((branch >> 26) != (0x94000000u >> 26)) continue;
+        if (branch != (0x94000000u | uint32_t(-delta / 4))) fail("unexpected call site");
+        if (!link(frame, reinterpret_cast<Record*>(data))) fail("unresolved call");
+    }
+}
 
 static void execute(Context::Context* ctx, Thread* thread) {
     if (setjmp(finish) == 0) {
@@ -149,9 +174,20 @@ template<typename Real>
 static void measure(Context::Context* ctx, Thread* thread, const Guest& kernel) {
     using Clock = std::chrono::steady_clock;
     alignas(64) static Real source[16384], result[16384];
-    for (int i = 0; i < 16384; ++i) source[i] = (i * 14971 % 65536 - 32768) / Real(32768);
-    const size_t Pitch = kernel.size > 512 ? 2048 : 512;
-    const size_t Copies = sizeof guest / Pitch;
+    const bool windows = kernel.textSize != 0;
+    const uint32_t Iterations = windows ? 1 << 19 : 1 << 20;
+    if (windows) {
+        if (sizeof(Real) != 4 || kernel.textSize > kernel.size) fail("bad Windows input");
+        uint32_t x = 0xd74d2ace;
+        for (auto& value : source) {
+            x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+            std::memcpy(&value, &x, 4);
+        }
+    } else {
+        for (int i = 0; i < 16384; ++i) source[i] = (i * 14971 % 65536 - 32768) / Real(32768);
+    }
+    const size_t Pitch = windows ? 16384 : kernel.size > 512 ? 2048 : 512;
+    const size_t Copies = windows ? 1 : sizeof guest / Pitch;
     if (kernel.size > Pitch) fail("kernel exceeds slot");
     for (size_t i = 0; i < Copies; ++i) std::memcpy(guest + Pitch * i, kernel.bytes, kernel.size);
     const uintptr_t base = guestAddress(guest);
@@ -160,6 +196,7 @@ static void measure(Context::Context* ctx, Thread* thread, const Guest& kernel) 
     const auto cold = std::chrono::duration<double, std::nano>(Clock::now() - start).count() / Copies;
     for (size_t i = 0; i < Copies; ++i)
         if (!thread->LookupCache->FindBlock(thread, base + i * Pitch)) fail("missing compiled block");
+    if (windows) resolveCalls(ctx, thread, base, kernel.textSize);
     const auto bytes = static_cast<Context::ContextImpl*>(ctx)->GetLatest()->AllocatedSpaceUsed();
     for (auto [p, n] : executable) if (mprotect(p, n, PROT_READ | PROT_EXEC)) fail("protect");
     double samples[5] {};
@@ -174,10 +211,18 @@ static void measure(Context::Context* ctx, Thread* thread, const Guest& kernel) 
         s.gregs[REG_RSP] = guestAddress(sp);
 #else
         s.gregs[REG_RSP] = reinterpret_cast<uintptr_t>(stack + sizeof stack - 72);
-        s.gregs[REG_RDI] = reinterpret_cast<uintptr_t>(source);
-        s.gregs[REG_RSI] = reinterpret_cast<uintptr_t>(result);
-        s.gregs[REG_RDX] = 0x243f6a8885a308d3ULL;
-        s.gregs[REG_RCX] = Iterations;
+        if (windows) {
+            // Microsoft x64 argument registers and 32 bytes of home space.
+            s.gregs[REG_RCX] = reinterpret_cast<uintptr_t>(source);
+            s.gregs[REG_RDX] = reinterpret_cast<uintptr_t>(result);
+            s.gregs[REG_R8] = 0x243f6a8885a308d3ULL;
+            s.gregs[REG_R9] = Iterations;
+        } else {
+            s.gregs[REG_RDI] = reinterpret_cast<uintptr_t>(source);
+            s.gregs[REG_RSI] = reinterpret_cast<uintptr_t>(result);
+            s.gregs[REG_RDX] = 0x243f6a8885a308d3ULL;
+            s.gregs[REG_RCX] = Iterations;
+        }
 #endif
         const auto begin = Clock::now();
         execute(ctx, thread);

@@ -123,6 +123,20 @@ def assemble(folder, mingw, kernels, reference):
         'pushfq', 'pop qword ptr [rsi+88]',
         'lea r10d,[rip+2f]', 'lea r11,[rip+2f]', '2:', 'mov r11d,r11d', 'sub r10,r11',
         'mov [rsi+96],r10', 'add rdi,128', 'add rsi,256', 'dec rcx', 'jnz 1b']
+    # Same arithmetic in both cases. The 64-bit LEA seeds an AddShift
+    # without itself folding. Only the second LEA may shrink, and only
+    # when it does not overwrite the scaled index from a distinct base.
+    for name, index in [('lea-index', 'r9'), ('lea-chain', 'r10')]:
+        programs[name] = [
+            '1:', 'mov r8,[rdi]', 'mov r9,[rdi+8]', 'cmp r8,r9', 'pushfq', 'pop qword ptr [rsi]',
+            '.rept 8', f'lea {index},[r9+2*r9]', f'lea r9d,[r8+2*{index}]', '.endr',
+            'mov [rsi+8],r9', 'pushfq', 'pop qword ptr [rsi+16]',
+            'add rdi,128', 'add rsi,256', 'dec rcx', 'jnz 1b']
+    # Independent inputs with three distinct registers do not form a chain.
+    programs['lea-plain'] = [
+        '1:', 'mov r8,[rdi]', 'cmp r8,1', 'pushfq', 'pop qword ptr [rsi]', '.rept 8',
+        'mov r10,[rdi+8]', 'lea r9d,[r8+2*r10]', 'mov [rsi+8],r9', '.endr',
+        'pushfq', 'pop qword ptr [rsi+16]', 'add rdi,128', 'add rsi,256', 'dec rcx', 'jnz 1b']
     # Both parity branches require a second emission pass (TBZ range < 32 KiB).
     # Odd parity falls through to the first load, which must fault at guest +16.
     programs['retry'] = ['mov al,1', 'test al,al', 'jp 1f', 'jp 1f', '.rept 4500',
@@ -155,14 +169,15 @@ def wow_fixture(folder, mingw):
     return (folder / 'fixture.bin').read_bytes()
 
 
-def write_cases(folder, programs, reference):
-    header = ['struct Guest { const char *name; bool avx; unsigned width; const unsigned char *bytes; size_t size; };']
+def write_cases(folder, programs, reference, text_sizes=None):
+    header = ['struct Guest { const char *name; bool avx; unsigned width; const unsigned char *bytes; size_t size, textSize; };']
     entries = []
     for i, (name, program) in enumerate(programs.items()):
         data = ','.join(map(str, program))
         header.append(f'static const unsigned char guest{i}[] = {{{data}}};')
         width = len(reference[name]) // 16384 if name in reference else 0
-        entries.append(f'{{"{name}", {int(name.startswith("avx-"))}, {width}, guest{i}, sizeof guest{i}}}')
+        text = text_sizes[name] if text_sizes else 0
+        entries.append(f'{{"{name}", {int(name.startswith("avx-"))}, {width}, guest{i}, sizeof guest{i}, {text}}}')
     header.append('static const Guest cases[] = {' + ','.join(entries) + '};')
     (folder / 'scalar_cases.h').write_text('\n'.join(header) + '\n')
 
@@ -198,6 +213,22 @@ def check(program, mode, tools, sections):
     assert a[2:] == b[2:], (program, mode, 'different output or FPSR')
     if sections:
         assert a[0] > 0 and b[0] == (a[0] if mode in ('map', 'disk') else 0), (program, mode, a[:2], b[:2])
+    if program in ('lea-index', 'lea-chain', 'lea-plain'):
+        if program == 'lea-chain' and mode == 'on':
+            assert b[1] < a[1], (program, mode, 'missing fold', a[1], b[1])
+        else:
+            assert b[1] == a[1], (program, mode, 'unexpected fold', a[1], b[1])
+        for i in range(256):
+            x = b[3][128*i:128*i+16]
+            y = b[3][32768+256*i:32768+256*i+24]
+            base, value = int.from_bytes(x[:8], 'little'), int.from_bytes(x[8:], 'little')
+            if program == 'lea-plain':
+                value = (base + 2*value) & 0xffffffff
+            else:
+                for _ in range(8):
+                    value = (base + 6*value) & 0xffffffff
+            assert y[:8] == y[16:] and int.from_bytes(y[8:16], 'little') == value
+        return
     if program == 'graph':
         assert a[1] == b[1]
         for i in range(256):
@@ -272,11 +303,14 @@ def main():
     p.add_argument('candidate', type=Path)
     p.add_argument('mingw_bin', type=Path)
     p.add_argument('--check-sections', action='store_true')
+    p.add_argument('--windows-bc', action='store_true', help='Run Windows x64 code with compiler-selected loop expansion')
     p.add_argument('--wow64', action='store_true', help='Run i686 kernels on two guest-window builds')
     p.add_argument('--bcdec', type=Path, help='Also benchmark BC1–5 with the pinned Wine header in this directory')
     p.add_argument('--pairs', type=int, default=0, help='Also benchmark this many pairs of matched runs')
     p.add_argument('--results', type=Path, help='Record every matched pair as JSON')
     a = p.parse_args()
+    if a.windows_bc and (a.wow64 or not a.bcdec):
+        p.error('--windows-bc requires x86-64 and --bcdec')
     if a.pairs < 0:
         p.error('--pairs cannot be negative')
     if a.results and (not a.pairs or a.results.exists()):
@@ -284,16 +318,25 @@ def main():
     with tempfile.TemporaryDirectory(prefix='gladios-scalar-') as temp:
         folder = Path(temp).resolve()
         kernels, reference = {}, {}
-        if a.pairs or a.wow64:
+        if a.windows_bc:
+            import windows_bc
+            kernels, text_sizes, reference = windows_bc.compile_windows(folder, a.mingw_bin.resolve(), a.bcdec)
+        elif a.pairs or a.wow64:
             import benchmark
             kernels, reference = benchmark.compile_kernels(folder, a.mingw_bin.resolve(), a.bcdec, wow64=a.wow64)
-        if a.wow64:
+        if a.windows_bc:
+            write_cases(folder, kernels, reference, text_sizes)
+        elif a.wow64:
             write_cases(folder, {**kernels, 'wow32': wow_fixture(folder, a.mingw_bin.resolve())}, reference)
         else:
             assemble(folder, a.mingw_bin.resolve(), kernels, reference)
         tools = folder / 'before', folder / 'after'
         build(a.baseline.resolve(), tools[0], False)
         build(a.candidate.resolve(), tools[1], True)
+        if a.windows_bc:
+            windows_bc.run(kernels, reference, tools, a.pairs or 1, a.results)
+            print('Passed Windows x64 decoder output and FPSR checks.')
+            return
         if a.wow64:
             for mode in ('on', 'off', 'noafp', 'tso', 'smc'):
                 check('wow32', mode, tools, False)
@@ -307,6 +350,10 @@ def main():
         for mode in ('on', 'off', 'smc', 'map'):
             check('fields', mode, tools, a.check_sections)
             check('lea', mode, tools, a.check_sections)
+        for mode in ('on', 'off'):
+            check('lea-index', mode, tools, a.check_sections)
+            check('lea-chain', mode, tools, a.check_sections)
+            check('lea-plain', mode, tools, a.check_sections)
         check('graph', 'on', tools, a.check_sections)
         check('guard', 'on', tools, a.check_sections)
         (folder / 'disk').mkdir()
