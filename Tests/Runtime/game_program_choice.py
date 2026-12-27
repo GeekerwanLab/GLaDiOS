@@ -8,7 +8,18 @@ import subprocess
 import sys
 import tempfile
 
-source = (Path(sys.argv[1]) / "app/Madeira/BCDGamePageLive.swift").read_text()
+app = Path(sys.argv[1]) / "app/Madeira"
+source = (app / "BCDGamePageLive.swift").read_text()
+games = (app / "SteamGames.swift").read_text()
+info = (app / "SwiftSteam/Library/SteamAppInfo.swift").read_text()
+
+# Use the same case matching, listing limits and working directory checks as the app.
+start = info.index("struct SteamLaunchOption:")
+steam = info[start:info.index("\n}", start) + 2] + "\n"
+start = games.index("enum SteamDirectStart {")
+steam += games[start:games.index("    // MARK: Steam launch option", start)]
+start = games.index("    static func programs(in", start)
+steam += games[start:games.index("\n    }", start)] + "\n    }\n}\n"
 
 
 def method(header):
@@ -23,19 +34,19 @@ query = method("resolveProgram(")
 launch = "        Task { [weak self] in"
 assert query.count(launch) == 1 and "programs.removeAll()" in source
 query = query.replace(launch, "        task = Task { [weak self] in")
-wait = "            let options = await query.value"
+wait = "let options = await query.value"
 assert query.count(wait) == 1
-query = query.replace(wait, """            self?.waiters += 1
-""" + wait + """
-            if self?.hold == request {
-                await withCheckedContinuation { self?.paused = $0 }
-            }""")
+query = query.replace(wait, """self?.waiters += 1
+                    let options = await query.value
+                    if self?.hold == request {
+                        await withCheckedContinuation { self?.paused = $0 }
+                    }""")
 fixture = """
 import Foundation
 struct BCDGame {}
 struct LibraryEntry {
     let steamAppID: Int? = 123
-    let relativePath = "fixture"
+    var relativePath = "fixture"
     var steamStart: String? = "game"
     var startsSteamGameDirectly: Bool { steamStart == "game" }
     var steamProgram: String? = "A.exe"
@@ -50,22 +61,11 @@ struct LibraryEntry {
     var saves = 0
     func save(_ entry: LibraryEntry) { current = entry; saves += 1 }
 }
-enum SteamDirectStart {
-    static let mode = "game"
-    struct Choice: Sendable { let program: String, arguments: String, folder: String? }
-    static func programs(in folder: URL) -> [String] {
-        (try? FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()) ?? ["A.exe", "B.exe"]
-    }
-    static func choose(_ options: [Choice], installFolder: URL) -> Choice? {
-        let installed = programs(in: installFolder)
-        return options.first { installed.contains($0.program) }
-    }
-}
-typealias SteamLaunchOption = SteamDirectStart.Choice
+""" + steam + """
 @MainActor final class SteamOwnedLibrary {
     static let shared = SteamOwnedLibrary()
-    var pending: CheckedContinuation<[SteamDirectStart.Choice]?, Never>?
-    func launchOptions(appID: Int) async -> [SteamDirectStart.Choice]? {
+    var pending: CheckedContinuation<[SteamLaunchOption]?, Never>?
+    func launchOptions(appID: Int) async -> [SteamLaunchOption]? {
         precondition(pending == nil)
         return await withCheckedContinuation { pending = $0 }
     }
@@ -95,8 +95,19 @@ struct LogStore {
 """ + method("change(_ game: BCDGame,") + query + method("resolved(") + """
 }
 @main @MainActor enum Test {
+    static func install(_ path: String, _ files: [String]) throws {
+        let folder = LibraryModel.drive.appendingPathComponent(path)
+        for name in files {
+            let file = folder.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: file)
+        }
+    }
+
     static func main() async throws {
         let lib = LibraryModel.shared, lookup = SteamOwnedLibrary.shared
+        let folder = LibraryModel.drive.appendingPathComponent("fixture")
+        try install("fixture", ["A.exe", "B.exe", "auto/data"])
         for test in ["choose", "choose-back", "unchanged", "no-program", "old-missing", "old-kept", "switch-mode"] {
             let editor = Editor(), game = BCDGame()
             var refreshes = 0
@@ -122,7 +133,7 @@ struct LogStore {
             if test.hasPrefix("choose") { editor.set("program", "B.exe", game) }
             if test == "choose-back" { editor.set("program", "A.exe", game) }
             if test == "switch-mode" { editor.set("startwith", "", game) }
-            pending.resume(returning: [.init(program: "A.exe", arguments: "-auto", folder: "auto")])
+            pending.resume(returning: [.init(executable: "A.exe", arguments: "-auto", workingDir: "auto")])
             lookup.pending = nil
             while !editor.resolving.isEmpty { await Task.yield() }
             let entry = lib.current
@@ -139,9 +150,86 @@ struct LogStore {
             }
         }
 
+        // The same app ID can move while metadata is outstanding. Closing
+        // suppresses the UI refresh, but the result still belongs to the new folder.
+        try install("new", ["C.exe", "new-dir/data"])
+        try install("other", ["A.exe"])
+        for test in ["same", "move", "closed", "delete", "empty", "unavailable", "same-name"] {
+            try install("old", ["A.exe", "old-dir/data"])
+            let editor = Editor(), game = BCDGame()
+            var changes = 0
+            editor.onChange = { changes += 1 }
+            lib.current = LibraryEntry(relativePath: "old")
+            if test != "same-name" {
+                lib.current.steamProgram = nil
+                lib.current.steamProgramSource = nil
+            }
+            lib.saves = 0
+            editor.open(game)
+            while lookup.pending == nil { await Task.yield() }
+            precondition(editor.programs[123] == ["A.exe"], test)
+            let moved = ["move", "closed", "unavailable"].contains(test)
+            let target = moved ? "new" : (test == "same-name" ? "other" : "old")
+            lib.current.relativePath = target
+            if test == "closed" { editor.programs.removeAll() }
+            if test == "delete" {
+                try FileManager.default.removeItem(at: LibraryModel.drive.appendingPathComponent("old/A.exe"))
+            }
+            let options = [SteamLaunchOption(executable: "A.exe", arguments: "-old", workingDir: "old-dir"),
+                           SteamLaunchOption(executable: "C.exe", arguments: "-new", workingDir: "new-dir")]
+            let empty = test == "empty" || test == "same-name"
+            lookup.pending!.resume(returning: test == "unavailable" ? nil : (empty ? [] : options))
+            lookup.pending = nil
+            await editor.task!.value
+            let entry = lib.current
+            let names = test == "delete" ? [] : [moved ? "C.exe" : "A.exe"]
+            precondition(entry.relativePath == target && entry.steamProgram == names.first, test)
+            precondition(editor.programs[123] == (test == "closed" ? nil : names), test)
+            if empty || test == "unavailable" || test == "delete" {
+                precondition(entry.steamProgramSource == (names.isEmpty ? nil : "only"), test)
+                precondition(entry.steamProgramArguments == nil && entry.steamProgramFolder == nil, test)
+            } else {
+                precondition(entry.steamProgramSource == "steam", test)
+                precondition(entry.steamProgramArguments == (moved ? "-new" : "-old"), test)
+                precondition(entry.steamProgramFolder == (moved ? "new-dir" : "old-dir"), test)
+            }
+            precondition(lib.saves == 1 && changes == (test == "closed" ? 0 : 1), test)
+            precondition(editor.resolving.isEmpty && editor.programOptions.isEmpty, test)
+        }
+
+        // A launchable manual choice need not appear verbatim in the bounded list.
+        for test in ["ordinary", "case", "nested", "capped", "removed", "restored"] {
+            let editor = Editor(), game = BCDGame()
+            let saved = test == "case" ? "z.exe" : (test == "nested" ? "bin/Z.exe" : "Z.exe")
+            try install(test, ["A.exe", test == "nested" ? "Bin/Z.exe" : "Z.exe"])
+            if test == "capped" { try install(test, (0..<399).map { "B" + String($0) + ".exe" }) }
+            if test == "removed" || test == "restored" {
+                try FileManager.default.removeItem(at: LibraryModel.drive.appendingPathComponent(test + "/Z.exe"))
+            }
+            lib.current = LibraryEntry(relativePath: test, steamProgram: saved, steamProgramSource: "choice")
+            lib.saves = 0
+            editor.open(game)
+            while !editor.resolving.isEmpty && lookup.pending == nil { await Task.yield() }
+            precondition((lookup.pending != nil) == (test == "removed" || test == "restored"), test)
+            if test == "restored" { try install(test, ["Z.exe"]) }
+            lookup.pending?.resume(returning: [.init(executable: "A.exe", arguments: "-store")])
+            lookup.pending = nil
+            await editor.task!.value
+            let entry = lib.current
+            if test == "capped" {
+                precondition(editor.programs[123]?.count == 400 && editor.programs[123]?.contains(saved) == false)
+            }
+            if test == "removed" {
+                precondition(lib.saves == 1 && entry.steamProgram == "A.exe" && entry.steamProgramSource == "steam" &&
+                    entry.steamProgramArguments == "-store" && entry.steamProgramFolder == nil, test)
+            } else {
+                precondition(lib.saves == 0 && entry.steamProgram == saved && entry.steamProgramSource == "choice" &&
+                    entry.steamProgramArguments == "-old" && entry.steamProgramFolder == "old", test)
+            }
+        }
+
         // Leaving clears the visible list. A new visit must scan again, even if
         // metadata for the same game is still in flight.
-        let folder = LibraryModel.drive.appendingPathComponent("fixture")
         for oldFirst in [true, false] {
             let editor = Editor(), game = BCDGame()
             var changes = 0
@@ -154,18 +242,16 @@ struct LogStore {
             editor.open(game)
             precondition(editor.task == first)
             editor.programs.removeAll()
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-            for name in ["A.exe", "D.exe"] {
-                try Data().write(to: folder.appendingPathComponent(name))
-            }
+            try FileManager.default.removeItem(at: folder.appendingPathComponent("B.exe"))
+            try install("fixture", ["D.exe"])
             editor.open(game)
             let second = editor.task!
             precondition(first != second)
             while editor.waiters != 2 { await Task.yield() }
             editor.hold = oldFirst ? editor.resolving[123] : old
             lookup.pending!.resume(returning: [
-                .init(program: "B.exe", arguments: "", folder: nil),
-                .init(program: "D.exe", arguments: "-fresh", folder: nil)
+                .init(executable: "B.exe"),
+                .init(executable: "D.exe", arguments: "-fresh")
             ])
             lookup.pending = nil
             await (oldFirst ? first : second).value
@@ -179,7 +265,8 @@ struct LogStore {
             precondition(editor.programs[123] == ["A.exe", "D.exe"])
             precondition(editor.resolving.isEmpty && lib.saves == 1 && changes == 1)
             precondition(lib.current.steamProgram == "D.exe" && lib.current.steamProgramArguments == "-fresh")
-            try FileManager.default.removeItem(at: folder)
+            try FileManager.default.removeItem(at: folder.appendingPathComponent("D.exe"))
+            try install("fixture", ["B.exe"])
         }
     }
 }

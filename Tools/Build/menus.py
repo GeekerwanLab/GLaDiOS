@@ -44,31 +44,66 @@ def integrate(read, files, replace, section):
     replace(live, '    private var resolving = Set<Int>()',
             '''    private var resolving = [Int: UUID]()
     private var programOptions = [Int: Task<[SteamLaunchOption], Never>]()''')
-    # Metadata depends only on the app. Share it while pending, but choose
-    # against the latest folder. Only the task itself clears its slot.
-    replace(live, '            let options = await SteamOwnedLibrary.shared.launchOptions(appID: appID) ?? []',
-            '''            let query = self?.programOptions[appID] ?? Task { [weak self] in
-                defer { self?.programOptions[appID] = nil }
-                return await SteamOwnedLibrary.shared.launchOptions(appID: appID) ?? []
-            }
-            self?.programOptions[appID] = query
-            let options = await query.value''')
     replace(live, 'if resolving.contains(appID) && entry.steamProgram == nil',
             'if resolving[appID] != nil && entry.steamProgram == nil')
-    replace(live, '              resolving.insert(appID).inserted else { return }',
-            '''              programs[appID] == nil || resolving[appID] == nil else { return }
+    # Only the metadata belongs to the app ID. Recheck the folder and the
+    # selected file after the lookup, including when the result is empty.
+    section(live, '              resolving.insert(appID).inserted else { return }',
+            '    private func resolved(_ appID: Int) {', r'''              programs[appID] == nil || resolving[appID] == nil else { return }
         let request = UUID()
         resolving[appID] = request
-        if programs[appID] == nil { programs[appID] = [] }''')
-    current = '            guard self?.resolving[appID] == request else { return }\n'
-    for step in ('            let installed = await Task.detached', '            let fromSteam = await Task.detached'):
-        replace(live, step, current + step)
-    replace(live, '            self?.programs[appID] = installed',
-            current + '            if self?.programs[appID] != nil { self?.programs[appID] = installed }')
-    replace(live, '                self?.resolved(appID)', '                self?.resolved(appID, request: request)')
-    replace(live, '            guard let self else { return }\n            defer { self.resolved(appID) }',
-            '''            guard let self, self.resolving[appID] == request else { return }
-            defer { self.resolved(appID, request: request) }''')
+        if programs[appID] == nil { programs[appID] = [] }
+        let originalPath = entry.relativePath
+        Task { [weak self] in
+            defer { self?.resolved(appID, request: request) }
+            var metadata: [SteamLaunchOption]?
+            while self?.resolving[appID] == request {
+                guard let current = self?.entry(for: game), current.startsSteamGameDirectly,
+                      current.steamAppID == appID else { return }
+                let path = current.relativePath, program = current.steamProgram
+                let folder = LibraryModel.drive.appendingPathComponent(path, isDirectory: true)
+                let (installed, kept, fromSteam) = await Task.detached(priority: .userInitiated) { [metadata] in
+                    let list = SteamDirectStart.programs(in: folder)
+                    // The menu is capped and its spelling can differ from the saved path.
+                    let kept = program.flatMap { SteamDirectStart.onDisk($0, in: folder, directory: false) }
+                    let choice = metadata.flatMap { SteamDirectStart.choose($0, installFolder: folder) }
+                    return (list, kept, choice)
+                }.value
+                guard self?.resolving[appID] == request, var now = self?.entry(for: game),
+                      now.startsSteamGameDirectly, now.steamAppID == appID else { return }
+                guard now.relativePath == path, now.steamProgram == program else { continue }
+                if self?.programs[appID] != nil { self?.programs[appID] = installed }
+                if now.steamProgramSource == "choice", kept != nil { return }
+                guard let options = metadata else {
+                    let query = self?.programOptions[appID] ?? Task { [weak self] in
+                        defer { self?.programOptions[appID] = nil }
+                        return await SteamOwnedLibrary.shared.launchOptions(appID: appID) ?? []
+                    }
+                    self?.programOptions[appID] = query
+                    let options = await query.value
+                    metadata = options
+                    continue
+                }
+                if let fromSteam {
+                    now.steamProgram = fromSteam.program
+                    now.steamProgramArguments = fromSteam.arguments.isEmpty ? nil : fromSteam.arguments
+                    now.steamProgramFolder = fromSteam.folder
+                    now.steamProgramSource = "steam"
+                } else if kept == nil || path != originalPath {
+                    let only = installed.count == 1 ? installed.first : nil
+                    now.steamProgram = only
+                    now.steamProgramArguments = nil
+                    now.steamProgramFolder = nil
+                    now.steamProgramSource = only == nil ? nil : "only"
+                }
+                LibraryModel.shared.save(now)
+                LogStore.shared.log("[steam-start] app=\(appID) launch-entries=\(options.count) programs=\(installed.count) source=\(now.steamProgramSource ?? "none")")
+                return
+            }
+        }
+    }
+
+''')
     replace(live, '''    private func resolved(_ appID: Int) {
         resolving.remove(appID)
         onChange?()''', '''    private func resolved(_ appID: Int, request: UUID) {
@@ -103,13 +138,6 @@ def integrate(read, files, replace, section):
     replace("BCDControllerScreen",'                    .padding(.horizontal, 12).padding(.vertical, 8)',
             '                    .padding(.horizontal, 12).frame(minWidth:44,minHeight:44).contentShape(Rectangle())')
     controller_details(replace,section)
-
-    # picked holds only an earlier manual choice. Picking the original automatic
-    # program again still clears its arguments and working folder.
-    program_guard = ('            guard var now = self.entry(for: game), now.startsSteamGameDirectly, '
-                     'now.steamAppID == appID else { return }')
-    replace("BCDGamePageLive", program_guard, program_guard + '\n'
-            '            if now.steamProgramSource == "choice", now.steamProgram != picked { return }')
 
     # Achievements have their own row on DeckDetails. The confirmed reset is
     # already available inside Recommended settings. Keep the Mods condition.
