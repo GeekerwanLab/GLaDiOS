@@ -8,6 +8,16 @@ struct DeckBandwidth: Equatable, Sendable {
     private(set) var peak: Double = 0
     private(set) var live: Double = 0
 
+    static func transferRate(_ rate: Double, done: Int64, total: Int64, paused: Bool, failed: Bool) -> Double {
+        guard !paused, !failed, rate.isFinite, rate > 0 else { return 0 }
+        // A download can retain its last speed while finishing.
+        return total > 0 && done >= total ? 0 : rate
+    }
+
+    static func shortcut<Job>(in jobs: [Job], rate: (Job) -> Double) -> Job? {
+        jobs.first { rate($0) > 0 } ?? jobs.first
+    }
+
     // A partially downloaded file must not round up to "100.0%".
     static func displayedFraction(done: Int64, total: Int64) -> Double {
         guard total > 0, done > 0 else { return 0 }
