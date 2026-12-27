@@ -94,12 +94,37 @@ replace('GameProfiles','''    var url: URL? {
     var url: URL? {
         GameProfile.directory?.appendingPathComponent(Self.stem(windowsPath) + ".cfg")
     }''')
+# The classic library and the live store share the exact Steam merge and sort.
+# Only the unfiltered live store can reuse the preceding rebuild's order.
+items = '    static func items(installed: [DockGame], owned: [SteamOwnedGame], search: String) -> [Item] {'
+replace('SteamGames', items, items + '''
+        sortedItems(itemsByID(installed: installed, owned: owned), search: search)
+    }
+
+    static func itemsByID(installed: [DockGame], owned: [SteamOwnedGame]) -> [Int: Item] {''')
+search = '        let text = search.trimmingCharacters(in: .whitespaces)'
+replace('SteamGames', search, '''        return byID
+    }
+
+    static func sortedItems(_ byID: [Int: Item], search: String) -> [Item] {
+''' + search)
 replace('BCDLiveStore','    let store = BCDStore()', '''    let store = BCDStore()
-    private let deckBadges = DeckSteamBadges()''')
+    private let deckBadges = DeckSteamBadges()
+    private var deckOrder = DeckSteamOrder()''')
 replace('BCDLiveStore','        store.inGame = running','''        store.inGame = running
         if running { deckBadges.pause() }''')
-replace('BCDLiveStore','        for item in SteamGamesRules.items(','''        var badges: [DeckSteamBadges.Query] = []
-        for item in SteamGamesRules.items(''')
+replace('BCDLiveStore','            art.removeAll()','''            art.removeAll()
+            deckOrder = DeckSteamOrder()
+            lastSteamNames = [:]''')
+replace('BCDLiveStore','        for item in SteamGamesRules.items(installed: SteamGamesModel.shared.games, owned: owned, search: "") {',
+        '''        var badges: [DeckSteamBadges.Query] = []
+        let merged = SteamGamesRules.itemsByID(installed: SteamGamesModel.shared.games, owned: owned)
+        let items = deckOrder.items(merged, previousNames: lastSteamNames, key: { ($0.name, $0.installed != nil) }) {
+            SteamGamesRules.sortedItems(merged, search: "")
+        }
+        for item in items {''')
+replace('BCDLiveStore','        games.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }',
+        r'        deckOrder.sort(&games, title: \.title)')
 replace('BCDLiveStore','steamGame(item, entry: steamEntries[item.id], owned:',
         'steamGame(item, entry: steamEntries[item.id], badges: &badges, owned:')
 replace('BCDLiveStore','private func steamGame(_ item: SteamGamesRules.Item, entry: LibraryEntry?, owned:',
@@ -113,7 +138,12 @@ section('BCDLiveStore','        game.recommended = GameRecommendations.match(win
             game.autoTuned = cached.autoTuned
         }
 ''')
-replace('BCDLiveStore','        if store.games != games { store.games = games }','''        if store.games != games { store.games = games }
+replace('BCDLiveStore','        if store.games != games { store.games = games }','''        // Equatable ignores canonical spelling, but the catalog can distinguish it.
+        let previousGames = store.games
+        if previousGames != games || games.indices.contains(where: { i in
+            !DeckCatalog.sameSpelling(previousGames[i].title, games[i].title)
+                || !DeckCatalog.sameAliases(previousGames[i].searchAliases, games[i].searchAliases)
+        }) { store.games = games }
         deckBadges.refresh(badges) { [weak self] flags in
             self?.store.applySteamBadges(flags)
         }''')

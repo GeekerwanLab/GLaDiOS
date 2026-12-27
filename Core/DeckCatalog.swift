@@ -83,19 +83,46 @@ struct DeckName: Sendable {
         joined = names.map(Self.fold).joined(separator: "\u{1f}")
     }
     static func fold(_ text: String) -> String {
+        // Fold mixed names as a whole so Foundation sees combining marks with their base.
+        if text.unicodeScalars.allSatisfy(\.isASCII) {
+            let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
+            let letters = UInt8(ascii: "a")...UInt8(ascii: "z")
+            let bytes = text.lowercased().utf8.filter { digits.contains($0) || letters.contains($0) }
+            return String(decoding: bytes, as: UTF8.self)
+        }
         let base = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale)
         return String(base.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
     }
+    // Only the index needs canonical bytes. Keep the original string for contains.
+    private static func indexKey(_ s: String) -> String {
+        if s.utf8.allSatisfy({ $0 < 128 }) { return s }
+        var previous: UInt32 = 0
+        for scalar in s.unicodeScalars {
+            // Foundation can leave a Hangul syllable and its trailing jamo separate.
+            if (0x11A8...0x11C2).contains(scalar.value), (0xAC00...0xD7A3).contains(previous) {
+                return s.decomposedStringWithCanonicalMapping.precomposedStringWithCanonicalMapping
+            }
+            previous = scalar.value
+        }
+        return s.precomposedStringWithCanonicalMapping
+    }
+
     // A two-byte inverted index only chooses the shortest candidate list.
     // Exact, normalized substring checks below handle collisions, Han text,
     // and multiple aliases. The separator is never part of the user's search.
     static func grams(_ s: String, _ visit: (UInt16) -> Void) {
         var last: UInt16?
-        for byte in s.utf8 {
+        for byte in indexKey(s).utf8 {
             if byte == 31 { last = nil; continue }
             if let previous = last { visit((previous << 8) | UInt16(byte)) }
             last = UInt16(byte)
         }
+    }
+
+    fileprivate var uniqueGrams: Set<UInt16> {
+        var result = Set<UInt16>()
+        Self.grams(joined) { result.insert($0) }
+        return result
     }
 }
 
@@ -104,7 +131,7 @@ struct DeckCatalog: Sendable {
     private(set) var indexByID: [String: Int] = [:]
     private var names: [DeckName] = []
     private var postings: [UInt16: [Int32]] = [:]
-    private var sorted: [DeckOrder: [Int]] = [:]
+    private var sorted: [DeckOrder: (indices: [Int], canFilter: Bool)] = [:]
     private var titleRank: [Int] = []
     private(set) var sources: [String] = []
     private(set) var installed = 0
@@ -112,80 +139,152 @@ struct DeckCatalog: Sendable {
     private(set) var nameBuilds = 0
     private(set) var revision: UInt64 = 0
     private(set) var indexBuilds = 0
+    private(set) var titleBuilds = 0
 
     subscript(id: String) -> DeckRecord? {
         indexByID[id].map { records[$0] }
+    }
+
+    // String equality ignores canonical spelling. Keep the original bytes
+    // for display and localized ordering even if the search keys match.
+    static func sameSpelling(_ lhs: String, _ rhs: String) -> Bool {
+        let match = lhs.utf8.withContiguousStorageIfAvailable { a in
+            rhs.utf8.withContiguousStorageIfAvailable { b in
+                guard a.count == b.count else { return false }
+                guard let x = a.baseAddress, let y = b.baseAddress else { return a.isEmpty }
+                return x == y || memcmp(x, y, a.count) == 0
+            }
+        }
+        return match.flatMap { $0 } ?? lhs.utf8.elementsEqual(rhs.utf8)
+    }
+
+    // Keep the constant-time path for shared snapshots and alias arrays.
+    private static func sharesStorage<T>(_ lhs: [T], _ rhs: [T]) -> Bool {
+        lhs.count == rhs.count && lhs.withUnsafeBufferPointer { a in
+            rhs.withUnsafeBufferPointer { b in a.baseAddress == b.baseAddress }
+        }
+    }
+
+    static func sameAliases(_ lhs: [String], _ rhs: [String]) -> Bool {
+        sharesStorage(lhs, rhs) || lhs.elementsEqual(rhs, by: sameSpelling)
     }
 
     /// Publication is all-or-nothing, even if a store removed titles mid-refresh.
     /// Percentage ticks that don't change availability never invalidate this catalog.
     @discardableResult
     mutating func update(_ incoming: [DeckRecord]) -> Bool {
-        guard incoming != records else { return false }
-        var next: [DeckRecord] = []
-        var nextMap: [String:Int] = [:]
-        var nextNames: [DeckName] = []
-        next.reserveCapacity(incoming.count)
-        nextNames.reserveCapacity(incoming.count)
-        nextMap.reserveCapacity(incoming.count)
-        var moved = false
-        var renamed = false
+        guard !Self.sharesStorage(incoming, records) else { return false }
+        // If every ID is still at the same offset, the input is already
+        // unique and nonempty by construction. Reuse the map and names.
+        let moved = incoming.count != records.count ||
+            incoming.indices.contains { incoming[$0].id != records[$0].id }
+        var refreshSources = moved
+        var refreshCounts = moved
         var changedSorts = Set<DeckOrder>()
-        for row in incoming where !row.id.isEmpty && nextMap[row.id] == nil {
-            let index = next.count
-            nextMap[row.id] = index
-            next.append(row)
-            if let old = indexByID[row.id] {
-                let prior = records[old]
-                if index != old { moved = true }
-                if prior.title == row.title && prior.aliases == row.aliases {
+        var changedNames: [Int] = []
+        var titleChanged = false
+        var nextNames: [DeckName]
+        if moved {
+            var namesChanged = false
+            var next: [DeckRecord] = []
+            var nextMap: [String:Int] = [:]
+            nextNames = []
+            next.reserveCapacity(incoming.count)
+            nextMap.reserveCapacity(incoming.count)
+            nextNames.reserveCapacity(incoming.count)
+            for row in incoming where !row.id.isEmpty && nextMap[row.id] == nil {
+                nextMap[row.id] = next.count
+                next.append(row)
+                if let old = indexByID[row.id], Self.sameSpelling(records[old].title, row.title),
+                   Self.sameAliases(records[old].aliases, row.aliases) {
                     nextNames.append(names[old])
                 } else {
                     nextNames.append(DeckName(row))
-                    renamed = true
+                    namesChanged = true
+                    nameBuilds += 1
+                }
+            }
+            guard namesChanged || next != records else { return false }
+            records = next
+            indexByID = nextMap
+        } else {
+            var filtersChanged = false
+            nextNames = names
+            for i in incoming.indices {
+                let row = incoming[i], prior = records[i]
+                let sameTitle = Self.sameSpelling(prior.title, row.title)
+                if !sameTitle || !Self.sameAliases(prior.aliases, row.aliases) {
+                    nextNames[i] = DeckName(row)
+                    if !sameTitle { titleChanged = true }
+                    changedNames.append(i)
                     nameBuilds += 1
                 }
                 if row.played != prior.played || row.availability.installed != prior.availability.installed {
                     changedSorts.insert(.recent)
                 }
+                if row.is32Bit != prior.is32Bit || row.hasMacVersion != prior.hasMacVersion { filtersChanged = true }
+                if row.source != prior.source { refreshSources = true }
+                if row.conflict != prior.conflict || row.availability != prior.availability { refreshCounts = true }
                 if row.bytes != prior.bytes { changedSorts.insert(.size) }
                 if row.added != prior.added { changedSorts.insert(.added) }
                 if row.minutes != prior.minutes { changedSorts.insert(.hours) }
-            } else {
-                moved = true
-                nameBuilds += 1
-                nextNames.append(DeckName(row))
             }
+            guard filtersChanged || refreshSources || refreshCounts ||
+                    !changedNames.isEmpty || !changedSorts.isEmpty else { return false }
+            records = incoming
         }
-        guard next != records else { return false }
-        moved = moved || next.count != records.count
-        records = next
-        indexByID = nextMap
-        names = nextNames
-        if moved || renamed {
+        // Posting lists use row offsets. Patch small edits in place, but avoid
+        // repeatedly shifting long lists when a whole batch of names changes.
+        if moved || changedNames.count > 16 {
             postings.removeAll(keepingCapacity: true)
-            for (index, name) in names.enumerated() {
+            for (index, name) in nextNames.enumerated() {
                 let tag = Int32(index)
                 DeckName.grams(name.joined) { gram in
                     if postings[gram]?.last != tag { postings[gram, default: []].append(tag) }
                 }
             }
             indexBuilds += 1
+        } else {
+            for i in changedNames { updatePostings(at: i, to: nextNames[i]) }
+        }
+        names = nextNames
+        if moved || titleChanged {
             let order = records.indices.sorted {
                 let cmp = records[$0].title.localizedStandardCompare(records[$1].title)
                 return cmp == .orderedSame ? records[$0].id < records[$1].id : cmp == .orderedAscending
             }
-            sorted = [.title: order]
+            sorted = [.title: (order, true)]
             titleRank = Array(repeating: 0, count: records.count)
             for (rank,i) in order.enumerated() { titleRank[i] = rank }
+            titleBuilds += 1
         } else {
             for key in changedSorts { sorted[key] = nil }
         }
-        sources = Set(records.map(\.source)).sorted()
-        installed = records.lazy.filter(\.availability.installed).count
-        needsAttention = records.lazy.filter { $0.conflict || $0.availability == .damaged || $0.availability == .update }.count
+        if refreshSources { sources = Set(records.map(\.source)).sorted() }
+        if refreshCounts {
+            installed = records.lazy.filter(\.availability.installed).count
+            needsAttention = records.lazy.filter { $0.conflict || $0.availability == .damaged || $0.availability == .update }.count
+        }
         revision &+= 1
         return true
+    }
+
+    private mutating func updatePostings(at index: Int, to name: DeckName) {
+        // A gram can occur in both the title and several aliases of this row.
+        let old = names[index].uniqueGrams
+        let new = name.uniqueGrams
+        let tag = Int32(index)
+        for gram in old where !new.contains(gram) {
+            postings[gram]?.removeAll { $0 == tag }
+            if postings[gram]?.isEmpty == true { postings[gram] = nil }
+        }
+        for gram in new where !old.contains(gram) {
+            if let offset = postings[gram]?.firstIndex(where: { $0 > tag }) {
+                postings[gram]?.insert(tag, at: offset)
+            } else {
+                postings[gram, default: []].append(tag)
+            }
+        }
     }
 
     private func before(_ i: Int, _ j: Int, by key: DeckOrder) -> Bool {
@@ -205,37 +304,66 @@ struct DeckCatalog: Sendable {
         return titleRank[i] < titleRank[j]
     }
 
-    private func candidates(_ pieces: [String]) -> [Int]? {
+    private mutating func sortedIndices(by key: DeckOrder) -> [Int] {
+        if let ready = sorted[key] { return ready.indices }
+        let indices = records.indices.sorted { before($0, $1, by: key) }
+        // When a real value equals the fallback for nil, before() can skip
+        // the title tie-break. Sorting a subset then differs from filtering.
+        let canFilter = switch key {
+        case .recent: !records.contains { $0.played == .distantPast || $0.played?.timeIntervalSinceReferenceDate.isNaN == true }
+        case .size: !records.contains { $0.bytes == -1 }
+        case .added: !records.contains { $0.added == .min }
+        case .hours, .title: true
+        }
+        sorted[key] = (indices, canFilter)
+        return indices
+    }
+
+    private func candidates(_ pieces: inout [String]) -> [Int32]? {
         var shortest: [Int32]?
-        for piece in pieces {
+        var first = 0
+        for (index, piece) in pieces.enumerated() {
             DeckName.grams(piece) { gram in
                 let list = postings[gram] ?? []
-                if list.count < (shortest?.count ?? .max) { shortest = list }
+                if list.count < (shortest?.count ?? .max) {
+                    shortest = list
+                    first = index
+                }
             }
             if shortest?.isEmpty == true { break }
         }
-        return shortest?.map(Int.init)
+        // Check the most selective term first. A common prefix otherwise
+        // costs a full substring check on every candidate for a rarer term.
+        if first != 0 { pieces.swapAt(0, first) }
+        return shortest
     }
 
     mutating func results(_ query: DeckQuery, pinned: Set<String> = [], memberIDs: Set<String>? = nil, limit: Int? = nil) -> [String] {
-        let raw = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = raw.split(whereSeparator: \.isWhitespace).map { DeckName.fold(String($0)) }.filter { !$0.isEmpty }
-        let candidates = candidates(parts)
-        let order: [Int]
-        if let candidates {
-            order = candidates
-        } else if let ready = sorted[query.order] {
-            order = ready
-        } else {
-            let all = records.indices.sorted { before($0, $1, by: query.order) }
-            sorted[query.order] = all
-            order = all
-        }
         let maxCount = max(0, limit ?? records.count)
         guard maxCount > 0 else { return [] }
+        let raw = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var parts = raw.split(whereSeparator: \.isWhitespace).map { DeckName.fold(String($0)) }.filter { !$0.isEmpty }
+        let candidates = candidates(&parts)
+        let order: [Int]
+        let needsSort: Bool
+        var included: [Bool] = []
+        if let candidates, candidates.count <= records.count / 2 || sorted[query.order]?.canFilter != true {
+            order = candidates.map(Int.init)
+            needsSort = true
+        } else {
+            // Broad searches can walk the cached order and stop at the limit.
+            // Keep the gram prefilter for lists that omit some rows.
+            if let candidates, candidates.count < records.count {
+                included = Array(repeating: false, count: records.count)
+                for i in candidates { included[Int(i)] = true }
+            }
+            order = sortedIndices(by: query.order)
+            needsSort = false
+        }
         var hits: [Int] = []
         hits.reserveCapacity(min(maxCount, order.count))
         for i in order {
+            if !included.isEmpty && !included[i] { continue }
             let row = records[i]
             if let source = query.source, source != row.source { continue }
             if let ids = memberIDs, !ids.contains(row.id) { continue }
@@ -255,9 +383,9 @@ struct DeckCatalog: Sendable {
                 } else if !parts.allSatisfy({ names[i].joined.contains($0) }) { continue }
             }
             hits.append(i)
-            if candidates == nil && hits.count == maxCount { break }
+            if !needsSort && hits.count == maxCount { break }
         }
-        if candidates != nil { hits.sort { before($0, $1, by: query.order) } }
+        if needsSort { hits.sort { before($0, $1, by: query.order) } }
         return hits.prefix(maxCount).map { records[$0].id }
     }
 }

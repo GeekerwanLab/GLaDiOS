@@ -66,6 +66,218 @@ final class CatalogTests: XCTestCase {
         XCTAssertTrue(c.results(.init()).isEmpty)
     }
 
+    func testMetadataRefreshReusesNamesAndRejectsChangedIDSequences() {
+        var catalog = DeckCatalog()
+        var rows = [game, game2, game3]
+        catalog.update(rows)
+        for order in DeckOrder.allCases { _ = catalog.results(.init(order: order)) }
+        let original = catalog
+        rows[0].source = "custom"
+        rows[0].availability = .cloud
+        rows[0].conflict = true
+        rows[2].minutes = 0
+        XCTAssertTrue(catalog.update(rows))
+        XCTAssertEqual(catalog[game.id], rows[0])
+        XCTAssertEqual(original[game.id], game)
+        XCTAssertEqual(catalog.installed, 1)
+        XCTAssertEqual(catalog.needsAttention, 2)
+        XCTAssertEqual(catalog.sources, ["custom", "local", "steam"])
+        XCTAssertEqual(catalog.results(.init(order: .hours)).first, game.id)
+        XCTAssertEqual(catalog.nameBuilds, 3)
+        XCTAssertEqual(catalog.indexBuilds, 1)
+        XCTAssertEqual(catalog.titleBuilds, 1)
+        XCTAssertTrue(catalog.update([rows[0], game, DeckRecord(id: "", title: "Empty")]))
+        XCTAssertEqual(catalog.records, [rows[0]])
+        XCTAssertEqual(catalog.indexByID, [game.id: 0])
+        XCTAssertTrue(catalog.results(.init(text: "星海")).isEmpty)
+    }
+
+    func testSearchTermOrderAndIndependentCountUpdates() {
+        var rows = (0..<64).map { DeckRecord(id: String($0), title: "World \($0)") }
+        rows[42].aliases = ["海洋"]
+        rows[17].aliases = ["海洋"]
+        var catalog = DeckCatalog()
+        catalog.update(rows)
+        for order in DeckOrder.allCases {
+            let all = catalog.results(.init(order: order))
+            let first = Array(all.filter { $0 == "17" || $0 == "42" }.prefix(1))
+            for text in ["world 海洋", "海洋 world", "world 海洋 WORLD"] {
+                XCTAssertEqual(catalog.results(.init(text: text, order: order), limit: 1), first)
+            }
+            XCTAssertTrue(catalog.results(.init(text: "world 海洋 missing", order: order)).isEmpty)
+        }
+        rows[17].conflict = true
+        catalog.update(rows)
+        XCTAssertEqual(catalog.needsAttention, 1)
+        XCTAssertEqual(catalog.installed, 0)
+        rows[42].source = "local"
+        catalog.update(rows)
+        XCTAssertEqual(catalog.sources, ["local", "steam"])
+        XCTAssertEqual(catalog.needsAttention, 1)
+        rows[42].source = "steam"
+        rows[17].availability = .ready
+        rows[17].conflict = false
+        catalog.update(rows)
+        XCTAssertEqual(catalog.sources, ["steam"])
+        XCTAssertEqual(catalog.installed, 1)
+        XCTAssertEqual(catalog.needsAttention, 0)
+    }
+
+    func testAliasEditsPreserveSharedGramsAndTitleOrder() {
+        var rows = [
+            DeckRecord(id: "b", title: "Game 2", aliases: ["Game", "星海", "星海物語!"]),
+            DeckRecord(id: "a", title: "Game 2", aliases: ["Sträßé"]),
+            DeckRecord(id: "c", title: "Game 10", aliases: ["Sträßé"])
+        ]
+        var catalog = DeckCatalog()
+        catalog.update(rows)
+        for order in DeckOrder.allCases {
+            XCTAssertEqual(catalog.results(.init(order: order)), ["a", "b", "c"])
+        }
+
+        rows[0].aliases = ["星海", "STRASSE", "リバース"]
+        XCTAssertTrue(catalog.update(rows))
+        XCTAssertEqual(catalog.nameBuilds, 4)
+        XCTAssertEqual(catalog.results(.init(text: "game")), ["a", "b", "c"])
+        XCTAssertEqual(catalog.results(.init(text: "星海 ＳＴＲＡＳＳＥ")), ["b"])
+        XCTAssertEqual(catalog.results(.init(text: "リバース")), ["b"])
+        XCTAssertTrue(catalog.results(.init(text: "物語")).isEmpty)
+        XCTAssertTrue(catalog.results(.init(text: "海strasse")).isEmpty)
+        XCTAssertTrue(catalog.results(.init(text: "!")).isEmpty)
+
+        rows[0].aliases = ["Sträßé!", "STRASSE"]
+        rows[1].aliases = []
+        XCTAssertTrue(catalog.update(rows))
+        XCTAssertEqual(catalog.results(.init(text: "strasse")), ["b", "c"])
+        XCTAssertEqual(catalog.results(.init(text: "!")), ["b"])
+        XCTAssertTrue(catalog.results(.init(text: "星海")).isEmpty)
+        XCTAssertEqual(catalog.indexBuilds, 1)
+        XCTAssertEqual(catalog.titleBuilds, 1)
+    }
+
+    func testCanonicalSpellingsRefreshCachedOrdersAndSearch() {
+        let original = DeckRecord(id: "b", title: "Café")
+        var changed = original
+        changed.title = "Cafe\u{301}"
+        // Put the edited ID between two ties so either collation direction is visible.
+        var peer = DeckRecord(id: "a", title: original.title, aliases: ["ガ"])
+        let last = DeckRecord(id: "c", title: original.title)
+        var catalog = DeckCatalog()
+        func check(_ row: DeckRecord, extra: [DeckRecord] = [], line: UInt = #line) {
+            let rows = [row, peer, last] + extra
+            var fresh = DeckCatalog()
+            fresh.update(rows)
+            XCTAssertTrue(catalog.update(rows), line: line)
+            XCTAssertEqual(catalog[row.id].map { Array($0.title.utf8) }, Array(row.title.utf8), line: line)
+            for order in DeckOrder.allCases {
+                let query = DeckQuery(order: order)
+                XCTAssertEqual(catalog.results(query), fresh.results(query), "\(order)", line: line)
+            }
+            XCTAssertFalse(catalog.update(rows), line: line)
+        }
+        check(original)
+        check(changed)
+        check(original, extra: [changed, DeckRecord(id: "", title: "")])
+        peer.aliases.append("new")
+        check(changed)
+        XCTAssertEqual(catalog.results(.init(text: "new")), [peer.id])
+        XCTAssertEqual(catalog.titleBuilds, 4)
+
+        peer.aliases[0] = "カ\u{3099}"
+        check(changed)
+        XCTAssertEqual(catalog[peer.id]?.aliases.first.map { Array($0.utf8) }, Array(peer.aliases[0].utf8))
+        XCTAssertEqual(catalog.results(.init(text: peer.aliases[0])), [peer.id])
+        XCTAssertEqual(catalog.titleBuilds, 4)
+    }
+
+    func testCombinedRefreshInvalidatesCachedOrdersAndOffsets() {
+        var rows = ["b", "a", "c"].map { DeckRecord(id: $0, title: "Echo") }
+        var catalog = DeckCatalog()
+        func check(_ expected: [String]) {
+            XCTAssertTrue(catalog.update(rows))
+            for order in DeckOrder.allCases {
+                XCTAssertEqual(catalog.results(.init(order: order)), expected)
+                XCTAssertEqual(catalog.results(.init(text: "echo", order: order), limit: 2), Array(expected.prefix(2)))
+            }
+        }
+        check(["a", "b", "c"])
+        rows[2].aliases = ["回聲"]
+        rows[2].minutes = 12
+        rows[2].added = 9
+        rows[2].bytes = 42
+        rows[2].availability = .ready
+        catalog.update(rows)
+        for order in DeckOrder.allCases {
+            let expected = order == .title ? ["a", "b", "c"] : ["c", "a", "b"]
+            XCTAssertEqual(catalog.results(.init(order: order)), expected)
+        }
+        XCTAssertEqual(catalog.titleBuilds, 1)
+        rows[2] = DeckRecord(id: "c", title: "Early Echo", aliases: ["回聲"])
+        check(["c", "a", "b"])
+        rows[0].title = "A Echo"
+        check(["b", "c", "a"])
+        rows.swapAt(0, 2)
+        rows[0].aliases = ["新回聲"]
+        check(["b", "c", "a"])
+        XCTAssertEqual(catalog.results(.init(text: "新回聲")), ["c"])
+        rows.removeFirst()
+        rows.append(DeckRecord(id: "d", title: "Echo", aliases: ["復刻"]))
+        check(["b", "a", "d"])
+        XCTAssertTrue(catalog.results(.init(text: "回聲")).isEmpty)
+        XCTAssertEqual(catalog.results(.init(text: "復刻")), ["d"])
+    }
+
+    func testBroadSearchLimitsAfterExactMatchAndFilters() {
+        let states: [DeckRecord.Availability] = [.queued, .cloud, .ready, .damaged, .update]
+        var rows: [DeckRecord] = []
+        for i in 0..<40 {
+            rows.append(DeckRecord(id: String(i), title: "Game \(40 - i)", source: i % 3 == 0 ? "local" : "steam",
+                                   availability: states[i % states.count], played: i % 2 == 0 ? .distantFuture : nil,
+                                   minutes: i % 7, added: i, bytes: Int64(i % 8), is32Bit: i % 7 == 0,
+                                   hasMacVersion: i % 4 == 0, conflict: i % 6 == 0))
+        }
+        var catalog = DeckCatalog()
+        catalog.update(rows)
+        for order in DeckOrder.allCases { _ = catalog.results(.init(order: order)) }
+        // "ab" and "bc" in separate aliases produce candidates but not hits.
+        var matches = Set<String>()
+        for i in rows.indices {
+            if i % 4 == 1 { continue }
+            rows[i].aliases = i % 6 == 0 ? ["ab", "bc"] : ["ABC"]
+            if i % 6 != 0 { matches.insert(rows[i].id) }
+        }
+        catalog.update(rows)
+        XCTAssertEqual(catalog.indexBuilds, 2)
+        XCTAssertEqual(catalog.titleBuilds, 1)
+        let pinned = Set(rows.prefix(25).map(\.id))
+        let members = Set(rows.dropFirst(8).map(\.id))
+        for order in DeckOrder.allCases {
+            for scope in DeckScope.allCases {
+                var query = DeckQuery(scope: scope, order: order, source: "steam", collection: "test", hide32Bit: true)
+                let expected = catalog.results(query, pinned: pinned, memberIDs: members).filter(matches.contains)
+                query.text = "abc"
+                for limit in [-1, 0, 1, 3, 50] {
+                    XCTAssertEqual(catalog.results(query, pinned: pinned, memberIDs: members, limit: limit),
+                                   Array(expected.prefix(max(0, limit))), "\(order) \(scope) \(limit)")
+                }
+            }
+        }
+    }
+
+    func testBroadSearchKeepsTieBreakWhenMissingValuesAndSentinelsCoexist() {
+        var catalog = DeckCatalog()
+        catalog.update([
+            DeckRecord(id: "z", title: "Echo"),
+            DeckRecord(id: "m", title: "Echo", played: .distantPast, added: .min, bytes: -1),
+            DeckRecord(id: "a", title: "Echo")
+        ])
+        for order in [DeckOrder.recent, .added, .size] {
+            _ = catalog.results(.init(order: order))
+            let query = DeckQuery(text: "echo", order: order)
+            XCTAssertEqual(catalog.results(query, memberIDs: ["z", "a"], limit: 1), ["a"])
+        }
+    }
+
     func testNativeMacIncludesOwnedGamesAcrossInstallStates() {
         let scopes = DeckScope.allCases
         XCTAssertEqual(scopes.drop(while: { $0 != .pinned }).dropFirst().first, .nativeMac)
@@ -85,7 +297,7 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(catalog.results(.init(scope:.pinned), pinned:[windows.id]), [windows.id])
     }
 
-    func testMacOfferRefreshReusesSearchIndex() {
+    func testFilterOnlyRefreshReusesSearchIndex() {
         var catalog = DeckCatalog()
         var row = DeckRecord(id:"steam.5", title:"Example")
         let query = DeckQuery(text:"example", scope:.nativeMac)
@@ -97,7 +309,11 @@ final class CatalogTests: XCTestCase {
         row.hasMacVersion = false
         XCTAssertTrue(catalog.update([row]))
         XCTAssertTrue(catalog.results(query).isEmpty)
+        row.is32Bit = true
+        XCTAssertTrue(catalog.update([row]))
+        XCTAssertTrue(catalog.results(.init(hide32Bit: true)).isEmpty)
         XCTAssertEqual(catalog.indexBuilds, 1)
+        XCTAssertEqual(catalog.titleBuilds, 1)
     }
 
     func testSelections() {
