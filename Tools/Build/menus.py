@@ -29,10 +29,87 @@ def integrate(read, files, replace, section):
                 }
             }''')
 
+    replace("BCDGamePageLive", "        for item in BCDDesktopShortcuts.list() {",
+            "        let shortcuts = BCDDesktopShortcuts.list()\n        for item in shortcuts {")
+    replace("BCDGamePageLive", r"\(BCDDesktopShortcuts.list().count)", r"\(shortcuts.count)")
+
     unit = "BCDGamePage"
 
     def patch(old, new):
         replace(unit, old, new)
+
+    # Closing clears programs but lets the automatic choice finish. Reopening
+    # the same game gives its fresh scan sole ownership of the pending result.
+    live = "BCDGamePageLive"
+    replace(live, '    private var resolving = Set<Int>()',
+            '''    private var resolving = [Int: UUID]()
+    private var programOptions = [Int: Task<[SteamLaunchOption], Never>]()''')
+    replace(live, 'if resolving.contains(appID) && entry.steamProgram == nil',
+            'if resolving[appID] != nil && entry.steamProgram == nil')
+    # Only the metadata belongs to the app ID. Recheck the folder and the
+    # selected file after the lookup, including when the result is empty.
+    section(live, '              resolving.insert(appID).inserted else { return }',
+            '    private func resolved(_ appID: Int) {', r'''              programs[appID] == nil || resolving[appID] == nil else { return }
+        let request = UUID()
+        resolving[appID] = request
+        if programs[appID] == nil { programs[appID] = [] }
+        let originalPath = entry.relativePath
+        Task { [weak self] in
+            defer { self?.resolved(appID, request: request) }
+            var metadata: [SteamLaunchOption]?
+            while self?.resolving[appID] == request {
+                guard let current = self?.entry(for: game), current.startsSteamGameDirectly,
+                      current.steamAppID == appID else { return }
+                let path = current.relativePath, program = current.steamProgram
+                let folder = LibraryModel.drive.appendingPathComponent(path, isDirectory: true)
+                let (installed, kept, fromSteam) = await Task.detached(priority: .userInitiated) { [metadata] in
+                    let list = SteamDirectStart.programs(in: folder)
+                    // The menu is capped and its spelling can differ from the saved path.
+                    let kept = program.flatMap { SteamDirectStart.onDisk($0, in: folder, directory: false) }
+                    let choice = metadata.flatMap { SteamDirectStart.choose($0, installFolder: folder) }
+                    return (list, kept, choice)
+                }.value
+                guard self?.resolving[appID] == request, var now = self?.entry(for: game),
+                      now.startsSteamGameDirectly, now.steamAppID == appID else { return }
+                guard now.relativePath == path, now.steamProgram == program else { continue }
+                if self?.programs[appID] != nil { self?.programs[appID] = installed }
+                if now.steamProgramSource == "choice", kept != nil { return }
+                guard let options = metadata else {
+                    let query = self?.programOptions[appID] ?? Task { [weak self] in
+                        defer { self?.programOptions[appID] = nil }
+                        return await SteamOwnedLibrary.shared.launchOptions(appID: appID) ?? []
+                    }
+                    self?.programOptions[appID] = query
+                    let options = await query.value
+                    metadata = options
+                    continue
+                }
+                if let fromSteam {
+                    now.steamProgram = fromSteam.program
+                    now.steamProgramArguments = fromSteam.arguments.isEmpty ? nil : fromSteam.arguments
+                    now.steamProgramFolder = fromSteam.folder
+                    now.steamProgramSource = "steam"
+                } else if kept == nil || path != originalPath {
+                    let only = installed.count == 1 ? installed.first : nil
+                    now.steamProgram = only
+                    now.steamProgramArguments = nil
+                    now.steamProgramFolder = nil
+                    now.steamProgramSource = only == nil ? nil : "only"
+                }
+                LibraryModel.shared.save(now)
+                LogStore.shared.log("[steam-start] app=\(appID) launch-entries=\(options.count) programs=\(installed.count) source=\(now.steamProgramSource ?? "none")")
+                return
+            }
+        }
+    }
+
+''')
+    replace(live, '''    private func resolved(_ appID: Int) {
+        resolving.remove(appID)
+        onChange?()''', '''    private func resolved(_ appID: Int, request: UUID) {
+        guard resolving[appID] == request else { return }
+        resolving.removeValue(forKey: appID)
+        if programs[appID] != nil { onChange?() }''')
 
     patch('                                achievements:{ achievements=$0 },restoreControls:installButtons)',
           '''                                achievements:{ achievements=$0 },restoreControls:installButtons)
@@ -102,6 +179,7 @@ def integrate(read, files, replace, section):
           '''BCDGameConfigPage(game: game, model: model, done: {
                 if let back=page.back(model.details,game:game) { show(back.page,back.focus) }
             })''')
+    game_config_draft(patch)
 
     patch('case .main: return "Options"', '''case .main: return "游戏选项"
         case .folder(let folder): return folder.title''')
@@ -153,6 +231,27 @@ def integrate(read, files, replace, section):
     patch('                Text(section.title)\n                    .font(.system(size: 17, weight: .bold).width(.condensed))',
           '                Text(section.title)\n                    .font(.system(size: 17, weight: .bold).width(.condensed)).accessibilityAddTraits(.isHeader)')
     patch('BCDEyebrow(text: section.title).padding(.top, 10)', 'BCDEyebrow(text: section.title).accessibilityAddTraits(.isHeader).padding(.top, 10)')
+
+
+def game_config_draft(patch):
+    # Keep Back and Cancel in sync with the last edit, even before SwiftUI renders it.
+    patch('    @State private var loaded = false', '    @State private var savedConfig: String?')
+    patch('TextEditor(text: $draft)', '''TextEditor(text: Binding(get: { draft }, set: { text in
+                guard let savedConfig else { return }
+                draft = text
+                model.configDraft = text == savedConfig ? nil : text
+            }))''')
+    patch('''
+                .onChange(of: draft) { _, text in
+                    if loaded, text != (model.backend?.configText(for: game) ?? "") { model.configDraft = text }
+                }''', '')
+    patch('guard !loaded else { return }', 'guard savedConfig == nil else { return }')
+    patch('''            draft = model.configDraft ?? model.backend?.configText(for: game) ?? ""
+            loaded = true''',
+          '''            let saved = model.backend?.configText(for: game) ?? ""
+            savedConfig = saved
+            if model.configDraft == saved { model.configDraft = nil }
+            draft = model.configDraft ?? saved''')
 
 
 def controller_details(replace,section):
