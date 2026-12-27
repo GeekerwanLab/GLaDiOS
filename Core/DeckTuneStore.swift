@@ -26,10 +26,13 @@ struct DeckTuneStore {
               (1...Int64(Self.limit)).contains(info.st_size),
               let data = try file.read(upToCount: Self.limit + 1), data.count == info.st_size
         else { throw Failure.invalid }
-        let state = try JSONDecoder().decode(DeckTuneSearch.self, from: data)
+        var state = try JSONDecoder().decode(DeckTuneSearch.self, from: data)
         guard state.history.count <= DeckTuneSearch.historyLimit,
               state.wins.count <= DeckTuneOption.allCases.count,
               state.tried.count <= DeckTuneOption.allCases.count else { throw Failure.invalid }
+        // An older build could leave the previous ID on a disabled search.
+        // Only the current revision can still be completed by the analyzer.
+        if let id = state.inFlight, id != state.revision { state.abandonTrial() }
         return state
     }
 
@@ -81,11 +84,13 @@ struct DeckTuneStore {
         }
     }
 
-    /// An installer, abandoned sign-in or other non-game must cost no attempt.
-    func cancel(_ id: UUID) throws {
+    /// Ignore non-games without spending an attempt. A missing log after
+    /// exporting an overlay must also disable the unverified settings.
+    func cancel(_ id: UUID, lostLog: Bool = false) throws {
         try Self.lock.withLock {
             var state = try read()
             guard state.revision == id else { return }
+            if lostLog && state.inFlight == id { state.abandonTrial() }
             state.inFlight = nil
             state.revision = UUID()
             try save(state)

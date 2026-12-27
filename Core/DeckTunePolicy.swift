@@ -174,23 +174,27 @@ enum DeckTuneGoal: String, CaseIterable, Codable {
         }
         let average = test.fps / base.fps
         let tail = low / before
-        if test.stallSeconds / test.seconds > base.stallSeconds / base.seconds + 0.04 {
+        // Two rates, their ratio and (for balanced) a mean can round an
+        // exact boundary outwards. Limit slack to four ULPs at that boundary.
+        func minimum(_ bound: Double) -> Double { bound - 4 * bound.ulp }
+        func maximum(_ bound: Double) -> Double { bound + 4 * bound.ulp }
+        if test.stallSeconds / test.seconds > maximum(base.stallSeconds / base.seconds + 0.04) {
             return .reject("长停顿占比增加超过 4 个百分点。")
         }
         if test.memoryPressure && !base.memoryPressure,
-           let peak = test.peakMB, let old = base.peakMB, Double(peak) > Double(old) * 1.08 {
+           let peak = test.peakMB, let old = base.peakMB, Double(peak) > maximum(Double(old) * 1.08) {
             return .reject("峰值内存明显增加且已接近上限。")
         }
         switch self {
         case .balanced:
-            guard min(average, tail) >= 0.97 else { return .reject("平均帧率或低帧下降超过 3%。") }
-            guard (average + tail) / 2 >= 1.05 else { return .reject("综合收益未达到 5%。") }
+            guard min(average, tail) >= minimum(0.97) else { return .reject("平均帧率或低帧下降超过 3%。") }
+            guard (average + tail) / 2 >= minimum(1.05) else { return .reject("综合收益未达到 5%。") }
         case .speed:
-            guard tail >= 0.95 else { return .reject("低帧下降超过 5%。") }
-            guard average >= 1.05 else { return .reject("平均帧率提升未达到 5%。") }
+            guard tail >= minimum(0.95) else { return .reject("低帧下降超过 5%。") }
+            guard average >= minimum(1.05) else { return .reject("平均帧率提升未达到 5%。") }
         case .smooth:
-            guard average >= 0.96 else { return .reject("平均帧率下降超过 4%。") }
-            guard tail >= 1.08 else { return .reject("低帧提升未达到 8%。") }
+            guard average >= minimum(0.96) else { return .reject("平均帧率下降超过 4%。") }
+            guard tail >= minimum(1.08) else { return .reject("低帧提升未达到 8%。") }
         }
         return .improved
     }

@@ -182,7 +182,47 @@ final class TuneSearchTests: XCTestCase {
         XCTAssertTrue(safe.applied.isEmpty)
         XCTAssertNotNil(safe.blocked)
         XCTAssertFalse(search.enabled)
+        XCTAssertNil(search.inFlight)
         XCTAssertNil(search.finish(lost, sample: sample(), played: true, compatible: true, verified: true))
+    }
+
+    func testInclusiveTrialBoundariesAndAdjacentMeasurements() throws {
+        func measured(_ frames: UInt64, _ p99: Double, stalls: Double = 0) -> DeckTuneSample {
+            var value = sample()
+            value.frames = frames
+            value.p99 = p99
+            value.stallSeconds = stalls
+            value.stalls = stalls == 0 ? 0 : 1
+            return value
+        }
+        func check(_ goal: DeckTuneGoal, _ base: DeckTuneSample, _ trial: DeckTuneSample,
+                   passes: Bool, line: UInt = #line) throws {
+            var search = DeckTuneSearch()
+            search.change(.goal(goal))
+            search.change(.toggle)
+            XCTAssertEqual(try run(&search, base).result, .baseline, line: line)
+            let first = try run(&search, trial)
+            XCTAssertEqual(first.result, passes ? .pending : .rejected, first.reason, line: line)
+            if passes && first.result == .pending {
+                XCTAssertEqual(try run(&search, trial).result, .accepted, line: line)
+            }
+        }
+        for count in UInt64(1952)...1954 {
+            try check(.speed, measured(1860, 50.05), measured(count, 50.05), passes: count >= 1953)
+        }
+        for count in UInt64(2063)...2065 {
+            try check(.smooth, measured(2150, 50.05), measured(count, 44.05), passes: count >= 2064)
+        }
+        for seconds in [5.399, 5.4, 5.401] {
+            try check(.balanced, measured(1800, 50.05, stalls: 3), measured(2100, 44.05, stalls: seconds),
+                      passes: seconds <= 5.4)
+        }
+        for p99 in [49.999, 50.0, 50.001] {
+            try check(.speed, measured(2000, 47.5), measured(2200, p99), passes: p99 <= 50)
+            try check(.smooth, measured(2000, 54), measured(2000, p99), passes: p99 <= 50)
+            try check(.balanced, measured(2000, 48.5), measured(2300, p99), passes: p99 <= 50)
+            try check(.balanced, measured(2000, 52.5), measured(2100, p99), passes: p99 <= 50)
+        }
     }
 
     func testManualApprovalDoesNotEraseInconclusiveAttempts() throws {

@@ -79,7 +79,7 @@ struct LogStore {
     }
 
     static func session(_ fps: Int, expects: [DeckTuneOption], crash: Bool = false, gpuError: Bool = false, rejected: Bool = false,
-                        receipts: Bool = true, record: LibraryEntry = entry) throws -> DeckTuneSearch {
+                        receipts: Bool = true, record: LibraryEntry = entry, loseLog: Bool = false) throws -> DeckTuneSearch {
         unsetenv("MADEIRA_CFG_GAME")
         let layer = AutoTune.exportLayer(for: record)
         for option in DeckTuneOption.allCases {
@@ -91,6 +91,7 @@ struct LogStore {
         let data = prefix + echoes + "\n" + (receipts ? lines : "") + "\n" + (gpuError ? "Device error at frame 6\n" : "")
         try Data(data.utf8).write(to: LogStore.shared.logFileURL, options: .atomic)
         AutoTune.sessionBegan(record, remember: true, dockWithoutEntry: false)
+        if loseLog { try FileManager.default.removeItem(at: LogStore.shared.logFileURL) }
         precondition(AutoTune.deckRun?.applied == expects)
         if !expects.isEmpty {
             precondition(String(cString: getenv("MADEIRA_CFG_GAME")) == AutoTune.launchURL!.path)
@@ -145,6 +146,36 @@ struct LogStore {
         precondition(baseline.check(scan.counts[...]) && baseline.profile.frequentUnmaps)
     }
 
+    static func lostLogs() throws {
+        let base = try session(40, expects: [])
+        _ = try file.change(.toggle, expecting: base.revision)
+        let before = AutoTune.state(path)
+        let first = try session(47, expects: [.submission], loseLog: true)
+        let second = try session(40, expects: [], loseLog: true)
+        precondition(!AutoTune.analysisPending(path) && AutoTune.state(path) == before)
+        precondition(!second.enabled && second.inFlight == nil, "stale inFlight after two missing logs")
+        precondition(!first.enabled && first.inFlight == nil && first.kept.isEmpty)
+        let on = try file.change(.toggle, expecting: second.revision)
+        let reset = try file.change(.restart, expecting: on.revision)
+        let scene = try file.change(.source(.scene), expecting: reset.revision)
+        precondition(scene.enabled && scene.source == .scene && scene.next == nil)
+        AutoTune.reset(path)
+
+        // A recovered marker with no corresponding log must also be released.
+        let fresh = try session(40, expects: [])
+        _ = try file.change(.toggle, expecting: fresh.revision)
+        let layer = AutoTune.exportLayer(for: entry)
+        precondition(layer["async-submit"] == "1")
+        AutoTune.sessionBegan(entry, remember: true, dockWithoutEntry: false)
+        try FileManager.default.removeItem(at: LogStore.shared.logFileURL)
+        AutoTune.recoverUnfinishedSession()
+        waitForAnalysis()
+        let recovered = try file.load()
+        precondition(recovered.inFlight == nil && !recovered.enabled && recovered.kept.isEmpty)
+        AutoTune.reset(path)
+        print("PASS: missing logs release the trial, including consecutive misses and marker recovery")
+    }
+
     static func main() throws {
         defaults.setVolatileDomain([AutoTune.globalKey: true, AutoTuneAsk.key: false], forName: UserDefaults.argumentDomain)
         precondition(AutoTune.enabled)
@@ -158,6 +189,7 @@ struct LogStore {
         installer.windowsPath = entry.windowsPath
         precondition(!DeckTuneLive.eligible(installer))
         try Data(own.utf8).write(to: GameProfile(windowsPath: path).url!)
+        try lostLogs()
         var state = try session(40, expects: [])
         precondition(state.baseline?.fps == 40 && !state.enabled)
         precondition(state.next == .submission && !state.candidates.contains(.hints))

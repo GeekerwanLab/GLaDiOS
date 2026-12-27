@@ -123,6 +123,13 @@ struct DeckTuneSearch: Codable, Equatable {
         hold = false
     }
 
+    /// An unscored overlay must never be silently applied on another launch.
+    mutating func abandonTrial() {
+        resetSearch()
+        enabled = false
+        inFlight = nil
+    }
+
     enum Action: Equatable {
         case toggle, hold, restart, undo, geometry, skip
         case goal(DeckTuneGoal), source(DeckTuneSample.Source), select(DeckTuneOption)
@@ -186,8 +193,7 @@ struct DeckTuneSearch: Codable, Equatable {
         var current = fresh
         var reason = blocked
         if inFlight != nil {
-            resetSearch()
-            enabled = false
+            abandonTrial()
             reason = "上次性能试验未完成分析，已停用所有性能改动。"
         }
         if let old = profile, old.fingerprint == fresh.fingerprint {
@@ -211,7 +217,7 @@ struct DeckTuneSearch: Codable, Equatable {
                               source: source, testing: enabled, repair: repair, blocked: reason)
         // Durable before export. A lost marker or unreadable log cannot
         // silently run a risky candidate over and over on subsequent starts.
-        if !run.applied.isEmpty { inFlight = id }
+        inFlight = run.applied.isEmpty ? nil : id
         revision = id
         return run
     }

@@ -75,9 +75,14 @@ enum DeckTuneLive {
         }
     }
 
-    static func cancel(_ run: DeckTuneRun?, path: String) {
-        guard let run else { return }
-        try? store(path)?.cancel(run.id)
+    static func cancel(_ run: DeckTuneRun?, path: String, lostLog: Bool = false) {
+        guard let run, let file = store(path) else { return }
+        do {
+            try file.cancel(run.id, lostLog: lostLog)
+            DispatchQueue.main.async { NotificationCenter.default.post(name: changed, object: nil) }
+        } catch {
+            LogStore.shared.log("[autotune] unable to cancel performance trial", level: .error)
+        }
     }
 
     static func finish(_ ticket: DeckTuneRun?, path: String, sample: DeckTuneSample?,

@@ -56,6 +56,10 @@ def integrate(replace, section):
     # performance decision too, so a rapid relaunch must wait off-main.
     patch("let holdsNextStart = !end.quitRequested || end.crashStatus != nil",
           "let holdsNextStart = m.deckRun?.testing == true || !end.quitRequested || end.crashStatus != nil")
+    # A marker recovered at startup may already have lost its rotated log.
+    anchor = "let log = findLog(inode: m.logInode) else {"
+    patch(anchor, anchor + """
+            DeckTuneLive.cancel(m.deckRun, path: m.windowsPath, lostLog: true)""")
     # Technical receipts must not crowd actual errors out of the 24-line report.
     replace("AutoTuneCore", "    private var evidenced: [Bool]",
             """    private var evidenced: [Bool]
@@ -65,6 +69,13 @@ def integrate(replace, section):
     replace("AutoTuneCore", "        let scanner = AutoTuneLogScanner(signals: signals)",
             """        let scanner = AutoTuneLogScanner(signals: signals)
         scanner.deckReceipts = receipts""")
+    replace("AutoTuneCore", """        while let data = try? handle.read(upToCount: chunk), !data.isEmpty {
+            scanner.feed(data)
+        }""", """        do {
+            while let data = try handle.read(upToCount: chunk), !data.isEmpty {
+                scanner.feed(data)
+            }
+        } catch { return nil }""")
     replace("AutoTuneCore", "if !evidenced[i] && evidence.count < 24 {",
             "if !evidenced[i] && evidence.count < 24 && !deckReceipts.contains(i) {")
     patch("        let ruleSignals = AutoTuneEngine.signals(rules)",
@@ -74,7 +85,10 @@ def integrate(replace, section):
           'if report.outcome == "inconclusive", m.deckRun?.applied.isEmpty != false, end.deckUnansweredClose(scanner.facts) {')
     patch("        guard let scanner = AutoTuneLogScanner.scan(log, signals: ruleSignals + tried) else { return }",
           """        let receipts = (ruleSignals.count - performanceSignals.count)..<ruleSignals.count
-        guard let scanner = AutoTuneLogScanner.scan(log, signals: ruleSignals + tried, receipts: receipts) else { return }
+        guard let scanner = AutoTuneLogScanner.scan(log, signals: ruleSignals + tried, receipts: receipts) else {
+            DeckTuneLive.cancel(m.deckRun, path: m.windowsPath, lostLog: true)
+            return
+        }
         // A non-game early return releases the ticket but consumes no attempt.
         var settled = false
         defer { if !settled { DeckTuneLive.cancel(m.deckRun, path: m.windowsPath) } }

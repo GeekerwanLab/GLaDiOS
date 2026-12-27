@@ -172,6 +172,36 @@ final class TuneStoreTests: XCTestCase {
         }
     }
 
+    func testOrphanedMarkerIsEditableButCurrentTrialRemainsProtected() throws {
+        try temporary { store in
+            var legacy = DeckTuneSearch()
+            legacy.revision = UUID()
+            legacy.inFlight = UUID()
+            try JSONEncoder().encode(legacy).write(to: store.url)
+            let fixed = try store.load()
+            XCTAssertNil(fixed.inFlight)
+            XCTAssertFalse(fixed.enabled)
+            XCTAssertTrue(try store.change(.toggle, expecting: fixed.revision).enabled)
+
+            let base = try store.prepare(profile, ask: false, repair: false, blocked: nil)
+            let value = DeckTuneSample(source: .session, seconds: 60, frames: 2400, p99: 40,
+                                       worst: 120, stalls: 0, stallSeconds: 0, generated: 0,
+                                       thermal: 0, lowPower: false)
+            try store.finish(base, sample: value, played: true, compatible: true, verified: true)
+            let trial = try store.prepare(profile, ask: false, repair: false, blocked: nil)
+            XCTAssertNotNil(trial.trial)
+            try store.cancel(base.id, lostLog: true)
+            XCTAssertEqual(try store.load().inFlight, trial.id)
+            XCTAssertThrowsError(try store.change(.restart, expecting: trial.id))
+            try store.cancel(trial.id, lostLog: true)
+            let stopped = try store.load()
+            XCTAssertFalse(stopped.enabled)
+            XCTAssertNil(stopped.inFlight)
+            XCTAssertNil(try store.finish(trial, sample: value, played: true, compatible: true, verified: true))
+            XCTAssertEqual(try store.load(), stopped)
+        }
+    }
+
     func testInvalidAndLinkedFilesFailClosed() throws {
         try temporary { store in
             try Data("bad".utf8).write(to: store.url)
