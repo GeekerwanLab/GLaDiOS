@@ -74,6 +74,7 @@ xcrun swiftc -parse-as-library -I "$app" -import-objc-header "$app/BCDCab.h" \
     "$tmp/Mono.swift" "$tmp/VC.swift" "$tests/SteamRuntime.swift" "$tmp/BCDCab.o" -lz -o "$tmp/vc"
 "$tmp/vc"
 bash Tests/Runtime/mac_games.sh "$app" "$tmp/mac-games"
+bash Tests/Runtime/mac_install_scan.sh "$native"
 # Check the restored settings copy and the actual LAN name without signing in.
 {
     echo 'import Foundation'
