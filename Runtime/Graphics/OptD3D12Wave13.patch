@@ -1,5 +1,5 @@
 diff --git a/madeira-d3d12/src/pe/madeira_d3d12.c b/madeira-d3d12/src/pe/madeira_d3d12.c
-index 98583f7..3edc7c6 100644
+index 98583f7..f5f96be 100644
 --- a/madeira-d3d12/src/pe/madeira_d3d12.c
 +++ b/madeira-d3d12/src/pe/madeira_d3d12.c
 @@ -546,6 +546,7 @@ struct mad_device {
@@ -10,7 +10,7 @@ index 98583f7..3edc7c6 100644
      volatile LONG64 mtl4_last_serial;
      volatile LONG64 mtl3_last_serial;
      volatile LONG64 mtl4_waited_mtl3;
-@@ -553,6 +554,23 @@ struct mad_device {
+@@ -553,7 +554,45 @@ struct mad_device {
      volatile LONG mtl4_batches_ok;
      volatile LONG mtl4_batches_fb;
      volatile LONG mtl4_handoffs;
@@ -32,17 +32,54 @@ index 98583f7..3edc7c6 100644
 +    struct mad_m4_trace { UINT64 ts_ns, serial, wait_val, sig_val; UINT32 q_type, is_m4; } mtl4_trace[256];
 +    unsigned mtl4_trace_head, mtl4_trace_n;
      int mtl4_fx_temporal_avail;
++    int mtl4_fx_last_path;            /* 0=none, 1=M3, 2=M4; protected by bcd_fx.lock */
++    int mtl4_fx_has_key;
++    UINT32 mtl4_fx_last_key[10];
++    UINT32 mtl4_host_features;
++    volatile LONG mtl4_candidates;
++    volatile LONG mtl4_precheck_rej_m3_open;
++    volatile LONG mtl4_precheck_rej_m3_inflight;
++    volatile LONG mtl4_precheck_rej_fb_cap;
++    volatile LONG mtl4_precheck_rej_faulted;
++    volatile LONG mtl4_lock_rej_m3_open;
++    volatile LONG mtl4_lock_rej_m3_inflight;
++    volatile LONG mtl4_lock_rej_fb_cap;
++    volatile LONG mtl4_m3_replays;
++    volatile LONG mtl4_prepare_ok;
++    volatile LONG mtl4_prepare_fail;
++    volatile LONG mtl4_prepare_cancel;
++    volatile LONG mtl4_wasted_prepare;
++    volatile LONG mtl4_op58_retry;
++    volatile LONG mtl4_op58_retry_elided;
++    volatile LONG mtl4_sw_resume_skipped_ready;
++    volatile LONG mtl4_fatal_stops;
      /* Wave 7: small committed buffer slab suballocator (buf_sub_lock is a leaf lock) */
      CRITICAL_SECTION buf_sub_lock;
-@@ -1151,6 +1169,7 @@ enum {
+     struct mad_buf_slab **buf_slabs;
+@@ -695,6 +734,7 @@ static int mad_materialize_memoryless(struct mad_device *d, struct mad_resource
+ static void mad_lazy_observe_format(struct mad_device *d, struct mad_resource *r, DXGI_FORMAT fmt);
+ static int mad_lazy_materialize(struct mad_device *d, struct mad_resource *r, int for_uav);
+ struct mad_list;
++static int mad_mtl4_list_eligible_ex(struct mad_queue *q, const struct mad_list *l, int is_lookahead);
+ static int mad_mtl4_list_eligible(struct mad_queue *q, const struct mad_list *l);
+ static int g_pfv_1b_cache = -1;
+ static int g_m4_rp_carry_cache = -1;
+@@ -1151,7 +1191,14 @@ enum {
      MAD_MTL4_CTL_FX_TEMPORAL      = 60u,
      MAD_MTL4_CTL_PREPARE_WMT_BATCH = 61u,
      MAD_MTL4_CTL_COMMIT_PREPARED   = 62u,
 +    MAD_MTL4_CTL_GET_FEEDBACK      = 63u,
  };
++#define MAD_MTL4_FEAT_QUEUE_SIGNAL           (1u << 13)
++#define MAD_MTL4_FEAT_COMMIT_PRECOMMIT_FLAG  (1u << 14)
++#define MAD_MTL4_COMMIT_FLAG_CANCEL          1u
++#define MAD_MTL4_COMMIT_FLAG_VERIFY_PRODUCER 2u
++#define MAD_MTL4_COMMIT_FLAG_SIGNAL_ONLY     4u
++#define MAD_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT (1u << 31)
  #define MAD_MTL4_SEG_FX_TEMPORAL 4u
  struct mad_mtl4_caps {
-@@ -1210,6 +1229,27 @@ _Static_assert(sizeof(struct mad_mtl4_wmt_batch) == 88, "mad_mtl4_wmt_batch ABI"
+     UINT64 device_handle;
+@@ -1210,6 +1257,27 @@ _Static_assert(sizeof(struct mad_mtl4_wmt_batch) == 88, "mad_mtl4_wmt_batch ABI"
  _Static_assert(sizeof(struct mad_mtl4_commit_prepared_req) == 48, "mad_mtl4_commit_prepared_req ABI");
  _Static_assert(sizeof(struct mad_mtl4_fx_query_req) == 32, "mad_mtl4_fx_query_req ABI");
  _Static_assert(sizeof(struct mad_mtl4_fx_temporal_seg) == 120, "mad_mtl4_fx_temporal_seg ABI");
@@ -70,7 +107,7 @@ index 98583f7..3edc7c6 100644
 
  struct mad_mtl4_chunk {
      struct mad_mtl4_chunk *next;
-@@ -1223,11 +1263,15 @@ struct mad_mtl4_rec_seg {
+@@ -1223,11 +1291,19 @@ struct mad_mtl4_rec_seg {
  struct mad_mtl4_rec {
      int recording;
      int aborted;
@@ -84,10 +121,14 @@ index 98583f7..3edc7c6 100644
 +    int incomplete;
 +    unsigned lists;
 +    UINT64 cmds;
++    int fx_seen;
++    UINT fx_history;
++    UINT32 fx_key[10];
++    unsigned committed_lists;
  };
  static volatile LONG g_mtl4_any_active;
 
-@@ -1547,10 +1591,13 @@ static void mad_mtl4_rec_reset(struct mad_mtl4_rec *r) {
+@@ -1547,10 +1623,16 @@ static void mad_mtl4_rec_reset(struct mad_mtl4_rec *r) {
      struct mad_mtl4_chunk *ch;
      r->recording = 0;
      r->aborted = 0;
@@ -99,10 +140,13 @@ index 98583f7..3edc7c6 100644
 +    r->incomplete = 0;
 +    r->lists = 0;
 +    r->cmds = 0;
++    r->fx_seen = 0;
++    r->fx_history = 0;
++    memset(r->fx_key, 0, sizeof r->fx_key);
      for (ch = r->chunk_head; ch; ch = ch->next) ch->used = 0;
      r->chunk_cur = r->chunk_head;
  }
-@@ -1563,8 +1610,6 @@ static void mad_mtl4_rec_free(struct mad_mtl4_rec *r) {
+@@ -1563,8 +1645,6 @@ static void mad_mtl4_rec_free(struct mad_mtl4_rec *r) {
      }
      free(r->segs);
      free(r->rps);
@@ -111,7 +155,7 @@ index 98583f7..3edc7c6 100644
      memset(r, 0, sizeof *r);
  }
  static void *mad_mtl4_rec_alloc(struct mad_mtl4_rec *r, size_t bytes) {
-@@ -1575,7 +1620,7 @@ static void *mad_mtl4_rec_alloc(struct mad_mtl4_rec *r, size_t bytes) {
+@@ -1575,7 +1655,7 @@ static void *mad_mtl4_rec_alloc(struct mad_mtl4_rec *r, size_t bytes) {
      if (!ch) {
          size_t cap = need > MAD_MTL4_CHUNK_BYTES ? need : MAD_MTL4_CHUNK_BYTES;
          ch = (struct mad_mtl4_chunk *)malloc(sizeof(*ch) + cap);
@@ -120,7 +164,7 @@ index 98583f7..3edc7c6 100644
          ch->next = NULL; ch->used = 0; ch->cap = cap; ch->align_pad = 0;
          if (!r->chunk_head) r->chunk_head = ch;
          else {
-@@ -1667,7 +1712,7 @@ static obj_handle_t mad_mtl4_rec_open(struct mad_mtl4_rec *r, UINT32 kind, UINT3
+@@ -1667,7 +1747,7 @@ static obj_handle_t mad_mtl4_rec_open(struct mad_mtl4_rec *r, UINT32 kind, UINT3
      if (r->nseg >= r->seg_cap) {
          unsigned ncap = r->seg_cap ? r->seg_cap * 2 : 32;
          struct mad_mtl4_rec_seg *ns = (struct mad_mtl4_rec_seg *)realloc(r->segs, (size_t)ncap * sizeof(*ns));
@@ -129,7 +173,7 @@ index 98583f7..3edc7c6 100644
          r->segs = ns; r->seg_cap = ncap;
      }
      idx = r->nseg++;
-@@ -1680,7 +1725,7 @@ static obj_handle_t mad_mtl4_rec_open(struct mad_mtl4_rec *r, UINT32 kind, UINT3
+@@ -1680,7 +1760,7 @@ static obj_handle_t mad_mtl4_rec_open(struct mad_mtl4_rec *r, UINT32 kind, UINT3
          if (r->nrp >= r->rp_cap) {
              unsigned ncap = r->rp_cap ? r->rp_cap * 2 : 16;
              struct WMTRenderPassInfo *nr = (struct WMTRenderPassInfo *)realloc(r->rps, (size_t)ncap * sizeof(*nr));
@@ -138,7 +182,7 @@ index 98583f7..3edc7c6 100644
              r->rps = nr; r->rp_cap = ncap;
          }
          r->segs[idx].rp_idx = r->nrp;
-@@ -1696,13 +1741,13 @@ static obj_handle_t mad_mtl4_rec_open(struct mad_mtl4_rec *r, UINT32 kind, UINT3
+@@ -1696,13 +1776,13 @@ static obj_handle_t mad_mtl4_rec_open(struct mad_mtl4_rec *r, UINT32 kind, UINT3
  static void mad_mtl4_rec_push(struct mad_mtl4_rec *r, obj_handle_t enc, int kind, const struct wmtcmd_base *c) {
      unsigned idx = (unsigned)(enc & ~MAD_MTL4_VENC_MASK);
      const struct wmtcmd_base *p;
@@ -154,10 +198,16 @@ index 98583f7..3edc7c6 100644
          d = (struct wmtcmd_base *)mad_mtl4_rec_alloc(r, sz);
          if (!d) return;
          memcpy(d, p, sz);
-@@ -1730,9 +1775,17 @@ static void mad_mtl4_rec_abort_cur(void) {
+@@ -1724,15 +1804,17 @@ static int mad_mtl4_recording_cur(void) {
      b = mad_eb_cur();
-     if (b && b->mtl4_rec.recording) b->mtl4_rec.aborted = 1;
+     return b && b->mtl4_rec.recording;
  }
+-static void mad_mtl4_rec_abort_cur(void) {
+-    struct mad_eb *b;
+-    if (!__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED)) return;
+-    b = mad_eb_cur();
+-    if (b && b->mtl4_rec.recording) b->mtl4_rec.aborted = 1;
+-}
 -static void mad_mtl4_defer_free(struct mad_device *d, obj_handle_t obj, int unres, UINT64 serial) {
 +static int mad_m4_pin(struct mad_m4_batch *b, obj_handle_t o, UINT8 unres);
 +static void mad_m4_old(struct mad_device *d, obj_handle_t o, UINT8 unres);
@@ -173,7 +223,7 @@ index 98583f7..3edc7c6 100644
      if (d && d->gpu_event) {
          EnterCriticalSection(&d->heap_lock);
          if (mad_grow((void **)&d->mhret, &d->mhret_cap, d->nmhret + 1, sizeof *d->mhret)) {
-@@ -1740,7 +1793,7 @@ static void mad_mtl4_defer_free(struct mad_device *d, obj_handle_t obj, int unre
+@@ -1740,7 +1822,7 @@ static void mad_mtl4_defer_free(struct mad_device *d, obj_handle_t obj, int unre
              e->heap = unres ? obj : 0;
              e->obj  = unres ? 0 : obj;
              e->mem  = NULL;
@@ -182,45 +232,135 @@ index 98583f7..3edc7c6 100644
              queued = 1;
          }
          LeaveCriticalSection(&d->heap_lock);
-@@ -1811,7 +1864,10 @@ static obj_handle_t mad_es_renc(obj_handle_t cb, struct WMTRenderPassInfo *i) {
-     if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
-         cb == MAD_MTL4_VCB_HANDLE) {
+@@ -1753,14 +1835,13 @@ static void mad_mtl4_defer_free(struct mad_device *d, obj_handle_t obj, int unre
+
+ static void mad_es_rce(obj_handle_t e, const struct wmtcmd_base *c) {
+     UINT64 t;
+-    if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
+-        (e & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG) {
+-        struct mad_eb *b = mad_eb_cur();
++    if (__builtin_expect((e & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG, 0)) {
++        struct mad_eb *b = __atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) ? mad_eb_cur() : NULL;
+         if (b && b->mtl4_rec.recording) {
+             if (b->dd.enc == e) b->dd.enc = 0;
+             mad_mtl4_rec_push(&b->mtl4_rec, e, MAD_EB_RENDER, c);
+-            return;
+         }
++        return;
+     }
+     if (g_eb_tls >= 0) {
          struct mad_eb *b = mad_eb_cur();
+@@ -1775,14 +1856,13 @@ static void mad_es_rce(obj_handle_t e, const struct wmtcmd_base *c) {
+ static void mad_es_cce(obj_handle_t e, const struct wmtcmd_base *c) {
+     UINT64 t;
+     struct mad_eb *b;
+-    if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
+-        (e & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG) {
+-        b = mad_eb_cur();
++    if (__builtin_expect((e & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG, 0)) {
++        b = __atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) ? mad_eb_cur() : NULL;
+         if (b && b->mtl4_rec.recording) {
+             if (b->cdd.enc == e) b->cdd.enc = 0;
+             mad_mtl4_rec_push(&b->mtl4_rec, e, MAD_EB_COMPUTE, c);
+-            return;
+         }
++        return;
+     }
+     if (g_eb_tls >= 0 && (b = mad_eb_cur())) {
+         if (b->cdd.enc == e) b->cdd.enc = 0;
+@@ -1794,13 +1874,12 @@ static void mad_es_cce(obj_handle_t e, const struct wmtcmd_base *c) {
+ static void mad_es_bce(obj_handle_t e, const struct wmtcmd_base *c) {
+     UINT64 t;
+     struct mad_eb *b;
+-    if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
+-        (e & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG) {
+-        b = mad_eb_cur();
++    if (__builtin_expect((e & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG, 0)) {
++        b = __atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) ? mad_eb_cur() : NULL;
+         if (b && b->mtl4_rec.recording) {
+             mad_mtl4_rec_push(&b->mtl4_rec, e, MAD_EB_BLIT, c);
+-            return;
+         }
++        return;
+     }
+     if (g_eb_on > 0 && g_eb_tls >= 0 && (b = mad_eb_cur()) && mad_eb_push(b, e, MAD_EB_BLIT, c)) return;
+     t = mad_tick(); (MTLBlitCommandEncoder_encodeCommands)(e, c);
+@@ -1808,10 +1887,13 @@ static void mad_es_bce(obj_handle_t e, const struct wmtcmd_base *c) {
+ }
+ static obj_handle_t mad_es_renc(obj_handle_t cb, struct WMTRenderPassInfo *i) {
+     UINT64 t; obj_handle_t r;
+-    if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
+-        cb == MAD_MTL4_VCB_HANDLE) {
+-        struct mad_eb *b = mad_eb_cur();
 -        if (b && b->mtl4_rec.recording) return mad_mtl4_rec_open(&b->mtl4_rec, 0u, 0u, i);
++    if (__builtin_expect(cb == MAD_MTL4_VCB_HANDLE, 0)) {
++        struct mad_eb *b = __atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) ? mad_eb_cur() : NULL;
 +        if (b && b->mtl4_rec.recording) {
 +            b->mtl4_rec.pending_barrier = 0;
 +            return mad_mtl4_rec_open(&b->mtl4_rec, 0u, 0u, i);
 +        }
++        return 0;
      }
      mad_eb_flush_cur(EBF_ENCODER);
      t = mad_tick(); r = (MTLCommandBuffer_renderCommandEncoder)(cb, i);
-@@ -1822,7 +1878,11 @@ static obj_handle_t mad_es_cenc(obj_handle_t cb, bool concurrent) {
-     if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
-         cb == MAD_MTL4_VCB_HANDLE) {
-         struct mad_eb *b = mad_eb_cur();
+@@ -1819,10 +1901,14 @@ static obj_handle_t mad_es_renc(obj_handle_t cb, struct WMTRenderPassInfo *i) {
+ }
+ static obj_handle_t mad_es_cenc(obj_handle_t cb, bool concurrent) {
+     UINT64 t; obj_handle_t r;
+-    if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
+-        cb == MAD_MTL4_VCB_HANDLE) {
+-        struct mad_eb *b = mad_eb_cur();
 -        if (b && b->mtl4_rec.recording) return mad_mtl4_rec_open(&b->mtl4_rec, 1u, concurrent ? 2u : 0u, NULL);
++    if (__builtin_expect(cb == MAD_MTL4_VCB_HANDLE, 0)) {
++        struct mad_eb *b = __atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) ? mad_eb_cur() : NULL;
 +        if (b && b->mtl4_rec.recording) {
 +            UINT32 bf = b->mtl4_rec.pending_barrier ? 1u : 0u;
 +            b->mtl4_rec.pending_barrier = 0;
 +            return mad_mtl4_rec_open(&b->mtl4_rec, 1u, (concurrent ? 2u : 0u) | bf, NULL);
 +        }
++        return 0;
      }
      mad_eb_flush_cur(EBF_ENCODER);
      t = mad_tick(); r = (MTLCommandBuffer_computeCommandEncoder)(cb, concurrent);
-@@ -1833,7 +1893,11 @@ static obj_handle_t mad_es_benc(obj_handle_t cb) {
-     if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
-         cb == MAD_MTL4_VCB_HANDLE) {
-         struct mad_eb *b = mad_eb_cur();
+@@ -1830,10 +1916,14 @@ static obj_handle_t mad_es_cenc(obj_handle_t cb, bool concurrent) {
+ }
+ static obj_handle_t mad_es_benc(obj_handle_t cb) {
+     UINT64 t; obj_handle_t r;
+-    if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
+-        cb == MAD_MTL4_VCB_HANDLE) {
+-        struct mad_eb *b = mad_eb_cur();
 -        if (b && b->mtl4_rec.recording) return mad_mtl4_rec_open(&b->mtl4_rec, 2u, 0u, NULL);
++    if (__builtin_expect(cb == MAD_MTL4_VCB_HANDLE, 0)) {
++        struct mad_eb *b = __atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) ? mad_eb_cur() : NULL;
 +        if (b && b->mtl4_rec.recording) {
 +            UINT32 bf = b->mtl4_rec.pending_barrier ? 1u : 0u;
 +            b->mtl4_rec.pending_barrier = 0;
 +            return mad_mtl4_rec_open(&b->mtl4_rec, 2u, bf, NULL);
 +        }
++        return 0;
      }
      mad_eb_flush_cur(EBF_ENCODER);
      t = mad_tick(); r = (MTLCommandBuffer_blitCommandEncoder)(cb);
-@@ -1867,17 +1931,7 @@ static void mad_es_release_ex(obj_handle_t o, UINT8 unres) {   /* a queued comma
+@@ -1841,15 +1931,14 @@ static obj_handle_t mad_es_benc(obj_handle_t cb) {
+ }
+ static void mad_es_end(obj_handle_t e) {
+     UINT64 t;
+-    if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
+-        (e & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG) {
+-        struct mad_eb *b = mad_eb_cur();
++    if (__builtin_expect((e & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG, 0)) {
++        struct mad_eb *b = __atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) ? mad_eb_cur() : NULL;
+         if (b && b->mtl4_rec.recording) {
+             if (b->dd.enc == e) b->dd.enc = 0;
+             if (b->cdd.enc == e) b->cdd.enc = 0;
+             b->mtl4_rec.cur_seg = ~0u;
+-            return;
+         }
++        return;
+     }
+     if (g_eb_tls >= 0) {
+         struct mad_eb *b = mad_eb_cur();
+@@ -1867,17 +1956,7 @@ static void mad_es_release_ex(obj_handle_t o, UINT8 unres) {   /* a queued comma
          struct mad_eb *b = mad_eb_cur();
          if (b && b->mtl4_rec.recording && o) {
              struct mad_mtl4_rec *r = &b->mtl4_rec;
@@ -239,7 +379,32 @@ index 98583f7..3edc7c6 100644
              return;
          }
      }
-@@ -3305,6 +3359,8 @@ struct mad_queue {
+@@ -1886,8 +1965,7 @@ static void mad_es_release_ex(obj_handle_t o, UINT8 unres) {   /* a queued comma
+ }
+ static void mad_es_release(obj_handle_t o) { mad_es_release_ex(o, 0); }
+ static void mad_es_label(obj_handle_t e, obj_handle_t s) {
+-    if (__builtin_expect(__atomic_load_n(&g_mtl4_any_active, __ATOMIC_RELAXED) != 0, 0) &&
+-        (e & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG)
++    if (__builtin_expect((e & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG, 0))
+         return;
+     mad_eb_flush_cur(EBF_OTHER);
+     (MTLCommandEncoder_setLabel)(e, s);
+@@ -2551,12 +2629,12 @@ static UINT mad_root_layout(const struct mad_rootsig *rs, UINT offsets[MAD_ROOT_
+ static int mad_tiled_on(void);   /* d3d12-tiled-resources (opt-in), see TILED RESOURCES */
+
+ static HRESULT mad_creation_failure(struct mad_device *d, const char *what) {
+-    if (d && !d->device_lost && MTLDevice_recommendedMaxWorkingSetSize(d->mtl_device) == 0) {
++    if (d && !__atomic_load_n(&d->device_lost, __ATOMIC_ACQUIRE) && MTLDevice_recommendedMaxWorkingSetSize(d->mtl_device) == 0) {
+         InterlockedExchange(&d->device_lost, 1);
+         d3d12_log("[madeira-d3d12] %s failed AND the device no longer answers -- "
+                   "treating this as device removal, not an allocation failure\n", what);
+     }
+-    if (d && d->device_lost) return DXGI_ERROR_DEVICE_REMOVED;
++    if (d && __atomic_load_n(&d->device_lost, __ATOMIC_ACQUIRE)) return DXGI_ERROR_DEVICE_REMOVED;
+     d3d12_log("[madeira-d3d12] %s failed while the device is still responding\n", what);
+     return E_OUTOFMEMORY;
+ }
+@@ -3305,6 +3383,8 @@ struct mad_queue {
      unsigned nring_parked, ring_parked_cap;
      unsigned open_lists;
      UINT64 open_cmds;              /* #642: commands encoded into open_cb, for slow-buffer diagnostics */
@@ -248,7 +413,7 @@ index 98583f7..3edc7c6 100644
      UINT64 batches;
      /* ml1021: SUBMISSION LOCK.
       *
-@@ -3375,6 +3431,8 @@ static HRESULT STDMETHODCALLTYPE queue_QI(ID3D12CommandQueue *This, REFIID riid,
+@@ -3375,6 +3455,8 @@ static HRESULT STDMETHODCALLTYPE queue_QI(ID3D12CommandQueue *This, REFIID riid,
  }
  static ULONG STDMETHODCALLTYPE queue_AddRef(ID3D12CommandQueue *This) { return mad_addref((struct mad_obj *)This); }
  static void mad_queue_flush(struct mad_queue *q);
@@ -257,7 +422,7 @@ index 98583f7..3edc7c6 100644
  static void mad_queue_drain(struct mad_queue *q);
  static void mad_ring_unpark(struct mad_queue *q, UINT64 serial);
  static void ideck_xess_drop(struct mad_queue *q);
-@@ -3387,7 +3445,10 @@ static ULONG STDMETHODCALLTYPE queue_Release(ID3D12CommandQueue *This) {
+@@ -3387,7 +3469,10 @@ static ULONG STDMETHODCALLTYPE queue_Release(ID3D12CommandQueue *This) {
          if (q->sub_thread) {   /* ml1120: finish the FIFO, then stop the worker */
              mad_queue_drain(q);
              EnterCriticalSection(&q->sub_lock); q->sub_quit = 1; WakeAllConditionVariable(&q->sub_work); LeaveCriticalSection(&q->sub_lock);
@@ -269,7 +434,7 @@ index 98583f7..3edc7c6 100644
              CloseHandle(q->sub_thread); q->sub_thread = NULL;
              DeleteCriticalSection(&q->sub_lock);
          }
-@@ -5273,7 +5334,7 @@ static int mad_m4_rp_carry_on(void) {
+@@ -5273,7 +5358,7 @@ static int mad_m4_rp_carry_on(void) {
      static int on = -1;
      int v = __atomic_load_n(&on, __ATOMIC_ACQUIRE);
      if (v < 0) {
@@ -278,7 +443,16 @@ index 98583f7..3edc7c6 100644
          __atomic_store_n(&on, v, __ATOMIC_RELEASE);
          d3d12_log("[madeira-d3d12] m4-rp-carry = %d (%s)\n", v,
                    v ? "M3->M4 boundary truncation + M4 multi-list rp_carry enabled"
-@@ -11762,7 +11823,7 @@ static void exec_copy_aspect(struct mad_exec *e, const struct mad_cmd *c) {
+@@ -5601,7 +5686,7 @@ static const struct mad_list *mad_rp_next(const struct mad_queue *q, UINT count,
+     if (i + 1 >= count || q->open_lists + 1 >= 48) return NULL;
+     n = (const struct mad_list *)lists[i + 1];
+     if (!n || !n->closed || (n->alloc && n->recorded_generation != n->alloc->generation)) return NULL;
+-    if (mad_m4_rp_carry_on() && mad_mtl4_list_eligible((struct mad_queue *)q, n) && n->ncmds >= 8)
++    if (mad_m4_rp_carry_on() && mad_mtl4_list_eligible_ex((struct mad_queue *)q, n, 1) && n->ncmds >= 8)
+         return NULL;   /* Wave 9 M4-4: do not carry M3 encoder into a substantial M4-eligible list */
+     return n;
+ }
+@@ -11762,7 +11847,7 @@ static void exec_copy_aspect(struct mad_exec *e, const struct mad_cmd *c) {
              dev->ds_scratch_size = dev->ds_scratch ? sz : 0;
          }
          LeaveCriticalSection(&dev->heap_lock);
@@ -287,7 +461,7 @@ index 98583f7..3edc7c6 100644
      }
      if (!dev->ds_scratch) { MAD_SKIP(e); return; }
      if (InterlockedIncrement(&said) <= 16)
-@@ -11841,7 +11902,7 @@ static int exec_copy_reinterpret(struct mad_exec *e, const struct mad_cmd *c) {
+@@ -11841,7 +11926,7 @@ static int exec_copy_reinterpret(struct mad_exec *e, const struct mad_cmd *c) {
              dev->ds_scratch_size = dev->ds_scratch ? sz : 0;
          }
          LeaveCriticalSection(&dev->heap_lock);
@@ -296,7 +470,7 @@ index 98583f7..3edc7c6 100644
      }
      if (!dev->ds_scratch) { MAD_SKIP(e); return 1; }
      if (InterlockedIncrement(&said) <= 16)
-@@ -12607,7 +12668,7 @@ static void exec_resolve(struct mad_exec *e, const struct mad_cmd *c) {
+@@ -12607,7 +12692,7 @@ static void exec_resolve(struct mad_exec *e, const struct mad_cmd *c) {
      }
      if (!direct) {
          if (dst->resolve_tmp && (dst->resolve_tmp_w != w || dst->resolve_tmp_h != h || dst->resolve_tmp_pf != (UINT)spf)) {
@@ -305,32 +479,68 @@ index 98583f7..3edc7c6 100644
              dst->resolve_tmp = 0;
          }
          if (!dst->resolve_tmp) {
-@@ -13186,12 +13247,23 @@ static void ideck_benchmark_boundary(struct mad_exec *e) {
+@@ -13160,7 +13245,13 @@ static void deck_exec_bcd_fx(struct mad_exec *e, const struct mad_cmd *c) {
+             InterlockedIncrement(&g_f6_joins);
+         }
+     }
++    AcquireSRWLockExclusive(&d->bcd_fx.lock);
++    if (d->mtl4_fx_last_path == 2) d->bcd_fx.has_frame = 0;
++    ReleaseSRWLockExclusive(&d->bcd_fx.lock);
+     bcd_fx_encode(e, c);
++    AcquireSRWLockExclusive(&d->bcd_fx.lock);
++    if (d->bcd_fx.has_frame) d->mtl4_fx_last_path = 1;
++    ReleaseSRWLockExclusive(&d->bcd_fx.lock);
+     e->wr_all = 1;
+     e->fence_needed = 1;
+     if (e->mode == 5) InterlockedExchange(&d->f5_nonrender, 1);
+@@ -13176,22 +13267,39 @@ static void deck_exec_bcd_fx(struct mad_exec *e, const struct mad_cmd *c) {
+  * marker and the work it times in different batches, even within one list.
+  * Normal rendering keeps the original batching. Never split an open
+  * occlusion measurement. This runs under the queue submission lock. */
+-static void ideck_benchmark_boundary(struct mad_exec *e) {
++static int ideck_benchmark_boundary(struct mad_exec *e) {
+     struct mad_queue *q = e->q;
+     obj_handle_t next;
+     static LONG logged;
+     if (!q->vis || !q->vis->has_timestamp || q->vis->active ||
+-        !e->pso || strcmp(e->pso->vs_name, "MainBenchmarkVS")) return;
++        !e->pso || strcmp(e->pso->vs_name, "MainBenchmarkVS")) return 1;
++    if (mad_m4_stopped(q->device)) return 0;
+
      /* Acquire first. If Metal cannot supply a new buffer, continue encoding
       * all work into the existing one at normal batch granularity. */
      next = mad_batch_cb(q->device->mtl_queue);
 -    if (!next) return;
 +    if (!next) {
 +        if (q->device->mtl4_record_guard) d3d12_log("[mtl4-record] benchmark continues current batch\n");
-+        return;
++        return 1;
 +    }
      NSObject_retain(next);
      exec_end(e);
      while (e->npend) exec_flush_clear(e, 0);
      mad_queue_flush(q);
++    if (mad_m4_stopped(q->device)) {
++        q->open_cb = e->cb = 0;
++        (NSObject_release)(next);
++        return 0;
++    }
      q->open_cb = e->cb = next;
 +    if (q->device->m4life) {
 +        if (!mad_m4_watch_m3(q, next)) {
 +            q->open_cb = e->cb = 0;
 +            (NSObject_release)(next);
-+            return;
++            return 0;
 +        }
 +        q->open_cb_waited_mtl4 = mad_mtl4_sync_open_mtl3(q->device, next);
 +    }
      if (g_sd_state > 0) {
          if (g_fence_strict) mad_strict_cb_wait(q->device, next);
          if (g_upload_guard || g_desc_guard || g_ic_frames) q->open_ticket = mad_ticket_new();
-@@ -13204,39 +13276,254 @@ static void ideck_benchmark_boundary(struct mad_exec *e) {
+@@ -13201,42 +13309,293 @@ static void ideck_benchmark_boundary(struct mad_exec *e) {
+     e->fence_needed = e->f6_sync_needed = e->f6_list_start = 1;
+     if (InterlockedIncrement(&logged) <= 2)
+         d3d12_log("[madeira-d3d12] query-timestamps: MainBenchmarkVS at a GPU batch boundary\n");
++    return 1;
  }
 
  /* ---- madeira-mtl4: D3D12 integration & safe Metal 3 fallback ------------ */
@@ -440,35 +650,70 @@ index 98583f7..3edc7c6 100644
 +}
 +static void mad_mtl4_log_telemetry(struct mad_device *d, const char *tag) {
 +    struct mad_mtl4_feedback_req fq;
-+    LONG ok, fb, rok, rfb, ho;
++    LONG ok, fb, rok, rfb, ho, faulted;
++    LONG sw_ts, sw_fx, sw_gstess, sw_abort, sw_other, sw_rskip;
++    LONG cand, pre_open, pre_inf, pre_fb, pre_flt, lk_open, lk_inf, lk_fb;
++    LONG rep, pok, pfail, pcan, pwaste, r58, e58, fstop;
++    LONG64 sw_wait_ns;
 +    int qok;
 +    double timed_pct = 0.0;
 +    if (!d || !d->mtl4_queue) return;
 +    memset(&fq, 0, sizeof fq);
 +    qok = mad_mtl4_query_feedback(d, &fq, 0);
-+    ok = d->mtl4_batches_ok; fb = d->mtl4_batches_fb;
-+    rok = d->mtl4_rec_ok; rfb = d->mtl4_rec_fail; ho = d->mtl4_handoffs;
++    ok        = __atomic_load_n(&d->mtl4_batches_ok, __ATOMIC_RELAXED);
++    fb        = __atomic_load_n(&d->mtl4_batches_fb, __ATOMIC_RELAXED);
++    rok       = __atomic_load_n(&d->mtl4_rec_ok, __ATOMIC_RELAXED);
++    rfb       = __atomic_load_n(&d->mtl4_rec_fail, __ATOMIC_RELAXED);
++    ho        = __atomic_load_n(&d->mtl4_handoffs, __ATOMIC_RELAXED);
++    faulted   = __atomic_load_n(&d->mtl4_faulted, __ATOMIC_ACQUIRE);
++    sw_ts     = __atomic_load_n(&d->mtl4_sw_ts, __ATOMIC_RELAXED);
++    sw_fx     = __atomic_load_n(&d->mtl4_sw_fx, __ATOMIC_RELAXED);
++    sw_gstess = __atomic_load_n(&d->mtl4_sw_gstess, __ATOMIC_RELAXED);
++    sw_abort  = __atomic_load_n(&d->mtl4_sw_abort, __ATOMIC_RELAXED);
++    sw_other  = __atomic_load_n(&d->mtl4_sw_other, __ATOMIC_RELAXED);
++    sw_rskip  = __atomic_load_n(&d->mtl4_sw_resume_skipped_ready, __ATOMIC_RELAXED);
++    sw_wait_ns = __atomic_load_n(&d->mtl4_sw_wait_ns, __ATOMIC_RELAXED);
++    cand      = __atomic_load_n(&d->mtl4_candidates, __ATOMIC_RELAXED);
++    pre_open  = __atomic_load_n(&d->mtl4_precheck_rej_m3_open, __ATOMIC_RELAXED);
++    pre_inf   = __atomic_load_n(&d->mtl4_precheck_rej_m3_inflight, __ATOMIC_RELAXED);
++    pre_fb    = __atomic_load_n(&d->mtl4_precheck_rej_fb_cap, __ATOMIC_RELAXED);
++    pre_flt   = __atomic_load_n(&d->mtl4_precheck_rej_faulted, __ATOMIC_RELAXED);
++    lk_open   = __atomic_load_n(&d->mtl4_lock_rej_m3_open, __ATOMIC_RELAXED);
++    lk_inf    = __atomic_load_n(&d->mtl4_lock_rej_m3_inflight, __ATOMIC_RELAXED);
++    lk_fb     = __atomic_load_n(&d->mtl4_lock_rej_fb_cap, __ATOMIC_RELAXED);
++    rep       = __atomic_load_n(&d->mtl4_m3_replays, __ATOMIC_RELAXED);
++    pok       = __atomic_load_n(&d->mtl4_prepare_ok, __ATOMIC_RELAXED);
++    pfail     = __atomic_load_n(&d->mtl4_prepare_fail, __ATOMIC_RELAXED);
++    pcan      = __atomic_load_n(&d->mtl4_prepare_cancel, __ATOMIC_RELAXED);
++    pwaste    = __atomic_load_n(&d->mtl4_wasted_prepare, __ATOMIC_RELAXED);
++    r58       = __atomic_load_n(&d->mtl4_op58_retry, __ATOMIC_RELAXED);
++    e58       = __atomic_load_n(&d->mtl4_op58_retry_elided, __ATOMIC_RELAXED);
++    fstop     = __atomic_load_n(&d->mtl4_fatal_stops, __ATOMIC_RELAXED);
 +    if (!qok) {
-+        d3d12_log("[perf] mtl4(%s): rec_ok=%ld rec_fail=%ld submitted=%ld fb=%ld query_ok=0 (feedback ctl unavailable) handoffs=%ld (ts=%ld fx=%ld gstess=%ld abort=%ld other=%ld wait_ms=%.2f)\n",
-+                  tag ? tag : "tick", (long)rok, (long)rfb, (long)ok, (long)fb, (long)ho,
-+                  (long)d->mtl4_sw_ts, (long)d->mtl4_sw_fx, (long)d->mtl4_sw_gstess,
-+                  (long)d->mtl4_sw_abort, (long)d->mtl4_sw_other,
-+                  (double)d->mtl4_sw_wait_ns / 1e6);
++        d3d12_log("[perf] mtl4(%s): rec_ok=%ld rec_fail=%ld submitted=%ld fb=%ld m3_replay=%ld query_ok=0 (feedback ctl unavailable) handoffs=%ld (ts=%ld fx=%ld gstess=%ld abort=%ld other=%ld rskip=%ld wait_ms=%.2f) admit(cand=%ld pre=%ld/%ld/%ld/%ld lk=%ld/%ld/%ld prep=%ld/%ld/%ld waste=%ld op58=%ld/%ld stop=%ld)\n",
++                  tag ? tag : "tick", (long)rok, (long)rfb, (long)ok, (long)fb, (long)rep, (long)ho,
++                  (long)sw_ts, (long)sw_fx, (long)sw_gstess, (long)sw_abort, (long)sw_other, (long)sw_rskip,
++                  (double)sw_wait_ns / 1e6,
++                  (long)cand, (long)pre_open, (long)pre_inf, (long)pre_fb, (long)pre_flt,
++                  (long)lk_open, (long)lk_inf, (long)lk_fb,
++                  (long)pok, (long)pfail, (long)pcan, (long)pwaste, (long)r58, (long)e58, (long)fstop);
 +        return;
 +    }
 +    if (fq.batches_completed) timed_pct = 100.0 * (double)fq.batches_gpu_timed / (double)fq.batches_completed;
-+    d3d12_log("[perf] mtl4(%s): rec_ok=%ld rec_fail=%ld submitted=%ld fb=%ld query_ok=1 completed=%llu gpu_err=%llu timeout=%llu revoked=%llu silent_stall_batches=%llu faulted=%ld timed=%.1f%% gpu_ms=%.2f handoffs=%ld (ts=%ld fx=%ld gstess=%ld abort=%ld other=%ld wait_ms=%.2f)\n",
-+              tag ? tag : "tick", (long)rok, (long)rfb, (long)ok, (long)fb,
++    d3d12_log("[perf] mtl4(%s): rec_ok=%ld rec_fail=%ld submitted=%ld fb=%ld m3_replay=%ld query_ok=1 completed=%llu gpu_err=%llu timeout=%llu revoked=%llu silent_stall_batches=%llu faulted=%ld timed=%.1f%% gpu_ms=%.2f handoffs=%ld (ts=%ld fx=%ld gstess=%ld abort=%ld other=%ld rskip=%ld wait_ms=%.2f) admit(cand=%ld pre=%ld/%ld/%ld/%ld lk=%ld/%ld/%ld prep=%ld/%ld/%ld waste=%ld op58=%ld/%ld stop=%ld)\n",
++              tag ? tag : "tick", (long)rok, (long)rfb, (long)ok, (long)fb, (long)rep,
 +              (unsigned long long)fq.batches_completed,
 +              (unsigned long long)fq.batches_gpu_errors,
 +              (unsigned long long)fq.batches_gpu_timeouts,
 +              (unsigned long long)fq.batches_gpu_revoked,
 +              (unsigned long long)fq.batches_silent_stalls,
-+              (long)(d->mtl4_faulted || fq.faulted),
++              (long)(faulted || fq.faulted),
 +              timed_pct, (double)fq.total_gpu_ns / 1e6, (long)ho,
-+              (long)d->mtl4_sw_ts, (long)d->mtl4_sw_fx, (long)d->mtl4_sw_gstess,
-+              (long)d->mtl4_sw_abort, (long)d->mtl4_sw_other,
-+              (double)d->mtl4_sw_wait_ns / 1e6);
++              (long)sw_ts, (long)sw_fx, (long)sw_gstess, (long)sw_abort, (long)sw_other, (long)sw_rskip,
++              (double)sw_wait_ns / 1e6,
++              (long)cand, (long)pre_open, (long)pre_inf, (long)pre_fb, (long)pre_flt,
++              (long)lk_open, (long)lk_inf, (long)lk_fb,
++              (long)pok, (long)pfail, (long)pcan, (long)pwaste, (long)r58, (long)e58, (long)fstop);
 +}
 +/* Two-phase M4->M3 sync: record-time wait never publishes mtl3_waited_mtl4.
 + * Commit-time recheck under fence_lock inserts a tiny ordering CB if a newer
@@ -599,7 +844,7 @@ index 98583f7..3edc7c6 100644
          return;
      }
      memset(&caps, 0, sizeof caps);
-@@ -13260,6 +13547,14 @@ static void mad_mtl4_init(struct mad_device *d) {
+@@ -13260,7 +13619,16 @@ static void mad_mtl4_init(struct mad_device *d) {
          d3d12_log("[madeira-d3d12] mtl4-backend: Metal 4 queue creation failed; staying on Metal 3\n");
          return;
      }
@@ -612,12 +857,15 @@ index 98583f7..3edc7c6 100644
 +        return;
 +    }
      d->mtl4_queue = qc.out_queue_handle;
++    d->mtl4_host_features = caps.feature_flags;
      {
          struct mad_mtl4_fx_query_req fq;
-@@ -13271,12 +13566,25 @@ static void mad_mtl4_init(struct mad_device *d) {
+         memset(&fq, 0, sizeof fq);
+@@ -13271,25 +13639,51 @@ static void mad_mtl4_init(struct mad_device *d) {
          MadeiraCtl(&a);
          d->mtl4_fx_temporal_avail = (a.ret && fq.out_available && fq.out_temporal && fq.out_compiler) ? 1 : 0;
      }
+-    d->mtl4_active = 1;
 +    /* Diagnostic only. A stale, truncated or unrecognised value leaves the
 +     * original GPU path alone. Keep temporal history with a single scaler. */
 +    d->mtl4_ready_only = GetEnvironmentVariableA("MADEIRA_MTL4_READY_ONLY", envv, sizeof envv) == 1
@@ -631,7 +879,7 @@ index 98583f7..3edc7c6 100644
 +        d3d12_log("[mtl4-ready] active=1 fx_m3=1\n");
 +    }
 +    mad_mtl4_set_ts_lookup(mad_mtl4_lookup_end_ns);
-     d->mtl4_active = 1;
++    __atomic_store_n(&d->mtl4_active, 1, __ATOMIC_RELEASE);
      InterlockedIncrement(&g_mtl4_any_active);
 -    d3d12_log("[madeira-d3d12] mtl4-backend = %s ACTIVE (pool=%u allocators, argBuf=%u tex=%u smp=%u, fx_temporal=%d, indirect+occlusion+resolve+rectclear+segmented MTL4<->MTL3 handoff)\n",
 +    d3d12_log("[madeira-d3d12] mtl4-backend = %s ACTIVE (pool=%u allocators, argBuf=%u tex=%u smp=%u, fx_temporal=%d, ts_native=%d, m4_rp_carry=%d)\n",
@@ -642,29 +890,37 @@ index 98583f7..3edc7c6 100644
  }
  static void mad_mtl4_shutdown(struct mad_device *d) {
      struct madeira_ctl_args a;
-@@ -13285,11 +13593,19 @@ static void mad_mtl4_shutdown(struct mad_device *d) {
-         d->mtl4_active = 0;
+     if (!d || !d->mtl4_queue) return;
+-    if (d->mtl4_active) {
+-        d->mtl4_active = 0;
++    if (__atomic_exchange_n(&d->mtl4_active, 0, __ATOMIC_ACQ_REL)) {
          InterlockedDecrement(&g_mtl4_any_active);
      }
 +    mad_mtl4_log_telemetry(d, "shutdown");
 +    if (d->mtl4_record_guard)
 +        d3d12_log("[mtl4-record] open=%ld refused=%ld\n",
-+                  (long)d->mtl4_m3_open, (long)d->mtl4_m3_busy);
++                  (long)__atomic_load_n(&d->mtl4_m3_open, __ATOMIC_RELAXED),
++                  (long)__atomic_load_n(&d->mtl4_m3_busy, __ATOMIC_RELAXED));
 +    if (d->mtl4_ready_only)
 +        d3d12_log("[mtl4-ready] early_checks_m3=%ld rejected=%ld submitted=%ld fallback=%ld\n",
-+                  (long)d->mtl4_early_m3, (long)d->mtl4_not_ready,
-+                  (long)d->mtl4_batches_ok, (long)d->mtl4_batches_fb);
++                  (long)__atomic_load_n(&d->mtl4_early_m3, __ATOMIC_RELAXED),
++                  (long)__atomic_load_n(&d->mtl4_not_ready, __ATOMIC_RELAXED),
++                  (long)__atomic_load_n(&d->mtl4_batches_ok, __ATOMIC_RELAXED),
++                  (long)__atomic_load_n(&d->mtl4_batches_fb, __ATOMIC_RELAXED));
      memset(&a, 0, sizeof a);
      a.op = MAD_MTL4_CTL_QUEUE_DESTROY; a.ptr = d->mtl4_queue;
      MadeiraCtl(&a);
 -    d3d12_log("[madeira-d3d12] mtl4-backend destroyed (batches_ok=%ld, batches_fallback=%ld, handoffs=%ld)\n",
 -              (long)d->mtl4_batches_ok, (long)d->mtl4_batches_fb, (long)d->mtl4_handoffs);
 +    d3d12_log("[madeira-d3d12] mtl4-backend destroyed (batches_ok=%ld, batches_fallback=%ld, handoffs=%ld, faulted=%ld)\n",
-+              (long)d->mtl4_batches_ok, (long)d->mtl4_batches_fb, (long)d->mtl4_handoffs, (long)d->mtl4_faulted);
++              (long)__atomic_load_n(&d->mtl4_batches_ok, __ATOMIC_RELAXED),
++              (long)__atomic_load_n(&d->mtl4_batches_fb, __ATOMIC_RELAXED),
++              (long)__atomic_load_n(&d->mtl4_handoffs, __ATOMIC_RELAXED),
++              (long)__atomic_load_n(&d->mtl4_faulted, __ATOMIC_ACQUIRE));
      d->mtl4_queue = 0;
  }
  static int mad_mtl4_pso_is_gsemu_or_tess(const struct mad_pso *p) {
-@@ -13325,22 +13641,16 @@ static int mad_mtl4_fx_frame_supported(const struct mad_device *d, const struct
+@@ -13325,22 +13719,23 @@ static int mad_mtl4_fx_frame_supported(const struct mad_device *d, const struct
      if ((p->mask && !p->mask->bcd_fx_2d) || (p->exposure && !p->exposure->bcd_fx_2d)) return 0;
      if (!bcd_fx_color_format(p->color->tex_pf) || !bcd_fx_color_format(p->output->tex_pf)) return 0;
      if (!p->color->width || !p->color->height || !p->out_w || !p->out_h) return 0;
@@ -689,10 +945,76 @@ index 98583f7..3edc7c6 100644
      NSObject_retain(o);
 -    r->def_rel_unres[r->ndef_rel] = 0;
 -    r->def_rel[r->ndef_rel++] = o;
++}
++static void mad_mtl4_fx_fill_key(UINT32 key[10], const struct mad_mtl4_fx_temporal_seg *fx) {
++    key[0] = fx->color_format;  key[1] = fx->depth_format;
++    key[2] = fx->motion_format; key[3] = fx->output_format;
++    key[4] = fx->mask_format;   key[5] = fx->input_width;
++    key[6] = fx->input_height;  key[7] = fx->output_width;
++    key[8] = fx->output_height; key[9] = fx->flags & (4u | 8u | 16u);
  }
  static int deck_exec_bcd_fx_mtl4(struct mad_exec *e, const struct mad_cmd *c) {
      struct mad_device *d;
-@@ -13446,13 +13756,13 @@ static int mad_mtl4_cmd_needs_mtl3_state_d(const struct mad_device *d, const str
+@@ -13350,6 +13745,7 @@ static int deck_exec_bcd_fx_mtl4(struct mad_exec *e, const struct mad_cmd *c) {
+     struct WMTFXTemporalScalerProps a;
+     struct mad_mtl4_fx_temporal_seg *fx;
+     struct bcd_fx_cache *cache;
++    UINT32 key[10];
+     obj_handle_t venc;
+     unsigned idx;
+     UINT32 flags = 0;
+@@ -13368,18 +13764,6 @@ static int deck_exec_bcd_fx_mtl4(struct mad_exec *e, const struct mad_cmd *c) {
+     fx = (struct mad_mtl4_fx_temporal_seg *)mad_mtl4_rec_alloc(rec, sizeof *fx);
+     if (!fx) return 0;
+     a = p->props.base;
+-    cache = &d->bcd_fx;
+-    AcquireSRWLockExclusive(&cache->lock);
+-    reset = (!cache->has_frame || cache->history != p->history || a.reset) ? 1 : 0;
+-    cache->history = p->history;
+-    cache->has_frame = 1;
+-    number = InterlockedIncrement(&cache->frame_count);
+-    {
+-        UINT provider = (p->history & 0x80000000u) ? 2u : 1u;
+-        d->fx_providers |= provider;
+-    }
+-    ReleaseSRWLockExclusive(&cache->lock);
+-    if (reset)            flags |= 1u;
+     if (a.depth_reversed) flags |= 2u;
+     if (p->flags & 64u)   flags |= 4u;
+     if (!(p->flags & 2u)) flags |= 8u;
+@@ -13418,8 +13802,31 @@ static int deck_exec_bcd_fx_mtl4(struct mad_exec *e, const struct mad_cmd *c) {
+     fx->motion_scale_y = a.motion_vector_scale_y;
+     fx->pre_exposure   = a.pre_exposure;
+     fx->reserved_f     = 0.0f;
++    mad_mtl4_fx_fill_key(key, fx);
+     venc = mad_mtl4_rec_open(rec, MAD_MTL4_SEG_FX_TEMPORAL, 1u, NULL);
+     if (!venc) return 0;
++    /* Compute M4 reset without mutating d->bcd_fx.has_frame before actual
++     * submit or replay so an OOM/aborted batch never poisons scaler history. */
++    cache = &d->bcd_fx;
++    AcquireSRWLockExclusive(&cache->lock);
++    if (rec->fx_seen) {
++        reset = (rec->fx_history != p->history || a.reset ||
++                 memcmp(rec->fx_key, key, sizeof key) != 0) ? 1 : 0;
++    } else {
++        reset = (!cache->has_frame || cache->history != p->history || a.reset ||
++                 d->mtl4_fx_last_path != 2 || !d->mtl4_fx_has_key ||
++                 memcmp(d->mtl4_fx_last_key, key, sizeof key) != 0) ? 1 : 0;
++    }
++    number = InterlockedIncrement(&cache->frame_count);
++    {
++        UINT provider = (p->history & 0x80000000u) ? 2u : 1u;
++        d->fx_providers |= provider;
++    }
++    ReleaseSRWLockExclusive(&cache->lock);
++    if (reset) fx->flags |= 1u;
++    rec->fx_seen = 1;
++    rec->fx_history = p->history;
++    memcpy(rec->fx_key, key, sizeof key);
+     idx = (unsigned)(venc & ~MAD_MTL4_VENC_MASK);
+     rec->segs[idx].head = (struct wmtcmd_base *)fx;
+     rec->segs[idx].tail = NULL;
+@@ -13446,29 +13853,58 @@ static int mad_mtl4_cmd_needs_mtl3_state_d(const struct mad_device *d, const str
          return 1;
      case MC_QUERY_END:
      case MC_QUERY_RESOLVE:
@@ -708,32 +1030,54 @@ index 98583f7..3edc7c6 100644
      default:
          return 0;
      }
-@@ -13464,11 +13774,23 @@ static int mad_mtl4_list_eligible(struct mad_queue *q, const struct mad_list *l)
+ }
+-static int mad_mtl4_list_eligible(struct mad_queue *q, const struct mad_list *l) {
++static int mad_mtl4_list_eligible_ex(struct mad_queue *q, const struct mad_list *l, int is_lookahead) {
+     struct mad_device *d;
++    struct mad_m4_life *life;
+     const struct mad_pso *cur_pso = NULL;
+     D3D_PRIMITIVE_TOPOLOGY cur_topo = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
      unsigned i;
      if (!q || !l || !l->ncmds) return 0;
      d = q->device;
 -    if (!d || !d->mtl4_active || !d->mtl4_queue || !d->gpu_event || !d->resset) return 0;
-+    if (!d || !d->mtl4_active || __atomic_load_n(&d->mtl4_faulted, __ATOMIC_ACQUIRE) ||
++    if (!d || !__atomic_load_n(&d->mtl4_active, __ATOMIC_ACQUIRE) ||
 +        !d->mtl4_queue || !d->gpu_event || !d->resset) return 0;
      if (g_capture_on || g_fault_diag || g_sd_state > 0 || g_census_on || g_vt_on > 0 || q->xess.motion)
          return 0;
      /* Wave 10 F4-1: O(1) summary fast-paths maintained during recording/ExecuteBundle. */
      if (!(l->flags & MAD_LIST_HAS_M4_WORK)) return 0;
++    if (!is_lookahead) InterlockedIncrement(&d->mtl4_candidates);
++    if (mad_m4_stopped(d) || __atomic_load_n(&d->mtl4_faulted, __ATOMIC_ACQUIRE)) {
++        if (!is_lookahead) InterlockedIncrement(&d->mtl4_precheck_rej_faulted);
++        return 0;
++    }
++    life = __atomic_load_n(&d->m4life, __ATOMIC_ACQUIRE);
++    if (!life || __atomic_load_n(&life->receipts, __ATOMIC_ACQUIRE) >= MAD_M4_MAX_FEEDBACK) {
++        if (!is_lookahead) InterlockedIncrement(&d->mtl4_precheck_rej_fb_cap);
++        return 0;
++    }
 +    /* Avoid recording work for speculative replay on the common busy path.
-+     * The list predicate is also used for lookahead, so count checks, not lists. */
++     * Separate lookahead calls so admission counters measure real candidates. */
 +    if (d->mtl4_ready_only) {
 +        LONG64 m3 = __atomic_load_n(&d->mtl3_last_serial, __ATOMIC_ACQUIRE);
-+        if (q->open_cb || (d->mtl4_record_guard && __atomic_load_n(&d->mtl4_m3_open, __ATOMIC_ACQUIRE)) ||
-+            (m3 > 0 && (mad_gpu_completed(d) < (UINT64)m3 ||
-+            __atomic_load_n(&d->gpu_serial_failed, __ATOMIC_ACQUIRE) >= m3))) {
++        LONG64 w3 = __atomic_load_n(&d->mtl4_waited_mtl3, __ATOMIC_RELAXED);
++        if (q->open_cb || (d->mtl4_record_guard && __atomic_load_n(&d->mtl4_m3_open, __ATOMIC_ACQUIRE))) {
 +            InterlockedIncrement(&d->mtl4_early_m3);
++            if (!is_lookahead) InterlockedIncrement(&d->mtl4_precheck_rej_m3_open);
++            return 0;
++        }
++        if (m3 > w3 && (mad_gpu_completed(d) < (UINT64)m3 ||
++            __atomic_load_n(&d->gpu_serial_failed, __ATOMIC_ACQUIRE) >= m3)) {
++            InterlockedIncrement(&d->mtl4_early_m3);
++            if (!is_lookahead) InterlockedIncrement(&d->mtl4_precheck_rej_m3_inflight);
 +            return 0;
 +        }
 +    }
      if (!(l->flags & MAD_LIST_HAS_M3_EDGE)) return 1;
      /* Run on Metal 4 (with segmented Metal 3 handoff for isolated MC_BCD_FX / GS / tess / timestamp)
       * whenever the list contains at least one Metal-4-eligible GPU work command. */
-@@ -13481,50 +13803,59 @@ static int mad_mtl4_list_eligible(struct mad_queue *q, const struct mad_list *l)
+@@ -13481,50 +13917,63 @@ static int mad_mtl4_list_eligible(struct mad_queue *q, const struct mad_list *l)
      }
      return 0;
  }
@@ -749,6 +1093,9 @@ index 98583f7..3edc7c6 100644
 -            if (unres && d) mad_unresident(d, rec->def_rel[i]);
 -            (NSObject_release)(rec->def_rel[i]);
 -        }
++static int mad_mtl4_list_eligible(struct mad_queue *q, const struct mad_list *l) {
++    return mad_mtl4_list_eligible_ex(q, l, 0);
++}
 +/* Every CB on a device using Metal 4 gets a retirement record before
 + * its first encoder, including a CB opened by a benchmark split. */
 +static int mad_m4_watch_m3(struct mad_queue *q, obj_handle_t cb) {
@@ -802,6 +1149,7 @@ index 98583f7..3edc7c6 100644
 +                                obj_handle_t cb, unsigned *failed, int *reset_fx) {
      unsigned i;
 -    if (!q || !q->open_cb || !rec) return;
++    int m3_fx_encoded = 0;
      for (i = 0; i < rec->nseg; i++) {
          const struct mad_mtl4_rec_seg *s = &rec->segs[i];
          obj_handle_t enc = 0;
@@ -820,7 +1168,15 @@ index 98583f7..3edc7c6 100644
              if (enc && s->head) (MTLBlitCommandEncoder_encodeCommands)(enc, s->head);
          } else if (s->kind == MAD_MTL4_SEG_FX_TEMPORAL && s->head && q->device) {
              /* Lossless Metal 3 replay if a batch containing an inline FX segment falls back */
-@@ -13563,15 +13894,15 @@ static void mad_mtl4_replay_to_mtl3(struct mad_queue *q, struct mad_mtl4_rec *re
+@@ -13533,6 +13982,7 @@ static void mad_mtl4_replay_to_mtl3(struct mad_queue *q, struct mad_mtl4_rec *re
+             struct bcd_fx_cache *fc = &fd->bcd_fx;
+             struct bcd_wmt_info desc;
+             struct bcd_wmt_props data;
++            int recreated = 0;
+             memset(&desc, 0, sizeof desc);
+             desc.base.color_format  = (enum WMTPixelFormat)fx->color_format;
+             desc.base.depth_format  = (enum WMTPixelFormat)fx->depth_format;
+@@ -13563,15 +14013,20 @@ static void mad_mtl4_replay_to_mtl3(struct mad_queue *q, struct mad_mtl4_rec *re
              AcquireSRWLockExclusive(&fc->lock);
              if (!fc->scaler || memcmp(&fc->descriptor, &desc, sizeof desc)) {
                  obj_handle_t ns = MTLDevice_newTemporalScaler(fd->mtl_device, &desc.base);
@@ -828,6 +1184,7 @@ index 98583f7..3edc7c6 100644
 +                if (!ns) { ReleaseSRWLockExclusive(&fc->lock); return 0; }
 +                if (fc->scaler) mad_m4_old(fd, fc->scaler, 0);
 +                fc->scaler = ns; fc->descriptor = desc; fc->has_frame = 0;
++                recreated = 1;
              }
 -            if (fc->scaler) {
 -                if (fx->mask_tex) {
@@ -837,14 +1194,18 @@ index 98583f7..3edc7c6 100644
 -                }
 -                MTLCommandBuffer_encodeTemporalScale(q->open_cb, fc->scaler,
 +            {
-+                if (*reset_fx) data.base.reset = 1;
++                if (*reset_fx || recreated ||
++                    (!m3_fx_encoded && (!fc->has_frame || fd->mtl4_fx_last_path != 1 ||
++                                        (rec->fx_seen && fc->history != rec->fx_history))))
++                    data.base.reset = 1;
 +                *reset_fx = 0;
++                m3_fx_encoded = 1;
 +                data.mask = fx->mask_tex;
 +                MTLCommandBuffer_encodeTemporalScale(cb, fc->scaler,
                      (obj_handle_t)fx->color_tex, (obj_handle_t)fx->output_tex,
                      (obj_handle_t)fx->depth_tex, (obj_handle_t)fx->motion_tex,
                      (obj_handle_t)fx->exposure_tex, 0, &data.base);
-@@ -13579,8 +13910,28 @@ static void mad_mtl4_replay_to_mtl3(struct mad_queue *q, struct mad_mtl4_rec *re
+@@ -13579,11 +14034,37 @@ static void mad_mtl4_replay_to_mtl3(struct mad_queue *q, struct mad_mtl4_rec *re
              ReleaseSRWLockExclusive(&fc->lock);
              continue;
          }
@@ -857,14 +1218,19 @@ index 98583f7..3edc7c6 100644
 +/* Check under fence_lock before reserving a serial. Never wait for GPU
 + * progress here. A known failed M3 buffer can have a CPU-advanced fence. */
 +static int mad_mtl4_producer_ready(struct mad_device *sd, UINT64 wait_s) {
-+    if (mad_m4_stopped(sd) || __atomic_load_n(&sd->m4life->receipts, __ATOMIC_ACQUIRE) >= MAD_M4_MAX_FEEDBACK)
++    struct mad_m4_life *l = sd ? __atomic_load_n(&sd->m4life, __ATOMIC_ACQUIRE) : NULL;
++    if (!l || mad_m4_stopped(sd) || __atomic_load_n(&l->receipts, __ATOMIC_ACQUIRE) >= MAD_M4_MAX_FEEDBACK)
 +        return 0;
-+    if (!sd->mtl4_ready_only) return 1;
 +    if (__atomic_load_n(&sd->mtl4_faulted, __ATOMIC_ACQUIRE)) return 0;
++    if (!sd->mtl4_ready_only) {
++        if (wait_s && __atomic_load_n(&sd->gpu_serial_failed, __ATOMIC_ACQUIRE) >= (LONG64)wait_s)
++            return 0;
++        return 1;
+     }
 +    if (sd->mtl4_record_guard && __atomic_load_n(&sd->mtl4_m3_open, __ATOMIC_ACQUIRE)) {
 +        InterlockedIncrement(&sd->mtl4_m3_busy);
 +        return 0;
-     }
++    }
 +    if (!wait_s) return 1;
 +    if (sd->gpu_event && mad_gpu_completed(sd) >= wait_s &&
 +        __atomic_load_n(&sd->gpu_serial_failed, __ATOMIC_ACQUIRE) < (LONG64)wait_s &&
@@ -874,21 +1240,48 @@ index 98583f7..3edc7c6 100644
  }
  static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
      struct mad_device *sd = q->device;
-@@ -13591,7 +13942,12 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
++    struct mad_m4_life *life = sd ? __atomic_load_n(&sd->m4life, __ATOMIC_ACQUIRE) : NULL;
+     struct mad_mtl4_wmt_seg stack_segs[64];
+     struct mad_mtl4_wmt_seg *wsegs = stack_segs;
+     struct mad_mtl4_wmt_batch breq;
+@@ -13591,7 +14072,35 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
      UINT64 wait_s = 0, sig_s = 0;
      unsigned i;
      int ok = 0;
 -    if (!rec || rec->aborted || !rec->nseg || !sd->mtl4_queue) return 0;
++    int host_rejected = 0;
 +    if (!rec || rec->aborted || rec->incomplete || !rec->nseg || !sd->mtl4_queue ||
-+        !mad_m4_owned(q, rec->batch, 0) ||
-+        __atomic_load_n(&sd->mtl4_faulted, __ATOMIC_ACQUIRE)) {
++        !mad_m4_owned(q, rec->batch, 0)) {
 +        if (rec && rec->aborted) InterlockedIncrement(&sd->mtl4_rec_fail);
 +        return 0;
++    }
++    /* Lock-free precheck before building wsegs or issuing op 61 prepare.
++     * The authoritative check still runs inside sd->fence_lock below. */
++    if (mad_m4_stopped(sd) || __atomic_load_n(&sd->mtl4_faulted, __ATOMIC_ACQUIRE)) {
++        InterlockedIncrement(&sd->mtl4_precheck_rej_faulted);
++        return 0;
++    }
++    if (!life || __atomic_load_n(&life->receipts, __ATOMIC_ACQUIRE) >= MAD_M4_MAX_FEEDBACK) {
++        InterlockedIncrement(&sd->mtl4_precheck_rej_fb_cap);
++        return 0;
++    }
++    if (sd->mtl4_ready_only) {
++        LONG64 m3s = __atomic_load_n(&sd->mtl3_last_serial, __ATOMIC_ACQUIRE);
++        LONG64 w3  = __atomic_load_n(&sd->mtl4_waited_mtl3, __ATOMIC_RELAXED);
++        if (sd->mtl4_record_guard && __atomic_load_n(&sd->mtl4_m3_open, __ATOMIC_ACQUIRE)) {
++            InterlockedIncrement(&sd->mtl4_precheck_rej_m3_open);
++            return 0;
++        }
++        if (m3s > w3 && (mad_gpu_completed(sd) < (UINT64)m3s ||
++            __atomic_load_n(&sd->gpu_serial_failed, __ATOMIC_ACQUIRE) >= m3s)) {
++            InterlockedIncrement(&sd->mtl4_precheck_rej_m3_inflight);
++            return 0;
++        }
 +    }
      if (rec->nseg > 64) {
          wsegs = (struct mad_mtl4_wmt_seg *)malloc((size_t)rec->nseg * sizeof(*wsegs));
          if (!wsegs) return 0;
-@@ -13610,12 +13966,15 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
+@@ -13610,12 +14119,16 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
      breq.segments_ptr = (UINT64)(ULONG_PTR)wsegs;
      breq.segment_count = rec->nseg;
      breq.flags = 0x50u; /* DECK_MTL4_BATCH_FLAG_COALESCE_CS | DECK_MTL4_BATCH_FLAG_PREVALIDATED */
@@ -901,19 +1294,28 @@ index 98583f7..3edc7c6 100644
          MadeiraCtl(&a);
          if (a.ret) {
 +            sub_p1_ns = mad_mtl4_now_ns_pe();
++            InterlockedIncrement(&sd->mtl4_prepare_ok);
              UINT32 token = (UINT32)a.ret;
              struct mad_mtl4_commit_prepared_req creq;
              EnterCriticalSection(&sd->fence_lock);
-@@ -13624,6 +13983,18 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
+@@ -13624,6 +14137,26 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
                  LONG64 w3  = __atomic_load_n(&sd->mtl4_waited_mtl3, __ATOMIC_RELAXED);
                  if (m3s > w3) wait_s = (UINT64)m3s;
              }
 +            if (!mad_mtl4_producer_ready(sd, wait_s)) {
++                if (__atomic_load_n(&life->receipts, __ATOMIC_ACQUIRE) >= MAD_M4_MAX_FEEDBACK)
++                    InterlockedIncrement(&sd->mtl4_lock_rej_fb_cap);
++                else if (sd->mtl4_ready_only && sd->mtl4_record_guard && __atomic_load_n(&sd->mtl4_m3_open, __ATOMIC_ACQUIRE))
++                    InterlockedIncrement(&sd->mtl4_lock_rej_m3_open);
++                else if (wait_s)
++                    InterlockedIncrement(&sd->mtl4_lock_rej_m3_inflight);
 +                LeaveCriticalSection(&sd->fence_lock);
++                InterlockedIncrement(&sd->mtl4_wasted_prepare);
++                InterlockedIncrement(&sd->mtl4_prepare_cancel);
 +                memset(&creq, 0, sizeof creq);
 +                creq.queue_handle = sd->mtl4_queue;
 +                creq.prepared_token = token;
-+                creq.flags = 1u; /* cancel this token, no op 58 retry */
++                creq.flags = MAD_MTL4_COMMIT_FLAG_CANCEL; /* cancel this token, no op 58 retry */
 +                memset(&a, 0, sizeof a);
 +                a.op = MAD_MTL4_CTL_COMMIT_PREPARED; a.ptr = (UINT64)(ULONG_PTR)&creq; a.len = sizeof creq;
 +                MadeiraCtl(&a);
@@ -923,19 +1325,51 @@ index 98583f7..3edc7c6 100644
              sig_s = (UINT64)InterlockedIncrement64(&sd->gpu_serial);
              memset(&creq, 0, sizeof creq);
              creq.queue_handle = sd->mtl4_queue;
-@@ -13642,6 +14013,8 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
+@@ -13642,28 +14175,79 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
                  InterlockedExchange64(&sd->gpu_serial_committed, (LONG64)sig_s);
                  __atomic_store_n(&sd->mtl4_last_serial, (LONG64)sig_s, __ATOMIC_RELEASE);
                  if (wait_s) __atomic_store_n(&sd->mtl4_waited_mtl3, (LONG64)wait_s, __ATOMIC_RELEASE);
 +                mad_m4_trace_push_locked(sd, 1u, (UINT32)q->type, sig_s, wait_s, sig_s);
-+                if (!mad_m4_publish(q, &rec->batch, 0, sig_s)) rec->incomplete = 2;
++                if (!mad_m4_publish(q, &rec->batch, 0, sig_s)) {
++                    rec->incomplete = 2;
++                    mad_m4_stop(sd, "untracked Metal 4 prepared submission");
++                }
                  mad_vis_flush_mtl4(q, sig_s);
++                LeaveCriticalSection(&sd->fence_lock);
              } else {
-                 struct mad_mtl4_commit_prepared_req cancel_req;
-@@ -13654,16 +14027,32 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
-                 MadeiraCtl(&a);
-             }
-             LeaveCriticalSection(&sd->fence_lock);
+-                struct mad_mtl4_commit_prepared_req cancel_req;
+-                memset(&cancel_req, 0, sizeof cancel_req);
+-                cancel_req.queue_handle = sd->mtl4_queue;
+-                cancel_req.prepared_token = token;
+-                cancel_req.flags = 1u; /* DECK_MTL4_COMMIT_FLAG_CANCEL */
+-                memset(&a, 0, sizeof a);
+-                a.op = MAD_MTL4_CTL_COMMIT_PREPARED; a.ptr = (UINT64)(ULONG_PTR)&cancel_req; a.len = sizeof cancel_req;
+-                MadeiraCtl(&a);
++                UINT32 cflags = creq.flags;
++                LeaveCriticalSection(&sd->fence_lock);
++                host_rejected = 1;
++                InterlockedIncrement(&sd->mtl4_wasted_prepare);
++                if ((cflags & MAD_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT) != 0) {
++                    /* Host proved it consumed & reset the prepared slot before commit;
++                     * skip FLAG_CANCEL and fall back to M3 replay. The host_rejected
++                     * op 63 check below trips mad_mtl4_trip_fault iff fq.faulted != 0. */
++                } else {
++                    struct mad_mtl4_commit_prepared_req cancel_req;
++                    InterlockedIncrement(&sd->mtl4_prepare_cancel);
++                    memset(&cancel_req, 0, sizeof cancel_req);
++                    cancel_req.queue_handle = sd->mtl4_queue;
++                    cancel_req.prepared_token = token;
++                    cancel_req.flags = MAD_MTL4_COMMIT_FLAG_CANCEL;
++                    memset(&a, 0, sizeof a);
++                    a.op = MAD_MTL4_CTL_COMMIT_PREPARED; a.ptr = (UINT64)(ULONG_PTR)&cancel_req; a.len = sizeof cancel_req;
++                    MadeiraCtl(&a);
++                    if (!a.ret) {
++                        /* Cannot prove prepared batch was not committed. Forbid replay. */
++                        rec->incomplete = 2;
++                        mad_m4_stop(sd, "ambiguous Metal 4 prepared commit");
++                    }
++                }
++            }
 +            {
 +                double prep_ms = sub_p0_ns ? (double)(sub_p1_ns - sub_p0_ns) / 1e6 : 0.0;
 +                double cmt_ms = sub_p1_ns ? (double)(mad_mtl4_now_ns_pe() - sub_p1_ns) / 1e6 : 0.0;
@@ -946,10 +1380,20 @@ index 98583f7..3edc7c6 100644
 +                                  (unsigned)q->type, (unsigned long long)sig_s, (unsigned long long)wait_s,
 +                                  prep_ms, cmt_ms, (unsigned long long)mad_gpu_completed(sd));
 +                }
-+            }
+             }
+-            LeaveCriticalSection(&sd->fence_lock);
              goto mtl4_submit_done;
          }
-         /* op 61 returned 0 (unsupported or pool full): fall back cleanly to op 58 */
+-        /* op 61 returned 0 (unsupported or pool full): fall back cleanly to op 58 */
++        InterlockedIncrement(&sd->mtl4_prepare_fail);
++        /* Only fall back to op 58 under fence_lock when the host gave no
++         * explicit fallback reason (old host without op 61 or pool full). */
++        if (breq.out_fallback_reason != 0) {
++            InterlockedIncrement(&sd->mtl4_op58_retry_elided);
++            host_rejected = 1;
++            goto mtl4_submit_done;
++        }
++        InterlockedIncrement(&sd->mtl4_op58_retry);
      }
 +    sub_p1_ns = mad_mtl4_now_ns_pe();
      EnterCriticalSection(&sd->fence_lock);
@@ -959,22 +1403,36 @@ index 98583f7..3edc7c6 100644
          if (m3s > w3) wait_s = (UINT64)m3s;
      }
 +    if (!mad_mtl4_producer_ready(sd, wait_s)) {
++        if (__atomic_load_n(&life->receipts, __ATOMIC_ACQUIRE) >= MAD_M4_MAX_FEEDBACK)
++            InterlockedIncrement(&sd->mtl4_lock_rej_fb_cap);
++        else if (sd->mtl4_ready_only && sd->mtl4_record_guard && __atomic_load_n(&sd->mtl4_m3_open, __ATOMIC_ACQUIRE))
++            InterlockedIncrement(&sd->mtl4_lock_rej_m3_open);
++        else if (wait_s)
++            InterlockedIncrement(&sd->mtl4_lock_rej_m3_inflight);
 +        LeaveCriticalSection(&sd->fence_lock);
 +        goto mtl4_submit_done;
 +    }
      sig_s = (UINT64)InterlockedIncrement64(&sd->gpu_serial);
      breq.wait_event_handle = wait_s ? (UINT64)sd->gpu_event : 0;
      breq.wait_value = wait_s;
-@@ -13678,24 +14067,137 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
+@@ -13678,24 +14262,172 @@ static int mad_mtl4_submit_rec(struct mad_queue *q, struct mad_mtl4_rec *rec) {
          InterlockedExchange64(&sd->gpu_serial_committed, (LONG64)sig_s);
          __atomic_store_n(&sd->mtl4_last_serial, (LONG64)sig_s, __ATOMIC_RELEASE);
          if (wait_s) __atomic_store_n(&sd->mtl4_waited_mtl3, (LONG64)wait_s, __ATOMIC_RELEASE);
 +        mad_m4_trace_push_locked(sd, 1u, (UINT32)q->type, sig_s, wait_s, sig_s);
-+        if (!mad_m4_publish(q, &rec->batch, 0, sig_s)) rec->incomplete = 2;
++        if (!mad_m4_publish(q, &rec->batch, 0, sig_s)) {
++            rec->incomplete = 2;
++            mad_m4_stop(sd, "untracked Metal 4 submission");
++        }
          mad_vis_flush_mtl4(q, sig_s);
++    } else {
++        host_rejected = 1;
++        if (breq.out_completion_serial) {
++            rec->incomplete = 2;
++            mad_m4_stop(sd, "partial Metal 4 submission");
++        }
      }
      LeaveCriticalSection(&sd->fence_lock);
-+    if (!ok && breq.out_completion_serial) rec->incomplete = 2;
 +    if (sub_p1_ns) {
 +        double cmt_ms = (double)(mad_mtl4_now_ns_pe() - sub_p1_ns) / 1e6;
 +        if (cmt_ms >= 1500.0) {
@@ -995,6 +1453,15 @@ index 98583f7..3edc7c6 100644
 +    }
      if (ok) {
 +        LONG n_ok;
++        if (rec->fx_seen) {
++            AcquireSRWLockExclusive(&sd->bcd_fx.lock);
++            sd->bcd_fx.history = rec->fx_history;
++            sd->bcd_fx.has_frame = 1;
++            sd->mtl4_fx_last_path = 2;
++            sd->mtl4_fx_has_key = 1;
++            memcpy(sd->mtl4_fx_last_key, rec->fx_key, sizeof sd->mtl4_fx_last_key);
++            ReleaseSRWLockExclusive(&sd->bcd_fx.lock);
++        }
 +        /* Safe: submit_lock is held and gpu_event >= sig_s supersedes every encoder in rec.
 +         * On failure/fallback to M3 replay, q->f6_npend stays intact for f6_join. */
 +        q->f6_npend = 0;
@@ -1012,10 +1479,12 @@ index 98583f7..3edc7c6 100644
 +                mad_mtl4_trip_fault(sd, fq.last_error_code, fq.last_error_serial, "unix-feedback-poll");
 +        }
      } else {
-+        struct mad_mtl4_feedback_req fq;
          InterlockedIncrement(&sd->mtl4_batches_fb);
-+        if (mad_mtl4_query_feedback(sd, &fq, 0) && fq.faulted)
-+            mad_mtl4_trip_fault(sd, fq.last_error_code, fq.last_error_serial, "unix-feedback-reject");
++        if (host_rejected) {
++            struct mad_mtl4_feedback_req fq;
++            if (mad_mtl4_query_feedback(sd, &fq, 0) && fq.faulted)
++                mad_mtl4_trip_fault(sd, fq.last_error_code, fq.last_error_serial, "unix-feedback-reject");
++        }
      }
      return ok;
  }
@@ -1059,6 +1528,16 @@ index 98583f7..3edc7c6 100644
 +            if (mad_m4_encode_replay(q, r, cb, &failed, &reset_fx) && !mad_m4_stopped(d)) {
 +                /* Only a completely encoded CB may become visible to flush.
 +                 * The submit lock is held, and the registration stays open. */
++                int has_fx = r->fx_seen;
++                for (unsigned si = 0; !has_fx && si < r->nseg; si++)
++                    if (r->segs[si].kind == MAD_MTL4_SEG_FX_TEMPORAL) has_fx = 1;
++                if (has_fx) {
++                    AcquireSRWLockExclusive(&d->bcd_fx.lock);
++                    d->bcd_fx.has_frame = 1;
++                    if (r->fx_seen) d->bcd_fx.history = r->fx_history;
++                    d->mtl4_fx_last_path = 1;
++                    ReleaseSRWLockExclusive(&d->bcd_fx.lock);
++                }
 +                q->open_cb = cb;
 +                q->open_cb_waited_mtl4 = covered;
 +                q->m4_open_batch = r->batch;
@@ -1091,10 +1570,16 @@ index 98583f7..3edc7c6 100644
 +    } else if (!r->aborted && mad_mtl4_submit_rec(q,r)) {
 +        result = MAD_M4_POSTED;
 +    } else if (!r->incomplete && !mad_m4_stopped(d)) {
-+        if (mad_m4_replay(q,r)) result = MAD_M4_REPLAY;
-+        else mad_m4_stop(d, "Metal 3 replay failed");
++        if (mad_m4_replay(q,r)) {
++            result = MAD_M4_REPLAY;
++            InterlockedIncrement(&d->mtl4_m3_replays);
++        } else mad_m4_stop(d, "Metal 3 replay failed");
 +    }
-+    if (r->incomplete == 2) return MAD_M4_FAILED;
++    if (r->incomplete == 2) {
++        r->batch = NULL; /* quarantine remains owned on l->active */
++        mad_mtl4_rec_reset(r);
++        return MAD_M4_FAILED;
++    }
 +    if (r->batch) mad_m4_abandon(&r->batch);
 +    mad_mtl4_rec_reset(r);
 +    if (result == MAD_M4_POSTED) mad_m4_collect(d,0);
@@ -1104,7 +1589,7 @@ index 98583f7..3edc7c6 100644
  static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t cb) {
      g_list_seq++;
      struct mad_exec e;
-@@ -13730,33 +14232,37 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
+@@ -13730,49 +14462,65 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
          e.cur = i;   /* ml1137 */
          if (m4_mode && m4_eb) {
              if (!m4_in_mtl3 && (m4_eb->mtl4_rec.aborted || mad_mtl4_cmd_needs_mtl3_state_d(q->device, c, e.pso, e.topo))) {
@@ -1132,11 +1617,15 @@ index 98583f7..3edc7c6 100644
 -                    }
 -                } else {
 -                    mad_mtl4_release_deferred(q->device, &m4_eb->mtl4_rec, 0);
++                unsigned prior_lists = m4_eb->mtl4_rec.lists > 1 ? m4_eb->mtl4_rec.lists - 1 : 0;
 +                if (m4_eb->mtl4_rec.nseg && l->nrings && q->device->gpu_event &&
 +                    (l->is_snap || l->detached || mad_ring_share_on())) mad_ring_park(q,l);
 +                int result = mad_m4_finish(q, &m4_eb->mtl4_rec);
 +                if (!result) { if (e.sk) mad_skin_end(&e); return; }
-+                if (result == MAD_M4_POSTED) l->ring_batch = q->batches + 1;
++                if (result == MAD_M4_POSTED) {
++                    l->ring_batch = q->batches + 1;
++                    m4_eb->mtl4_rec.committed_lists += prior_lists;
++                }
 +                if (result == MAD_M4_REPLAY) {
 +                    /* The suffix on this same CB is accounted at list end. */
 +                    if (q->open_lists) q->open_lists--;
@@ -1155,21 +1644,48 @@ index 98583f7..3edc7c6 100644
              } else if (m4_in_mtl3 && m4_handoffs < 8 && !(q->vis && q->vis->active) &&
 +                       !__atomic_load_n(&q->device->mtl4_faulted, __ATOMIC_ACQUIRE) &&
                         mad_mtl4_cmd_is_gpu_work(c) && !mad_mtl4_cmd_needs_mtl3_state_d(q->device, c, e.pso, e.topo)) {
-                 /* Seamless Metal 3 -> Metal 4 resume via GPU shared event */
-                 exec_end(&e);
-@@ -13767,8 +14273,9 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
-                     mad_ring_park(q, l);
-                 mad_queue_flush(q);
-                 l->ring_batch = q->batches + 1;
+-                /* Seamless Metal 3 -> Metal 4 resume via GPU shared event */
+-                exec_end(&e);
+-                while (e.npend) exec_flush_clear(&e, 0);
+-                exec_end(&e);
+-                mad_eb_flush_cur(EBF_OTHER);
+-                if (l->nrings && q->device->gpu_event && (l->is_snap || l->detached || mad_ring_share_on()))
+-                    mad_ring_park(q, l);
+-                mad_queue_flush(q);
+-                l->ring_batch = q->batches + 1;
 -                mad_mtl4_rec_reset(&m4_eb->mtl4_rec);
 -                m4_eb->mtl4_rec.recording = 1;
-+                if (!mad_m4_start(q, &m4_eb->mtl4_rec)) { if (e.sk) mad_skin_end(&e); return; }
-+                m4_eb->mtl4_rec.lists = 1;
-+                m4_eb->mtl4_rec.cmds = l->ncmds;
-                 e.cb = MAD_MTL4_VCB_HANDLE;
-                 e.fence_needed = 1; e.f6_sync_needed = 1; e.f6_list_start = 1; e.f6_enc_synced = 0;
-                 e.vis_prev = ~(UINT64)0;
-@@ -13860,9 +14367,16 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
+-                e.cb = MAD_MTL4_VCB_HANDLE;
+-                e.fence_needed = 1; e.f6_sync_needed = 1; e.f6_list_start = 1; e.f6_enc_synced = 0;
+-                e.vis_prev = ~(UINT64)0;
+-                m4_in_mtl3 = 0;
++                if (q->device->mtl4_ready_only) {
++                    /* Avoid flushing M3 mid-list only to fail ready_only on the
++                     * brand-new serial and waste a prepare + cancel + M3 replay. */
++                    InterlockedIncrement(&q->device->mtl4_sw_resume_skipped_ready);
++                } else {
++                    /* Seamless Metal 3 -> Metal 4 resume via GPU shared event */
++                    exec_end(&e);
++                    while (e.npend) exec_flush_clear(&e, 0);
++                    exec_end(&e);
++                    mad_eb_flush_cur(EBF_OTHER);
++                    if (l->nrings && q->device->gpu_event && (l->is_snap || l->detached || mad_ring_share_on()))
++                        mad_ring_park(q, l);
++                    mad_queue_flush(q);
++                    if (mad_m4_stopped(q->device)) { if (e.sk) mad_skin_end(&e); return; }
++                    l->ring_batch = q->batches + 1;
++                    if (!mad_m4_start(q, &m4_eb->mtl4_rec)) { if (e.sk) mad_skin_end(&e); return; }
++                    m4_eb->mtl4_rec.lists = 1;
++                    m4_eb->mtl4_rec.cmds = l->ncmds;
++                    e.cb = MAD_MTL4_VCB_HANDLE;
++                    e.fence_needed = 1; e.f6_sync_needed = 1; e.f6_list_start = 1; e.f6_enc_synced = 0;
++                    e.vis_prev = ~(UINT64)0;
++                    m4_in_mtl3 = 0;
++                }
+             }
+         }
+         if (q->xess.motion) ideck_xess_writes(&e,c);
+@@ -13860,9 +14608,16 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
              if (e.mode == 6) {   /* ml1134: see f6_begin */
                  f7_census_barrier(&e, c);   /* ml1137: counts only */
                  if (f6_rar_only(c)) { InterlockedIncrement(&g_f6_rar_passed); break; }   /* madeira-bcd f6-rar */
@@ -1188,30 +1704,42 @@ index 98583f7..3edc7c6 100644
                  else if (e.cenc || e.benc) exec_end(&e);
                  if (e.renc && (g_barrier_render || (!e.f6_enc_synced && (!mad_barrier_rp_keep_on() || mad_barrier_hits_active_rp(&e, c))))) {
                      InterlockedIncrement(&g_barrier_renc_closed);
-@@ -13883,7 +14397,21 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
+@@ -13883,7 +14638,33 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
          case MC_QUERY_END: e.m4_rp_valid = 0; e.m4_rp_barriers = 0; exec_query_end(&e, c); break;
          case MC_QUERY_RESOLVE: e.m4_rp_valid = 0; e.m4_rp_barriers = 0; exec_query_resolve(&e, c); break;
          case MC_DRAW: case MC_DRAW_INDEXED:
 -            if (q->vis && q->vis->has_timestamp) ideck_benchmark_boundary(&e);
 +            if (m4_mode && !m4_in_mtl3 && m4_eb && q->vis && q->vis->has_timestamp) {
 +                if (!q->vis->active && e.pso && !strcmp(e.pso->vs_name, "MainBenchmarkVS")) {
++                    unsigned prior_lists = m4_eb->mtl4_rec.lists > 1 ? m4_eb->mtl4_rec.lists - 1 : 0;
 +                    exec_end(&e);
 +                    while (e.npend) exec_flush_clear(&e, 0);
 +                    exec_end(&e);
++                    if (m4_eb->mtl4_rec.nseg && l->nrings && q->device->gpu_event &&
++                        (l->is_snap || l->detached || mad_ring_share_on()))
++                        mad_ring_park(q, l);
 +                    int result = mad_m4_finish(q, &m4_eb->mtl4_rec);
 +                    if (!result) { if (e.sk) mad_skin_end(&e); return; }
-+                    if (result == MAD_M4_REPLAY) mad_queue_flush(q);
++                    if (result == MAD_M4_REPLAY) {
++                        mad_queue_flush(q);
++                        if (mad_m4_stopped(q->device)) { if (e.sk) mad_skin_end(&e); return; }
++                    }
++                    if (result == MAD_M4_POSTED || result == MAD_M4_REPLAY)
++                        m4_eb->mtl4_rec.committed_lists += prior_lists;
 +                    if (!mad_m4_start(q, &m4_eb->mtl4_rec)) { if (e.sk) mad_skin_end(&e); return; }
 +                    m4_eb->mtl4_rec.lists = 1;
 +                    m4_eb->mtl4_rec.cmds = l->ncmds;
 +                    l->ring_batch = q->batches + 1;
 +                    e.fence_needed = e.f6_sync_needed = e.f6_list_start = 1;
 +                }
-+            } else if (q->vis && q->vis->has_timestamp) ideck_benchmark_boundary(&e);
++            } else if (q->vis && q->vis->has_timestamp && !ideck_benchmark_boundary(&e)) {
++                if (e.sk) mad_skin_end(&e);
++                return;
++            }
              exec_draw(&e, c); if (g_vt_on > 0) mad_vt_draw(&e, c); break;   /* madeira-bcd vis-trace */
          case MC_DRAW_INDIRECT: case MC_DRAW_INDEXED_INDIRECT: case MC_DISPATCH_INDIRECT: {
              struct mad_cmd t = *c; UINT k; UINT64 toff = 0;
-@@ -13919,7 +14447,12 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
+@@ -13919,7 +14700,12 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
              e.m4_rp_valid = 0; e.m4_rp_barriers = 0; e.rroot_ver++;
              exec_dispatch(&e, c); if (g_vt_on > 0) { InterlockedIncrement(&g_vt_disp); InterlockedIncrement(&g_vt_disp_q[q->type & 3]); } break;   /* madeira-bcd vis-trace */
          case MC_BCD_FX:
@@ -1225,7 +1753,7 @@ index 98583f7..3edc7c6 100644
              e.m4_rp_valid = 0; e.m4_rp_barriers = 0; e.croot_ver++; e.rroot_ver++;
              break;
          case MC_RESOLVE: e.croot_ver++; e.rroot_ver++; exec_resolve(&e, c); break;
-@@ -13997,6 +14530,14 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
+@@ -13997,6 +14783,14 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t
                  LONG64 theaps = g_hp_dev ? (LONG64)g_hp_dev->hp_total_bytes : 0, mheaps = g_mheap_bytes;
                  LONG64 bufs = g_cat_bytes[MAD_CAT_BUF_PRIVATE] + g_cat_bytes[MAD_CAT_BUF_SHARED];
                  d3d12_log("[madeira-d3d12] ml1150 Metal currentAllocatedSize %llu MB\n", (unsigned long long)(metal >> 20));
@@ -1240,7 +1768,7 @@ index 98583f7..3edc7c6 100644
                  /* madeira-bcd metal-gap: see g_sa_tex_bytes */
                  d3d12_log("[madeira-d3d12] metal-gap: Metal %lld MB = standalone textures %ld (%lld MB as Metal sizes them, "
                            "%lld MB estimated) + texture heaps %lld MB + application heaps %lld MB + buffers %lld MB + "
-@@ -14050,6 +14591,8 @@ static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList
+@@ -14050,6 +14844,8 @@ static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList
      struct mad_queue *q = (struct mad_queue *)This;
      struct mad_rp_carry rp_k; const struct mad_list *rp_want = NULL;   /* madeira-bcd rp-carry */
      unsigned m4_lists = 0; int m4_open = 0;
@@ -1249,7 +1777,7 @@ index 98583f7..3edc7c6 100644
      const int m4_multi = mad_mtl4_multi_list_on();
      if (g_sd_state < 0) mad_sync_diag_load();   /* madeira-bcd: sync diagnostics, read once */
      mad_prebuild_lists(count, lists);   /* madeira-bcd */
-@@ -14057,6 +14600,7 @@ static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList
+@@ -14057,6 +14853,7 @@ static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList
      memset(&rp_k, 0, sizeof rp_k); q->rp_carry = &rp_k; q->rp_next = NULL; q->rp_lists = lists; q->rp_nlists = count;
      for (UINT i = 0; i < count; i++) {
          struct mad_list *l = (struct mad_list *)lists[i];
@@ -1257,7 +1785,7 @@ index 98583f7..3edc7c6 100644
          if (l && !l->closed) {
              d3d12_log("[madeira-d3d12] ExecuteCommandLists: list %u is still recording\n", i);
              q->rejected++;
-@@ -14071,20 +14615,16 @@ static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList
+@@ -14071,20 +14868,18 @@ static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList
          }
          if (eb && (!rp_k.renc || ((rp_k.renc & MAD_MTL4_VENC_MASK) == MAD_MTL4_VENC_TAG && mad_m4_rp_carry_on())) &&
              mad_mtl4_list_eligible(q, l)) {
@@ -1266,10 +1794,12 @@ index 98583f7..3edc7c6 100644
              if (rp_k.renc && l != rp_want) mad_rp_close(q);
              if (!m4_open && rp_k.renc) mad_rp_close(q);
              if (q->open_cb) mad_queue_flush(q);
++            if (mad_m4_stopped(q->device)) goto m4_rejected;
              if (!m4_open) {
 -                mad_mtl4_rec_reset(&eb->mtl4_rec);
 -                eb->mtl4_rec.recording = 1;
 +                if (!mad_m4_start(q, &eb->mtl4_rec)) goto m4_rejected;
++                eb->mtl4_rec.committed_lists = 0;
                  m4_open = 1;
                  m4_lists = 0;
              }
@@ -1281,7 +1811,14 @@ index 98583f7..3edc7c6 100644
              q->rp_next = NULL; rp_want = NULL; q->rp_idx = i;
              if (m4_multi && mad_m4_rp_carry_on() &&
                  m4_lists + 1 < MAD_MTL4_MULTI_LIST_MAX &&
-@@ -14098,138 +14638,52 @@ static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList
+@@ -14092,144 +14887,60 @@ static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList
+                 i + 1 < count) {
+                 const struct mad_list *nx = (const struct mad_list *)lists[i + 1];
+                 if (nx && nx->closed && (!nx->alloc || nx->recorded_generation == nx->alloc->generation) &&
+-                    mad_mtl4_list_eligible(q, nx)) {
++                    mad_mtl4_list_eligible_ex(q, nx, 1)) {
+                     q->rp_next = nx;
+                     rp_want = nx;
                  }
              }
              mad_exec_list(q, l, MAD_MTL4_VCB_HANDLE);
@@ -1406,6 +1943,7 @@ index 98583f7..3edc7c6 100644
 +                    l->ring_batch = q->batches;
              }
 +            q->executed += m4_lists;
++            eb->mtl4_rec.committed_lists = 0;
 +            m4_open = 0; m4_lists = 0;
              if (rs) rs_t = mad_tick();
 -            q->executed++;
@@ -1430,6 +1968,7 @@ index 98583f7..3edc7c6 100644
 -            mad_mtl4_rec_reset(&eb->mtl4_rec);
 +            if (!mad_m4_finish(q, &eb->mtl4_rec)) goto m4_rejected;
 +            q->executed += m4_lists;
++            eb->mtl4_rec.committed_lists = 0;
              m4_open = 0; m4_lists = 0;
          }
          if (!q->open_cb) {
@@ -1454,18 +1993,29 @@ index 98583f7..3edc7c6 100644
                  if (g_fence_strict) mad_strict_cb_wait(q->device, q->open_cb);
                  if (g_upload_guard || g_desc_guard || g_ic_frames) q->open_ticket = mad_ticket_new();
              }
-@@ -14249,19 +14703,24 @@ static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList
-         }
+@@ -14238,6 +14949,7 @@ static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList
+         if (rp_k.renc && l != rp_want) mad_rp_close(q);   /* madeira-bcd rp-carry: handed to a list that is not this one */
+         q->rp_next = mad_rp_next(q, count, lists, i); rp_want = q->rp_next; q->rp_idx = i;
+         if (l) mad_exec_list(q, l, q->open_cb);   /* times itself */
++        if (mad_m4_stopped(q->device)) goto m4_rejected;
+         if (rs) rs_t = mad_tick();
+         q->open_lists++;
+         if (l) q->open_cmds += l->ncmds;
+@@ -14250,27 +14962,43 @@ static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList
      }
      if (m4_open && eb) {
-+        if (rp_k.renc) mad_rp_close(q);
+         if (rp_k.renc) mad_rp_close(q);
 +        if (!mad_m4_finish(q, &eb->mtl4_rec)) goto m4_rejected;
 +        q->executed += m4_lists;
++        eb->mtl4_rec.committed_lists = 0;
 +    }
 +    goto m4_done;
 +m4_rejected:
 +    if (eb && m4_open) {
-         if (rp_k.renc) mad_rp_close(q);
++        if (rp_k.renc) {
++            if (!mad_m4_stopped(q->device)) mad_rp_close(q);
++            else rp_k.renc = 0;
++        }
          eb->mtl4_rec.recording = 0;
 -        if (!eb->mtl4_rec.aborted && eb->mtl4_rec.nseg > 0 && mad_mtl4_submit_rec(q, &eb->mtl4_rec)) {
 -            mad_mtl4_release_deferred(q->device, &eb->mtl4_rec, q->last_serial);
@@ -1474,30 +2024,49 @@ index 98583f7..3edc7c6 100644
 -            mad_mtl4_release_deferred(q->device, &eb->mtl4_rec, (UINT64)__atomic_load_n(&q->device->gpu_serial, __ATOMIC_ACQUIRE) + 1);
 -        } else {
 -            mad_mtl4_release_deferred(q->device, &eb->mtl4_rec, 0);
--        }
++        if (eb->mtl4_rec.committed_lists) {
++            q->executed += eb->mtl4_rec.committed_lists;
++            eb->mtl4_rec.committed_lists = 0;
+         }
 +        if (eb->mtl4_rec.incomplete != 2) mad_m4_abandon(&eb->mtl4_rec.batch);
 +        else eb->mtl4_rec.batch = NULL; /* quarantine remains owned by the device */
          mad_mtl4_rec_reset(&eb->mtl4_rec);
 -        m4_open = 0; m4_lists = 0;
      }
+-    mad_rp_close(q); q->rp_carry = NULL; q->rp_next = NULL; q->rp_lists = NULL; q->rp_nlists = 0;   /* madeira-bcd rp-carry: never past the call */
++    if (rp_k.renc && mad_m4_stopped(q->device)) rp_k.renc = 0;
 +    {
 +        UINT64 consumed = q->executed + q->rejected - accounted;
 +        if (consumed < count) q->rejected += count - consumed;
 +    }
 +m4_done:
-     mad_rp_close(q); q->rp_carry = NULL; q->rp_next = NULL; q->rp_lists = NULL; q->rp_nlists = 0;   /* madeira-bcd rp-carry: never past the call */
++    if (rp_k.renc && !mad_m4_stopped(q->device)) mad_rp_close(q);
++    else rp_k.renc = 0;
++    q->rp_carry = NULL; q->rp_next = NULL; q->rp_lists = NULL; q->rp_nlists = 0;   /* madeira-bcd rp-carry: never past the call */
      mad_es_finish(eb);   /* madeira-bcd encode-batch: anything still queued goes out under the queue's lock */
      if (ml1021_q) LeaveCriticalSection(&ml1021_q->submit_lock);   /* ml1021 */
-@@ -14462,6 +14921,8 @@ static void mad_cb_log_error(struct mad_device *d, obj_handle_t cb) {
+     if (q && q->wbi_flush) {   /* madeira-bcd: WriteBufferImmediate (list_WriteBufferImmediate): the batch goes to the GPU now,
+                                 * as a D3D12 submission does, instead of waiting for the next Signal or the 48th list */
+         q->wbi_flush = 0;
+-        mad_queue_flush(q);
++        if (!mad_m4_stopped(q->device)) mad_queue_flush(q);
+     }
+-    if (g_sd_state > 0 && g_gpu_sync && q) {   /* madeira-bcd: gpu-sync -- this submission runs to completion before the game goes on */
++    if (g_sd_state > 0 && g_gpu_sync && q && !mad_m4_stopped(q->device)) {   /* madeira-bcd: gpu-sync -- this submission runs to completion before the game goes on */
+         mad_queue_flush(q);
+         mad_strict_drain(q->device);
+         InterlockedIncrement(&g_sd_gpu_syncs);
+@@ -14462,6 +15190,9 @@ static void mad_cb_log_error(struct mad_device *d, obj_handle_t cb) {
       * on the queue ("Ignored (for causing prior/excessive GPU errors)") -- from then
       * on nothing renders and the game looks frozen (ph-rdr34: page fault, hang,
       * then ignored, first story cutscene). The queue is dead; a fresh one is not. */
-+    if (d && d->mtl4_active && (strstr(text, "Timeout") || strstr(text, "AccessRevoked")))
-+        mad_mtl4_trip_fault(d, strstr(text, "AccessRevoked") ? 4 : 2, (UINT64)d->gpu_serial_committed, "m3-cb-error");
++    if (d && __atomic_load_n(&d->mtl4_active, __ATOMIC_ACQUIRE) && (strstr(text, "Timeout") || strstr(text, "AccessRevoked")))
++        mad_mtl4_trip_fault(d, strstr(text, "AccessRevoked") ? 4 : 2,
++                            (UINT64)__atomic_load_n(&d->gpu_serial_committed, __ATOMIC_ACQUIRE), "m3-cb-error");
      if (d && strstr(text, "SubmissionsIgnored")) InterlockedExchange(&d->queue_poisoned, 1);
      /* madeira-bcd: iOS refuses GPU work while the app is in the background
       * ("Insufficient Permission (to submit GPU work from background)"). That is
-@@ -14679,6 +15140,7 @@ static void mad_perf_present(void) {
+@@ -14679,6 +15410,7 @@ static void mad_perf_present(void) {
              d3d12_log("[perf] fence-early: %ld fences advanced when the GPU reached them, %ld the old way (query results, a full ring or no retire thread)\n",
                        (long)fe, (long)fi);
          }
@@ -1505,25 +2074,78 @@ index 98583f7..3edc7c6 100644
          g_perf_t0 = now.QuadPart; g_perf_presents = 0; g_perf_cbs = 0; g_perf_gpu_sum = g_perf_gpu_union = g_perf_wait_s = 0; g_perf_first_start = 0;
          g_perf_ecl = g_perf_signals = g_perf_waits = g_perf_polls = g_perf_qwait_sleeps = 0; g_perf_wait_ticks = g_perf_sig_lat_ticks = 0; g_perf_sig_lat_n = 0;
      }
-@@ -14821,6 +15283,11 @@ static void mad_queue_flush(struct mad_queue *q) {
+@@ -14821,6 +15553,32 @@ static void mad_queue_flush(struct mad_queue *q) {
      if (!q) return;
      EnterCriticalSection(&q->submit_lock);   /* ml1021 */
      if (!q->open_cb) { LeaveCriticalSection(&q->submit_lock); return; }
-+    if (q->device->m4life && !mad_m4_owned(q, q->m4_open_batch, q->open_cb)) {
++    if (mad_m4_stopped(q->device)) {
++        obj_handle_t drop_cb = q->open_cb;
++        if (q->m4_open_batch) {
++            if (mad_m4_owned(q, q->m4_open_batch, drop_cb)) {
++                q->m4_open_batch->cb = 0;
++                mad_m4_abandon(&q->m4_open_batch);
++            } else {
++                q->m4_open_batch = NULL;
++            }
++        }
++        mad_mtl4_sync_close_mtl3(q->device);
++        q->open_cb = 0; q->open_cb_waited_mtl4 = 0; q->open_lists = 0; q->open_cmds = 0; q->open_ticket = 0;
++        NSObject_release(drop_cb);
++        LeaveCriticalSection(&q->submit_lock);
++        return;
++    }
++    if (__atomic_load_n(&q->device->m4life, __ATOMIC_ACQUIRE) && !mad_m4_owned(q, q->m4_open_batch, q->open_cb)) {
++        obj_handle_t drop_cb = q->open_cb;
 +        mad_m4_stop(q->device, "mismatched Metal 3 batch");
++        q->m4_open_batch = NULL;
++        mad_mtl4_sync_close_mtl3(q->device);
++        q->open_cb = 0; q->open_cb_waited_mtl4 = 0; q->open_lists = 0; q->open_cmds = 0; q->open_ticket = 0;
++        NSObject_release(drop_cb);
 +        LeaveCriticalSection(&q->submit_lock);
 +        return;
 +    }
      if (q->npending) mad_queue_retire_pending(q, mad_rolling_retire_on());
      f6_join(q);   /* ml1134: mode 6 only; the batch's last encoder waits for all of it and moves the device fence */
      if (g_sd_state > 0 && g_upload_guard >= 2 && q->open_ticket) mad_ug_gpu_copy(q);   /* madeira-bcd: what the GPU sees */
-@@ -14837,15 +15304,28 @@ static void mad_queue_flush(struct mad_queue *q) {
+@@ -14829,23 +15587,66 @@ static void mad_queue_flush(struct mad_queue *q) {
+          * matter which queue or thread commits (a shared event's value is just
+          * "last written"; out-of-order commits would make it run backwards). */
+         struct mad_device *sd = q->device;
++        struct mad_m4_life *m4l = __atomic_load_n(&sd->m4life, __ATOMIC_ACQUIRE);
+         UINT64 serial = 0;
++        obj_handle_t m4_extra_cb = 0;
+         /* ml1067: a resource created (or a view made) while this batch was OPEN was
+          * added to the residency set but the set was only committed when the NEXT
+          * buffer opened -- so this batch ran with it non-resident. With the per-draw
+          * useResource lists gone (ml1060) nothing else covered that window. Commit
           * whatever is staged right before the buffer that will use it. */
          if (sd->resset && InterlockedExchange(&sd->resset_dirty, 0)) MTLResidencySet_commit(sd->resset);
++        if (m4l) {
++            m4_extra_cb = q->open_cb;
++            NSObject_retain(m4_extra_cb); /* retain outside fence_lock; moved into m4life on publish */
++        }
          EnterCriticalSection(&sd->fence_lock);
 -        if (sd->gpu_event) {
 -            serial = (UINT64)InterlockedIncrement64(&sd->gpu_serial);
 -            MTLCommandBuffer_encodeSignalEvent(q->open_cb, sd->gpu_event, serial);
++        if (mad_m4_stopped(sd)) {
++            obj_handle_t drop_cb = q->open_cb;
++            LeaveCriticalSection(&sd->fence_lock);
++            if (m4_extra_cb) NSObject_release(m4_extra_cb);
++            if (q->m4_open_batch) {
++                if (mad_m4_owned(q, q->m4_open_batch, drop_cb)) {
++                    q->m4_open_batch->cb = 0;
++                    mad_m4_abandon(&q->m4_open_batch);
++                } else {
++                    q->m4_open_batch = NULL;
++                }
++            }
++            mad_mtl4_sync_close_mtl3(sd);
++            q->open_cb = 0; q->open_cb_waited_mtl4 = 0; q->open_lists = 0; q->open_cmds = 0; q->open_ticket = 0;
++            NSObject_release(drop_cb);
++            LeaveCriticalSection(&q->submit_lock);
++            return;
++        }
 +        {
 +            LONG64 covered_m4 = mad_mtl4_sync_commit_mtl3_locked(sd, q->open_cb_waited_mtl4);
 +            if (sd->gpu_event) {
@@ -1532,10 +2154,15 @@ index 98583f7..3edc7c6 100644
 +            }
 +            mad_vis_flush(q, q->open_cb);            /* ml1099: under fence_lock, so the pending list is in SERIAL order (Astra) */
 +            MTLCommandBuffer_commit(q->open_cb);
-+            if (sd->m4life) {
-+                NSObject_retain(q->open_cb); /* retained independently of pending[] and the fence worker */
-+                if (!mad_m4_publish(q, &q->m4_open_batch, q->open_cb, serial))
++            if (m4l) {
++                if (mad_m4_publish(q, &q->m4_open_batch, m4_extra_cb, serial)) {
++                    m4_extra_cb = 0; /* ownership transferred to m4life */
++                } else {
++                    /* Publish failed after commit: stop inside fence_lock, drop stale handle,
++                     * and release the extra CB ref AFTER LeaveCriticalSection(&sd->fence_lock). */
++                    q->m4_open_batch = NULL;
 +                    mad_m4_stop(sd, "untracked Metal 3 submission");
++                }
 +            }
 +            mad_mtl4_sync_publish_mtl3_locked(sd, covered_m4);
 +            mad_mtl4_sync_close_mtl3(sd);
@@ -1547,20 +2174,100 @@ index 98583f7..3edc7c6 100644
          if (serial) { q->last_serial = serial; InterlockedExchange64(&sd->gpu_serial_committed, (LONG64)serial); __atomic_store_n(&sd->mtl3_last_serial, (LONG64)serial, __ATOMIC_RELEASE); }
          if (q->open_ticket) { mad_ticket_commit(q->open_ticket, serial); q->open_ticket = 0; }   /* madeira-bcd: sync diagnostics */
          LeaveCriticalSection(&sd->fence_lock);
-+        if (sd->m4life) mad_m4_collect(sd, 0);
++        if (m4_extra_cb) NSObject_release(m4_extra_cb);
++        if (m4l) mad_m4_collect(sd, 0);
          q->batch_serial[(q->batches + 1) & 63] = serial;
          if (q->nring_parked) mad_ring_unpark(q, serial);   /* madeira-bcd ring-share */
      }
-@@ -15017,7 +15497,7 @@ static DWORD WINAPI mad_fence_worker(void *arg) {
+@@ -14948,7 +15749,7 @@ static DWORD WINAPI mad_retire_worker(void *arg) {
+         }
+         LeaveCriticalSection(&d->fence_lock);
+         if (!cb) {
+-            if (d->retire_quit) return 0;
++            if (__atomic_load_n(&d->retire_quit, __ATOMIC_ACQUIRE)) return 0;
+             WaitForSingleObject(d->retire_wake, INFINITE);
+             continue;
+         }
+@@ -15000,24 +15801,50 @@ static DWORD WINAPI mad_fence_worker(void *arg) {
+         }
+         LeaveCriticalSection(&d->fence_lock);
+         if (!have) {
+-            if (d->fence_quit) return 0;   /* ml1064 */
++            if (__atomic_load_n(&d->fence_quit, __ATOMIC_ACQUIRE)) return 0;   /* ml1064 */
+             WaitForSingleObject(d->fence_wake, INFINITE);
+             continue;
+         }
++        int aborted = 0;
+         while (job.serial && !MTLSharedEvent_waitUntilSignaledValue(d->gpu_event, job.serial, 50)) {
++            if (mad_m4_stopped(d) || __atomic_load_n(&d->fence_quit, __ATOMIC_ACQUIRE)) {
++                aborted = 1;
++                break;
++            }
+             /* ml1062: a command buffer that ends in ERROR never runs its
+              * encodeSignalEvent, so its serial is NEVER reached -- ph-rdr29 froze
+              * exactly here with "status of this batch: 5 5". The work is lost
+              * either way; what must not happen is the fence waiting for it forever.
+              * mad_cb_retire below logs the Metal error text. */
+             {
+-                int failed = (LONG64)job.serial <= d->gpu_serial_failed;   /* a fence with no buffers of its own, behind a dead batch */
++                LONG64 cur_fail = __atomic_load_n(&d->gpu_serial_failed, __ATOMIC_ACQUIRE);
++                int failed = (LONG64)job.serial <= cur_fail;   /* a fence with no buffers of its own, behind a dead batch */
+                 for (k = 0; k < job.ncbs; k++)
+                     if (MTLCommandBuffer_status(job.cbs[k]) == WMTCommandBufferStatusError) failed = 1;
++                if (!failed && !job.ncbs && d->mtl4_queue) {
++                    struct mad_mtl4_feedback_req fq;
++                    if (mad_mtl4_query_feedback(d, &fq, job.serial) &&
++                        ((fq.lookup_found && fq.lookup_error_code) ||
++                         (fq.faulted && (!fq.last_error_serial || job.serial >= fq.last_error_serial)))) {
++                        mad_mtl4_trip_fault(d, fq.lookup_error_code ? fq.lookup_error_code : fq.last_error_code,
++                                            job.serial, "fence-m4-error");
++                        failed = 1;
++                    }
++                }
                  if (failed) {
                      static LONG said;
-                     if ((LONG64)job.serial > d->gpu_serial_failed) InterlockedExchange64(&d->gpu_serial_failed, (LONG64)job.serial);
+-                    if ((LONG64)job.serial > d->gpu_serial_failed) InterlockedExchange64(&d->gpu_serial_failed, (LONG64)job.serial);
 -                    if (g_fence_strict) MTLSharedEvent_signalValue(d->gpu_event, job.serial);   /* madeira-bcd: later batches wait on the GPU for this serial */
-+                    if (g_fence_strict || d->mtl4_active) MTLSharedEvent_signalValue(d->gpu_event, job.serial);   /* avoid 4s M4 wait cascade on failed M3 CB */
++                    for (k = 0; k < job.ncbs; k++)
++                        if (MTLCommandBuffer_status(job.cbs[k]) < WMTCommandBufferStatusCompleted)
++                            MTLCommandBuffer_waitUntilCompleted(job.cbs[k]);
++                    {
++                        LONG64 prev;
++                        do {
++                            prev = __atomic_load_n(&d->gpu_serial_failed, __ATOMIC_ACQUIRE);
++                        } while ((LONG64)job.serial > prev &&
++                                 InterlockedCompareExchange64(&d->gpu_serial_failed, (LONG64)job.serial, prev) != prev);
++                    }
++                    if (g_fence_strict || __atomic_load_n(&d->mtl4_active, __ATOMIC_ACQUIRE))
++                        MTLSharedEvent_signalValue(d->gpu_event, job.serial);   /* avoid 4s M4 wait cascade on failed M3 CB */
                      if (InterlockedIncrement(&said) <= 12)
                          d3d12_log("[madeira-d3d12] ml1062 batch serial %llu FAILED on the GPU; advancing its fence anyway "
                                    "(the frame's work is lost, the game keeps running)\n", (unsigned long long)job.serial);
-@@ -15119,6 +15599,7 @@ static HRESULT STDMETHODCALLTYPE queue_Wait(ID3D12CommandQueue *This, ID3D12Fenc
+@@ -15031,14 +15858,21 @@ static DWORD WINAPI mad_fence_worker(void *arg) {
+                 d3d12_log("[madeira-d3d12] ml1061 GPU STALL: serial %llu not reached after %u ms (event at %llu, committed %lld); "
+                           "command-buffer status of this batch:%s (2=committed 3=scheduled 4=completed 5=error)\n",
+                           (unsigned long long)job.serial, stalled_ms, (unsigned long long)mad_gpu_completed(d),
+-                          (long long)d->gpu_serial_committed, n ? line : " (none)");
++                          (long long)__atomic_load_n(&d->gpu_serial_committed, __ATOMIC_ACQUIRE), n ? line : " (none)");
+             }
+         }
++        if (aborted || mad_m4_stopped(d)) {
++            for (k = 0; k < job.ncbs; k++)
++                if (MTLCommandBuffer_status(job.cbs[k]) >= WMTCommandBufferStatusCompleted)
++                    mad_cb_retire(d, job.cbs[k]);
++            ID3D12Fence_Release(job.fence);
++            continue;
++        }
+         {   /* ml1109: from "GPU reached the serial" to "fence advanced" = our retire overhead */
+             LARGE_INTEGER t0, t1;
+             int fe = mad_fence_early_on();
+             QueryPerformanceCounter(&t0);
+-            if (fe >= 2 && !g_upload_guard && (LONG64)job.serial > d->gpu_serial_failed) {
++            if (fe >= 2 && !g_upload_guard && (LONG64)job.serial > __atomic_load_n(&d->gpu_serial_failed, __ATOMIC_ACQUIRE)) {
+                 for (k = 0; k < job.ncbs; k++) mad_vis_retire_ex(d, job.cbs[k], 0);
+                 if (job.serial) mad_vis_retire_serial(d, job.serial, 0);
+             }
+@@ -15119,6 +15953,7 @@ static HRESULT STDMETHODCALLTYPE queue_Wait(ID3D12CommandQueue *This, ID3D12Fenc
      unsigned waited = 0;
      static unsigned said;
      if (!f) return E_INVALIDARG;
@@ -1568,7 +2275,7 @@ index 98583f7..3edc7c6 100644
      if (((struct mad_queue *)This)->sub_thread) {   /* ml1120: the worker waits for the signal's COMMIT, in FIFO order */
          struct mad_subjob *j = calloc(1, sizeof *j);
          if (j) {
-@@ -15183,6 +15664,7 @@ static HRESULT mad_signal_run(struct mad_queue *q, ID3D12Fence *fence, UINT64 va
+@@ -15183,6 +16018,7 @@ static HRESULT mad_signal_run(struct mad_queue *q, ID3D12Fence *fence, UINT64 va
  static HRESULT STDMETHODCALLTYPE queue_Signal(ID3D12CommandQueue *This, ID3D12Fence *fence, UINT64 value) {
      struct mad_queue *q = (struct mad_queue *)This;
      if (!fence) return E_INVALIDARG;
@@ -1576,7 +2283,33 @@ index 98583f7..3edc7c6 100644
      if (g_sd_state > 0 && g_qtrace) mad_qtrace("Signal", q, (const struct mad_fence *)fence, value, 0);   /* madeira-bcd */
      if (g_vt_on > 0) {   /* madeira-bcd vis-trace: the batch a Queue::Wait for this value needs committed (published by the exchange below) */
          struct mad_fence *sf = (struct mad_fence *)fence;
-@@ -16068,17 +16550,24 @@ static ULONG STDMETHODCALLTYPE device_Release(ID3D12Device *This) {
+@@ -15213,8 +16049,10 @@ mad_x64_Wait(ID3D12CommandQueue *This, ID3D12Fence *fence, UINT64 value) {
+     return queue_Wait(This, fence, value);
+ }
+ static HRESULT mad_signal_run(struct mad_queue *q, ID3D12Fence *fence, UINT64 value) {
++    if (mad_m4_stopped(q->device)) return DXGI_ERROR_DEVICE_REMOVED;
+     if (g_sd_state < 0) mad_sync_diag_load();       /* madeira-bcd */
+     mad_queue_flush(q);                              /* ml884: commit the batch this signal covers */
++    if (mad_m4_stopped(q->device)) return DXGI_ERROR_DEVICE_REMOVED;
+     InterlockedIncrement(&g_perf_signals);           /* ml1109 */
+     if (mad_signal_async(q, fence, value)) { mad_fence_committed((struct mad_fence *)fence, value); return S_OK; }
+     /* The fence must not advance until the work submitted before it has
+@@ -15401,9 +16239,11 @@ static DWORD WINAPI mad_sub_worker(void *arg) {
+             ID3D12Fence_Release(j->fence);
+             break;
+         case MAD_SUB_WAIT:
+-            mad_device_flush_all(q->device);   /* as queue_Wait did: a CPU-side or other-path signal may sit in an open buffer */
+-            mad_wait_committed((struct mad_fence *)j->fence, j->value);
+-            mad_queue_note_wait(q, (struct mad_fence *)j->fence, j->value);
++            if (!mad_m4_stopped(q->device)) {
++                mad_device_flush_all(q->device);   /* as queue_Wait did: a CPU-side or other-path signal may sit in an open buffer */
++                mad_wait_committed((struct mad_fence *)j->fence, j->value);
++                mad_queue_note_wait(q, (struct mad_fence *)j->fence, j->value);
++            }
+             ID3D12Fence_Release(j->fence);
+             break;
+         case MAD_SUB_PRESENT:   /* ml1121 */
+@@ -16068,17 +16908,24 @@ static ULONG STDMETHODCALLTYPE device_Release(ID3D12Device *This) {
          if (d->fence_thread) {
              InterlockedExchange(&d->fence_quit, 1);
              SetEvent(d->fence_wake);
@@ -1603,7 +2336,7 @@ index 98583f7..3edc7c6 100644
          if (d->bcd_fx.scaler) NSObject_release(d->bcd_fx.scaler);
          {   /* ml1072: the runtime's texture heaps die with the device */
              unsigned k;
-@@ -16764,6 +17253,7 @@ static void mad_mheap_reclaim(struct mad_device *d, int all) {
+@@ -16764,6 +17611,7 @@ static void mad_mheap_reclaim(struct mad_device *d, int all) {
      int pass, pr = 0;
      if (!d) return;
      if (!all) {
@@ -1611,7 +2344,7 @@ index 98583f7..3edc7c6 100644
          pr = mad_deep_pressure_now();
          if (pr >= 2) {
              LONG64 now = (LONG64)mad_tick_ms();
-@@ -18883,7 +19373,7 @@ static void mad_vis_flush(struct mad_queue *q, obj_handle_t cb) {
+@@ -18883,7 +19731,7 @@ static void mad_vis_flush(struct mad_queue *q, obj_handle_t cb) {
  static void mad_vis_flush_mtl4(struct mad_queue *q, UINT64 serial) {
      struct mad_device *d = q->device;
      struct mad_vis_batch *v = q->vis;
@@ -1620,7 +2353,7 @@ index 98583f7..3edc7c6 100644
      q->vis = NULL;
      if (v->dirty) { v->next++; v->dirty = 0; }
      v->cb = 0; v->mtl4_serial = serial;
-@@ -18915,6 +19405,8 @@ static UINT64 ideck_gpu_end_ns(obj_handle_t cb) {
+@@ -18915,6 +19763,8 @@ static UINT64 ideck_gpu_end_ns(obj_handle_t cb) {
      return (UINT64)(t.end * 1e9);
  }
 
@@ -1629,7 +2362,7 @@ index 98583f7..3edc7c6 100644
  static void mad_vis_complete(struct mad_device *d, struct mad_vis_batch *v, int wait_cb) {
      unsigned k, j;
      static unsigned said_nocpu;
-@@ -18922,8 +19414,9 @@ static void mad_vis_complete(struct mad_device *d, struct mad_vis_batch *v, int
+@@ -18922,8 +19772,9 @@ static void mad_vis_complete(struct mad_device *d, struct mad_vis_batch *v, int
      if (v->cb) {
          if (wait_cb || v->has_timestamp) MTLCommandBuffer_waitUntilCompleted(v->cb);
          end_ns = v->has_timestamp ? ideck_gpu_end_ns(v->cb) : 0;
@@ -1640,7 +2373,7 @@ index 98583f7..3edc7c6 100644
      }
      /* ml1092: a query's value is PUBLISHED at its End, in program order with
       * the resolves, so "End Q7 (37) / Resolve / reuse Q7, End (0) / Resolve"
-@@ -19340,7 +19833,7 @@ static ULONG STDMETHODCALLTYPE res_Release(ID3D12Resource *This) {
+@@ -19340,7 +20191,7 @@ static ULONG STDMETHODCALLTYPE res_Release(ID3D12Resource *This) {
          if (r->buffer && !r->buf_slab) mad_release_after_gpu(r->owner, r->buffer);
          if (r->texture && !r->borrowed) mad_release_after_gpu(r->owner, r->texture);
          if (r->bcd_fx_2d) mad_release_after_gpu(r->owner,r->bcd_fx_2d);
@@ -1649,7 +2382,7 @@ index 98583f7..3edc7c6 100644
          if (r->placed_heap) { mad_pl_del(r->placed_heap, r); ID3D12Heap_Release((ID3D12Heap *)r->placed_heap); }   /* ml1145 */
          if (r->own_mem) {   /* ml1154: the GPU may still read it; free after its serial (reclaimed with the ml1148 list) */
              struct mad_device *md = r->owner; int queued = 0;
-@@ -20105,32 +20598,7 @@ static int mad_materialize_memoryless(struct mad_device *d, struct mad_resource
+@@ -20105,32 +20956,7 @@ static int mad_materialize_memoryless(struct mad_device *d, struct mad_resource
      mad_vmap_put_locked(d, r->gpu_resource_id, r->tex_layers ? r->tex_layers : 1, 0);
      LeaveCriticalSection(&d->view_lock);
      mad_resident_now_if_open(d);
@@ -1683,7 +2416,27 @@ index 98583f7..3edc7c6 100644
      if (InterlockedIncrement(&said) <= 8)
          d3d12_log("[madeira-d3d12] memoryless materialized r#%u %ux%u %s -> Private (%llu B)\n",
                    r->serial, r->width, r->height, r->name ? r->name : "?", (unsigned long long)msz);
-@@ -28334,6 +28802,7 @@ static struct {
+@@ -27220,7 +28046,8 @@ static HRESULT STDMETHODCALLTYPE device_MakeResident(ID3D12Device10 *This, UINT
+     struct mad_device *device = (struct mad_device *)This;
+
+     if (!mad_make_resident_on()) return stub_ID3D12Device10_MakeResident(This, count, objects);
+-    if (device->device_lost) return DXGI_ERROR_DEVICE_REMOVED;
++    if (__atomic_load_n(&device->device_lost, __ATOMIC_ACQUIRE) || mad_m4_stopped(device))
++        return DXGI_ERROR_DEVICE_REMOVED;
+     if (count && !objects) return E_INVALIDARG;
+     for (UINT i = 0; i < count; ++i) {
+         ID3D12Pageable *obj = objects[i];
+@@ -27645,7 +28472,8 @@ static HRESULT STDMETHODCALLTYPE rootsig_GetDevice(ID3D12RootSignature *This, RE
+  * or the Metal device gone -- the same flag the rest of the runtime reports
+  * DXGI_ERROR_DEVICE_REMOVED from). */
+ static HRESULT STDMETHODCALLTYPE device_GetDeviceRemovedReason(ID3D12Device10 *This) {
+-    return ((struct mad_device *)This)->device_lost ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
++    struct mad_device *d = (struct mad_device *)This;
++    return (__atomic_load_n(&d->device_lost, __ATOMIC_ACQUIRE) || mad_m4_stopped(d)) ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
+ }
+
+ /* madeira-bcd: ID3D12Device::GetAdapterLuid (was the zero-LUID stub). */
+@@ -28334,6 +29162,7 @@ static struct {
      void (*abort_)(struct lsfg_bridge_frame *);
      const void *sc;   /* the one swap chain that gets extra frames; compared, never dereferenced */
  } g_lsfg;
@@ -1691,7 +2444,7 @@ index 98583f7..3edc7c6 100644
  static void mad_blit_texture(obj_handle_t enc, obj_handle_t src, obj_handle_t dst, UINT w, UINT h) {
      struct wmtcmd_blit_copy_from_texture_to_texture t2t;
      memset(&t2t, 0, sizeof t2t);
-@@ -28349,7 +28818,7 @@ static void mad_blit_texture(obj_handle_t enc, obj_handle_t src, obj_handle_t ds
+@@ -28349,7 +29178,7 @@ static void mad_blit_texture(obj_handle_t enc, obj_handle_t src, obj_handle_t ds
  static UINT mad_lsfg_before(struct mad_swapchain *s, struct mad_resource *src, struct lsfg_bridge_frame *lf) {
      struct mad_device *dv;
      obj_handle_t cb, enc;
@@ -1700,7 +2453,13 @@ index 98583f7..3edc7c6 100644
      if (g_lsfg.state == 0) {
          char b[8];
          HMODULE m;
-@@ -28383,15 +28852,27 @@ static UINT mad_lsfg_before(struct mad_swapchain *s, struct mad_resource *src, s
+@@ -28378,20 +29207,47 @@ static UINT mad_lsfg_before(struct mad_swapchain *s, struct mad_resource *src, s
+                   (unsigned)src->height, (unsigned)s->desc.Format);
+     }
+     dv = s->queue->device;
+-    if (!dv->mtl_queue) return 0;
++    if (!dv->mtl_queue || mad_m4_stopped(dv)) return 0;
+     memset(lf, 0, sizeof *lf);
      lf->size = sizeof *lf; lf->width = src->width; lf->height = src->height; lf->dxgi_format = (UINT)s->desc.Format;
      if (!g_lsfg.begin(lf)) return 0;
      cb = MTLCommandQueue_commandBuffer(dv->mtl_queue);
@@ -1721,17 +2480,43 @@ index 98583f7..3edc7c6 100644
      MTLCommandBuffer_encodeSignalEvent(cb, (obj_handle_t)lf->input_event, lf->input_value);
 -    MTLCommandBuffer_commit(cb);
 +    EnterCriticalSection(&dv->fence_lock);
++    if (mad_m4_stopped(dv)) {
++        mad_mtl4_sync_close_mtl3(dv);
++        LeaveCriticalSection(&dv->fence_lock);
++        g_lsfg.abort_(lf);
++        return 0;
++    }
 +    {
 +        LONG64 covered_m4 = mad_mtl4_sync_commit_mtl3_locked(dv, rec_m4);
++        UINT64 lser = 0;
++        if (__atomic_load_n(&dv->mtl4_active, __ATOMIC_ACQUIRE) && dv->gpu_event) {
++            lser = (UINT64)InterlockedIncrement64(&dv->gpu_serial);
++            MTLCommandBuffer_encodeSignalEvent(cb, dv->gpu_event, lser);
++        }
 +        MTLCommandBuffer_commit(cb);
 +        mad_mtl4_sync_publish_mtl3_locked(dv, covered_m4);
 +        mad_mtl4_sync_close_mtl3(dv);
++        if (lser) {
++            InterlockedExchange64(&dv->gpu_serial_committed, (LONG64)lser);
++            __atomic_store_n(&dv->mtl3_last_serial, (LONG64)lser, __ATOMIC_RELEASE);
++        }
 +    }
 +    LeaveCriticalSection(&dv->fence_lock);
      return (UINT)g_lsfg.run(lf);
  }
  /* The generated pictures go to the screen before the game's own, each from a command buffer of its own (see the Direct3D 11 swap chain: three
-@@ -28418,6 +28899,8 @@ static void mad_lsfg_show(struct mad_swapchain *s, struct lsfg_bridge_frame *lf,
+@@ -28399,6 +29255,10 @@ static UINT mad_lsfg_before(struct mad_swapchain *s, struct mad_resource *src, s
+ static void mad_lsfg_show(struct mad_swapchain *s, struct lsfg_bridge_frame *lf, UINT n, UINT w, UINT h) {
+     UINT i;
+     int signalled = 0;
++    if (mad_m4_stopped(s->queue->device)) {
++        MTLSharedEvent_signalValue((obj_handle_t)lf->done_event, lf->done_value);
++        return;
++    }
+     /* Wait for the passes on the CPU first, for a moment only. The queue is in order: a copy that waited on the GPU for passes that are slow (the
+      * first run compiles the shaders) would hold every later command buffer of the game behind it. Not ready in time: this frame is shown without
+      * the extra pictures, and the bridge starts no new passes until these are done. */
+@@ -28418,6 +29278,8 @@ static void mad_lsfg_show(struct mad_swapchain *s, struct lsfg_bridge_frame *lf,
          tex = MetalDrawable_texture(dr);
          cb = tex ? MTLCommandQueue_commandBuffer(s->queue->device->mtl_queue) : 0;
          if (!cb) break;
@@ -1740,7 +2525,7 @@ index 98583f7..3edc7c6 100644
          MTLCommandBuffer_encodeWaitForEvent(cb, (obj_handle_t)lf->out_event, lf->out_value);
          if (s->fx_scaler && s->fx_out) {   /* the generated picture is enlarged like the game's own (the scaler takes any texture of its input format) */
              obj_handle_t ff = (g_f6_used && s->queue->device->enc_fence) ? s->queue->device->enc_fence : 0;
-@@ -28425,6 +28908,10 @@ static void mad_lsfg_show(struct mad_swapchain *s, struct lsfg_bridge_frame *lf,
+@@ -28425,6 +29287,10 @@ static void mad_lsfg_show(struct mad_swapchain *s, struct lsfg_bridge_frame *lf,
              copy_src = s->fx_out; cw = s->fx_w; ch = s->fx_h;
          }
          enc = MTLCommandBuffer_blitCommandEncoder(cb);
@@ -1751,7 +2536,7 @@ index 98583f7..3edc7c6 100644
          if (enc) {
              g_enc_seq++;
              mad_blit_texture(enc, copy_src, tex, cw, ch);
-@@ -28440,6 +28927,16 @@ static void mad_lsfg_show(struct mad_swapchain *s, struct lsfg_bridge_frame *lf,
+@@ -28440,6 +29306,16 @@ static void mad_lsfg_show(struct mad_swapchain *s, struct lsfg_bridge_frame *lf,
          }
          MTLCommandBuffer_presentDrawable(cb, dr);
          MTLCommandBuffer_commit(cb);
@@ -1768,7 +2553,7 @@ index 98583f7..3edc7c6 100644
      }
      if (!signalled) MTLSharedEvent_signalValue((obj_handle_t)lf->done_event, lf->done_value);   /* the bridge's next run must not wait for what was not queued */
  }
-@@ -28619,6 +29116,7 @@ static void mad_fps_cap_pace(struct mad_swapchain *s, LONG64 now) {
+@@ -28619,6 +29495,7 @@ static void mad_fps_cap_pace(struct mad_swapchain *s, LONG64 now) {
  }
  static HRESULT STDMETHODCALLTYPE swap_Present(IDXGISwapChain4 *T, UINT sync, UINT flags) {   /* ml1119: timed wrapper */
      LARGE_INTEGER t0, t1; HRESULT hr;
@@ -1776,7 +2561,7 @@ index 98583f7..3edc7c6 100644
      mad_xp_role('P'); InterlockedIncrement64(&g_xp.pres_enq);   /* ml1128 */
      QueryPerformanceCounter(&t0);
      hr = swap_Present_pool(T, sync, flags);
-@@ -28744,7 +29242,7 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRStat
+@@ -28744,7 +29621,7 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRStat
      struct mad_resource *src;
      obj_handle_t drawable, tex, cb, enc;
      struct wmtcmd_blit_copy_from_texture_to_texture t2t;
@@ -1785,7 +2570,35 @@ index 98583f7..3edc7c6 100644
      if (__atomic_load_n(&s->dev->xess_on,__ATOMIC_ACQUIRE)) {
          EnterCriticalSection(&s->queue->submit_lock);
          UINT64 frame=(UINT64)InterlockedIncrement64(&s->dev->xess_gpu_frame);
-@@ -28894,7 +29392,13 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRStat
+@@ -28762,6 +29639,7 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRStat
+     { LONG64 tf = mad_qpc();   /* ml1128 */
+     mad_device_flush_all(s->queue->device);          /* ml884: the frame's batch precedes the present */
+     InterlockedExchangeAdd64(&g_xp.t_flush, mad_qpc() - tf); }
++    if (mad_m4_stopped(s->dev)) { mad_swd_step(s->queue, 0); return; }
+     mad_ffc_poll();   /* madeira-bcd fi-field-check: copies whose command buffer has completed */
+     if (g_pl_on != 0) mad_pl_poll();   /* madeira-bcd present-lum */
+     {   /* ml1098: manual frame capture -- finish the frame that just ended, then see whether the UI asked for another */
+@@ -28830,8 +29708,9 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRStat
+         UINT lat = s->max_latency ? s->max_latency : 2; if (lat > 3) lat = 3;
+         UINT64 need = (UINT64)InterlockedCompareExchange64(&s->present_serial[(s->presents + 8 - lat) & 7], 0, 0);
+         int async_paced = (mad_async_snap_on() && s->queue && s->queue->sub_thread && !(g_sd_state > 0 && g_fence_strict >= 2));
+-        InterlockedExchange64(&s->present_serial[s->presents & 7], (LONG64)dv->gpu_serial_committed);
+-        if (g_sd_state > 0 && g_fence_strict >= 2) need = (UINT64)dv->gpu_serial_committed;   /* madeira-bcd: fence-strict 2, the frame being presented */
++        UINT64 gsc = (UINT64)__atomic_load_n(&dv->gpu_serial_committed, __ATOMIC_ACQUIRE);
++        InterlockedExchange64(&s->present_serial[s->presents & 7], (LONG64)gsc);
++        if (g_sd_state > 0 && g_fence_strict >= 2) need = gsc;   /* madeira-bcd: fence-strict 2, the frame being presented */
+         if (!async_paced && dv->gpu_event && need && (UINT64)mad_gpu_completed(dv) < need) {
+             static LONG waits, said;
+             LONG64 tl = mad_qpc();   /* ml1128 */
+@@ -28880,6 +29759,7 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRStat
+         UINT ngen = mad_lsfg_before(s, src, &lf);
+         if (ngen) mad_lsfg_show(s, &lf, ngen, src->width, src->height);
+     }
++    if (mad_m4_stopped(s->dev)) { mad_swd_step(s->queue, 0); return; }
+     mad_swd_step(s->queue, 'D');
+     { LONG64 td = mad_qpc();   /* ml1128 */
+     drawable = MetalLayer_nextDrawable(s->layer);
+@@ -28894,7 +29774,13 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRStat
      { LONG64 tc = mad_qpc();   /* ml1128: blit + presentDrawable + commit */
      tex = MetalDrawable_texture(drawable);
      cb = MTLCommandQueue_commandBuffer(s->queue->device->mtl_queue);
@@ -1800,7 +2613,7 @@ index 98583f7..3edc7c6 100644
      if (cb && g_sd_state > 0 && g_fence_strict) mad_strict_cb_wait(s->queue->device, cb);   /* madeira-bcd: the copy starts after the frame's batches */
      if (cb && tex) {
          obj_handle_t copy_src = src->texture;
-@@ -28913,6 +29417,13 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRStat
+@@ -28913,6 +29799,13 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRStat
              copy_src = s->fx_out; copy_w = s->fx_w; copy_h = s->fx_h;
          }
          enc = MTLCommandBuffer_blitCommandEncoder(cb); if (enc) g_enc_seq++;
@@ -1814,7 +2627,7 @@ index 98583f7..3edc7c6 100644
          if (enc && g_f6_used && s->queue->device->enc_fence) {   /* ml1134: after every committed batch, not just queue order */
              obj_handle_t df = s->queue->device->enc_fence;
              f6_encode(enc, F6_BLIT, &df, 1, 0);
-@@ -28932,7 +29443,56 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRStat
+@@ -28932,7 +29825,56 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx, const DeckHDRStat
          /* Submitted after the frame's own command buffers on the same queue,
           * which is what orders the copy after the rendering. */
          MTLCommandBuffer_presentDrawable(cb, drawable);
@@ -1872,7 +2685,7 @@ index 98583f7..3edc7c6 100644
      }
      InterlockedExchangeAdd64(&g_xp.t_cmt, mad_qpc() - tc); }
      mad_swd_step(s->queue, 0);
-@@ -29507,7 +30067,7 @@ __declspec(dllexport) ID3D12Resource *MadeiraD3D12PresenterAcquire(void *ph) {
+@@ -29507,19 +30449,45 @@ __declspec(dllexport) ID3D12Resource *MadeiraD3D12PresenterAcquire(void *ph) {
  __declspec(dllexport) void MadeiraD3D12PresenterPresent(void *ph, ID3D12CommandQueue *queue) {
      struct mad_presenter *p = (struct mad_presenter *)ph;
      struct mad_queue *q = (struct mad_queue *)queue;
@@ -1881,7 +2694,9 @@ index 98583f7..3edc7c6 100644
      /* Commit the frame's batch first, as swap_Present does (ml884). Lists
       * accumulate in the queue's open command buffer until a flush or a fence
       * Signal, so the present buffer below was committed ahead of the rendering
-@@ -29516,10 +30076,35 @@ __declspec(dllexport) void MadeiraD3D12PresenterPresent(void *ph, ID3D12CommandQ
+      * it shows: the d3d12-cube test showed a grey, strobing layer at 60 FPS. */
+     mad_device_flush_all(q->device);
++    if (mad_m4_stopped(q->device)) return;
      /* Presentation rides its own command buffer, submitted after the frame's
       * work is already on the queue, so ordering comes from the queue itself. */
      obj_handle_t cb = MTLCommandQueue_commandBuffer(q->device->mtl_queue);

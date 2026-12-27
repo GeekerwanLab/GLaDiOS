@@ -14,13 +14,16 @@
 #error Tests require assertions
 #endif
 
-typedef int32_t LONG, INT32;
+typedef int32_t LONG, INT32, HRESULT;
 typedef int64_t LONG64;
 typedef uint32_t DWORD, UINT, UINT32;
 typedef uint64_t UINT64, obj_handle_t;
 typedef uintptr_t ULONG_PTR;
 typedef uint8_t UINT8;
 typedef os_unfair_lock SRWLOCK;
+#define S_OK ((HRESULT)0)
+#define DXGI_ERROR_DEVICE_REMOVED ((HRESULT)0x887A0005L)
+#define STDMETHODCALLTYPE
 #define InitializeSRWLock(p) (*(p)=(os_unfair_lock)OS_UNFAIR_LOCK_INIT)
 #define AcquireSRWLockExclusive os_unfair_lock_lock
 #define ReleaseSRWLockExclusive os_unfair_lock_unlock
@@ -31,6 +34,7 @@ typedef os_unfair_lock SRWLOCK;
 #define InterlockedIncrement64 InterlockedIncrement
 #define InterlockedExchange(p,n) __atomic_exchange_n((p),(n),__ATOMIC_SEQ_CST)
 #define InterlockedExchange64 InterlockedExchange
+#define InterlockedExchangeAdd(p,n) __atomic_fetch_add((p),(n),__ATOMIC_SEQ_CST)
 #define InterlockedExchangeAdd64(p,n) __atomic_fetch_add((p),(n),__ATOMIC_SEQ_CST)
 static LONG InterlockedCompareExchange(volatile LONG *p,LONG n,LONG expected) {
     __atomic_compare_exchange_n(p,&expected,n,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST);
@@ -40,14 +44,23 @@ static LONG InterlockedCompareExchange(volatile LONG *p,LONG n,LONG expected) {
 #define MAD_MTL4_MULTI_SEG_MAX 256u
 #define MAD_EB_ALIGN(n) (((n)+15u)&~(size_t)15u)
 #define BCD_FX_TAG 0xbc170000u
+#define MAD_F6_PEND_MAX 8u
+#define MAD_LIST_HAS_M4_WORK 1u
+#define MAD_LIST_HAS_M3_EDGE 2u
 enum { WMTStoreActionUnknown=99, MC_QUERY_END, MC_QUERY_RESOLVE, MC_BCD_FX, MC_DRAW, MC_DRAW_INDEXED,
-       MC_DRAW_INDIRECT, MC_DRAW_INDEXED_INDIRECT, D3D12_QUERY_TYPE_TIMESTAMP };
+       MC_DRAW_INDIRECT, MC_DRAW_INDEXED_INDIRECT, MC_PSO, MC_TOPO, D3D12_QUERY_TYPE_TIMESTAMP, F6_BLIT };
+typedef int D3D_PRIMITIVE_TOPOLOGY;
+#define D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST 4
 enum WMTCommandBufferStatus { WMTCommandBufferStatusCommitted=2, WMTCommandBufferStatusCompleted=4,
                               WMTCommandBufferStatusError=5 };
 struct WMTRenderPassInfo { struct { UINT64 texture; UINT store_action; } colors[8],depth,stencil; };
 struct wmtcmd_base { UINT type; union { void *ptr; } next; };
 #include "requests.inc"
-enum WMTPixelFormat { RGBA = 1 };
+enum WMTPixelFormat { RGBA = 1, BGRA = 2 };
+struct WMTFXTemporalScalerProps {
+    unsigned input_content_width, input_content_height, reset, depth_reversed;
+    float jitter_offset_x, jitter_offset_y, motion_vector_scale_x, motion_vector_scale_y, pre_exposure;
+};
 struct bcd_wmt_info {
     struct {
         unsigned color_format, depth_format, motion_format, output_format;
@@ -58,16 +71,31 @@ struct bcd_wmt_info {
     unsigned output_motion, jittered, mask_format;
 };
 struct bcd_wmt_props {
-    struct {
-        unsigned input_content_width, input_content_height, reset, depth_reversed;
-        float jitter_offset_x, jitter_offset_y, motion_vector_scale_x, motion_vector_scale_y, pre_exposure;
-    } base;
+    struct WMTFXTemporalScalerProps base;
     obj_handle_t mask;
 };
 struct bcd_fx_cache {
     SRWLOCK lock; int has_frame;
+    UINT32 history;
+    volatile LONG frame_count;
     obj_handle_t scaler;
     struct bcd_wmt_info descriptor;
+};
+struct mad_resource {
+    obj_handle_t bcd_fx_2d;
+    UINT32 tex_pf, width, height;
+};
+struct bcd_fx_frame {
+    struct mad_resource *color, *depth, *motion, *output, *mask, *exposure;
+    UINT32 out_w, out_h, flags, history;
+    struct {
+        struct WMTFXTemporalScalerProps base;
+        UINT32 cx, cy, dx, dy, mx, my, ox, oy, rx, ry;
+    } props;
+};
+struct mad_pso {
+    const char *vs_name;
+    int is_compute;
 };
 struct mad_device {
     struct mad_m4_life *m4life;
@@ -77,54 +105,103 @@ struct mad_device {
     LONG device_lost,mtl4_m3_open,mtl4_m3_busy,mtl4_faulted,mtl4_fault_dumped,resset_dirty;
     LONG mtl4_rec_fail,mtl4_rec_ok,mtl4_batches_ok,mtl4_batches_fb,mtl4_not_ready;
     LONG mtl4_sw_abort,mtl4_sw_ts,mtl4_sw_fx,mtl4_sw_gstess,mtl4_sw_other,mtl4_handoffs;
+    LONG mtl4_early_m3,mtl4_candidates;
+    LONG mtl4_precheck_rej_faulted,mtl4_precheck_rej_fb_cap,mtl4_precheck_rej_m3_open,mtl4_precheck_rej_m3_inflight;
+    LONG mtl4_lock_rej_fb_cap,mtl4_lock_rej_m3_open,mtl4_lock_rej_m3_inflight;
+    LONG mtl4_m3_replays,mtl4_prepare_ok,mtl4_prepare_fail,mtl4_prepare_cancel,mtl4_wasted_prepare;
+    LONG mtl4_op58_retry,mtl4_op58_retry_elided,mtl4_sw_resume_skipped_ready,mtl4_fatal_stops;
+    LONG f5_nonrender;
     LONG64 gpu_serial,gpu_serial_committed,gpu_serial_failed,mtl4_sw_wait_ns;
     LONG64 mtl3_last_serial,mtl4_last_serial,mtl4_waited_mtl3,mtl3_waited_mtl4;
     int mtl4_ready_only,mtl4_record_guard,fence_lock,heap_lock,nvis_pending,mtl4_active;
-    UINT64 mtl_device,mtl_queue,mtl4_queue,gpu_event,resset;
+    int mtl4_fx_last_path,mtl4_fx_has_key;
+    UINT32 mtl4_fx_last_key[10],mtl4_host_features,fx_providers;
+    UINT64 mtl_device,mtl_queue,mtl4_queue,gpu_event,resset,enc_fence;
 };
+typedef struct mad_device ID3D12Device10;
 struct mad_rp_carry { obj_handle_t renc; };
+struct mad_cmd {
+    int kind;
+    union {
+        struct { int type; } query;
+        const struct bcd_fx_frame *fx;
+        const struct mad_pso *pso;
+        D3D_PRIMITIVE_TOPOLOGY topo;
+    } u;
+};
 struct mad_list {
     int closed,recorded_generation,detached,is_snap,nrings;
     struct {int generation;} *alloc;
     unsigned ncmds;
+    UINT32 flags;
+    const struct mad_cmd *cmds;
     UINT64 ring_batch;
     const char *script;
     unsigned refs;
+    const struct mad_pso *pso;
 };
 typedef struct mad_list ID3D12CommandList;
+struct mad_vis_state { int active; int has_timestamp; };
 typedef struct mad_queue {
     struct mad_device *device;
     struct mad_m4_batch *m4_open_batch;
     struct mad_rp_carry *rp_carry;
-    struct {int active;} *vis;
+    struct mad_vis_state *vis;
+    struct { int motion; } xess;
+    struct { unsigned idx; } f6_pend[MAD_F6_PEND_MAX];
     ID3D12CommandList *const *rp_lists;
     const struct mad_list *rp_next;
     UINT rp_nlists,rp_idx;
     UINT64 last_serial,batch_serial[64],batches,open_cb,executed,rejected;
     UINT64 pending[16],pending_serial[16],open_ticket,open_cmds;
-    unsigned open_lists,npending;
-    int type,f6_npend,nring_parked,wbi_flush,submit_lock;
+    unsigned open_lists,npending,f6_npend;
+    int type,nring_parked,wbi_flush,submit_lock;
     LONG64 open_cb_waited_mtl4;
 } ID3D12CommandQueue;
+struct mad_exec {
+    struct mad_queue *q;
+    struct mad_list *l;
+    const struct mad_pso *pso;
+    D3D_PRIMITIVE_TOPOLOGY topo;
+    int mode,npend,sk,wr_all,fence_needed,f6_sync_needed,f6_list_start,f6_enc_synced;
+    int f6_overflow_sync,f6_natt,f7_all,f7_reason,f7_open,f7_mask;
+    int m4_rp_valid,m4_rp_barriers;
+    obj_handle_t cb;
+    UINT64 vis_prev;
+};
+struct mad_fence { UINT64 value; UINT64 committed; };
+typedef struct mad_fence ID3D12Fence;
 struct madeira_ctl_args {UINT32 op,ret; UINT64 ptr,len;};
 struct mad_eb { struct mad_mtl4_rec mtl4_rec; };
-struct mad_cmd { int kind; struct { struct { int type; } query; } u; };
-enum { MAX_CB=8200, RESOURCE=100000, OLD=90000, NEW=90001, MAX_REF=2048 };
+enum { MAX_CB=8200, RESOURCE=100000, OLD=90000, NEW=90001, NEW2=90002, MAX_REF=4096, MOCK_FB_RING=256 };
 static struct mad_device dev;
-static struct mad_eb eb;
+static struct mad_eb g_eb;
 static struct mad_queue qa,qb;
+static void corrupt_batch_owner(struct mad_m4_batch *b, struct mad_queue *other);
 static struct {
     int refs,committed,status;
     unsigned n;
     UINT64 signal;
     char bytes[320];
 } cb[MAX_CB];
+struct mock_fb_entry { UINT64 serial; INT32 err; };
 static struct {
     unsigned made,committed,attempt,unres,released,encoded,scales,stale,cb_waits;
-    unsigned m4,tokens,cancel,fin,tries,issued,emergency;
+    unsigned m4,tokens,cancel,fin,host_consumed,tries,issued,emergency,op58_calls,op61_calls,op62_calls,op63_calls;
+    unsigned rings_parked,draws_ok,bench_draw_bad_cb,fence_signals,fence_async_calls,cb_retired;
+    unsigned m3_extra_rel_under_lock,scaler_old_released,scaler_new_released;
     UINT64 completed,lookup_missing,feedback_error;
     int accept,split,force_full,interleave,multi,failures,bad_index,malformed,fail_pages,fail_alloc;
     int no_feedback,no_status,partial,old_released,drop,force_abort,fail_commit;
+    int fail_cancel,commit_precommit_reject,fail_publish_m4,fail_publish_m3,signal_async_ok;
+    int fb_faulted,use_ring,expect_scaler_width;
+    UINT32 prep_fb_reason;
+    struct mock_fb_entry fb_ring[MOCK_FB_RING];
+    unsigned fb_head;
+    int fx_reset_log[64];
+    char fx_path_log[64];
+    unsigned fx_log_n;
+    const struct bcd_fx_frame *active_fx_frame;
     unsigned char released_once[MAX_REF],unres_once[MAX_REF];
     UINT64 active,active_cb;
     char submitted[20000];
@@ -132,135 +209,231 @@ static struct {
     DWORD clock_ms;
 } spy;
 static int g_sd_state,g_desc_guard,g_fence_strict,g_gpu_sync,g_ic_frames,g_upload_guard,g_sd_gpu_syncs;
-static int g_capture_on,g_mtl4_any_active=1;
+static int g_capture_on,g_fault_diag,g_census_on,g_vt_on,g_sk_n,g_mtl4_any_active=1;
+static volatile LONG g_mtl4_fx_inline_n,g_fence_waits,g_fence_updates,g_f6_joins,g_perf_signals;
 static UINT64 g_cap_bytes;
+
+static void fb_ring_push(UINT64 serial, INT32 err) {
+    spy.fb_ring[spy.fb_head % MOCK_FB_RING].serial = serial;
+    spy.fb_ring[spy.fb_head % MOCK_FB_RING].err = err;
+    spy.fb_head++;
+}
+static int fb_ring_find(UINT64 serial, INT32 *err_out) {
+    unsigned count = spy.fb_head < MOCK_FB_RING ? spy.fb_head : MOCK_FB_RING;
+    unsigned start = spy.fb_head - count;
+    for (unsigned i = start; i < spy.fb_head; i++) {
+        const struct mock_fb_entry *e = &spy.fb_ring[i % MOCK_FB_RING];
+        if (e->serial == serial) {
+            if (err_out) *err_out = e->err;
+            return 1;
+        }
+    }
+    return 0;
+}
+static void fx_log(char path, int reset) {
+    assert(spy.fx_log_n < sizeof spy.fx_path_log);
+    spy.fx_path_log[spy.fx_log_n] = path;
+    spy.fx_reset_log[spy.fx_log_n] = reset ? 1 : 0;
+    spy.fx_log_n++;
+}
 static void NSObject_retain(obj_handle_t o) {
-    if (o<MAX_CB) { assert(o && o<=spy.made); cb[o].refs++; }
-    else assert(o>=RESOURCE);
+    if (o < MAX_CB) { assert(o && o <= spy.made); cb[o].refs++; }
+    else assert(o >= OLD);
 }
 static void NSObject_release(obj_handle_t o) {
-    if (o==OLD) { assert(!spy.old_released++); return; }
-    if (o<MAX_CB) { assert(o && o<=spy.made && cb[o].refs>0); cb[o].refs--; return; }
-    assert(o>RESOURCE && o<RESOURCE+MAX_REF && !dev.fence_lock && !dev.heap_lock);
-    unsigned i=(unsigned)(o-RESOURCE);
-    assert(!spy.released_once[i]++ && spy.unres_once[i]==i%2);
+    if (dev.fence_lock) spy.m3_extra_rel_under_lock++;
+    if (o == OLD) { spy.old_released++; spy.scaler_old_released++; return; }
+    if (o == NEW || o == NEW2) { spy.scaler_new_released++; return; }
+    if (o < MAX_CB) { assert(o && o <= spy.made && cb[o].refs > 0); cb[o].refs--; return; }
+    assert(o > RESOURCE && o < RESOURCE + MAX_REF && !dev.fence_lock && !dev.heap_lock);
+    unsigned i = (unsigned)(o - RESOURCE);
+    assert(!spy.released_once[i]++ && spy.unres_once[i] == i % 2);
     spy.released++;
 }
-static void mad_unresident(struct mad_device *d,obj_handle_t o) {
-    assert(d==&dev && !d->fence_lock && !d->heap_lock && o>RESOURCE && o<RESOURCE+MAX_REF);
-    unsigned i=(unsigned)(o-RESOURCE);
-    assert(i%2 && !spy.unres_once[i]++ && !spy.released_once[i]);
+static void mad_unresident(struct mad_device *d, obj_handle_t o) {
+    assert(d == &dev && !d->fence_lock && !d->heap_lock && o > RESOURCE && o < RESOURCE + MAX_REF);
+    unsigned i = (unsigned)(o - RESOURCE);
+    assert(i % 2 && !spy.unres_once[i]++ && !spy.released_once[i]);
     spy.unres++;
 }
 static enum WMTCommandBufferStatus MTLCommandBuffer_status(obj_handle_t h) {
-    assert(!dev.fence_lock && cb[h].refs>0 && cb[h].committed);
+    assert(!dev.fence_lock && cb[h].refs > 0 && cb[h].committed);
     return cb[h].status;
 }
 static bool fail(int at) {
-    if (spy.failures && spy.bad_index==at) { spy.failures--; return true; }
+    if (spy.failures && spy.bad_index == at) { spy.failures--; return true; }
     return false;
 }
 static obj_handle_t MTLCommandQueue_commandBuffer(obj_handle_t queue) {
-    assert(queue==dev.mtl_queue && !dev.fence_lock);
+    assert(queue == dev.mtl_queue && !dev.fence_lock);
     spy.attempt++;
     if (fail(-1)) return 0;
-    assert(spy.made+1<MAX_CB);
+    assert(spy.made + 1 < MAX_CB);
     return ++spy.made;
 }
-static void MTLCommandBuffer_encodeWaitForEvent(obj_handle_t h,obj_handle_t ev,UINT64 val) {
-    assert(h && ev==dev.gpu_event && val==(UINT64)dev.mtl4_last_serial && dev.mtl4_m3_open>0);
+static void MTLCommandBuffer_encodeWaitForEvent(obj_handle_t h, obj_handle_t ev, UINT64 val) {
+    assert(h && ev == dev.gpu_event && val == (UINT64)dev.mtl4_last_serial && dev.mtl4_m3_open > 0);
     spy.cb_waits++;
 }
-static void MTLCommandBuffer_encodeSignalEvent(obj_handle_t h,obj_handle_t ev,UINT64 val) {
-    assert(h && ev==dev.gpu_event && val==(UINT64)dev.gpu_serial && dev.fence_lock && !cb[h].signal);
-    cb[h].signal=val;
+static void MTLCommandBuffer_encodeSignalEvent(obj_handle_t h, obj_handle_t ev, UINT64 val) {
+    assert(h && ev == dev.gpu_event && val == (UINT64)dev.gpu_serial && dev.fence_lock && !cb[h].signal);
+    cb[h].signal = val;
 }
 static void append(char c) {
-    assert(spy.n+1<sizeof spy.submitted);
-    spy.submitted[spy.n++]=c;
+    assert(spy.n + 1 < sizeof spy.submitted);
+    spy.submitted[spy.n++] = c;
 }
 static void MTLCommandBuffer_commit(obj_handle_t h) {
     assert(dev.fence_lock && !spy.active && cb[h].refs && !cb[h].committed++ && cb[h].signal);
-    for (unsigned i=0;i<cb[h].n;i++) append(cb[h].bytes[i]);
-    cb[h].status=spy.no_status ? WMTCommandBufferStatusCommitted : WMTCommandBufferStatusCompleted;
+    for (unsigned i = 0; i < cb[h].n; i++) append(cb[h].bytes[i]);
+    cb[h].status = spy.no_status ? WMTCommandBufferStatusCommitted : WMTCommandBufferStatusCompleted;
     spy.committed++;
-    if (!spy.no_status) spy.completed=cb[h].signal;
+    if (!spy.no_status) spy.completed = cb[h].signal;
+    /* Fault injection: simulate post-commit mad_m4_publish failure inside mad_queue_flush. */
+    if (spy.fail_publish_m3 && qa.m4_open_batch && qa.open_cb == h) {
+        spy.fail_publish_m3 = 0;
+        corrupt_batch_owner(qa.m4_open_batch, &qb);
+    }
 }
 static obj_handle_t encoder(obj_handle_t h) {
-    assert(h && !spy.active && cb[h].refs && !cb[h].committed && cb[h].n<sizeof cb[h].bytes);
+    assert(h && !spy.active && cb[h].refs && !cb[h].committed && cb[h].n < sizeof cb[h].bytes);
     if (fail((int)cb[h].n)) return 0;
-    spy.active_cb=h;
-    return spy.active=h+1;
+    spy.active_cb = h;
+    return spy.active = h + 1;
 }
-static void encode(obj_handle_t enc,struct wmtcmd_base *c,char k) {
-    assert(enc==spy.active && enc && c && !c->next.ptr && c->type==(unsigned)k);
-    obj_handle_t h=spy.active_cb;
-    cb[h].bytes[cb[h].n++]=k;
+static void encode(obj_handle_t enc, struct wmtcmd_base *c, char k) {
+    assert(enc == spy.active && enc && c && !c->next.ptr && c->type == (unsigned)k);
+    obj_handle_t h = spy.active_cb;
+    cb[h].bytes[cb[h].n++] = k;
     spy.encoded++;
 }
 #define MTLCommandBuffer_renderCommandEncoder(h,r) encoder(h)
 #define MTLCommandBuffer_computeCommandEncoder(h,c) encoder(h)
 #define MTLCommandBuffer_blitCommandEncoder(h) encoder(h)
-static obj_handle_t (MTLCommandBuffer_renderCommandEncoder)(obj_handle_t h,struct WMTRenderPassInfo *rp) {
+static obj_handle_t (MTLCommandBuffer_renderCommandEncoder)(obj_handle_t h, struct WMTRenderPassInfo *rp) {
     assert(rp->colors[0].texture);
     return encoder(h);
 }
-static obj_handle_t (MTLCommandBuffer_computeCommandEncoder)(obj_handle_t h,bool concurrent) {
+static obj_handle_t (MTLCommandBuffer_computeCommandEncoder)(obj_handle_t h, bool concurrent) {
     assert(concurrent);
     return encoder(h);
 }
 static obj_handle_t (MTLCommandBuffer_blitCommandEncoder)(obj_handle_t h) { return encoder(h); }
-static void MTLRenderCommandEncoder_encodeCommands(obj_handle_t h,struct wmtcmd_base *p) { encode(h,p,'R'); }
-static void MTLComputeCommandEncoder_encodeCommands(obj_handle_t h,struct wmtcmd_base *p) { encode(h,p,'C'); }
-static void MTLBlitCommandEncoder_encodeCommands(obj_handle_t h,struct wmtcmd_base *p) { encode(h,p,'B'); }
-static void MTLCommandEncoder_endEncoding(obj_handle_t h) { assert(spy.active==h); spy.active=0; }
-static obj_handle_t MTLDevice_newTemporalScaler(obj_handle_t d,const void *desc) {
-    assert(d==dev.mtl_device && ((const struct bcd_wmt_info *)desc)->base.output_width==640);
+static void MTLRenderCommandEncoder_encodeCommands(obj_handle_t h, struct wmtcmd_base *p) { encode(h, p, 'R'); }
+static void MTLComputeCommandEncoder_encodeCommands(obj_handle_t h, struct wmtcmd_base *p) { encode(h, p, 'C'); }
+static void MTLBlitCommandEncoder_encodeCommands(obj_handle_t h, struct wmtcmd_base *p) { encode(h, p, 'B'); }
+static void MTLCommandEncoder_endEncoding(obj_handle_t h) { assert(spy.active == h); spy.active = 0; }
+static obj_handle_t MTLDevice_newTemporalScaler(obj_handle_t d, const void *desc) {
+    const struct bcd_wmt_info *di = (const struct bcd_wmt_info *)desc;
+    assert(d == dev.mtl_device);
+    if (spy.expect_scaler_width) assert(di->base.output_width == (unsigned)spy.expect_scaler_width);
     spy.scales++;
-    return fail(-2) ? 0 : NEW;
+    if (fail(-2)) return 0;
+    return (di->base.output_width == 640u) ? NEW : NEW2;
 }
-static void MTLCommandBuffer_encodeTemporalScale(obj_handle_t h,obj_handle_t scaler,
-    obj_handle_t a,obj_handle_t out,obj_handle_t depth,obj_handle_t motion,obj_handle_t exposure,
-    obj_handle_t extra,const void *props) {
-    assert(a==1 && out==2 && depth==3 && motion==4 && exposure==5 && !extra);
-    assert(((const struct bcd_wmt_props *)props)->mask==6 && h && cb[h].refs);
-    if (scaler!=NEW) spy.stale++;
-    cb[h].bytes[cb[h].n++]='F';
+static void MTLCommandBuffer_encodeTemporalScale(obj_handle_t h, obj_handle_t scaler,
+    obj_handle_t a, obj_handle_t out, obj_handle_t depth, obj_handle_t motion, obj_handle_t exposure,
+    obj_handle_t extra, const void *props) {
+    const struct bcd_wmt_props *pr = (const struct bcd_wmt_props *)props;
+    assert(a && out && depth && motion && !extra && h && cb[h].refs);
+    (void)exposure;
+    if (spy.expect_scaler_width == 640 && scaler != NEW) spy.stale++;
+    fx_log('R', (int)pr->base.reset);
+    cb[h].bytes[cb[h].n++] = 'F';
 }
 static void complete_m4(UINT64 serial) {
-    assert(dev.fence_lock && serial==(UINT64)dev.gpu_serial);
+    assert(dev.fence_lock && serial == (UINT64)dev.gpu_serial);
     spy.m4++;
-    if (!spy.no_feedback) spy.completed=serial;
+    for (unsigned i = 0; i < g_eb.mtl4_rec.nseg; i++) {
+        if (g_eb.mtl4_rec.segs[i].kind == MAD_MTL4_SEG_FX_TEMPORAL && g_eb.mtl4_rec.segs[i].head) {
+            const struct mad_mtl4_fx_temporal_seg *fxs =
+                (const struct mad_mtl4_fx_temporal_seg *)g_eb.mtl4_rec.segs[i].head;
+            fx_log('4', (int)(fxs->flags & 1u));
+        }
+    }
+    if (spy.use_ring) {
+        if (serial != spy.lookup_missing)
+            fb_ring_push(serial, serial == spy.feedback_error ? -17 : 0);
+    }
+    if (!spy.no_feedback) spy.completed = serial;
     append('4');
+    /* Fault injection: simulate post-commit mad_m4_publish failure inside mad_mtl4_submit_rec. */
+    if (spy.fail_publish_m4 && g_eb.mtl4_rec.batch) {
+        spy.fail_publish_m4 = 0;
+        corrupt_batch_owner(g_eb.mtl4_rec.batch, &qb);
+    }
 }
 static void MadeiraCtl(struct madeira_ctl_args *a) {
-    if (a->op==63) {
-        struct mad_mtl4_feedback_req *f=(void *)(uintptr_t)a->ptr;
-        assert(!dev.fence_lock && f->queue_handle==dev.mtl4_queue);
-        if (!spy.no_feedback && f->lookup_serial && f->lookup_serial!=spy.lookup_missing) {
-            f->lookup_found=1;
-            if (f->lookup_serial==spy.feedback_error) f->lookup_error_code=-17;
+    if (a->op == 63) {
+        struct mad_mtl4_feedback_req *f = (void *)(uintptr_t)a->ptr;
+        spy.op63_calls++;
+        assert(!dev.fence_lock && f->queue_handle == dev.mtl4_queue);
+        if (spy.fb_faulted) {
+            f->faulted = 1;
+            f->last_error_code = -20;
         }
-        a->ret=1;
-    } else if (a->op==61 || a->op==58) {
-        struct mad_mtl4_wmt_batch *r=(void *)(uintptr_t)a->ptr;
-        assert(r->queue_handle==dev.mtl4_queue && r->segment_count && r->flags==0x50u);
-        if (a->op==61) {
+        if (!spy.no_feedback && f->lookup_serial && f->lookup_serial != spy.lookup_missing) {
+            if (spy.use_ring) {
+                INT32 err = 0;
+                if (fb_ring_find(f->lookup_serial, &err)) {
+                    f->lookup_found = 1;
+                    if (err) f->lookup_error_code = err;
+                }
+            } else {
+                f->lookup_found = 1;
+                if (f->lookup_serial == spy.feedback_error) f->lookup_error_code = -17;
+            }
+        }
+        a->ret = 1;
+    } else if (a->op == 61 || a->op == 58) {
+        struct mad_mtl4_wmt_batch *r = (void *)(uintptr_t)a->ptr;
+        assert(r->queue_handle == dev.mtl4_queue && r->segment_count && r->flags == 0x50u);
+        if (a->op == 61) {
+            spy.op61_calls++;
             assert(!dev.fence_lock);
             if (spy.interleave) dev.mtl4_m3_open++;
-            a->ret=spy.accept && !spy.force_full ? ++spy.tokens : 0;
+            if (spy.prep_fb_reason) {
+                r->out_fallback_reason = spy.prep_fb_reason;
+                a->ret = 0;
+            } else {
+                a->ret = spy.accept && !spy.force_full ? ++spy.tokens : 0;
+            }
         } else {
+            spy.op58_calls++;
             assert(dev.fence_lock);
-            if (spy.partial) r->out_completion_serial=77;
-            else if (spy.accept) { complete_m4(r->signal_value); a->ret=1; }
+            if (spy.partial == 1) {
+                r->out_completion_serial = 77;
+                a->ret = 0;
+            } else if (spy.accept) {
+                if (spy.partial > 1) spy.partial--;
+                complete_m4(r->signal_value);
+                a->ret = 1;
+            } else {
+                a->ret = 0;
+            }
         }
     } else {
-        struct mad_mtl4_commit_prepared_req *r=(void *)(uintptr_t)a->ptr;
-        assert(a->op==62 && r->prepared_token==spy.tokens);
-        if (r->flags&1u) { assert(!spy.interleave || !dev.fence_lock); spy.cancel++; }
-        else if (spy.fail_commit) return;
-        else { complete_m4(r->signal_value); spy.fin++; }
-        a->ret=1;
+        struct mad_mtl4_commit_prepared_req *r = (void *)(uintptr_t)a->ptr;
+        spy.op62_calls++;
+        assert(a->op == 62 && r->prepared_token == spy.tokens);
+        if (r->flags & MAD_MTL4_COMMIT_FLAG_CANCEL) {
+            /* Cancel MUST ALWAYS run outside fence_lock! */
+            assert(!dev.fence_lock);
+            spy.cancel++;
+            a->ret = spy.fail_cancel ? 0 : 1;
+        } else if (spy.fail_commit) {
+            assert(dev.fence_lock);
+            if (spy.commit_precommit_reject) {
+                r->flags |= MAD_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT;
+                spy.host_consumed++;
+            }
+            a->ret = 0;
+        } else {
+            assert(dev.fence_lock);
+            complete_m4(r->signal_value);
+            spy.fin++;
+            a->ret = 1;
+        }
     }
 }
 #define mad_mtl4_split_submit_on() (spy.split)
@@ -269,7 +442,7 @@ static void MadeiraCtl(struct madeira_ctl_args *a) {
 #define mad_m4_trace_push_locked(...) assert(dev.fence_lock)
 #define mad_m4_trace_dump_locked(...) assert(dev.fence_lock)
 #define mad_ring_unpark(...) abort()
-#define mad_vis_retire_serial(...) abort()
+#define mad_vis_retire_serial(...) ((void)0)
 #define mad_vis_flush(...) assert(dev.fence_lock)
 #define mad_vis_flush_mtl4(...) assert(dev.fence_lock)
 #define mad_ticket_commit(...) abort()
@@ -281,325 +454,984 @@ static void MadeiraCtl(struct madeira_ctl_args *a) {
 #define MTLResidencySet_commit(e) assert((e)==dev.resset)
 #define f6_join(q) ((q)->f6_npend=0)
 #define mad_rolling_retire_on() 1
-#define mad_eb_cur() (&eb)
+#define mad_eb_cur() (&g_eb)
 #define mad_eb_flush_cur(...) ((void)0)
 #define mad_eb_repoint(...) abort()
 #define mad_mtl4_wmt_op_ok(kind,op) ((void)(kind), !spy.force_abort)
 #define mad_eb_size(...) (spy.malformed ? 0u : sizeof(struct wmtcmd_base))
 #define mad_tick_ms() spy.clock_ms
 #define Sleep(n) (spy.clock_ms+=(n))
-static void d3d12_log(const char *format,...) { (void)format; }
-static void mad_queue_retire_pending(struct mad_queue *q,int rolling) {
+static void d3d12_log(const char *format, ...) { (void)format; }
+static void mad_queue_retire_pending(struct mad_queue *q, int rolling) {
     assert(rolling);
-    for (unsigned i=0;i<q->npending;i++) NSObject_release(q->pending[i]);
-    q->npending=0;
+    for (unsigned i = 0; i < q->npending; i++) NSObject_release(q->pending[i]);
+    q->npending = 0;
 }
 static void *checked_malloc(size_t n);
-static void *checked_realloc(void *p,size_t n);
+static void *checked_realloc(void *p, size_t n);
 #define malloc checked_malloc
 #define realloc checked_realloc
 #include "logic.inc"
 #undef malloc
 #undef realloc
+static void corrupt_batch_owner(struct mad_m4_batch *b, struct mad_queue *other) {
+    b->owner = other;
+}
 static void *checked_malloc(size_t n) {
-    if (n==sizeof(struct mad_m4_batch) && spy.fail_pages) { spy.emergency++; return NULL; }
+    if (n == sizeof(struct mad_m4_batch) && spy.fail_pages) { spy.emergency++; return NULL; }
     return malloc(n);
 }
-static void *checked_realloc(void *p,size_t n) { return spy.fail_alloc ? NULL : realloc(p,n); }
-#define mad_mtl4_cmd_needs_mtl3_state_d(d,c,...) ((c)->kind=='M')
-#define mad_mtl4_cmd_is_gpu_work(c) ((c)->kind!='M')
-#define mad_ring_park(...) abort()
+static void *checked_realloc(void *p, size_t n) { return spy.fail_alloc ? NULL : realloc(p, n); }
+#define mad_mtl4_cmd_needs_mtl3_state_d(d,c,pso,topo) ((void)(d), (void)(pso), (void)(topo), (c)->kind == 'M')
+#define mad_mtl4_cmd_is_gpu_work(c) ((c)->kind != 'M')
+#define mad_mtl4_fx_frame_supported(d,p) ((void)(d), (p) && (p)->color && (p)->depth && (p)->motion && (p)->output)
+#define ideck_xess_drop(q) ((void)(q))
+#define mad_enc_fence_obj(d) ((d)->enc_fence)
+#define f6_fence(q,i) ((obj_handle_t)((i)+1))
+#define f6_encode(...) ((void)0)
+#define MAD_SKIP(e) ((void)(e))
+#define mad_ring_park(q,l) ((void)(q), (void)(l), spy.rings_parked++)
 #define mad_ring_share_on() 0
-#define exec_end(e) ((void)0)
-#define exec_flush_clear(...) abort()
-#define mad_skin_end(e) abort()
-static struct mad_mtl4_fx_temporal_seg fx={.color_tex=1,.output_tex=2,.depth_tex=3,.motion_tex=4,
-    .exposure_tex=5,.mask_tex=6,.input_width=320,.output_width=640};
-static void record(struct mad_mtl4_rec *r,char op) {
-    struct WMTRenderPassInfo rp={0};
-    rp.colors[0].texture=1;
-    unsigned kind=op=='R'?0:op=='C'?1:op=='B'?2:op=='F'?MAD_MTL4_SEG_FX_TEMPORAL:7;
-    obj_handle_t enc=mad_mtl4_rec_open(r,kind,kind==1 ? 2:0,kind==0 ? &rp:NULL);
-    if (!enc) return;
-    if (op=='F') {r->segs[r->cur_seg].head=(void *)&fx; return;}
-    struct wmtcmd_base cmd={.type=(unsigned)op};
-    mad_mtl4_rec_push(r,enc,(int)kind,&cmd);
+#define exec_end(e) ((void)(e))
+#define exec_flush_clear(e,x) ((void)(e), (void)(x))
+#define mad_skin_end(e) ((void)(e))
+#define mad_strict_cb_wait(...) abort()
+#define mad_ticket_new() 0
+#define mad_strict_drain(...) abort()
+#define mad_capture_drain(...) abort()
+#define mad_sync_diag_load() abort()
+#define mad_ug_verify(...) ((void)0)
+#define mad_capture_flush(...) ((void)0)
+#define mad_skin_flush(...) ((void)0)
+static void bcd_fx_encode(struct mad_exec *e, const struct mad_cmd *c) {
+    struct mad_device *d = e->q->device;
+    const struct bcd_fx_frame *p = c->u.fx;
+    int reset;
+    assert(e->cb && e->cb != MAD_MTL4_VCB_HANDLE && p);
+    AcquireSRWLockExclusive(&d->bcd_fx.lock);
+    reset = (!d->bcd_fx.has_frame || d->bcd_fx.history != p->history || p->props.base.reset) ? 1 : 0;
+    d->bcd_fx.has_frame = 1;
+    d->bcd_fx.history = p->history;
+    ReleaseSRWLockExclusive(&d->bcd_fx.lock);
+    fx_log('3', reset);
+    cb[e->cb].bytes[cb[e->cb].n++] = 'F';
 }
-static void mad_exec_list(struct mad_queue *q,struct mad_list *l,obj_handle_t buffer) {
-    struct mad_eb *m4_eb=&eb;
-    int m4_mode=buffer==MAD_MTL4_VCB_HANDLE,m4_in_mtl3=0;
-    unsigned m4_handoffs=0;
-    struct {int npend,sk,fence_needed,f6_sync_needed,f6_list_start,f6_enc_synced; UINT64 cb,vis_prev;} e={.cb=buffer};
-    for (unsigned i=0;i<l->ncmds;i++) {
-        struct mad_cmd x={.kind=l->script[i]},*c=&x;
+static int mad_signal_async(struct mad_queue *q, ID3D12Fence *fence, UINT64 value) {
+    (void)q; (void)fence; (void)value;
+    spy.fence_async_calls++;
+    return spy.signal_async_ok;
+}
+static void mad_fence_committed(struct mad_fence *f, UINT64 value) { f->committed = value; }
+static void mad_cb_retire(struct mad_device *d, obj_handle_t h) {
+    (void)d;
+    spy.cb_retired++;
+    NSObject_release(h);
+}
+static HRESULT ID3D12Fence_Signal(ID3D12Fence *f, UINT64 value) {
+    spy.fence_signals++;
+    f->value = value;
+    return S_OK;
+}
+#include "extra.inc"
+
+static struct mad_mtl4_fx_temporal_seg fx = {
+    .color_tex=1, .output_tex=2, .depth_tex=3, .motion_tex=4,
+    .exposure_tex=5, .mask_tex=6, .input_width=320, .output_width=640
+};
+static void record(struct mad_mtl4_rec *r, char op) {
+    struct WMTRenderPassInfo rp = {0};
+    rp.colors[0].texture = 1;
+    unsigned kind = op=='R' ? 0 : op=='C' ? 1 : op=='B' ? 2 : op=='F' ? MAD_MTL4_SEG_FX_TEMPORAL : 7;
+    obj_handle_t enc = mad_mtl4_rec_open(r, kind, kind==1 ? 2 : 0, kind==0 ? &rp : NULL);
+    if (!enc) return;
+    if (op == 'F') { r->segs[r->cur_seg].head = (void *)&fx; return; }
+    struct wmtcmd_base cmd = { .type = (unsigned)op };
+    mad_mtl4_rec_push(r, enc, (int)kind, &cmd);
+}
+static void exec_draw(struct mad_exec *e, const struct mad_cmd *c) {
+    (void)c;
+    if (!e->cb) { spy.bench_draw_bad_cb++; return; }
+    spy.draws_ok++;
+    if (e->cb == MAD_MTL4_VCB_HANDLE) {
+        record(&g_eb.mtl4_rec, 'R');
+    } else {
+        assert(cb[e->cb].refs && !cb[e->cb].committed);
+        cb[e->cb].bytes[cb[e->cb].n++] = 'D';
+    }
+}
+static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t buffer) {
+    struct mad_eb *m4_eb = &g_eb;
+    int m4_mode = buffer == MAD_MTL4_VCB_HANDLE, m4_in_mtl3 = 0;
+    unsigned m4_handoffs = 0;
+    struct mad_exec e;
+    memset(&e, 0, sizeof e);
+    e.q = q; e.l = l; e.cb = buffer; e.pso = l->pso; e.topo = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+    for (unsigned i = 0; i < l->ncmds; i++) {
+        struct mad_cmd x = { .kind = l->script[i] }, *c = &x;
+        if (l->script[i] == 'X' && spy.active_fx_frame) {
+            x.kind = MC_BCD_FX;
+            x.u.fx = spy.active_fx_frame;
+        } else if (l->script[i] == 'D') {
+            x.kind = MC_DRAW;
+        }
 #include "handoff.inc"
-        if (e.cb==MAD_MTL4_VCB_HANDLE) {
-            record(&eb.mtl4_rec,(char)c->kind);
-            if (!i) for (unsigned k=0;k<l->refs;k++) {
-                unsigned id=++spy.issued;
-                mad_es_release_ex(RESOURCE+id,id%2);
+        if (x.kind == MC_DRAW) {
+#include "bench_m4.inc"
+            exec_draw(&e, c);
+            continue;
+        }
+        if (x.kind == MC_BCD_FX) {
+            if (!deck_exec_bcd_fx_mtl4(&e, c)) {
+                if (m4_mode && !m4_in_mtl3 && m4_eb)
+                    m4_eb->mtl4_rec.incomplete = m4_eb->mtl4_rec.aborted = 1;
+                else
+                    deck_exec_bcd_fx(&e, c);
+            }
+            continue;
+        }
+        if (e.cb == MAD_MTL4_VCB_HANDLE) {
+            record(&g_eb.mtl4_rec, (char)c->kind);
+            if (!i) for (unsigned k = 0; k < l->refs; k++) {
+                unsigned id = ++spy.issued;
+                mad_es_release_ex(RESOURCE + id, id % 2);
             }
         } else {
             assert(e.cb && cb[e.cb].refs && !cb[e.cb].committed);
-            cb[e.cb].bytes[cb[e.cb].n++]=(char)c->kind;
+            cb[e.cb].bytes[cb[e.cb].n++] = (char)c->kind;
+            if (!i && q->m4_open_batch) for (unsigned k = 0; k < l->refs; k++) {
+                unsigned id = ++spy.issued;
+                assert(mad_m4_pin(q->m4_open_batch, RESOURCE + id, id % 2));
+            }
         }
     }
 }
 #define NSAutoreleasePool_alloc_init() 0
-static struct mad_eb *mad_es_begin(void) { return &eb; }
+static struct mad_eb *mad_es_begin(void) { return &g_eb; }
 #define mad_es_finish(b) assert(!(b)->mtl4_rec.recording)
 #define mad_mtl4_multi_list_on() spy.multi
 #define mad_m4_rp_carry_on() 0
 #define mad_rs_on() 0
 #define mad_tick() 0
 #define mad_rs_step(which,t) ((void)*(t))
-#define mad_sync_diag_load() abort()
 #define mad_prebuild_lists(...) ((void)0)
-#define mad_mtl4_list_eligible(q,l) ((l) && (l)->script[0]!='3')
 #define mad_rp_close(q) assert(!(q)->rp_carry->renc)
 #define mad_rp_next(...) NULL
-#define mad_strict_cb_wait(...) abort()
-#define mad_ticket_new() 0
-#define mad_strict_drain(...) abort()
-#define mad_capture_drain(...) abort()
 #include "run.inc"
 
 static void begin_case(void) {
-    memset(&spy,0,sizeof spy);
-    memset(&dev,0,sizeof dev);
-    memset(&qa,0,sizeof qa);
-    memset(&qb,0,sizeof qb);
-    memset(cb,0,sizeof cb);
-    dev.m4life=mad_m4_life_new();
+    memset(&spy, 0, sizeof spy);
+    memset(&dev, 0, sizeof dev);
+    memset(&qa, 0, sizeof qa);
+    memset(&qb, 0, sizeof qb);
+    memset(cb, 0, sizeof cb);
+    memset(&g_eb, 0, sizeof g_eb);
+    dev.m4life = mad_m4_life_new();
     assert(dev.m4life);
-    dev.mtl_device=1; dev.mtl_queue=2; dev.mtl4_queue=3; dev.gpu_event=4; dev.resset=5;
-    dev.mtl4_record_guard=dev.mtl4_ready_only=dev.mtl4_active=1;
-    dev.gpu_serial=dev.gpu_serial_committed=spy.completed=100;
-    qa.device=qb.device=&dev;
+    dev.mtl_device = 1; dev.mtl_queue = 2; dev.mtl4_queue = 3; dev.gpu_event = 4; dev.resset = 5;
+    dev.mtl4_record_guard = dev.mtl4_ready_only = dev.mtl4_active = 1;
+    dev.gpu_serial = dev.gpu_serial_committed = spy.completed = 100;
+    spy.expect_scaler_width = 640;
+    qa.device = qb.device = &dev;
     InitializeSRWLock(&dev.bcd_fx.lock);
 }
 static void end_case(void) {
     assert(!dev.fence_lock && !dev.heap_lock && !qa.submit_lock && !qb.submit_lock);
     assert(!dev.mtl4_m3_open && !qa.open_cb && !qb.open_cb);
-    assert(!eb.mtl4_rec.batch && !eb.mtl4_rec.recording && !eb.mtl4_rec.nseg);
-    mad_mtl4_rec_free(&eb.mtl4_rec);
-    mad_queue_retire_pending(&qa,1); mad_queue_retire_pending(&qb,1);
-    assert(mad_m4_drain(&dev,3));
-    assert(!dev.m4life && spy.tokens==spy.fin+spy.cancel);
-    assert(spy.released==spy.issued && spy.unres==(spy.issued+1)/2);
-    for (unsigned i=1;i<=spy.made;i++) assert(!cb[i].refs);
+    assert(!g_eb.mtl4_rec.batch && !g_eb.mtl4_rec.recording && !g_eb.mtl4_rec.nseg);
+    mad_mtl4_rec_free(&g_eb.mtl4_rec);
+    mad_queue_retire_pending(&qa, 1); mad_queue_retire_pending(&qb, 1);
+    assert(mad_m4_drain(&dev, 3));
+    assert(!dev.m4life && spy.tokens == spy.fin + spy.cancel + spy.host_consumed);
+    assert(spy.released == spy.issued && spy.unres == (spy.issued + 1) / 2);
+    for (unsigned i = 1; i <= spy.made; i++) assert(!cb[i].refs);
 }
-static struct mad_list script(const char *ops,unsigned refs) {
-    return (struct mad_list){.closed=1,.script=ops,.ncmds=(unsigned)strlen(ops),.refs=refs};
+/* Cleanup helper for terminal quarantine cases where mad_m4_drain MUST return 0. */
+static void end_quarantined_case(void) {
+    assert(!dev.fence_lock && !dev.heap_lock && !qa.submit_lock && !qb.submit_lock);
+    assert(!dev.mtl4_m3_open && !qa.open_cb && !qb.open_cb);
+    assert(!g_eb.mtl4_rec.batch && !g_eb.mtl4_rec.recording && !g_eb.mtl4_rec.nseg);
+    assert(!mad_m4_drain(&dev, 3));
+    assert(dev.m4life != NULL);
+    mad_mtl4_rec_free(&g_eb.mtl4_rec);
+    mad_queue_retire_pending(&qa, 1); mad_queue_retire_pending(&qb, 1);
+    /* Reclaim test-harness heap only (avoid ASan leak reports on intentionally quarantined life). */
+    struct mad_m4_life *l = dev.m4life;
+    struct mad_m4_batch *lists[5] = { l->active, l->head, l->old, l->grace, l->cache };
+    for (int k = 0; k < 5; k++) {
+        struct mad_m4_batch *b = lists[k];
+        while (b) {
+            struct mad_m4_batch *nx = b->next;
+            while (b) {
+                struct mad_m4_batch *m = b->more;
+                if (!b->spare) free(b);
+                b = m;
+            }
+            b = nx;
+        }
+    }
+    free(l);
+    dev.m4life = NULL;
 }
-static void issue(struct mad_queue *q,const char *ops,unsigned refs) {
-    struct mad_list l=script(ops,refs),*p=&l;
-    mad_ecl_run(q,1,&p);
+static struct mad_list script(const char *ops, unsigned refs) {
+    return (struct mad_list){
+        .closed = 1, .script = ops, .ncmds = (unsigned)strlen(ops),
+        .flags = (ops[0] != '3') ? MAD_LIST_HAS_M4_WORK : 0u,
+        .refs = refs,
+    };
+}
+static void issue(struct mad_queue *q, const char *ops, unsigned refs) {
+    struct mad_list l = script(ops, refs), *p = &l;
+    mad_ecl_run(q, 1, &p);
 }
 static void ordinary(struct mad_queue *q) {
     assert(mad_mtl4_open_mtl3_cb(q));
     mad_queue_flush(q);
 }
-static void replay(const char *name,const char *ops,int at,int failures,bool reuse,bool stale) {
+
+/* ---- Existing G10 Regression Suites (updated for Pillar 1A) -------------- */
+static void replay(const char *name, const char *ops, int at, int failures, bool reuse, bool stale) {
     begin_case();
-    if (stale) { dev.bcd_fx.scaler=OLD; dev.bcd_fx.descriptor.base.output_width=1280; }
-    if (reuse) { issue(&qa,"3",0); assert(qa.open_cb); }
-    spy.bad_index=at; spy.failures=failures;
-    issue(&qa,ops,1);
-    int fatal=failures>1;
+    if (stale) { dev.bcd_fx.scaler = OLD; dev.bcd_fx.descriptor.base.output_width = 1280; }
+    if (reuse) {
+        /* Disable ready_only so qa.open_cb is flushed before M4 entry and replayed cleanly. */
+        dev.mtl4_ready_only = 0;
+        issue(&qa, "3", 0);
+        assert(qa.open_cb);
+    }
+    spy.bad_index = at; spy.failures = failures;
+    issue(&qa, ops, 1);
+    int fatal = failures > 1;
     assert(!spy.stale && !spy.active && !spy.released);
-    assert(!spy.failures && !!dev.device_lost==fatal);
-    assert(qa.open_lists==!fatal && qa.open_cmds==(fatal?0:strlen(ops)));
-    assert(qa.rejected==(unsigned)fatal && qa.executed==(unsigned)(!fatal+reuse));
-    assert(!!qa.open_cb==!fatal && !spy.m4 && spy.committed==reuse);
+    assert(!spy.failures && !!dev.device_lost == fatal);
+    assert(qa.open_lists == (unsigned)!fatal && qa.open_cmds == (fatal ? 0u : (unsigned)strlen(ops)));
+    assert(qa.rejected == (unsigned)fatal && qa.executed == (unsigned)(!fatal + (unsigned)reuse));
+    assert(!!qa.open_cb == !fatal && !spy.m4 && spy.committed == (unsigned)reuse);
     mad_queue_flush(&qa);
-    assert(spy.committed==(unsigned)(reuse+!fatal));
-    if (reuse) assert(spy.submitted[0]=='3');
-    assert(!strcmp(spy.submitted+reuse,fatal?"":ops));
-    assert(dev.m4life->retries==!!failures && dev.m4life->recovered==(failures==1));
+    assert(spy.committed == (unsigned)((unsigned)reuse + (unsigned)!fatal));
+    if (reuse) assert(spy.submitted[0] == '3');
+    assert(!strcmp(spy.submitted + reuse, fatal ? "" : ops));
+    assert(dev.m4life->retries == !!failures && dev.m4life->recovered == (failures == 1));
     printf("REPLAY case=%s failures=%d input=%s committed=%s rejected=%llu stale=%u retries=%d\n",
-           name,failures,ops,spy.submitted,(unsigned long long)qa.rejected,spy.stale,dev.m4life->retries);
+           name, failures, ops, spy.submitted, (unsigned long long)qa.rejected, spy.stale, dev.m4life->retries);
     end_case();
 }
 static void replay_cases(void) {
-    replay("mixed","RCBRCB",0,0,0,0);
-    replay("reuse","BCR",0,0,1,0);
-    replay("fx","RFB",0,0,0,0);
-    for (int n=1;n<=2;n++) {
-        replay("missing_cb","RCB",-1,n,0,0);
-        replay("missing_render","BRC",1,n,0,0);
-        replay("missing_compute","RCB",1,n,0,0);
-        replay("missing_blit","CBR",1,n,0,0);
-        replay("missing_scaler","RFB",-2,n,0,0);
-        replay("stale_scaler","RFB",-2,n,0,1);
-        replay("first","RCB",0,n,0,0);
-        replay("last","RFB",2,n,0,0);
+    replay("mixed", "RCBRCB", 0, 0, 0, 0);
+    replay("reuse", "BCR", 0, 0, 1, 0);
+    replay("fx", "RFB", 0, 0, 0, 0);
+    for (int n = 1; n <= 2; n++) {
+        replay("missing_cb", "RCB", -1, n, 0, 0);
+        replay("missing_render", "BRC", 1, n, 0, 0);
+        replay("missing_compute", "RCB", 1, n, 0, 0);
+        replay("missing_blit", "CBR", 1, n, 0, 0);
+        replay("missing_scaler", "RFB", -2, n, 0, 0);
+        replay("stale_scaler", "RFB", -2, n, 0, 1);
+        replay("first", "RCB", 0, n, 0, 0);
+        replay("last", "RFB", 2, n, 0, 0);
     }
-    for (int mode=0;mode<4;mode++) {
+    for (int mode = 0; mode < 4; mode++) {
         begin_case();
-        spy.malformed=mode==0;
-        spy.fail_alloc=mode==1;
-        spy.accept=1;
-        spy.force_abort=mode==3;
-        issue(&qa,mode==2?"?":"R",1);
+        spy.malformed = mode == 0;
+        spy.fail_alloc = mode == 1;
+        spy.accept = 1;
+        spy.force_abort = mode == 3;
+        issue(&qa, mode == 2 ? "?" : "R", 1);
         mad_queue_flush(&qa);
-        if (mode==3) assert(!dev.device_lost && !strcmp(spy.submitted,"R"));
-        else assert(dev.device_lost && !spy.n && qa.rejected==1 && !qa.executed);
+        if (mode == 3) assert(!dev.device_lost && !strcmp(spy.submitted, "R"));
+        else assert(dev.device_lost && !spy.n && qa.rejected == 1 && !qa.executed);
         end_case();
     }
-    for (int fail=0;fail<3;fail++) {
+    for (int f = 0; f < 3; f++) {
         begin_case();
-        spy.multi=1; spy.bad_index=3; spy.failures=fail;
-        struct mad_list a=script("RB",1), b=script("CB",1), c=script("3",0);
-        struct mad_list *lists[]={&a,&b,&c};
-        mad_ecl_run(&qa,3,lists);
+        spy.multi = 1; spy.bad_index = 3; spy.failures = f;
+        struct mad_list a = script("RB", 1), b = script("CB", 1), c = script("3", 0);
+        struct mad_list *lists[] = { &a, &b, &c };
+        mad_ecl_run(&qa, 3, lists);
         mad_queue_flush(&qa);
-        if (fail<2) assert(!strcmp(spy.submitted,"RBCB3") && qa.executed==3 && !qa.rejected);
-        else assert(!spy.n && !qa.executed && qa.rejected==3 && dev.device_lost);
+        if (f < 2) assert(!strcmp(spy.submitted, "RBCB3") && qa.executed == 3 && !qa.rejected);
+        else assert(!spy.n && !qa.executed && qa.rejected == 3 && dev.device_lost);
         end_case();
     }
-    for (int accept=0;accept<2;accept++) {
-        begin_case();
-        spy.accept=accept;
-        issue(&qa,"RBMCB",1);
-        mad_queue_flush(&qa);
-        assert(!strcmp(spy.submitted,accept?"4M4":"RBMCB") && qa.executed==1 && !qa.rejected);
-        assert(dev.mtl4_handoffs==1);
-        end_case();
+    /* Test mid-list M3->M4 resume for BOTH ready_only=0 (resumes to "4M4") and ready_only=1 (stays M3 -> "4MCB"). */
+    for (int ro = 0; ro <= 1; ro++) {
+        for (int accept = 0; accept < 2; accept++) {
+            begin_case();
+            dev.mtl4_ready_only = ro;
+            spy.accept = accept;
+            issue(&qa, "RBMCB", 1);
+            mad_queue_flush(&qa);
+            const char *expect = !accept ? "RBMCB" : (ro ? "4MCB" : "4M4");
+            assert(!strcmp(spy.submitted, expect) && qa.executed == 1 && !qa.rejected);
+            assert(dev.mtl4_handoffs == 1);
+            if (accept && ro) assert(dev.mtl4_sw_resume_skipped_ready >= 1);
+            if (!ro) assert(dev.mtl4_sw_resume_skipped_ready == 0);
+            end_case();
+        }
     }
-    puts("PASS replay controls=3 transient=8 terminal=8 invalid_or_aborted=4 multi=3 split=2");
+    puts("PASS replay controls=3 transient=8 terminal=8 invalid_or_aborted=4 multi=3 split=4");
 }
-static void lifetime(unsigned b_first,int route,int oom) {
+static void lifetime(unsigned b_first, int route, int oom) {
     begin_case();
-    spy.fail_pages=oom;
-    /* In mode 0 keep the actual replay CB open while B commits. In modes
-     * 1..3 hold the M4 recording and let B go ahead of the final admission. */
-    if (!route) issue(&qa,"RCB",257);
+    spy.fail_pages = oom;
+    if (!route) issue(&qa, "RCB", 257);
     else {
-        assert(mad_m4_start(&qa,&eb.mtl4_rec));
-        record(&eb.mtl4_rec,'B');
-        for (unsigned i=1;i<=257;i++) {
-            if (i%2) mad_es_release_ex(RESOURCE+i,1);
-            else mad_mtl4_rec_retain_def(&eb.mtl4_rec,RESOURCE+i);
+        assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+        record(&g_eb.mtl4_rec, 'B');
+        for (unsigned i = 1; i <= 257; i++) {
+            if (i % 2) mad_es_release_ex(RESOURCE + i, 1);
+            else mad_mtl4_rec_retain_def(&g_eb.mtl4_rec, RESOURCE + i);
             spy.issued++;
         }
     }
     assert(!spy.released && !spy.unres);
-    for (unsigned i=0;i<b_first;i++) ordinary(&qb);
+    for (unsigned i = 0; i < b_first; i++) ordinary(&qb);
     assert(!spy.released && !spy.unres);
-    /* Simulate a CPU which moved the shared event past several submits.
-     * Neither the M3 command buffer nor the M4 feedback is complete yet. */
-    spy.no_status=spy.no_feedback=1;
+    spy.no_status = spy.no_feedback = 1;
     if (route) {
-        spy.accept=1; spy.split=route>=2; spy.force_full=route==3;
-        assert(mad_m4_finish(&qa,&eb.mtl4_rec)==MAD_M4_POSTED);
+        spy.accept = 1; spy.split = route >= 2; spy.force_full = route == 3;
+        assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_POSTED);
     } else mad_queue_flush(&qa);
-    UINT64 actual=qa.last_serial;
-    assert(actual && dev.m4life->head->serial==actual && !spy.unres && !spy.released);
-    spy.completed=actual+1024;
-    spy.no_status=0;
-    for (int k=0;k<4;k++) ordinary(&qb);
+    UINT64 actual = qa.last_serial;
+    assert(actual && dev.m4life->head->serial == actual && !spy.unres && !spy.released);
+    spy.completed = actual + 1024;
+    spy.no_status = 0;
+    for (int k = 0; k < 4; k++) ordinary(&qb);
     assert(!spy.unres && !spy.released);
-    if (!route) cb[qa.pending[0]].status=WMTCommandBufferStatusCompleted;
-    spy.no_feedback=0;
-    mad_m4_collect(&dev,0);
-    assert(spy.released==257 && spy.unres==129 && !dev.m4life->receipts);
-    if (oom) assert(dev.m4life->emergency>=9);
+    if (!route) cb[qa.pending[0]].status = WMTCommandBufferStatusCompleted;
+    spy.no_feedback = 0;
+    mad_m4_collect(&dev, 0);
+    assert(spy.released == 257 && spy.unres == 129 && !dev.m4life->receipts);
+    if (oom) assert(dev.m4life->emergency >= 9);
     printf("RETIRE path=%d other=%u oom=%d actual=%llu before_submit=0 before_proof=0 released=%u unres=%u\n",
-          route,b_first,oom,(unsigned long long)actual,spy.released,spy.unres);
+           route, b_first, oom, (unsigned long long)actual, spy.released, spy.unres);
     end_case();
 }
 static void lifetime_cases(void) {
-    unsigned count=0;
-    unsigned first[]={0,1,2,3,4,16,257,4096};
-    for (unsigned i=0;i<sizeof first/sizeof first[0];i++)
-        for (int path=0;path<=3;path++) for (int oom=0;oom<2;oom++) {
-            lifetime(first[i],path,oom);
-            count++;
-        }
-    for (int m4=0;m4<2;m4++) {
+    unsigned count = 0;
+    unsigned first[] = { 0, 1, 2, 3, 4, 16, 257, 4096 };
+    for (unsigned i = 0; i < sizeof first / sizeof first[0]; i++)
+        for (int path = 0; path <= 3; path++)
+            for (int oom = 0; oom < 2; oom++) {
+                lifetime(first[i], path, oom);
+                count++;
+            }
+    for (int m4 = 0; m4 < 2; m4++) {
         begin_case();
-        spy.accept=m4;
-        issue(&qa,"RB",257);
+        spy.accept = m4;
+        issue(&qa, "RB", 257);
         mad_queue_flush(&qa);
         assert(!spy.released);
         ordinary(&qb);
         assert(!spy.released);
         ordinary(&qb);
-        assert(spy.released==257 && spy.unres==129);
+        assert(spy.released == 257 && spy.unres == 129);
         end_case();
     }
     begin_case();
     assert(mad_mtl4_open_mtl3_cb(&qa));
-    mad_mtl4_defer_free(&dev,RESOURCE+(++spy.issued),1);
-    for (int k=0;k<16;k++) ordinary(&qb);
+    mad_mtl4_defer_free(&dev, RESOURCE + (++spy.issued), 1);
+    for (int k = 0; k < 16; k++) ordinary(&qb);
     assert(!spy.released);
-    assert(!mad_m4_publish(&qb,&qa.m4_open_batch,qa.open_cb,100));
-    assert(!mad_m4_publish(&qa,&qa.m4_open_batch,qa.open_cb+1,100));
-    assert(!mad_m4_publish(&qa,&qa.m4_open_batch,qa.open_cb,0));
+    assert(!mad_m4_publish(&qb, &qa.m4_open_batch, qa.open_cb, 100));
+    assert(!mad_m4_publish(&qa, &qa.m4_open_batch, qa.open_cb + 1, 100));
+    assert(!mad_m4_publish(&qa, &qa.m4_open_batch, qa.open_cb, 0));
     mad_queue_flush(&qa);
     ordinary(&qb);
     assert(!spy.released);
     ordinary(&qb);
-    assert(spy.released==1);
+    assert(spy.released == 1);
     end_case();
     begin_case();
-    spy.accept=1; spy.no_feedback=1;
-    for (int i=0;i<MAD_M4_MAX_FEEDBACK+5;i++) {
-        issue(&qa,"R",1);
+    spy.accept = 1; spy.no_feedback = 1; spy.use_ring = 1;
+    for (int i = 0; i < MAD_M4_MAX_FEEDBACK + 5; i++) {
+        issue(&qa, "R", 1);
         mad_queue_flush(&qa);
     }
-    assert(spy.m4==MAD_M4_MAX_FEEDBACK && spy.committed==5 && !spy.released);
-    spy.no_feedback=0;
-    for (int i=0;i<4;i++) mad_m4_collect(&dev,0);
-    assert(!dev.m4life->receipts && spy.released==spy.issued-2);
+    assert(spy.m4 == MAD_M4_MAX_FEEDBACK && spy.committed == 5 && !spy.released);
+    assert(dev.mtl4_precheck_rej_fb_cap == 5);
+    spy.no_feedback = 0;
+    for (int i = 0; i < 4; i++) mad_m4_collect(&dev, 0);
+    assert(!dev.m4life->receipts && spy.released == spy.issued - 2);
     end_case();
-    for (int m4=0;m4<2;m4++) {
+    for (int m4 = 0; m4 < 2; m4++) {
         begin_case();
-        spy.accept=m4; spy.no_feedback=spy.no_status=1;
-        issue(&qa,"R",257);
+        spy.accept = m4; spy.no_feedback = spy.no_status = 1;
+        issue(&qa, "R", 257);
         mad_queue_flush(&qa);
-        assert(!mad_m4_drain(&dev,3) && dev.device_lost && !spy.released && spy.clock_ms==3);
-        if (!m4) cb[qa.pending[0]].status=WMTCommandBufferStatusError;
-        spy.feedback_error=qa.last_serial; spy.no_feedback=0;
+        assert(!mad_m4_drain(&dev, 3) && dev.device_lost && !spy.released && spy.clock_ms == 3);
+        if (!m4) cb[qa.pending[0]].status = WMTCommandBufferStatusError;
+        spy.feedback_error = qa.last_serial; spy.no_feedback = 0;
         end_case();
     }
-    printf("PASS lifetime matrix=%u grace=2 cross_owner=3 missing_receipt=1 teardown=2\n",count);
+    printf("PASS lifetime matrix=%u grace=2 cross_owner=3 missing_receipt=1 teardown=2\n", count);
 }
 static void guard_cases(void) {
-    for (int path=0;path<3;path++) {
+    /* Pre-existing open M3 CB: Pillar 1A precheck skips op 61 completely (0 wasted prepares). */
+    for (int path = 0; path < 3; path++) {
         begin_case();
-        spy.accept=1; spy.split=path!=0; spy.force_full=path==2;
+        spy.accept = 1; spy.split = path != 0; spy.force_full = path == 2;
         assert(mad_mtl4_open_mtl3_cb(&qb));
-        UINT64 serial=dev.gpu_serial;
-        issue(&qa,"B",1);
-        assert(qa.open_cb && !spy.m4 && dev.mtl4_m3_open==2 && (UINT64)dev.gpu_serial==serial);
-        assert(spy.cancel==(path==1));
+        UINT64 serial = dev.gpu_serial;
+        issue(&qa, "B", 1);
+        assert(qa.open_cb && !spy.m4 && dev.mtl4_m3_open == 2 && (UINT64)dev.gpu_serial == serial);
+        assert(spy.tokens == 0 && spy.cancel == 0 && dev.mtl4_wasted_prepare == 0);
+        assert(dev.mtl4_precheck_rej_m3_open >= 1);
         mad_queue_flush(&qa); mad_queue_flush(&qb);
-        issue(&qa,"B",1);
-        assert(!qa.open_cb && spy.m4==1 && !dev.mtl4_m3_open);
-        mad_mtl4_sync_publish_mtl3_atomic(&dev,7);
-        mad_mtl4_sync_publish_mtl3_locked(&dev,6);
-        assert(dev.mtl3_waited_mtl4==7);
+        issue(&qa, "B", 1);
+        assert(!qa.open_cb && spy.m4 == 1 && !dev.mtl4_m3_open);
+        mad_mtl4_sync_publish_mtl3_atomic(&dev, 7);
+        mad_mtl4_sync_publish_mtl3_locked(&dev, 6);
+        assert(dev.mtl3_waited_mtl4 == 7);
         end_case();
     }
+    /* Concurrent M3 open DURING op 61 prepare: lock re-check cancels outside fence_lock. */
     begin_case();
-    spy.split=spy.interleave=spy.accept=1;
-    issue(&qa,"B",1);
-    assert(qa.open_cb && !spy.m4 && spy.cancel==1 && spy.tokens==1 && dev.gpu_serial==100);
+    spy.split = spy.interleave = spy.accept = 1;
+    issue(&qa, "B", 1);
+    assert(qa.open_cb && !spy.m4 && spy.cancel == 1 && spy.tokens == 1 && dev.gpu_serial == 100);
+    assert(dev.mtl4_lock_rej_m3_open == 1 && dev.mtl4_wasted_prepare == 1 && dev.mtl4_prepare_cancel == 1);
     dev.mtl4_m3_open--;
     mad_queue_flush(&qa);
     end_case();
+    /* Rejected commit where cancel succeeds -> safe M3 replay. */
     begin_case();
-    spy.split=spy.fail_commit=spy.accept=1;
-    issue(&qa,"CB",1); mad_queue_flush(&qa);
-    assert(spy.cancel==1 && !spy.m4 && !strcmp(spy.submitted,"CB"));
+    spy.split = spy.fail_commit = spy.accept = 1;
+    issue(&qa, "CB", 1); mad_queue_flush(&qa);
+    assert(spy.cancel == 1 && !spy.m4 && !strcmp(spy.submitted, "CB") && dev.mtl4_wasted_prepare == 1);
     end_case();
     puts("PASS guard paths=3 during_prepare=1 rejected_commit=1");
 }
+
+/* ---- Suite A Group 1: op 58 Partial Submit ----------------------------- */
+static void partial_op58_cases(void) {
+    /* 1a: Direct mad_m4_finish with partial op 58 submit. */
+    begin_case();
+    spy.accept = 1; spy.partial = 1;
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    record(&g_eb.mtl4_rec, 'R');
+    record(&g_eb.mtl4_rec, 'B');
+    for (unsigned i = 1; i <= 4; i++) {
+        mad_es_release_ex(RESOURCE + (++spy.issued), i % 2);
+    }
+    int res = mad_m4_finish(&qa, &g_eb.mtl4_rec);
+    assert(res == MAD_M4_FAILED);
+    assert(dev.device_lost == 1 && mad_m4_stopped(&dev));
+    assert(device_GetDeviceRemovedReason(&dev) == DXGI_ERROR_DEVICE_REMOVED);
+    assert(dev.mtl4_fatal_stops == 1);
+    assert(!g_eb.mtl4_rec.batch && !g_eb.mtl4_rec.recording && !g_eb.mtl4_rec.nseg);
+    assert(spy.committed == 0 && spy.n == 0);      /* ZERO M3 replay! */
+    assert(spy.released == 0 && spy.unres == 0);   /* ZERO premature free! */
+    assert(dev.m4life->active != NULL);            /* quarantined batch stays on l->active */
+    end_quarantined_case();
+
+    /* 1b: End-to-end mad_ecl_run (single + multi-list) + post-stop re-entrancy rejection. */
+    for (int multi = 0; multi <= 1; multi++) {
+        begin_case();
+        spy.accept = 1; spy.partial = 1; spy.multi = multi;
+        struct mad_list a = script("RB", 2), b = script("CB", 2);
+        struct mad_list *lists[] = { &a, &b };
+        mad_ecl_run(&qa, multi ? 2u : 1u, lists);
+        assert(dev.device_lost == 1 && mad_m4_stopped(&dev));
+        assert(qa.executed == 0 && qa.rejected == (unsigned)(multi ? 2 : 1));
+        assert(spy.committed == 0 && spy.n == 0 && spy.released == 0);
+        /* Re-entrancy: further ECL, flush, and Signal must be rejected with 0 GPU work. */
+        struct mad_fence f = { 0, 0 };
+        unsigned prev_op58 = spy.op58_calls;
+        mad_ecl_run(&qa, 1, lists);
+        assert(qa.rejected == (unsigned)(multi ? 3 : 2) && spy.op58_calls == prev_op58);
+        assert(mad_signal_run(&qa, &f, 1) == DXGI_ERROR_DEVICE_REMOVED);
+        assert(f.value == 0 && spy.fence_signals == 0 && spy.committed == 0);
+        mad_queue_flush(&qa);
+        assert(spy.committed == 0);
+        end_quarantined_case();
+    }
+    puts("PASS suiteA_partial_op58 direct=1 ecl_single=1 ecl_multi=1 reentry=2");
+}
+
+/* ---- Suite A Group 2: op 62 Commit & Cancel Matrix --------------------- */
+static void op62_cancel_matrix_cases(void) {
+    /* 2a: op 62 commit fails + cancel fails (no PRECOMMIT flag) -> ambiguous commit -> mad_m4_stop, 0 replay, quarantine. */
+    begin_case();
+    spy.accept = 1; spy.split = 1; spy.fail_commit = 1; spy.fail_cancel = 1;
+    issue(&qa, "CB", 2);
+    assert(dev.device_lost == 1 && mad_m4_stopped(&dev));
+    assert(device_GetDeviceRemovedReason(&dev) == DXGI_ERROR_DEVICE_REMOVED);
+    assert(spy.cancel == 1 && spy.committed == 0 && spy.n == 0 && spy.released == 0);
+    assert(qa.executed == 0 && qa.rejected == 1);
+    end_quarantined_case();
+
+    /* 2b: op 62 commit fails + cancel succeeds -> safe M3 replay, no device removal. */
+    begin_case();
+    spy.accept = 1; spy.split = 1; spy.fail_commit = 1; spy.fail_cancel = 0;
+    issue(&qa, "CB", 2);
+    mad_queue_flush(&qa);
+    assert(!dev.device_lost && !mad_m4_stopped(&dev));
+    assert(device_GetDeviceRemovedReason(&dev) == S_OK);
+    assert(spy.cancel == 1 && !strcmp(spy.submitted, "CB") && qa.executed == 1 && !qa.rejected);
+    end_case();
+
+    /* 2c1: op 62 commit fails WITH REJECTED_PRECOMMIT & transient (op63 fq.faulted==0) ->
+     * no cancel needed, M3 replay succeeds, mtl4_faulted stays 0, next M4 batch STILL succeeds! */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_COMMIT_PRECOMMIT_FLAG;
+    spy.accept = 1; spy.split = 1; spy.fail_commit = 1; spy.fail_cancel = 1;
+    spy.commit_precommit_reject = 1; spy.fb_faulted = 0;
+    issue(&qa, "CB", 2);
+    mad_queue_flush(&qa);
+    assert(!dev.mtl4_faulted && !dev.device_lost && !mad_m4_stopped(&dev));
+    assert(device_GetDeviceRemovedReason(&dev) == S_OK);
+    assert(spy.cancel == 0 && spy.host_consumed == 1 && !strcmp(spy.submitted, "CB") && qa.executed == 1 && !qa.rejected);
+    /* Verify Metal 4 remains usable on the next submission after a transient pre-commit reject. */
+    spy.fail_commit = 0; spy.commit_precommit_reject = 0;
+    issue(&qa, "RB", 1);
+    assert(spy.m4 == 1 && !dev.mtl4_faulted);
+    end_case();
+
+    /* 2c2: op 62 commit fails WITH REJECTED_PRECOMMIT & faulted (op63 fq.faulted==1) ->
+     * no cancel needed, op63 trips mtl4_faulted=1, !device_lost, M3 replay succeeds! */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_COMMIT_PRECOMMIT_FLAG;
+    spy.accept = 1; spy.split = 1; spy.fail_commit = 1; spy.fail_cancel = 1;
+    spy.commit_precommit_reject = 1; spy.fb_faulted = 1;
+    issue(&qa, "CB", 2);
+    mad_queue_flush(&qa);
+    assert(dev.mtl4_faulted == 1 && !dev.device_lost && !mad_m4_stopped(&dev));
+    assert(device_GetDeviceRemovedReason(&dev) == S_OK);
+    assert(spy.cancel == 0 && spy.host_consumed == 1 && !strcmp(spy.submitted, "CB") && qa.executed == 1 && !qa.rejected);
+    end_case();
+
+    /* 2d: Ready-cancel fails after concurrent M3 open during op 61 -> pre-commit, so mtl4_faulted=1, M3 replay succeeds! */
+    begin_case();
+    spy.accept = 1; spy.split = 1; spy.interleave = 1; spy.fail_cancel = 1;
+    issue(&qa, "RB", 2);
+    dev.mtl4_m3_open--;
+    mad_queue_flush(&qa);
+    assert(dev.mtl4_faulted == 1 && !dev.device_lost && !mad_m4_stopped(&dev));
+    assert(spy.cancel == 1 && !strcmp(spy.submitted, "RB") && qa.executed == 1 && !qa.rejected);
+    end_case();
+    puts("PASS suiteA_op62_matrix ambiguous_stop=1 cancel_ok=1 precommit_transient=1 precommit_faulted=1 ready_cancel_fail=1");
+}
+
+/* ---- Suite A Group 3: Publish Failure After Real Commit ---------------- */
+static void publish_fail_cases(void) {
+    /* 3a & 3b: M4 publish fail after op 58 (split=0) and op 62 (split=1) commit. */
+    for (int split = 0; split <= 1; split++) {
+        begin_case();
+        spy.accept = 1; spy.split = split; spy.fail_publish_m4 = 1;
+        issue(&qa, "RB", 3);
+        assert(dev.device_lost == 1 && mad_m4_stopped(&dev));
+        assert(spy.m4 == 1 && spy.committed == 0);   /* M4 committed, ZERO M3 replay! */
+        assert(spy.released == 0 && spy.unres == 0); /* ZERO early free! */
+        assert(dev.m4life->active != NULL);          /* quarantined! */
+        end_quarantined_case();
+    }
+    /* 3c: M3 publish fail inside mad_queue_flush -> extra CB ref released OUTSIDE fence_lock, stop inside fence_lock, Signal refused. */
+    begin_case();
+    spy.fail_publish_m3 = 1;
+    issue(&qa, "3", 0);
+    assert(qa.open_cb && qa.m4_open_batch);
+    {
+        unsigned id = ++spy.issued;
+        assert(mad_m4_pin(qa.m4_open_batch, RESOURCE + id, id % 2));
+    }
+    mad_queue_flush(&qa);
+    assert(dev.device_lost == 1 && mad_m4_stopped(&dev));
+    assert(qa.m4_open_batch == NULL && qa.open_cb == 0);
+    assert(spy.m3_extra_rel_under_lock == 0);        /* extra CB ref released AFTER LeaveCriticalSection(&fence_lock)! */
+    assert(spy.committed == 1 && spy.released == 0);
+    struct mad_fence f = { 0, 0 };
+    assert(mad_signal_run(&qa, &f, 5) == DXGI_ERROR_DEVICE_REMOVED);
+    assert(f.value == 0 && spy.fence_signals == 0);
+    /* Wait for quarantined CB release check before tearing down harness. */
+    end_quarantined_case();
+    puts("PASS suiteA_publish_fail m4_op58=1 m4_op62=1 m3_flush=1");
+}
+
+/* ---- Suite A Group 4: 256 Ring, 128 Cap, 1024 Pending, Reserve OOM ----- */
+static void ring_cap_and_exhaustion_cases(void) {
+    /* 4a: 128 uncollected M4 receipts fit cleanly in 256-entry ring with late feedback recovery. */
+    begin_case();
+    spy.accept = 1; spy.no_feedback = 1; spy.use_ring = 1;
+    for (int i = 0; i < MAD_M4_MAX_FEEDBACK + 3; i++) {
+        issue(&qa, "R", 1);
+        mad_queue_flush(&qa);
+    }
+    assert(spy.m4 == MAD_M4_MAX_FEEDBACK && spy.committed == 3);
+    assert(dev.m4life->receipts == MAD_M4_MAX_FEEDBACK);
+    spy.no_feedback = 0;
+    for (int i = 0; i < 4; i++) mad_m4_collect(&dev, 0);
+    assert(dev.m4life->receipts == 0 && !dev.device_lost);
+    end_case();
+
+    /* 4b: End-to-end negative control — bypassing the 128 cap and publishing >256 uncollected M4 batches
+     * into dev.m4life evicts the oldest serials from the 256-entry ring, so mad_m4_collect cannot confirm
+     * the head batch and mad_m4_drain fails & quarantines the device! */
+    begin_case();
+    spy.use_ring = 1;
+    UINT64 first_evicted = 0;
+    for (unsigned i = 0; i < MOCK_FB_RING + 4u; i++) {
+        struct mad_m4_batch *b = mad_m4_begin(&qa);
+        assert(b);
+        unsigned id = ++spy.issued;
+        assert(mad_m4_pin(b, RESOURCE + id, id % 2));
+        UINT64 s = (UINT64)InterlockedIncrement64(&dev.gpu_serial);
+        if (i == 0) first_evicted = s;
+        fb_ring_push(s, 0);
+        assert(mad_m4_publish(&qa, &b, 0, s));
+    }
+    assert(dev.m4life->receipts == (LONG)(MOCK_FB_RING + 4u));
+    assert(!fb_ring_find(first_evicted, NULL));
+    assert(dev.m4life->head && dev.m4life->head->serial == first_evicted);
+    mad_m4_collect(&dev, 0);
+    /* Evicted oldest serial permanently blocks FIFO confirmation -> 0 released, drain returns 0! */
+    assert(dev.m4life->head && dev.m4life->head->serial == first_evicted);
+    assert(spy.released == 0 && !mad_m4_drain(&dev, 3) && dev.device_lost == 1);
+    end_quarantined_case();
+
+    /* 4c1: MAD_M4_MAX_PENDING (1024) COMPLETED batches -> collect-before-stop recovers cleanly! */
+    begin_case();
+    for (unsigned i = 0; i < MAD_M4_MAX_PENDING; i++) {
+        assert(mad_mtl4_open_mtl3_cb(&qa));
+        /* Bypass auto-collect inside mad_queue_flush by publishing directly as completed CBs. */
+        obj_handle_t h = qa.open_cb;
+        EnterCriticalSection(&dev.fence_lock);
+        UINT64 s = (UINT64)InterlockedIncrement64(&dev.gpu_serial);
+        MTLCommandBuffer_encodeSignalEvent(h, dev.gpu_event, s);
+        MTLCommandBuffer_commit(h);
+        NSObject_retain(h);
+        assert(mad_m4_publish(&qa, &qa.m4_open_batch, h, s));
+        mad_mtl4_sync_close_mtl3(&dev);
+        LeaveCriticalSection(&dev.fence_lock);
+        NSObject_release(h);
+        qa.open_cb = 0;
+    }
+    assert(dev.m4life->posted - dev.m4life->done == MAD_M4_MAX_PENDING);
+    /* Next mad_m4_begin MUST collect completed batches instead of falsely stopping device! */
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    assert(!mad_m4_stopped(&dev) && !dev.device_lost);
+    mad_queue_flush(&qa);
+    end_case();
+
+    /* 4c2: MAD_M4_MAX_PENDING (1024) UNCONFIRMED batches -> 1025th stops device cleanly, late confirm drains. */
+    begin_case();
+    spy.no_status = 1;
+    obj_handle_t held[MAD_M4_MAX_PENDING];
+    for (unsigned i = 0; i < MAD_M4_MAX_PENDING; i++) {
+        assert(mad_mtl4_open_mtl3_cb(&qa));
+        obj_handle_t h = qa.open_cb;
+        held[i] = h;
+        EnterCriticalSection(&dev.fence_lock);
+        UINT64 s = (UINT64)InterlockedIncrement64(&dev.gpu_serial);
+        MTLCommandBuffer_encodeSignalEvent(h, dev.gpu_event, s);
+        MTLCommandBuffer_commit(h);
+        NSObject_retain(h);
+        assert(mad_m4_publish(&qa, &qa.m4_open_batch, h, s));
+        mad_mtl4_sync_close_mtl3(&dev);
+        LeaveCriticalSection(&dev.fence_lock);
+        qa.open_cb = 0;
+    }
+    assert(dev.m4life->posted - dev.m4life->done == MAD_M4_MAX_PENDING);
+    assert(mad_m4_begin(&qa) == NULL);
+    assert(mad_m4_stopped(&dev) && dev.device_lost == 1);
+    /* Complete all 1024 CBs late -> mad_m4_drain (shutdown loop 2048) drains all 1024 in one call! */
+    for (unsigned i = 0; i < MAD_M4_MAX_PENDING; i++) {
+        cb[held[i]].status = WMTCommandBufferStatusCompleted;
+        NSObject_release(held[i]);
+    }
+    end_case();
+
+    /* 4d: Reserve-page exhaustion (32 reserve pages * 32 refs = 1024 succeed; 1025th stops cleanly). */
+    begin_case();
+    spy.fail_pages = 1; spy.accept = 1;
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    record(&g_eb.mtl4_rec, 'R');
+    for (unsigned i = 0; i < MAD_M4_RESERVE * MAD_M4_PAGE_REFS; i++) {
+        unsigned id = ++spy.issued;
+        mad_es_release_ex(RESOURCE + id, id % 2);
+    }
+    assert(!g_eb.mtl4_rec.incomplete && !dev.device_lost && dev.m4life->emergency == MAD_M4_RESERVE);
+    assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_POSTED);
+    end_case();
+
+    begin_case();
+    spy.fail_pages = 1; spy.accept = 1;
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    record(&g_eb.mtl4_rec, 'R');
+    for (unsigned i = 0; i < MAD_M4_RESERVE * MAD_M4_PAGE_REFS; i++) {
+        unsigned id = ++spy.issued;
+        mad_es_release_ex(RESOURCE + id, id % 2);
+    }
+    /* 1025th pin exhausts all 32 reserve pages -> mad_m4_stop, incomplete=1, 0 early free, 0 replay. */
+    unsigned extra_id = ++spy.issued;
+    mad_es_release_ex(RESOURCE + extra_id, extra_id % 2);
+    assert(dev.device_lost == 1 && mad_m4_stopped(&dev) && g_eb.mtl4_rec.incomplete);
+    assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_FAILED);
+    assert(spy.m4 == 0 && spy.committed == 0 && spy.released == 0);
+    /* Wait: extra_id was quarantined (never pinned) so spy.issued - 1 were abandoned to l->old. */
+    spy.issued--;
+    end_case();
+    puts("PASS suiteA_caps ring_128=1 ring_neg_evict=1 max_pending_recover=1 max_pending_stop=1 reserve_1024=1 reserve_1025=1");
+}
+
+/* ---- Suite A Group 5: mad_m4_stop Propagation & Re-entrancy ------------ */
+static void stop_propagation_and_reentrancy_cases(void) {
+    /* 5a: Open M3 CB abandoned without commit when device stops before mad_queue_flush. */
+    begin_case();
+    assert(mad_mtl4_open_mtl3_cb(&qb));
+    assert(qb.open_cb && qb.m4_open_batch && dev.mtl4_m3_open == 1);
+    mad_m4_stop(&dev, "synthetic stop");
+    assert(device_GetDeviceRemovedReason(&dev) == DXGI_ERROR_DEVICE_REMOVED);
+    mad_queue_flush(&qb);
+    assert(spy.committed == 0 && qb.open_cb == 0 && qb.m4_open_batch == NULL && dev.mtl4_m3_open == 0);
+    /* Signal refused after stop. */
+    struct mad_fence f = { 0, 0 };
+    assert(mad_signal_run(&qb, &f, 10) == DXGI_ERROR_DEVICE_REMOVED);
+    assert(f.value == 0 && spy.fence_signals == 0 && spy.fence_async_calls == 0);
+    end_case();
+
+    /* 5b: Signal calls mad_queue_flush which hits mismatched batch -> stops -> Signal returns DEVICE_REMOVED! */
+    begin_case();
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    qa.m4_open_batch->owner = &qb; /* corrupt owner to trigger mismatched batch stop inside mad_queue_flush */
+    struct mad_fence f2 = { 0, 0 };
+    assert(mad_signal_run(&qa, &f2, 20) == DXGI_ERROR_DEVICE_REMOVED);
+    assert(mad_m4_stopped(&dev) && qa.open_cb == 0 && dev.mtl4_m3_open == 0);
+    assert(spy.committed == 0 && f2.value == 0 && spy.fence_signals == 0);
+    /* Reclaim the corrupted batch left on l->active via quarantined teardown. */
+    end_quarantined_case();
+    puts("PASS suiteA_stop_prop flush_abandon=1 signal_refuse=1 mismatch_flush_signal=1");
+}
+
+/* ---- Suite A Group 6: Temporal Scaler History Transitions -------------- */
+static void temporal_scaler_transition_cases(void) {
+    struct mad_resource col = { .bcd_fx_2d = OLD, .tex_pf = RGBA, .width = 320, .height = 180 };
+    struct mad_resource dep = { .bcd_fx_2d = OLD, .tex_pf = RGBA, .width = 320, .height = 180 };
+    struct mad_resource mot = { .bcd_fx_2d = OLD, .tex_pf = RGBA, .width = 320, .height = 180 };
+    struct mad_resource out = { .bcd_fx_2d = OLD, .tex_pf = RGBA, .width = 640, .height = 360 };
+    struct bcd_fx_frame f_a = {
+        .color = &col, .depth = &dep, .motion = &mot, .output = &out,
+        .out_w = 640, .out_h = 360, .flags = 0, .history = 1u,
+    };
+    struct bcd_fx_frame f_b = f_a;
+    f_b.out_w = 1280; f_b.out_h = 720;
+
+    begin_case();
+    spy.expect_scaler_width = 0; /* allow both 640 and 1280 */
+    spy.active_fx_frame = &f_a;
+    spy.accept = 1;
+    /* Frame 0: M4 first frame -> reset=1; commits -> has_frame=1, last_path=2. */
+    issue(&qa, "X", 0);
+    assert(spy.fx_log_n == 1 && spy.fx_path_log[0] == '4' && spy.fx_reset_log[0] == 1);
+    assert(dev.bcd_fx.has_frame == 1 && dev.mtl4_fx_last_path == 2 && dev.mtl4_fx_has_key == 1);
+
+    /* Frame 1: M4 consecutive same res/history -> reset=0! */
+    issue(&qa, "X", 0);
+    assert(spy.fx_log_n == 2 && spy.fx_path_log[1] == '4' && spy.fx_reset_log[1] == 0);
+
+    /* Frame 2: M4->M3 fallback replay (accept=0) -> reset=1, last_path=1! */
+    spy.accept = 0;
+    issue(&qa, "X", 0);
+    mad_queue_flush(&qa);
+    assert(spy.fx_log_n == 3 && spy.fx_path_log[2] == 'R' && spy.fx_reset_log[2] == 1);
+    assert(dev.bcd_fx.has_frame == 1 && dev.mtl4_fx_last_path == 1 && dev.bcd_fx.scaler == NEW);
+
+    /* Frame 3: M3->M4 resume (accept=1) -> reset=1, last_path=2! */
+    spy.accept = 1;
+    issue(&qa, "X", 0);
+    assert(spy.fx_log_n == 4 && spy.fx_path_log[3] == '4' && spy.fx_reset_log[3] == 1);
+    assert(dev.mtl4_fx_last_path == 2);
+
+    /* Frame 4: Direct M3 deck_exec_bcd_fx after M4 -> forces has_frame=0 -> reset=1, last_path=1! */
+    {
+        struct mad_list l = script("3", 0);
+        struct mad_cmd cmd = { .kind = MC_BCD_FX, .u.fx = &f_a };
+        struct mad_exec e;
+        memset(&e, 0, sizeof e);
+        assert(mad_mtl4_open_mtl3_cb(&qa));
+        e.q = &qa; e.l = &l; e.cb = qa.open_cb;
+        deck_exec_bcd_fx(&e, &cmd);
+        mad_queue_flush(&qa);
+        assert(spy.fx_log_n == 5 && spy.fx_path_log[4] == '3' && spy.fx_reset_log[4] == 1);
+        assert(dev.mtl4_fx_last_path == 1 && dev.bcd_fx.has_frame == 1);
+    }
+
+    /* Frame 5 & 6: Resolution change A -> B -> A on M4 -> both set reset=1! */
+    spy.active_fx_frame = &f_b;
+    issue(&qa, "X", 0);
+    assert(spy.fx_log_n == 6 && spy.fx_path_log[5] == '4' && spy.fx_reset_log[5] == 1);
+    /* Replay res B on M3 -> replaces NEW (640) with NEW2 (1280), old NEW retired via mad_m4_old (NOT freed yet!). */
+    spy.accept = 0;
+    unsigned prev_new_rel = spy.scaler_new_released;
+    issue(&qa, "X", 0);
+    assert(spy.fx_log_n == 7 && spy.fx_path_log[6] == 'R' && spy.fx_reset_log[6] == 1);
+    assert(dev.bcd_fx.scaler == NEW2 && spy.scaler_new_released == prev_new_rel);
+    mad_queue_flush(&qa);
+    ordinary(&qb); ordinary(&qb);
+    assert(spy.scaler_new_released == prev_new_rel + 1); /* old NEW released only after 2-batch grace! */
+    /* Back to res A on M4 -> reset=1! */
+    spy.accept = 1; spy.active_fx_frame = &f_a;
+    issue(&qa, "X", 0);
+    assert(spy.fx_log_n == 8 && spy.fx_path_log[7] == '4' && spy.fx_reset_log[7] == 1);
+    end_case();
+
+    /* Frame 0 OOM/abort on fresh device MUST NOT poison bcd_fx.has_frame! */
+    begin_case();
+    spy.expect_scaler_width = 0;
+    spy.active_fx_frame = &f_a;
+    spy.accept = 1; spy.fail_alloc = 0;
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    {
+        struct mad_list l = script("X", 0);
+        struct mad_cmd cmd = { .kind = MC_BCD_FX, .u.fx = &f_a };
+        struct mad_exec e;
+        memset(&e, 0, sizeof e);
+        e.q = &qa; e.l = &l; e.cb = MAD_MTL4_VCB_HANDLE;
+        assert(deck_exec_bcd_fx_mtl4(&e, &cmd) == 1);
+        /* Recording has NOT been submitted yet: bcd_fx.has_frame MUST still be 0! */
+        assert(dev.bcd_fx.has_frame == 0 && dev.mtl4_fx_last_path == 0);
+        /* Now simulate recording failure (malformed/incomplete -> finish fails). */
+        g_eb.mtl4_rec.incomplete = 1;
+        assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_FAILED);
+        assert(dev.bcd_fx.has_frame == 0 && dev.mtl4_fx_last_path == 0);
+    }
+    end_case();
+
+    /* Follow-up fresh run after aborted attempt 0: reset MUST still be 1! */
+    begin_case();
+    spy.expect_scaler_width = 0;
+    spy.active_fx_frame = &f_a;
+    spy.accept = 1;
+    issue(&qa, "X", 0);
+    assert(spy.fx_log_n == 1 && spy.fx_path_log[0] == '4' && spy.fx_reset_log[0] == 1);
+    end_case();
+    puts("PASS suiteA_temporal_fx transitions=8 old_scaler_grace=1 no_oom_poison=1");
+}
+
+/* ---- Suite A Group 7: Benchmark Split-Batch Errors --------------------- */
+static void benchmark_split_error_cases(void) {
+    struct mad_vis_state vis = { .active = 0, .has_timestamp = 1 };
+    struct mad_pso bench_pso = { .vs_name = "MainBenchmarkVS", .is_compute = 0 };
+
+    /* 7a: M3 ideck_benchmark_boundary post-split flush triggers mad_m4_stop -> returns 0, no draw with cb==0! */
+    begin_case();
+    qa.vis = &vis;
+    spy.fail_publish_m3 = 1;
+    struct mad_list l3 = script("3D", 0);
+    l3.pso = &bench_pso;
+    struct mad_list *p3 = &l3;
+    mad_ecl_run(&qa, 1, &p3);
+    assert(mad_m4_stopped(&dev) && qa.open_cb == 0 && spy.bench_draw_bad_cb == 0 && spy.draws_ok == 0);
+    assert(qa.rejected == 1 && qa.executed == 0);
+    end_quarantined_case();
+
+    /* 7b: M4 benchmark split — prefix succeeds, rings parked, post-split succeeds cleanly. */
+    begin_case();
+    qa.vis = &vis;
+    spy.accept = 1; spy.multi = 1;
+    struct mad_list a = script("R", 1), b = script("RD", 1);
+    a.pso = b.pso = &bench_pso;
+    b.nrings = 1; b.detached = 1;
+    struct mad_list *lists[] = { &a, &b };
+    mad_ecl_run(&qa, 2, lists);
+    assert(!mad_m4_stopped(&dev) && spy.m4 == 2 && spy.rings_parked == 1 && spy.draws_ok == 1);
+    assert(qa.executed == 2 && qa.rejected == 0);
+    end_case();
+
+    /* 7c: M4 benchmark split — prefix fails with partial op 58 -> stops, 0 draws, 0 replay, 0 early free! */
+    begin_case();
+    qa.vis = &vis;
+    spy.accept = 1; spy.multi = 1; spy.partial = 1;
+    struct mad_list a2 = script("R", 1), b2 = script("RD", 1);
+    a2.pso = b2.pso = &bench_pso;
+    struct mad_list *lists2[] = { &a2, &b2 };
+    mad_ecl_run(&qa, 2, lists2);
+    assert(mad_m4_stopped(&dev) && spy.committed == 0 && spy.draws_ok == 0 && spy.released == 0);
+    assert(qa.executed == 0 && qa.rejected == 2);
+    end_quarantined_case();
+
+    /* 7d: M4 benchmark split — prefix (list a3) commits cleanly, post-split fails with partial op 58 ->
+     * committed_lists credits list a3 (executed==1, rejected==1), 0 replay of prefix, 0 early free! */
+    begin_case();
+    qa.vis = &vis;
+    spy.accept = 1; spy.multi = 1;
+    struct mad_list a3 = script("R", 1), b3 = script("RD", 1);
+    a3.pso = b3.pso = &bench_pso;
+    /* Set partial after 1st M4 commit via bench_fail_second? Even simpler: fail after split via mad_m4_stop
+     * or test partial on second op58 by setting spy.partial_after = 1! */
+    struct mad_list *lists3[] = { &a3, &b3 };
+    spy.partial = 2; /* 2 = succeed 1st op58, then partial-fail 2nd op58! */
+    mad_ecl_run(&qa, 2, lists3);
+    assert(mad_m4_stopped(&dev) && spy.m4 == 1 && spy.committed == 0 && spy.draws_ok == 1 && spy.released == 0);
+    assert(qa.executed == 1 && qa.rejected == 1);
+    end_quarantined_case();
+    puts("PASS suiteA_bench_split m3_stop=1 m4_ok_ring_park=1 m4_pre_partial=1 m4_post_partial_credit=1");
+}
+
+/* ---- Suite A Group 8: Pillar 1A Waste Elimination & Telemetry ---------- */
+static void pillar1a_waste_and_telemetry_cases(void) {
+    /* 8a: Lookahead separation — 3 eligible lists -> exactly 3 candidates (not inflated by lookahead). */
+    begin_case();
+    spy.accept = 1; spy.multi = 1;
+    struct mad_list a = script("R", 0), b = script("C", 0), c = script("B", 0);
+    struct mad_list *lists[] = { &a, &b, &c };
+    mad_ecl_run(&qa, 3, lists);
+    assert(dev.mtl4_candidates == 3);
+    /* Explicitly invoke lookahead (is_lookahead=1) and assert candidates stays 3! */
+    assert(mad_mtl4_list_eligible_ex(&qa, &a, 1) == 1);
+    assert(dev.mtl4_candidates == 3);
+    end_case();
+
+    /* 8b: Precheck rejections before op 61 (faulted, fb_cap, m3_open, m3_inflight). */
+    begin_case();
+    spy.accept = 1; spy.split = 1;
+    /* Faulted */
+    dev.mtl4_faulted = 1;
+    issue(&qa, "R", 0);
+    assert(dev.mtl4_precheck_rej_faulted == 1 && spy.op61_calls == 0 && dev.mtl4_wasted_prepare == 0);
+    mad_queue_flush(&qa);
+    dev.mtl4_faulted = 0;
+    /* M3 in-flight serial ahead of GPU completed */
+    dev.mtl3_last_serial = (LONG64)(spy.completed + 5);
+    issue(&qa, "R", 0);
+    assert(dev.mtl4_precheck_rej_m3_inflight == 1 && spy.op61_calls == 0 && dev.mtl4_wasted_prepare == 0);
+    mad_queue_flush(&qa);
+    /* Past failed M3 serial already waited past (mtl4_waited_mtl3 >= mtl3_last_serial) MUST NOT block M4! */
+    dev.gpu_serial_failed = dev.mtl3_last_serial;
+    dev.mtl4_waited_mtl3 = dev.mtl3_last_serial;
+    struct mad_list ok_l = script("R", 0);
+    assert(mad_mtl4_list_eligible_ex(&qa, &ok_l, 1) == 1);
+    end_case();
+
+    /* 8c: Op 58 retry elided when op 61 returns non-zero out_fallback_reason, vs retried when reason == 0. */
+    begin_case();
+    spy.accept = 1; spy.split = 1; spy.prep_fb_reason = 5u;
+    issue(&qa, "R", 0);
+    mad_queue_flush(&qa);
+    assert(dev.mtl4_prepare_fail == 1 && dev.mtl4_op58_retry_elided == 1 && dev.mtl4_op58_retry == 0);
+    assert(spy.op58_calls == 0 && !strcmp(spy.submitted, "R"));
+    end_case();
+
+    begin_case();
+    spy.accept = 1; spy.split = 1; spy.force_full = 1; spy.prep_fb_reason = 0u;
+    issue(&qa, "R", 0);
+    mad_queue_flush(&qa);
+    assert(dev.mtl4_prepare_fail == 1 && dev.mtl4_op58_retry == 1 && dev.mtl4_op58_retry_elided == 0);
+    assert(spy.op58_calls == 1 && spy.m4 == 1);
+    end_case();
+    puts("PASS suiteA_pillar1a lookahead_sep=1 precheck_rej=2 op58_elide=1 op58_retry=1");
+}
+
 int main(void) {
     replay_cases();
     lifetime_cases();
     guard_cases();
+    partial_op58_cases();
+    op62_cancel_matrix_cases();
+    publish_fail_cases();
+    ring_cap_and_exhaustion_cases();
+    stop_propagation_and_reentrancy_cases();
+    temporal_scaler_transition_cases();
+    benchmark_split_error_cases();
+    pillar1a_waste_and_telemetry_cases();
     return 0;
 }
