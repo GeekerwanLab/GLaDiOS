@@ -106,9 +106,14 @@ static void timeout_before_submit(id<MTLDevice> dev, int prepared) {
             .signal_event_handle = r.signal_event_handle, .signal_value = r.signal_value,
         };
         assert(deck_mtl4_execute_batch_impl(f.q, &r, &c.prepared_token) && c.prepared_token);
-        assert(!deck_mtl4_commit_prepared(f.q, &c));
+        assert(!deck_mtl4_commit_prepared_ex(f.q, &c));
+        assert((c.flags & DECK_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT) != 0);
+        /* Double-consume after pre-commit rejection MUST leave REJECTED_PRECOMMIT clear. */
+        assert(!deck_mtl4_commit_prepared_ex(f.q, &c));
+        assert((c.flags & DECK_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT) == 0);
         c.flags = DECK_MTL4_COMMIT_FLAG_CANCEL;
-        assert(!deck_mtl4_commit_prepared(f.q, &c));
+        assert(!deck_mtl4_commit_prepared_ex(f.q, &c));
+        assert((c.flags & DECK_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT) == 0);
         for (unsigned i = 0; i < f.q->slot_count; i++) assert(!f.q->slots[i].in_flight_serial);
     } else {
         assert(!deck_mtl4_execute_batch(f.q, &r));
@@ -195,6 +200,105 @@ static void shared_residency(id<MTLDevice> dev, int cancel) {
     deck_mtl4_queue_destroy(f.q);
 }
 
+static void precommit_flag_and_signal_only(id<MTLDevice> dev) {
+    /* 1. Verify capability bits advertised */
+    DeckMTL4Caps caps = {0};
+    deck_mtl4_query_caps(dev, DECK_MTL4_MODE_ON, &caps);
+    assert((caps.feature_flags & DECK_MTL4_FEAT_QUEUE_SIGNAL) != 0);
+    assert((caps.feature_flags & DECK_MTL4_FEAT_COMMIT_PRECOMMIT_FLAG) != 0);
+
+    /* 2. SIGNAL_ONLY succeeds with zero CB/serial/feedback overhead & rejects invalid args */
+    Fixture f = fixture(dev);
+    DeckMTL4CommitPreparedReq sig = {
+        .flags = DECK_MTL4_COMMIT_FLAG_SIGNAL_ONLY,
+        .signal_event_handle = DECK_MTL4_OBJ_HANDLE(f.out),
+        .signal_value = 9,
+    };
+    assert(deck_mtl4_commit_prepared_ex(f.q, &sig) == 1);
+    assert((sig.flags & DECK_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT) == 0);
+    assert([f.out waitUntilSignaledValue:9 timeoutMS:3000] && f.out.signaledValue == 9);
+    assert(f.q->next_serial == 0 && f.q->stats.batches_submitted == 0);
+    DeckMTL4FeedbackQuery fb = {0};
+    deck_mtl4_queue_get_feedback(f.q, &fb);
+    assert(fb.batches_completed == 0 && !fb.faulted);
+
+    /* Invalid SIGNAL_ONLY combinations must fail without signaling or setting REJECTED_PRECOMMIT */
+    DeckMTL4CommitPreparedReq bad = sig;
+    bad.prepared_token = 0x101u;
+    bad.flags = DECK_MTL4_COMMIT_FLAG_SIGNAL_ONLY | DECK_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT;
+    assert(deck_mtl4_commit_prepared_ex(f.q, &bad) == 0);
+    assert((bad.flags & DECK_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT) == 0);
+
+    bad = sig; bad.wait_value = 1;
+    assert(deck_mtl4_commit_prepared_ex(f.q, &bad) == 0);
+    bad = sig; bad.signal_value = 0;
+    assert(deck_mtl4_commit_prepared_ex(f.q, &bad) == 0);
+    bad = sig; bad.flags = DECK_MTL4_COMMIT_FLAG_SIGNAL_ONLY | DECK_MTL4_COMMIT_FLAG_CANCEL;
+    assert(deck_mtl4_commit_prepared_ex(f.q, &bad) == 0);
+
+    /* 3. Cancel MUST clear REJECTED_PRECOMMIT; faulted pre-commit MUST set it; double-consume MUST clear it */
+    DeckMTL4BatchReq r = request(&f, 0);
+    DeckMTL4CommitPreparedReq c1 = {0}, c2 = {0};
+    assert(deck_mtl4_execute_batch_impl(f.q, &r, &c1.prepared_token) && c1.prepared_token);
+    assert(deck_mtl4_execute_batch_impl(f.q, &r, &c2.prepared_token) && c2.prepared_token);
+    c1.flags = DECK_MTL4_COMMIT_FLAG_CANCEL | DECK_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT;
+    assert(deck_mtl4_commit_prepared_ex(f.q, &c1) == 1);
+    assert((c1.flags & DECK_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT) == 0);
+
+    /* Fault the queue before committing c2 */
+    deck_mtl4_host_fault(f.q->fb, DECK_MTL4_FB_QUEUE_FAULTED, 1);
+    assert(deck_mtl4_commit_prepared_ex(f.q, &c2) == 0);
+    assert((c2.flags & DECK_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT) != 0);
+    /* Second attempt (double-consume) must leave REJECTED_PRECOMMIT clear */
+    assert(deck_mtl4_commit_prepared_ex(f.q, &c2) == 0);
+    assert((c2.flags & DECK_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT) == 0);
+    /* Faulted queue MUST reject SIGNAL_ONLY without advancing event */
+    sig.signal_value = 10;
+    assert(deck_mtl4_commit_prepared_ex(f.q, &sig) == 0);
+    assert((sig.flags & DECK_MTL4_COMMIT_OUT_REJECTED_PRECOMMIT) == 0);
+    assert(f.out.signaledValue == 9);
+    deck_mtl4_queue_destroy(f.q);
+}
+
+static void out_of_pass_and_null_buffer_offset(id<MTLDevice> dev) {
+    Fixture f = fixture(dev);
+    /* Out-of-pass RENDER_DRAW must be rejected with INVALID_ARGS */
+    DeckMTL4CmdDraw badDraw = {
+        .hdr = {.op = DECK_MTL4_OP_RENDER_DRAW, .size = sizeof(badDraw)},
+        .primitive_type = MTLPrimitiveTypeTriangle, .vertex_count = 3, .instance_count = 1,
+    };
+    DeckMTL4BatchReq r = {
+        .cmds_ptr = (uintptr_t)&badDraw, .cmds_bytes = sizeof(badDraw),
+        .flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY,
+    };
+    assert(!deck_mtl4_execute_batch(f.q, &r));
+    assert(r.out_fallback_reason == DECK_MTL4_FB_INVALID_ARGS && r.out_unsupported_op == DECK_MTL4_OP_RENDER_DRAW);
+
+    /* Out-of-pass COMPUTE_DISPATCH must be rejected with INVALID_ARGS */
+    DeckMTL4CmdDispatch badDisp = {
+        .hdr = {.op = DECK_MTL4_OP_COMPUTE_DISPATCH, .size = sizeof(badDisp)},
+        .gx = 1, .gy = 1, .gz = 1,
+    };
+    r.cmds_ptr = (uintptr_t)&badDisp; r.cmds_bytes = sizeof(badDisp);
+    assert(!deck_mtl4_execute_batch(f.q, &r));
+    assert(r.out_fallback_reason == DECK_MTL4_FB_INVALID_ARGS && r.out_unsupported_op == DECK_MTL4_OP_COMPUTE_DISPATCH);
+
+    /* Null buffer with nonzero offset must bind address 0 cleanly */
+    struct {
+        DeckMTL4CmdSetBuffer sb;
+        DeckMTL4CmdFillBuffer fill;
+    } stream = {
+        .sb = {.hdr = {.op = DECK_MTL4_OP_COMPUTE_SET_BUFFER, .size = sizeof(stream.sb)},
+               .stage = DECK_MTL4_SHADER_COMPUTE, .index = 0, .buffer_handle = 0, .gpu_address = 0, .offset = 4096},
+        .fill = f.fill,
+    };
+    r = request(&f, DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE);
+    r.cmds_ptr = (uintptr_t)&stream; r.cmds_bytes = sizeof(stream);
+    assert(deck_mtl4_execute_batch(f.q, &r));
+    check_bytes(&f, 0x42);
+    deck_mtl4_queue_destroy(f.q);
+}
+
 int main(void) {
     @autoreleasepool {
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
@@ -204,6 +308,11 @@ int main(void) {
         assert(!deck_mtl4_valid_gpu_time(0, 1) && !deck_mtl4_valid_gpu_time(2, 1));
         assert(!deck_mtl4_valid_gpu_time(NAN, 1) && !deck_mtl4_valid_gpu_time(1, INFINITY));
         assert(!deck_mtl4_valid_gpu_time(1, 0x1p64 / 1e9));
+        assert(deck_mtl4_is_silent_stall(0, 1, 2500.0, 10.0));
+        assert(deck_mtl4_is_silent_stall(0, 0, 2500.0, -1.0));
+        assert(!deck_mtl4_is_silent_stall(0, 0, 1999.0, -1.0));
+        assert(!deck_mtl4_is_silent_stall(0, 1, 2500.0, 600.0));
+        assert(!deck_mtl4_is_silent_stall(1, 0, 5000.0, -1.0));
         timeout_after_submit(dev, DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE);
         timeout_after_submit(dev, DECK_MTL4_BATCH_FLAG_MEASURE_GPU);
         timeout_feedback(dev);
@@ -213,7 +322,9 @@ int main(void) {
             partial_submit(dev, i, DECK_MTL4_BATCH_FLAG_LOCAL_HANDOFF);
             shared_residency(dev, i);
         }
-        puts("PASS Metal 4 timeout, deferred release, producer guard, partial submission, residency and timestamps");
+        precommit_flag_and_signal_only(dev);
+        out_of_pass_and_null_buffer_offset(dev);
+        puts("PASS Metal 4 timeout, deferred release, producer guard, partial submission, residency, precommit/signal-only and timestamps");
     }
     return 0;
 }
