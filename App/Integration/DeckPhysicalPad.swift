@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+// The GeekerwanLab notice and permission apply to its original contributions.
 // Mapping adapted from BCD GamepadInput.swift. See THIRD-PARTY-NOTICES.md
 // for Russell Barton's controller work in thebcd69/bcd-games #46.
 #if !IDECK_PREVIEW
