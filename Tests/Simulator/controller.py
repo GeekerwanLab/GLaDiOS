@@ -348,12 +348,13 @@ def main():
         flags="-DeckMemoryStartup YES -DeckMemoryProfile unknown -ideck.memoryGuide.shownBuild previous")
     add("memory-granted","home.recent."+GAME,"down",end="home.library",
         flags="-DeckMemoryStartup YES -DeckMemoryProfile granted")
-    add("memory-guide","settings.memory.memoryGuide","a wait down a wait",section="memory",
-        flags="-DeckMemoryProfile missing",end="ideck.memory.mac",portrait=True)
+    # Open the directory explicitly. On portrait phones -DeckSection can hide it behind the detail.
+    add("memory-guide","settings.list.memory","right wait a wait down a wait",
+        flags="-DeckSettings YES -DeckMemoryProfile missing",end="ideck.memory.mac",portrait=True)
     add("memory-game","game.fix.memory","a wait down down a wait",
         flags="-DeckOpenID "+GAME+" -DeckMemoryProfile stripped",end="ideck.memory.windows")
-    add("memory-back","settings.memory.memoryGuide","a wait down down down a wait b wait",section="memory",
-        flags="-DeckMemoryProfile unknown",end="settings.memory.memoryGuide")
+    add("memory-back","settings.list.memory","right wait a wait down down down a wait b wait",
+        flags="-DeckSettings YES -DeckMemoryProfile unknown",end="settings.memory.memoryGuide")
     add("memory-quick","deck.quick.memory","a wait wait",flags="-DeckQuick YES -DeckMemoryProfile missing",
         end="settings.list.memory")
     add("play-bar","settings.controls.deckBar","a wait a wait down up",section="controls",end="settings.controls.deckBar")
@@ -463,7 +464,14 @@ def main():
                 verify(path[0]["prompt"]==prompts[name][1],path[0])
             if section and (name.startswith(("page-","start-","end-","vertical-")) or name=="portrait"):
                 verify(last.startswith("settings."+section+"."),ids)
-            if section:
+            memory_settings=name in ("memory-guide","memory-back")
+            if memory_settings:
+                _,_,width,height=report["viewport"]
+                verify(height>width if name=="memory-guide" else width>height,("orientation",report["viewport"]))
+                verify(ids[0]=="settings.list.memory" and path[0]["frame"],path[0])
+                stops=[s["id"] for s in path if s["key"]=="wait"]
+                verify(stops[:2]==["settings.memory.memoryGuide","ideck.memory.copy"],ids)
+            if section or memory_settings:
                 verify("settings.done" not in report["actions"],report["actions"])
             if name!="cpu-touch":visible(report,35 if name in {"library","sidebar","advanced","collection"} else 0)
             print("PASS",name,last,path[-1]["frame"],flush=True)
