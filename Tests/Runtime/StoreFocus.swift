@@ -115,6 +115,30 @@ extension DeckStore {
         step { pending.cancel(); Replies.send([42]) }
         expect(view.games.isEmpty,"Cancelled refresh replaced the results")
         expect(!view.loading && f.hasControl("store.browser"),"Cancelled refresh hid the browser indefinitely")
+        expect(!f.hasControl("store.retry"),"A confirmed empty response became an interrupted search")
+
+        // Only the newer pull is cancelled. The first request may finish on either side of it.
+        for oldFirst in [true,false] {
+            point("store.search")
+            submit("overlap")
+            let newer=Task { await view.fetch(view.revision,true) }
+            step()
+            if oldFirst { step { Replies.send([21,22]) } }
+            step { newer.cancel(); Replies.send([23],index:oldFirst ? 0 : 1) }
+            if !oldFirst { step { Replies.send([21,22]) } }
+            expect(!view.loading && !view.failure && view.games.isEmpty,"An obsolete response was published")
+            step { f.move(.down) }
+            bound("store.retry","Cancellation without a result left no retry action")
+            guard f.focused=="store.retry" else {continue}
+            step { f.press(.a) }
+            bound("store.search","Retry left the selection on a hidden action")
+            guard view.loading && Replies.pending.count==1 else {
+                expect(false,"Retry did not start exactly one request")
+                continue
+            }
+            step { Replies.send([24,25]) }
+            expect(view.games.map(\.id)==[24,25],"Retry did not recover the current search")
+        }
         submit("retry")
         step { Replies.fail() }
         point("store.retry")

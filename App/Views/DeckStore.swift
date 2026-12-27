@@ -17,7 +17,8 @@ struct DeckStore: View {
     @State private var submitted=""
     @State private var selected=DeckShelf.hot
     @State private var feed=DeckShowcase()
-    @State private var matches=[DeckOffer]()
+    // nil means the current submission has no response yet. A successful search can return [].
+    @State private var matches:[DeckOffer]?
     @State private var loading=true
     @State private var issue:DeckShopError?
     private var failure:Bool { issue != nil }
@@ -31,7 +32,9 @@ struct DeckStore: View {
     }
     private var filtering: Bool { !submitted.isEmpty }
     private var canClear: Bool { typing || !term.isEmpty || filtering }
-    private var games:[DeckOffer] { filtering ? matches : feed[selected] }
+    private var interruptedSearch:Bool { filtering && !loading && !failure && matches==nil }
+    private var canRetry:Bool { failure || interruptedSearch }
+    private var games:[DeckOffer] { filtering ? (matches ?? []) : feed[selected] }
     private var landscape: Bool { m.width > m.height }
     private var split: Bool { !landscape && !filtering && games.count>4 && !m.accessibility && width > 790 && !m.compact }
     private var columns:Int { landscape ? 2 : m.accessibility ? (m.upright ? 1 : 2) : max(2,min(5,Int((width+m.gap)/(m.upright ? 170 : 235)))) }
@@ -81,7 +84,7 @@ struct DeckStore: View {
             }
             .onDisappear { focus.removeNavigator("store.",owner:owner) }
         }
-        .task(id:revision) { await fetch(revision,revision > 0 && failure) }
+        .task(id:revision) { await fetch(revision,revision > 0 && canRetry) }
         .bcdGamePage($opening,from:"Store")
         .bcdCompatibility($review)
         .fullScreenCover(item:$web,onDismiss:restore) { destination in
@@ -149,7 +152,7 @@ struct DeckStore: View {
                 HStack(spacing:8) {
                     if filtering {
                         Text(verbatim:"“\(submitted)”").font(.headline).lineLimit(1)
-                        if !loading && !failure { Text("\(games.count) 项").foregroundStyle(DeckInk.muted).font(.subheadline) }
+                        if !loading && !canRetry { Text("\(games.count) 项").foregroundStyle(DeckInk.muted).font(.subheadline) }
                     } else {
                         ForEach(DeckShelf.allCases) { shelf in
                             let active=selected == shelf
@@ -185,16 +188,18 @@ struct DeckStore: View {
                 if loading {
                     Text("正在连接 Steam…").foregroundStyle(DeckInk.muted)
                 } else {
-                    Image(systemName:failure ? "wifi.exclamationmark" : "magnifyingglass")
-                        .font(.largeTitle).foregroundStyle(DeckInk.muted)
-                    Text(issue?.title ?? "没有找到相关游戏").font(.title3.bold())
+                    if !interruptedSearch {
+                        Image(systemName:failure ? "wifi.exclamationmark" : "magnifyingglass")
+                            .font(.largeTitle).foregroundStyle(DeckInk.muted)
+                        Text(issue?.title ?? "没有找到相关游戏").font(.title3.bold())
+                    }
                     if let issue {
                         Text(issue.detail)
                             .multilineTextAlignment(.center).font(.subheadline).foregroundStyle(DeckInk.muted)
                     }
                     let actions=m.stackActions ? AnyLayout(VStackLayout(spacing:12)) : AnyLayout(HStackLayout(spacing:12))
                     actions {
-                        if failure {
+                        if canRetry {
                             DeckAction(name:"重新载入",symbol:"arrow.clockwise",tone:.subdued,small:true) { revision &+= 1 }
                                 .bcdFocusable("store.retry") { revision &+= 1 }
                         }
@@ -265,7 +270,7 @@ struct DeckStore: View {
         typing=false
         term=q
         submitted=q
-        matches=[]
+        matches=nil
         loading=true
         issue=nil
         revision &+= 1
@@ -320,7 +325,7 @@ struct DeckStore: View {
         let valid:Bool
         switch id {
         case "store.clear":valid=canClear
-        case "store.retry":valid=games.isEmpty && !loading && failure
+        case "store.retry":valid=games.isEmpty && !loading && canRetry
         case "store.browser":valid=games.isEmpty && !loading
         case "store.all":valid = !games.isEmpty
         case _ where id.hasPrefix("store.category."):valid = !filtering
