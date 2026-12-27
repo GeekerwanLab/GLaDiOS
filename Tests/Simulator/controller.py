@@ -22,6 +22,8 @@ def menus(add):
             end=PANEL+end,portrait=portrait)
 
     add("card","home.recent."+GAME,"x wait",end="menu.item.play")
+    add("hero-details","home.recent."+GAME,"right wait up right a wait x wait",
+        flags="-DeckFactSample menus",end=PANEL+"group.display")
     add("card-return","home.recent."+GAME,"x wait down down a wait b wait",end="home.recent."+GAME)
     add("organize","game.organize","a wait down",flags=game,end="ideck.collection.name")
     add("files","game.main","down",flags=game,end="game.files")
@@ -117,6 +119,12 @@ def check_menu(name,report,ids):
         verify({"import","refresh","new"} <= rows and not rows & {"view","shop"},rows)
     elif name=="card":
         verify(targets("menu.item.")=={"play","page","deck.favorite","deck.arrange"},actions)
+    elif name=="hero-details":
+        # Only the first title gets a launch folder. The second keeps Start at the root.
+        second="steam.1044620"
+        verify(ids[1:5]==["home.recent."+second]*2+["home.continue."+second,"home.details"] and ids[6]=="game.main",ids)
+        rows=targets(PANEL)
+        verify("group.start" in rows and "folder.launch" not in rows,rows)
     elif name=="organize":
         verify("ideck.collection.favorite" not in actions,actions)
     elif name=="game-options":

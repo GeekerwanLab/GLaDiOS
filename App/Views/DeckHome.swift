@@ -11,7 +11,17 @@ struct DeckHome: View {
     private var pick: DeckItem? {
         hub.carousel.first { $0.id == nav.spotlight } ?? hub.carousel.first
     }
+    private var showsAllFavorites: Bool {
+        !hub.favorites.isEmpty && hub.collections.favorites.count > hub.favorites.count
+    }
+
     var body: some View {
+        content.onChange(of:focus.layerOpen,initial:true) { _,open in
+            if !open { restoreCardFocus() }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         if let current = pick {
             ScrollViewReader { page in
                 ScrollView(.vertical) {
@@ -28,7 +38,7 @@ struct DeckHome: View {
                                 .padding(.top,18).padding(.horizontal,m.margin)
                         }
                         if !hub.favorites.isEmpty {
-                            DeckRail(title:"收藏",games:hub.favorites,more:hub.collections.favorites.count > hub.favorites.count ? { nav.library(hub,.pinned) } : nil)
+                            DeckRail(title:"收藏",games:hub.favorites,more:showsAllFavorites ? { nav.library(hub,.pinned) } : nil)
                                 .padding(.top,18)
                         }
                     }
@@ -52,6 +62,33 @@ struct DeckHome: View {
             }
         } else {
             DeckWelcome().padding(.top,m.headerHeight)
+        }
+    }
+
+    // A dismissed layer restores the old ID. Offscreen cards can still belong
+    // to a lazy rail even when they have no registered action yet.
+    private func restoreCardFocus() {
+        guard focus.controllerActive, focus.ownsRoot("home."),
+              let id=focus.focused, id.hasPrefix("home.") else { return }
+        let welcome = id == "home.accounts" || id == "home.import"
+        guard let current=pick else {
+            if !welcome { focus.focused="home.accounts" }
+            return
+        }
+        let favorite="home.favorites.", recent="home.recent.", primary="home.continue."
+        if welcome {
+            focus.focused=primary+current.id
+        } else if id == "home.downloads" && store.downloads.isEmpty {
+            focus.focused="home.library"
+        } else if id == "home.allFavorites" || id.hasPrefix(favorite) {
+            let visible = id == "home.allFavorites" ? showsAllFavorites : hub.favorites.contains { favorite+$0.id == id }
+            guard !visible else { return }
+            focus.focused=hub.favorites.first.map { favorite+$0.id } ?? "home.library"
+        } else if id.hasPrefix(recent) {
+            guard !hub.carousel.contains(where: { recent+$0.id == id }) else { return }
+            focus.focused=recent+current.id
+        } else if id.hasPrefix(primary) && id != primary+current.id {
+            focus.focused=primary+current.id
         }
     }
 
@@ -139,6 +176,7 @@ private struct DeckHero: View {
                         menu?.showCard(game.id)
                     }.deckControlGroup().bcdFocusable("home.more",cornerRadius:22) { menu?.showCard(game.id) }
                 }
+                .id(item.id)
             }
             .padding(.top,m.compact ? 4 : 9)
             if let id = game.deckSteamID, DeckLaunchProfile.supported(id) {
@@ -265,7 +303,7 @@ private struct DeckRail: View {
             switch direction {
             case .left,.right:
                 let index=max(0,min(keys.count-1,current + (direction == .left ? -1 : 1)))
-                focus.focused=keys[index]
+                if index != current { focus.focused=keys[index] }
                 return true
             default: return false
             }

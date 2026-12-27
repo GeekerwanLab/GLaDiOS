@@ -423,7 +423,7 @@ struct DeckDetails: View {
         let running=checkingCPU==id
         let check={
             cpuNotice=nil
-            checkingCPU=running ? nil : id
+            checkingCPU=checkingCPU==id ? nil : id
         }
         let layout=m.width<665 || type.isAccessibilitySize ?
             AnyLayout(VStackLayout(alignment:.leading,spacing:5)) : AnyLayout(HStackLayout(spacing:12))
