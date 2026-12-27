@@ -241,6 +241,7 @@ invoke('xcrun','--sdk','iphonesimulator','swiftc',*common,*[outputs[str(f)]['obj
        '-Xlinker','-headerpad','-Xlinker','0x800','-Xlinker','-rpath','-Xlinker','@executable_path/Frameworks','-o',binary)
 info={
  'CFBundleIdentifier':name, 'CFBundleName':'GLaDiOS Preview', 'CFBundleDisplayName':'GLaDiOS',
+ 'GLaDiOSFEXProfile':'standard',  # Preview the shipping settings. This UI host has no Wine runtime.
  'CFBundleVersion':'1','CFBundleShortVersionString':'1.0','CFBundleExecutable':binary.name,
  'CFBundlePackageType':'APPL','MinimumOSVersion':'18.0','UIDeviceFamily':[1,2],
  'CFBundleDevelopmentRegion':'zh-Hans','CFBundleSupportedPlatforms':['iPhoneSimulator'],
