@@ -130,10 +130,16 @@ def _integrate_library_batch(replace):
         // set tells that save to skip tracking this one assignment.
         if use == .reset { entry.iDeckStandardEdits = .init() }
         else if use == .new || rec.id != standardID { entry.iDeckStandardEdits = nil }''')
-    # Only a return to 60 in Game details distinguishes it from the default on old entries.
+    # A return to 60 in Game details or the session menu differs from an untouched default.
     anchor = '    /// FPS limit: 1 = 60,'
     replace('Library', anchor, '''    enum FPS60Choice: String, Codable { case selected, retry }
     var iDeckFPS60Choice: FPS60Choice?
+
+    mutating func selectFPS(_ mode: Int) {
+        guard mode != fpsMode else { return }
+        iDeckFPS60Choice = mode == 1 ? .selected : nil
+        fpsMode = mode
+    }
 
     // A non-default value alone may have come from an older recommendation.
     struct StandardEdits: Codable, Equatable {
@@ -156,10 +162,7 @@ def _integrate_library_batch(replace):
         iDeckStandardEdits = edits == StandardEdits() ? nil : edits
     }
 ''' + anchor)
-    replace('BCDGamePageLive', 'change(game) { $0.fpsMode = mode }', '''change(game) {
-                if $0.fpsMode != mode { $0.iDeckFPS60Choice = mode == 1 ? .selected : nil }
-                $0.fpsMode = mode
-            }''')
+    replace('BCDGamePageLive', 'change(game) { $0.fpsMode = mode }', 'change(game) { $0.selectFPS(mode) }')
     replace('Library', '        let isNew = !next.contains { $0.id == entry.id || (entry.steamAppID != nil && $0.steamAppID == entry.steamAppID) }',
             '''        let old = next.first { $0.id == entry.id || (entry.steamAppID != nil && $0.steamAppID == entry.steamAppID) }
         let isNew = old == nil

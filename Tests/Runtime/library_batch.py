@@ -32,7 +32,7 @@ recommendations = """
     func set(_ value: Any, forKey key: String) { values[key] = value }
     func dictionary(forKey key: String) -> [String: Any]? { values[key] as? [String: Any] }
 }
-enum DisplayMode: String { case fit }
+enum DisplayMode: String { case fit, fill, stretch }
 enum ResolutionChoices { static let screen720Value: String? = nil }
 @MainActor struct GameProfile {
     static var reject = false
@@ -83,9 +83,46 @@ if "private var pendingScanIDs" in library:
     if "private var pendingScanIDs" not in save:
         pending = extract("private var pendingScanIDs", "\n") + extract("private func sameScanFields(")
     load_pending = extract("            pendingScanIDs = Set(doc.", "\n")
+# Keep the menu's FPS action, close, save and recommendation code together.
+# Only the display driver, overlay, controller and other session services are inert.
+session = span("BCDSessionLive", "    private func closeMenuModel(save:", "    func openMenu()")
+session += """
+    func choose(_ row: String, _ value: String) {
+        switch row {
+""" + span("BCDSessionLive", '        case "fps":', '        case "pad.mode":') + """
+        default: fatalError(row)
+        }
+    }
+    func close() { hud.menu = 1; closeMenuModel(save: true) }
+    var model: LibraryModel { self }
+    var current: UUID?, menuSource: Menu?, hud = Menu(), desktopHome = false, deckTool: Int?
+    var savedControls = [Control](), savedLayout: String?, deckBar = Menu()
+    var fpsMode = 1, displayMode = DisplayMode.fit, performance = false, overlayFields = [String]()
+    var opacity = 1.0, controllerMode: String?, controllerBinds = [String: Int](), padMouseVertical = 1.0
+""" + extract("func setFPS(_ mode:") + extract("func saveCurrentProfile()")
 source = """
 import Foundation
+struct Menu { var menu: Int?, override: Bool?; func dispose() {} }
+struct Control: Codable, Equatable { var face: Face?; struct Face: Codable, Equatable { var text: String? } }
+struct TouchControlsModel {
+    static let shared = Self()
+    var controls = [Control](), layoutID: String?, visible = false, sizeScale = 1.0
+}
+@MainActor enum BCDDuoFeatures { static var active = false }
+enum MadeiraConfig { static func flag(_ key: String) -> Bool { true } }
+enum GamepadInput { static let keyboardMouseAvailable = false }
+enum ControlPresetsModel { static let enabled = false }
+struct BCDHUDState { static let shared = Self(); func save(into entry: inout LibraryEntry) {} }
+struct LibraryController { static let shared = Self(); func configure(enabled: Bool, ownsInput: Bool) {} }
+enum AutoTune { static let enabled = false }
+enum BCDSessionRecorder { static func deckSettingChanged() {} }
+struct ThermalPacing { static let shared = Self(); func userChose() {} }
+enum ProMotionIntent { static func supportedMode(_ mode: Int) -> Int { mode }; static func apply(mode: Int) {} }
+func madeira_set_vsync_locked(_ mode: Int) {}
 struct LibraryEntry: Codable, Equatable {
+    var controls: [Control]?, controlLayout: String?, touchControls = false, deckPlayBar: Bool?
+    var lastPlayed: Date?, performance = false, overlayFields = [String](), controlOpacity = 1.0, controlSize = 1.0
+    var controllerMode: String?, controllerBinds: [String: Int]?, padMouseVertical: Double?
     var id = UUID()
     var title: String
     var relativePath: String
@@ -125,7 +162,7 @@ struct LogStore {
         return fail || (rejectSecond && writes == 2) ? url.appendingPathComponent("child") : url
     }
     var entries = [LibraryEntry(title: "Custom", relativePath: "A")] { didSet { publications += 1 } }
-""" + extract("private struct Document:", "\n") + pending + extract("private func applyRecommendations(") + save + persist + """
+""" + session + extract("private struct Document:", "\n") + pending + extract("private func applyRecommendations(") + save + persist + """
     func reopen() throws {
         let doc = try JSONDecoder().decode(Document.self, from: Data(contentsOf: url))
 """ + load_pending + """
@@ -675,6 +712,70 @@ struct LogStore {
             }
         }
         GameRecommendations.rule = standard
+
+        // Session settings must survive both the ordinary reopen and a pending scan recovery.
+        for duo in [false, true] {
+            BCDDuoFeatures.active = duo
+            for pending in [false, true] {
+                for edit in ["none", "default60", "fps", "fill", "both", "back60", "backFit", "backBoth",
+                             "refused", "readOnly"] {
+                    entries = []
+                    prefs.values = [:]
+                    profile.text = ""
+                    var next = rule
+                    next.display = "stretch"
+                    GameRecommendations.active.rules[0].recommendation = next
+                    var item = LibraryEntry(title: edit, relativePath: "Switch.exe")
+                    let backFit = edit == "backFit" || edit == "backBoth"
+                    let fill = edit == "fill" || edit == "both"
+                    if backFit { item.display = "fill" }
+                    let accepted = scan([item]) == 1 && profile.text == standard.fileText
+                    current = item.id
+                    fpsMode = item.fpsMode
+                    displayMode = backFit ? .fill : .fit
+                    close()
+                    if ["back60", "backBoth", "refused", "readOnly"].contains(edit) { choose("fps", "4") }
+                    let before = try Data(contentsOf: url)
+                    fail = edit == "refused"
+                    readOnly = edit == "readOnly"
+                    writes = 0; publications = 0; error = nil
+                    if fill { choose("scale", "fill") }
+                    if backFit { choose("scale", "fit") }
+                    if edit == "both" { choose("fps", "4") }
+                    else if edit == "fps" { choose("fps", "0") }
+                    else if !["none", "fill", "backFit"].contains(edit) { choose("fps", "1") }
+                    var held = edit != "default60" || (writes == (duo ? 1 : 0) && publications == writes)
+                    if fail || readOnly {
+                        let data = try Data(contentsOf: url)
+                        held = data == before && error != nil && writes == (fail ? 1 : 0) && publications == 0
+                        fail = false; readOnly = false; error = nil
+                    }
+                    close()
+                    let chosen = try disk()
+                    let transient = try hasFPSChoice()
+                    writes = 0; publications = 0
+                    close(); close()
+                    let stable = writes == (duo ? 2 : 0) && publications == writes && entries == chosen
+                    if pending {
+                        try JSONEncoder().encode(Document(version: 1, entries: entries, pendingScanIDs: [item.id])).write(to: url)
+                    }
+                    try Data().write(to: companion)
+                    try reopen()
+                    try reopen()
+                    let saved = try disk()
+                    let fps = ["both": 4, "fps": 0, "none": 3, "default60": 3, "backFit": 3, "fill": 3][edit] ?? 1
+                    let scale = fill ? "fill" : (backFit ? "fit" : "stretch")
+                    check("menu upgrade \(edit) duo=\(duo) pending=\(pending)", accepted && held && stable
+                          && !transient && chosen.first?.fpsMode == fpsMode && chosen.first?.display == displayMode.rawValue
+                          && profile.text == next.fileText && saved == entries && saved.first?.fpsMode == fps
+                          && saved.first?.display == scale && saved.first?.fastSync == true
+                          && saved.first?.resolution == next.resolution && saved.first?.semaphoreFastPath == true
+                          && saved.first?.iDeckStandardEdits == nil)
+                    try FileManager.default.removeItem(at: companion)
+                }
+            }
+        }
+        BCDDuoFeatures.active = false
 
         // A negative condition can hide a same-name fallback with switches.
         // If all choices are text-only, there is no need to rewrite the library.
