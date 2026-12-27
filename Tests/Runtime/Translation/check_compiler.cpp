@@ -3,7 +3,7 @@
 // Additional permission under GPL-3.0 section 7. See legal/LICENSE-EXCEPTION.md.
 // Translate verified x86 code sections as read-only data on Apple silicon.
 // Neither the guest code nor the generated instructions are executed.
-#include "Interface/Core/CPUBackend.h"
+#include "FEXImage.h"
 #include "Interface/Core/Dispatcher/Dispatcher.h"
 #include "Interface/Context/Context.h"
 #include "Interface/Core/LookupCache.h"
@@ -139,56 +139,6 @@ static void verifyDecoder(Thread* t, const std::vector<uint64_t>& entries) {
     std::printf("totals %zu %zu %zu %zu\n", entries.size(), blocks, insns, nonSuccess);
 }
 
-// The pinned emitter ends each block with an aligned 64-bit reference to
-// the per-process exit linker. Normalize only that reference. Preserve all
-// other instructions, padding, relocations, guest RIPs and offsets.
-static void image(const uint8_t* start, size_t bytes, uint64_t linker, const GuestToHostMap& map) {
-    using Backend = CPU::CPUBackend;
-    std::vector<uint8_t> copy(start, start + bytes);
-    for (size_t i = 0; i < bytes;) {
-        Backend::JITCodeHeader header;
-        Backend::JITCodeTail tail;
-        CHECK(bytes - i >= sizeof(header) + sizeof(linker) + sizeof(tail));
-        memcpy(&header, copy.data() + i, sizeof(header));
-        size_t offset = header.OffsetToBlockTail;
-        CHECK(offset >= sizeof(header) + sizeof(linker) && offset <= bytes - i - sizeof(tail));
-        memcpy(&tail, copy.data() + i + offset, sizeof(tail));
-        CHECK(tail.Size >= offset + sizeof(tail) && tail.Size <= bytes - i && tail.Size % 16 == 0);
-        auto* location = copy.data() + i + offset - sizeof(linker);
-        if (memcmp(location, &linker, sizeof(linker))) {
-            CHECK(offset >= sizeof(header) + sizeof(linker) + 4);
-            location -= 4;
-        }
-        CHECK(!memcmp(location, &linker, sizeof(linker)));
-        memset(location, 0, sizeof(linker));
-        i += tail.Size;
-    }
-    auto word = [](uint64_t v) { CHECK(fwrite(&v, sizeof(v), 1, stdout) == 1); };
-    word(bytes);
-    CHECK(fwrite(copy.data(), 1, bytes, stdout) == bytes);
-    // Include the actual published entry mappings and both directions of
-    // page registration. Hash table iteration order is not significant.
-    std::vector<uint64_t> addresses;
-    for (auto& [address, entry] : map.BlockList) addresses.push_back(address);
-    std::sort(addresses.begin(), addresses.end());
-    word(addresses.size());
-    for (auto address : addresses) {
-        const auto& entry = map.BlockList.at(address);
-        const auto offset = entry.HostCode - reinterpret_cast<uint64_t>(start);
-        CHECK(offset < bytes);
-        word(address);
-        word(offset);
-        word(entry.CodePages.size());
-        for (auto page : entry.CodePages) word(page);
-    }
-    word(map.CodePages.size());
-    for (const auto& [page, entries] : map.CodePages) {
-        word(page);
-        word(entries.size());
-        for (auto address : entries) word(address);
-    }
-}
-
 int main(int argc, char** argv) {
     CHECK(argc == 4);
     CHECK(!strcmp(argv[2], "decode") || !strcmp(argv[2], "image") || !strcmp(argv[2], "compile"));
@@ -282,7 +232,7 @@ int main(int argc, char** argv) {
         for (auto addr : entries) CHECK(t->LookupCache->FindBlock(t, addr) != 0);
         if (!std::strcmp(argv[2], "image")) {
             auto linker = static_cast<Context::ContextImpl*>(ctx.get())->Dispatcher->GetExitFunctionLinkerAddress();
-            image(buffer->GetBufferBase(), bytes, linker, *map);
+            writeFEXImage(buffer->GetBufferBase(), bytes, linker, *map);
         } else {
             auto calls = handler.lookups;
             begin = cpuTime();

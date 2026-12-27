@@ -55,6 +55,8 @@ def main():
     parser.add_argument('--link-rounds', type=int, default=4, help='Number of 1024-link rewrite cycles per process')
     parser.add_argument('--results', type=Path, help='Write both sets of paired raw results to a new JSON file')
     args = parser.parse_args()
+    # Do not silently skip the only module affected by the WoW64 candidate.
+    include_wow = args.wow64 or args.variant in ('vector', 'wow64-absolute')
     if not 1 <= args.link_rounds <= 4096:
         parser.error('--link-rounds requires 1 through 4096 rounds')
     if args.pairs < 0:
@@ -108,7 +110,7 @@ def main():
                 run(*python, HERE / 'check_scalar.py', *compare, root / fetch_inputs.MINGW_DIR / 'bin', flag, *scalar,
                     '--bcdec', stock / 'wine/dlls/d3dx9_36', *pairs, *(['--results', windows[key]] if args.results else []))
         wow = root / 'wow64.json'
-        if args.wow64:
+        if include_wow:
             before32, after32 = root / 'wow-original-build', root / 'wow-downstream-build'
             build(root / 'wow-base', before32, tools, kit, wow64=True)
             build(root / 'wow-after', after32, tools, kit, wow64=True)
@@ -124,7 +126,7 @@ def main():
             }
             for key, path in windows.items():
                 data[key] = json.loads(path.read_bytes())
-            if args.wow64:
+            if include_wow:
                 data['wow64'] = json.loads(wow.read_bytes())
             with args.results.open('x') as f:
                 json.dump(data, f, allow_nan=False)

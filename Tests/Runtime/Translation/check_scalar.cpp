@@ -3,7 +3,7 @@
 // Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 // Apple silicon host test. Only locally assembled or compiled guest inputs.
 #include "Interface/Context/Context.h"
-#include "Interface/Core/LookupCache.h"
+#include "FEXImage.h"
 #include <FEXCore/Core/SignalDelegator.h>
 #include <FEXCore/Debug/InternalThreadState.h>
 #include <FEXCore/HLE/SourcecodeResolver.h>
@@ -244,7 +244,8 @@ static void measure(Context::Context* ctx, Thread* thread, const Guest& kernel) 
 }
 
 int main(int argc, char** argv) {
-    if (argc != 3) fail("case and mode required");
+    if (argc != 3 && argc != 4) fail("case and mode required");
+    const char* probe = argc == 4 ? argv[3] : nullptr;
     auto it = std::find_if(std::begin(cases), std::end(cases), [&](const auto& c) { return !strcmp(c.name, argv[1]); });
     if (it == std::end(cases) || it->size >= guestBytes) fail("unknown case");
     const bool timed = !strcmp(argv[2], "benchmark");
@@ -254,6 +255,7 @@ int main(int argc, char** argv) {
     const bool fault = retry || ripLoadFault || !strcmp(it->name, "guard");
     const bool disk = !strcmp(argv[2], "disk");
     const bool record = !strcmp(argv[2], "map");
+    if (probe && (timed || fault || disk)) fail("invalid isolated fixture");
 #ifndef FEX_GUEST_WINDOW
     // SMC checks materialize the guest PC in the emitted code. Different
     // ASLR slides can change its instruction count even for identical builds.
@@ -310,7 +312,8 @@ int main(int argc, char** argv) {
     Config::Initialize();
 #ifdef FEX_GUEST_WINDOW
     if (!timed && strcmp(it->name, "wow32") && strcmp(it->name, "registers") &&
-        strncmp(it->name, "wow-lanes-", 10)) fail("wrong i686 fixture");
+        strncmp(it->name, "wow-lanes-", 10) && strcmp(it->name, "wow-masks") &&
+        strcmp(it->name, "wow-absolute")) fail("wrong i686 fixture");
     Config::Set(Config::CONFIG_IS64BIT_MODE, "0");
     Config::Set(Config::CONFIG_GUEST32BASE, std::to_string(windowBase).c_str());
 #else
@@ -323,6 +326,10 @@ int main(int argc, char** argv) {
     }
     if (!strcmp(argv[2], "smc")) Config::Set(Config::CONFIG_SMCCHECKS, "2");
     if (!strcmp(argv[2], "tso")) Config::Set(Config::CONFIG_VECTORTSOENABLED, "1");
+    if (!strcmp(argv[2], "gpr-tso") || !strcmp(argv[2], "no-tso")) {
+        Config::Set(Config::CONFIG_TSOENABLED, !strcmp(argv[2], "gpr-tso") ? "1" : "0");
+        Config::Set(Config::CONFIG_VECTORTSOENABLED, "0");
+    }
     HostFeatures host {};
 #ifdef FEX_GUEST_WINDOW
     host.ProcessFeatures.HostType = HostFeatures::HostTypeEnum::Wow64;
@@ -348,10 +355,19 @@ int main(int argc, char** argv) {
     host.SupportsAVXInst = it->avx;
 #ifdef CHECK_SCALAR_FOLD
     // i686 AVX kernels exercise a fallback outside the advertised WoW64 ISA.
-    const bool folds = !disk && !record && strcmp(argv[2], "off") && (host.ProcessFeatures.Is64BitMode || !it->avx);
+    const bool folds = !probe && !disk && !record && strcmp(argv[2], "off") && (host.ProcessFeatures.Is64BitMode || !it->avx);
     host.FoldScalarInserts = folds && !host.SupportsAFP;
     host.FoldBitfields = folds;
     host.FoldSIMD = folds;
+#ifdef CHECK_VECTOR_MASKS
+    // Isolated probes leave the old switches off. Request the new bits even
+    // under SMC/map, so the translator itself must choose the old path.
+    host.FoldMovmskps = probe ? (!strcmp(probe, "sign") || !strcmp(probe, "both")) : folds && strcmp(argv[2], "smc");
+    host.FoldBlendMask = probe ? (!strcmp(probe, "blend") || !strcmp(probe, "both")) : folds && strcmp(argv[2], "smc");
+#endif
+#if defined(CHECK_WOW_ABSOLUTE) && defined(FEX_GUEST_WINDOW)
+    host.FoldWow64Absolute = probe ? !strcmp(probe, "absolute") : folds && strcmp(argv[2], "smc");
+#endif
     host.FoldLEA = folds && host.ProcessFeatures.Is64BitMode;
 #ifndef FEX_GUEST_WINDOW
     host.FoldBranchMoves = host.FoldSetCC = folds && strcmp(argv[2], "smc");
@@ -368,6 +384,12 @@ int main(int argc, char** argv) {
     ctx->SetSignalDelegator(&signals);
     ctx->SetSyscallHandler(&handler);
     if (!ctx->InitCore()) fail("core");
+    if (!strcmp(argv[2], "gpr-tso") || !strcmp(argv[2], "no-tso")) {
+        ctx->SetHardwareTSOSupport(false);
+        auto* impl = static_cast<Context::ContextImpl*>(ctx.get());
+        if (impl->IsAtomicTSOEnabled() != !strcmp(argv[2], "gpr-tso") || impl->IsVectorAtomicTSOEnabled())
+            fail("unexpected TSO configuration");
+    }
     if (record) ctx->SetCodeMapWriter(fextl::make_unique<CodeMapWriter>(handler));
     auto* thread = ctx->CreateThread();
     if (!thread) fail("thread");
@@ -408,10 +430,16 @@ int main(int argc, char** argv) {
             unlink(handler.path);
         }
         auto bytes = static_cast<Context::ContextImpl*>(ctx.get())->GetLatest()->AllocatedSpaceUsed();
+        if (probe) {
+            auto* impl = static_cast<Context::ContextImpl*>(ctx.get());
+            writeFEXImage(impl->GetLatest()->GetBufferBase(), bytes, impl->Dispatcher->GetExitFunctionLinkerAddress(),
+                          *thread->LookupCache->Shared);
+        }
         for (auto [p, n] : executable) if (mprotect(p, n, PROT_READ | PROT_EXEC)) fail("protect");
         execute(ctx.get(), thread);
         if (fault) fail("missing guard fault");
-        std::printf("%u %zu %llu\n", cold, bytes, status);
+        if (probe) std::fwrite(&status, sizeof(status), 1, stdout);
+        else std::printf("%u %zu %llu\n", cold, bytes, status);
         std::fwrite(input, 1, sizeof input, stdout);
         std::fwrite(output, 1, sizeof output, stdout);
     }

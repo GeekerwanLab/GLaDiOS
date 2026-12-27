@@ -66,10 +66,10 @@ class TranslationTests(unittest.TestCase):
 
     def test_research_uses_a_distinct_directory_and_pin_for_each_variant(self):
         manifest, _, _ = self.kit()
-        self.assertEqual(set(fex.RESEARCH_SHA256), {'scalar', 'scalar-rip'})
+        self.assertEqual(set(fex.RESEARCH_SHA256), {'scalar', 'scalar-rip', 'vector', 'wow64-absolute'})
         all_pins = {fex.STANDARD_SHA256, fex.SERIES_SHA256, fex.PREVIOUS_SERIES_SHA256,
                     *fex.RESEARCH_SHA256.values()}
-        self.assertEqual(len(all_pins), 5)
+        self.assertEqual(len(all_pins), 3 + len(fex.RESEARCH_SHA256))
         for variant in ('', '../standard', 'standard', 'other'):
             with self.assertRaises(ValueError):
                 fex.SourceKit(self.root, research=variant)
@@ -80,7 +80,7 @@ class TranslationTests(unittest.TestCase):
 
         base = manifest.parent / 'research'
         locks = {}
-        for i, variant in enumerate(('scalar', 'scalar-rip'), 1):
+        for i, variant in enumerate(fex.research_variants(), 1):
             folder = base / variant
             folder.mkdir(parents=True)
             shutil.copyfile(manifest.parent / 'edit.patch', folder / 'edit.patch')
@@ -97,6 +97,39 @@ class TranslationTests(unittest.TestCase):
             (base / 'scalar' / 'edit.patch').write_bytes(b'wrong source')
             with self.assertRaisesRegex(ValueError, 'SHA-256.*edit.patch'):
                 fex.SourceKit(self.root, research='scalar')
+
+    def test_declarations_and_pe_controls_match_all_targets(self):
+        keys, profiles = fex.options.fex_profiles()
+        shared = {'SCALAR', 'SIMD', 'BITFIELDS'}
+        ec = shared | {'LEA', 'BRANCH_MOVES', 'SETCC'}
+        vector = {'MOVMSKPS', 'BLEND_MASK'}
+        absolute = {'WOW64_ABSOLUTE_LOADS'}
+        expected = {
+            'standard': (ec, shared),
+            'experimental': (ec, shared),
+            'research-scalar': (ec, shared),
+            'research-scalar-rip': (ec | {'RIP_LOADS'}, shared),
+            'research-vector': (ec | vector, shared | vector),
+            'research-wow64-absolute': (ec, shared | absolute),
+        }
+        self.assertEqual(set(profiles), set(expected))
+        self.assertEqual(keys, {'env.GLADIOS_FEX_' + n for n in ec | {'RIP_LOADS'} | vector | absolute})
+        for profile, groups in expected.items():
+            default, rows = profiles[profile]
+            self.assertEqual(default, '1' if profile == 'experimental' else '0')
+            for kind, names in zip(('arm64ec', 'wow64'), groups):
+                with self.subTest(profile=profile, kind=kind):
+                    modules = {'GLADIOS_FEX_' + key for key in names}
+                    self.assertEqual({key for key, target in rows.items() if target in ('both', kind)}, modules)
+                    if profile.startswith('research-'):
+                        data = b''.join(name.encode() + b'\0' for name in sorted(modules))
+                        fex.check_research_controls(profile, kind, data)
+                        for wrong in (data.split(b'\0', 1)[1], data + b'GLADIOS_FEX_UNKNOWN\0'):
+                            with self.assertRaisesRegex(ValueError, 'Unexpected FEX controls'):
+                                fex.check_research_controls(profile, kind, wrong)
+        with patch.object(fex, 'RESEARCH_SHA256', {'scalar': '0' * 64}):
+            with self.assertRaisesRegex(ValueError, 'manifest pins differ'):
+                fex.research_variants()
 
     def test_standard_and_experimental_kits_are_separate(self):
         # A single checkout may contain both kits. Selecting a different
@@ -234,7 +267,7 @@ class TranslationTests(unittest.TestCase):
         with patch.multiple(fex, BASE=new_base, host_tools=lambda *a: self.root, source_tree=lambda *a: None), \
                 patch.object(subprocess, 'run', side_effect=compile_dll), \
                 patch.object(subprocess, 'check_output', side_effect=report), patch.dict(os.environ, FEX_MTUNE='native'):
-            return fex.stage(self.root, self.app, None, Mock(spec=fex.SourceKit))
+            return fex.stage(self.root, self.app, None, Mock(spec=fex.SourceKit, profile='standard'))
 
     def test_both_ec_names_and_wow_are_in_the_ipa_checklist(self):
         result = self.simulate_build()

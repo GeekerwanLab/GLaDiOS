@@ -13,10 +13,11 @@ import sys
 import zipfile
 
 if __package__:
-    from . import fetch_inputs, kosmickrisp
+    from . import fetch_inputs, kosmickrisp, options
 else:
     import fetch_inputs
     import kosmickrisp
+    import options
 
 BASE = Path(__file__).resolve().parents[2] / 'Runtime/Base'
 # Local review inputs, never a download or a replacement for the release lock.
@@ -27,6 +28,8 @@ STANDARD_SHA256 = 'ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b7
 RESEARCH_SHA256 = {
     'scalar': '4bc5ac134dadffa367aea6ee4e9a2a49658d60d45f779041a1d7ef79c4a766a4',
     'scalar-rip': '1abb4540946f7cd0e2cb1d23e164bce6bab6e29e7c837f2b515ed512c9c87e42',
+    'vector': '5a9cf216fc90035a5a1cbe631eaf31dd8a8fb1469d98632aac01930439c9c263',
+    'wow64-absolute': 'fc387b79a4415d5020b205266e367ab2a0d25dc303230b83db009657f09f32d0',
 }
 SERIES_SHA256 = '674c283d4e82a92dda8652f50f4e1b5b7f25f42df796abf13f1ecc65cdf1084c'
 # Keep the earlier, independently pinned checkout usable for paired runs.
@@ -37,11 +40,30 @@ MODULES = {
 }
 
 
+def research_variants():
+    # A display declaration must never grant access to an unpinned directory.
+    _, profiles = options.fex_profiles()
+    names = tuple(key.removeprefix('research-') for key in profiles if key.startswith('research-'))
+    if set(names) != RESEARCH_SHA256.keys():
+        raise ValueError('Research FEX profiles and manifest pins differ')
+    return names
+
+
+def check_research_controls(profile, kind, data):
+    """Check actual PE environment names against the setting table, per target."""
+    _, profiles = options.fex_profiles()
+    fallback, controls = profiles[profile]
+    expected = {name for name, target in controls.items() if target in ('both', kind)}
+    found = {name.decode() for name in re.findall(rb'(GLADIOS_FEX_[A-Z0-9_]+)\0', data)}
+    if fallback != '0' or found != expected:
+        raise ValueError(f'Unexpected FEX controls for {profile} {kind}: {sorted(found ^ expected)}')
+
+
 def add_research_options(parser, group):
     group.add_argument('--research-fex', type=Path, metavar='CHECKOUT',
                        help='Use a separate local research checkout. Requires --variant.')
-    parser.add_argument('--variant', choices=tuple(RESEARCH_SHA256),
-                        help='Choose the scalar or scalar and RIP-relative load research kit.')
+    parser.add_argument('--variant', choices=research_variants(),
+                        help='Select one pinned research kit. Its app switches default to off.')
 
 
 def research_kit(parser, args):
@@ -191,6 +213,8 @@ def stage(work, app, cache, kit):
         markers = (b'GLaDiOS: scalar fold=', b'GLaDiOS: branch moves=') if kind == 'arm64ec' else (b'GLaDiOS: WoW64 bitfields=',)
         if not all(marker in data for marker in markers):
             raise ValueError(f'Missing GLaDiOS code generation settings: {kind}')
+        if kit.profile.startswith('research-'):
+            check_research_controls(kit.profile, kind, data)
         for path in paths:
             reference = app / path
             fetch_inputs._verify(reference, pinned[reference.name])

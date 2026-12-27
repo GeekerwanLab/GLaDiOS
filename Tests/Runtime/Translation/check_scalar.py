@@ -9,6 +9,7 @@ from pathlib import Path
 import shlex
 import struct
 import subprocess
+import sys
 import tempfile
 
 
@@ -277,6 +278,11 @@ def assemble(folder, mingw, kernels, reference, *, variant=None):
     programs['retry'] = ['mov al,1', 'test al,al', 'jp 1f', 'jp 1f', '.rept 4500',
                          'mov eax,[r8]', '.endr', '1:']
     programs['guard'] = ['movups xmm3,[rdi+32]', 'movss xmm3,[rdi]', 'addss xmm3,[r8-4]', 'mulss xmm3,[r8]']
+    if variant == 'vector':
+        programs['sse-masks'] = mask_fixture()
+        programs['avx-masks'] = mask_fixture(vex=True)
+        programs['avx-movmskpd'] = ['1:', 'vmovups ymm0,[rdi]', 'vmovmskpd eax,ymm0', 'mov [rsi],eax',
+                                    'add rdi,128', 'add rsi,256', 'dec rcx', 'jnz 1b']
     if variant == 'scalar-rip':
         programs['rip-loads'] = rip_load_fixture()
         # Each RIP-relative instruction has eight bytes. The fourth load,
@@ -297,6 +303,79 @@ def assemble_fixture(folder, mingw, body, *, wow64):
     subprocess.run([mingw / 'llvm-objcopy', '--only-section=.text', '-O', 'binary', 'guest.o', 'guest.bin'],
                    cwd=folder, check=True)
     return (folder / 'guest.bin').read_bytes()
+
+
+def mask_fixture(*, wow64=False, vex=False):
+    src, dst, count = ('edi', 'esi', 'ecx') if wow64 else ('rdi', 'rsi', 'rcx')
+    mask = 'xmm9' if vex else 'xmm0'
+    blend = 'vblendvps xmm2,xmm2,xmm3,xmm9' if vex else 'blendvps xmm2,xmm3,xmm0'
+    body = ['1:', f'movups xmm1,[{src}+16]', f'movups xmm3,[{src}+48]']
+    for n, case in enumerate(('full', 'byte', 'partial', 'replace', 'branch')):
+        body += [f'movups {mask},[{src}]', f'movups xmm2,[{src}+32]']
+        op = 'pcmpgtb' if case == 'byte' else 'pcmpgtd'
+        body += [f'v{op} {mask},{mask},xmm1' if vex else f'{op} {mask},xmm1']
+        if case == 'partial':
+            body += [f'movss {mask},xmm1']
+        elif case == 'replace':
+            body += [f'movups {mask},[{src}+64]']
+        elif case == 'branch':
+            body += [f'test byte ptr [{src}+124],1', 'jz 2f', f'movups {mask},[{src}+64]', '2:']
+        if vex:
+            # Give XMM0 a full definition opposite to the actual XMM9 signs.
+            body += ['vpxor xmm4,xmm4,xmm4', 'vpcmpgtd xmm0,xmm4,xmm9', 'vpcmpeqd xmm0,xmm0,xmm4']
+        offset = 48 * n
+        body += [f'{"v" if vex else ""}movmskps eax,{mask}', f'mov [{dst}+{offset}],eax',
+                 blend, f'movups [{dst}+{offset+16}],xmm2', f'movups [{dst}+{offset+32}],{mask}']
+    return body + [f'add {src},128', f'add {dst},256', f'dec {count}', 'jnz 1b']
+
+
+def absolute_fixture():
+    # The existing guest window puts the 1 MiB scratch buffer at 0x10000000.
+    # Store, read adjacent dwords, then rewrite the second and read it again.
+    scratch = 0x10023450
+    body = ['1:', 'movups xmm1,[edi]', f'movups [{scratch}],xmm1']
+    for offset in (0, 4, 8, 12):
+        body += [f'mov edx,[{scratch + offset}]', f'mov [esi+{offset}],edx']
+    return body + ['mov edx,[edi+32]', f'mov [{scratch + 4}],edx', f'mov ebx,[{scratch + 4}]',
+                   'mov [esi+16],ebx', 'add edi,128', 'add esi,256', 'dec ecx', 'jnz 1b']
+
+
+def check_masks(source, result):
+    def compare(fmt, width):
+        a, b = struct.unpack_from(fmt, source), struct.unpack_from(fmt, source, 16)
+        return b''.join(bytes([255 if x > y else 0]) * width for x, y in zip(a, b))
+    full = compare('<4i', 4)
+    replaced = source[64:80]
+    masks = [full, compare('<16b', 1), source[16:20] + full[4:], replaced, replaced if source[124] & 1 else full]
+    for n, mask in enumerate(masks):
+        offset = n * 48
+        assert result[offset+32:offset+48] == mask
+        signs = [mask[i] >> 7 for i in (3, 7, 11, 15)]
+        assert struct.unpack_from('<I', result, offset)[0] == sum(sign << j for j, sign in enumerate(signs))
+        for idx, sign in enumerate(signs):
+            i, j = offset + 16 + 4 * idx, 32 + 16 * sign + 4 * idx
+            assert result[i:i+4] == source[j:j+4]
+
+
+def check_isolated(program, mode, tools, reference):
+    # Fixed-size status and result after the complete normalized JIT and map.
+    # Never infer an optimization from the total block size.
+    trailer = struct.pack('<Q', reference[2]) + reference[3]
+    def image(exe, option):
+        raw = subprocess.check_output([exe, program, mode, option], cwd=exe.parent, timeout=15)
+        assert raw.endswith(trailer), (program, mode, option, 'state changed')
+        data = raw[:-len(trailer)]
+        size, = struct.unpack_from('<Q', data)
+        assert size and len(data) >= size + 24
+        return data
+    base = image(tools[0], 'none')
+    assert image(tools[1], 'none') == base
+    names = ['absolute'] if program == 'wow-absolute' else ['sign', 'blend', 'both']
+    changed = [image(tools[1], name) for name in names]
+    if mode in ('smc', 'map') or program == 'avx-movmskpd':
+        assert all(data == base for data in changed), (program, mode, 'unexpected rewrite')
+    else:
+        assert len(set([base, *changed])) == len(names) + 1, (program, mode, 'missing isolated rewrite')
 
 
 def wow_fixture(folder, mingw):
@@ -325,7 +404,7 @@ def write_cases(folder, programs, reference, text_sizes=None, iterations=1 << 20
     (folder / 'scalar_cases.h').write_text('\n'.join(header) + '\n')
 
 
-def build(directory, target, candidate, *, rip_loads=False, source=Path(__file__).with_suffix('.cpp').resolve()):
+def build(directory, target, candidate, *, rip_loads=False, vector=False, absolute=False, source=Path(__file__).with_suffix('.cpp').resolve()):
     # Take definitions and include paths from the actual build, including unity builds.
     commands = json.loads((directory / 'compile_commands.json').read_bytes())
     row = next(row for row in commands if 'FEXCore_object.dir/' in row['command'])
@@ -334,6 +413,10 @@ def build(directory, target, candidate, *, rip_loads=False, source=Path(__file__
         flags.append('-DCHECK_SCALAR_FOLD=1')
         if rip_loads:
             flags.append('-DCHECK_RIP_LOADS=1')
+        if vector:
+            flags.append('-DCHECK_VECTOR_MASKS=1')
+        if absolute:
+            flags.append('-DCHECK_WOW_ABSOLUTE=1')
     archives = ['FEXCore', 'FEXCore_Base', 'JemallocLibs', 'fmt', 'cephes_128bit', 'softfloat_3e', 'xxhash']
     libs = [next(directory.rglob(f'lib{name}.a')) for name in archives]
     subprocess.run(['xcrun', 'clang++', '-std=gnu++20', '-O2', '-fno-exceptions', '-arch', 'arm64',
@@ -369,6 +452,20 @@ def check(program, mode, tools, sections):
         for i in range(256):
             check_lanes(b[3][128*i:128*(i+1)], b[3][32768+256*i:32768+256*(i+1)],
                         program[-2:], program.startswith('avx-'))
+        return
+    if program.endswith('-masks') or program in ('avx-movmskpd', 'wow-absolute'):
+        if mode != 'off':
+            check_isolated(program, mode, tools, a)
+        for i in range(256):
+            source = b[3][128*i:128*(i+1)]
+            result = b[3][32768+256*i:32768+256*(i+1)]
+            if program == 'wow-absolute':
+                assert result[:20] == source[:16] + source[32:36]
+            elif program == 'avx-movmskpd':
+                expected = sum((value >> 63) << lane for lane, value in enumerate(struct.unpack_from('<4Q', source)))
+                assert struct.unpack_from('<I', result)[0] == expected
+            else:
+                check_masks(source, result)
         return
     if program == 'rip-loads':
         if mode == 'on':
@@ -507,7 +604,9 @@ def main():
     p.add_argument('mingw_bin', type=Path)
     p.add_argument('--check-sections', action='store_true')
     p.add_argument('--standard', action='store_true', help='Time the stock instruction policy and also verify opt-in rewrites')
-    p.add_argument('--variant', choices=('scalar', 'scalar-rip'), help='Run additional research regressions')
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'Tools/Build'))
+    import translator
+    p.add_argument('--variant', choices=translator.research_variants(), help='Run additional research regressions')
     modes = p.add_mutually_exclusive_group()
     modes.add_argument('--windows-bc', action='store_true', help='Run Windows x64 decoders with compiler-selected loop expansion')
     modes.add_argument('--windows-compression', action='store_true', help='Run Windows x64 texture compressors')
@@ -542,12 +641,18 @@ def main():
             registers = assemble_fixture(folder, mingw, register_fixture(True), wow64=True)
             lanes = {'wow-lanes-' + width: assemble_fixture(folder, mingw, lane_fixture(width, wow64=True), wow64=True)
                      for width in ('ss', 'sd')} if a.variant else {}
-            write_cases(folder, {**kernels, 'wow32': wow_fixture(folder, mingw), 'registers': registers, **lanes}, reference)
+            extra = {}
+            if a.variant == 'vector':
+                extra['wow-masks'] = assemble_fixture(folder, mingw, mask_fixture(wow64=True), wow64=True)
+            if a.variant == 'wow64-absolute':
+                extra['wow-absolute'] = assemble_fixture(folder, mingw, absolute_fixture(), wow64=True)
+            write_cases(folder, {**kernels, 'wow32': wow_fixture(folder, mingw), 'registers': registers, **lanes, **extra}, reference)
         else:
             assemble(folder, a.mingw_bin.resolve(), kernels, reference, variant=a.variant)
         tools = folder / 'before', folder / 'after'
         build(a.baseline.resolve(), tools[0], False)
-        build(a.candidate.resolve(), tools[1], True, rip_loads=a.variant == 'scalar-rip' and not a.wow64)
+        build(a.candidate.resolve(), tools[1], True, rip_loads=a.variant == 'scalar-rip' and not a.wow64,
+              vector=a.variant == 'vector', absolute=a.variant == 'wow64-absolute' and a.wow64)
         if a.standard:
             tools += (folder / 'standard',)
             build(a.candidate.resolve(), tools[2], False)
@@ -563,6 +668,9 @@ def main():
             check('registers', mode, tools, a.check_sections)
         if a.wow64:
             check('registers', 'noafp', tools, a.check_sections)
+            for program in extra:
+                for mode in ('on', 'off', 'noafp', 'no-tso', 'gpr-tso', 'tso', 'smc', 'map'):
+                    check(program, mode, tools, False)
             for mode in ('on', 'off', 'noafp', 'tso', 'smc'):
                 check('wow32', mode, tools, False)
                 if a.variant:
@@ -593,6 +701,10 @@ def main():
                 check('pred-' + case, mode, tools, a.check_sections)
         check('graph', 'on', tools, a.check_sections)
         check('guard', 'on', tools, a.check_sections)
+        if a.variant == 'vector':
+            for program in ('sse-masks', 'avx-masks', 'avx-movmskpd'):
+                for mode in ('on', 'off', 'tso', 'smc', 'map'):
+                    check(program, mode, tools, a.check_sections)
         if a.variant == 'scalar-rip':
             for mode in ('on', 'off', 'tso', 'smc', 'map'):
                 check('rip-loads', mode, tools, a.check_sections)

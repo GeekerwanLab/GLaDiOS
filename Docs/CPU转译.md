@@ -12,8 +12,10 @@
 | `--source-fex CHECKOUT` | [第二轮实验清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/series.json)或[第一轮](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8a49c630d35a2340189f13acae5cb1fb4287aefe/GLaDiOS/1023/series.json) | 条件满足时默认开启，可独立关闭 | 使用独立进程键与 FXCC 版本 |
 | `--research-fex CHECKOUT --variant scalar` | 单独锁定的跨基本块标量候选 | 六项默认关闭 | 与标准候选相同 |
 | `--research-fex CHECKOUT --variant scalar-rip` | 单独锁定的标量与寻址候选 | 七项默认关闭 | 与标准候选相同 |
+| `--research-fex CHECKOUT --variant vector` | 本地向量研究输入 | 八项默认关闭 | 与标准候选相同 |
+| `--research-fex CHECKOUT --variant wow64-absolute` | 本地 32 位寻址研究输入 | 七项默认关闭 | 与标准候选相同 |
 
-[默认构建提案](https://github.com/GeekerwanLab/GLaDiOS/pull/95)仍需跨仓库评审。个人下游的[标准候选归档](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/3)与应用原审查提交 `6290717` 使用相同的转译器输入，清单 SHA-256 为 `ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6`。历史测量只适用于原受测版本。将候选改为默认值前，须由维护者按[组织贡献规范第 4 节](https://github.com/GeekerwanLab/.github/blob/main/CONTRIBUTING.md#4-cross-repository-change-workflow)完成依赖评审和合入、带校验和的版本发布、主应用依赖锁和声明更新，再重新验收。本次接入不自动下载个人仓库，也不修改发行依赖或上游项目。
+[默认构建提案](https://github.com/GeekerwanLab/GLaDiOS/pull/95)保留为草稿。低电量真机复验中，标准候选在不同输入上出现相反的冷转译结果，暂不建议更换生产默认值。个人下游的[标准候选归档](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/3)与应用原审查提交 `6290717` 使用相同的转译器输入，清单 SHA-256 为 `ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6`。历史测量只适用于原受测版本。将候选改为默认值前，须由维护者按[组织贡献规范第 4 节](https://github.com/GeekerwanLab/.github/blob/main/CONTRIBUTING.md#4-cross-repository-change-workflow)完成依赖评审和合入、带校验和的版本发布、主应用依赖锁和声明更新，再重新验收。本次接入不自动下载个人仓库，也不修改发行依赖或上游项目。
 
 ## 选择构建方式
 
@@ -42,18 +44,22 @@ python3 -B Tools/Build/device.py --build fexexp01 --source-fex "$FEX_CHECKOUT"
 
 ## 研究构建
 
-两种研究构建都要求同时指定 `--research-fex` 和 `--variant`。输入来自[个人下游归档评审 #4](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/4)的[固定提交 `f4fca07e87911a38bb17d78875772986f24dcfc4`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/tree/f4fca07e87911a38bb17d78875772986f24dcfc4/GLaDiOS/1023/research)。每种构建只接受下表中自己的清单和增量。缺失或摘要不符会停止构建。标准候选、两份旧实验检出和模板的选择规则保持原样。
+研究构建要求同时指定 `--research-fex` 和 `--variant`。`scalar` 和 `scalar-rip` 的输入来自[个人下游归档评审 #4](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/4)的[固定提交 `f4fca07e87911a38bb17d78875772986f24dcfc4`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/tree/f4fca07e87911a38bb17d78875772986f24dcfc4/GLaDiOS/1023/research)。每种构建只接受下表中自己的清单和增量。缺失或摘要不符会停止构建。标准候选、两份旧实验检出和模板的选择规则保持原样。
 
 | 参数 | 相对检出根目录的路径 | 清单 SHA-256 |
 | --- | --- | --- |
 | `scalar` | [`GLaDiOS/1023/research/scalar/series.json`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/f4fca07e87911a38bb17d78875772986f24dcfc4/GLaDiOS/1023/research/scalar/series.json) | `4bc5ac134dadffa367aea6ee4e9a2a49658d60d45f779041a1d7ef79c4a766a4` |
 | `scalar-rip` | [`GLaDiOS/1023/research/scalar-rip/series.json`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/f4fca07e87911a38bb17d78875772986f24dcfc4/GLaDiOS/1023/research/scalar-rip/series.json) | `1abb4540946f7cd0e2cb1d23e164bce6bab6e29e7c837f2b515ed512c9c87e42` |
+| `vector` | [`GLaDiOS/1023/research/vector/series.json`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/b223758490228e01948b58929e78e09e9245a9a9/GLaDiOS/1023/research/vector/series.json) | `5a9cf216fc90035a5a1cbe631eaf31dd8a8fb1469d98632aac01930439c9c263` |
+| `wow64-absolute` | [`GLaDiOS/1023/research/wow64-absolute/series.json`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/b223758490228e01948b58929e78e09e9245a9a9/GLaDiOS/1023/research/wow64-absolute/series.json) | `fc387b79a4415d5020b205266e367ab2a0d25dc303230b83db009657f09f32d0` |
 
-已有该提交时，把 `RESEARCH_FEX` 设为包含 `GLaDiOS/1023/research` 的检出根目录。首次复现可手动取得固定提交，再按需选一个构建命令。使用新目录可避免改动既有检出。
+`vector` 和 `wow64-absolute` 来自[个人下游归档评审 #5](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/5)的[固定提交 `b223758490228e01948b58929e78e09e9245a9a9`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/tree/b223758490228e01948b58929e78e09e9245a9a9/GLaDiOS/1023/research)。该版本也保留原始的标量和 RIP 目录，四种选择都可用。旧的 `f4fca07e` 只含前两种研究输入。
+
+首次复核可取以下固定提交，选一种构建命令并使用未占用的构建号。已有这份检出时，将 `RESEARCH_FEX` 设置为其根目录即可。
 
 ~~~sh
 RESEARCH_FEX="$(mktemp -d)/fex"
-RESEARCH_REV=f4fca07e87911a38bb17d78875772986f24dcfc4
+RESEARCH_REV=b223758490228e01948b58929e78e09e9245a9a9
 git init -q "$RESEARCH_FEX"
 git -C "$RESEARCH_FEX" fetch --depth=1 https://github.com/Yunfei-Geekerwan/GLaDiOS-fex.git "$RESEARCH_REV"
 git -C "$RESEARCH_FEX" checkout --detach FETCH_HEAD
@@ -61,13 +67,19 @@ test "$(git -C "$RESEARCH_FEX" rev-parse HEAD)" = "$RESEARCH_REV"
 
 python3 -B Tools/Build/device.py --build fexs01 --research-fex "$RESEARCH_FEX" --variant scalar
 python3 -B Tools/Build/device.py --build fexr01 --research-fex "$RESEARCH_FEX" --variant scalar-rip
+python3 -B Tools/Build/device.py --build fexv01 --research-fex "$RESEARCH_FEX" --variant vector
+python3 -B Tools/Build/device.py --build fexw01 --research-fex "$RESEARCH_FEX" --variant wow64-absolute
 ~~~
 
-**两种研究构建都沿用已有的标量配置。** 如果之前显式设置过 `env.GLADIOS_FEX_SCALAR = 1`，切换后会使用跨基本块的标量优化。要比较未优化的路径，在研究构建中将该项设为 0，完整退出并重开 GLaDiOS。要恢复原先的标量实现，改用指定版本的标准候选或旧实验版。不必清除游戏数据、配置和缓存。
+**研究构建均沿用已有的标量配置。** 如果之前显式设置过 `env.GLADIOS_FEX_SCALAR = 1`，切换后会使用跨基本块的标量优化。要比较未优化的路径，在研究构建中将该项设为 0，完整退出并重开 GLaDiOS。要恢复原先的标量实现，改用指定版本的标准候选或旧实验版。不必清除游戏数据、配置和缓存。
 
 研究构建只在寄存器高位能够确定为零时省去标量结果合并。分别检查 XMM 的高 96 位和高 64 位。控制流汇合时，所有前驱都需要提供相同保证。外部入口和尚未处理的回边按未知处理。加减乘除、最小值、最大值、平方根、部分比较和转换仍按原顺序执行，保留精度、舍入方式、状态标志和指令位置标记。额外分析可能增加首次转译时间。
 
 `scalar-rip` 在 64 位程序中另提供 `env.GLADIOS_FEX_RIP_LOADS`。相邻浮点或向量读取可以共用同一基本块里的基址。每次读取仍单独执行，宽度、顺序和故障位置保持不变。遇到分段、地址长度覆盖、重定位、可修补位移、向量 TSO、调试或完整自修改检查时保留原路径。该项独立于 LEA 开关。寄存器压力及代码布局变化可能导致回退。
+
+`vector` 在两种架构下各新增两个独立开关。`env.GLADIOS_FEX_MOVMSKPS` 用整数向量运算提取四个单精度数的符号位。`env.GLADIOS_FEX_BLEND_MASK` 在完整的向量比较结果符合选择宽度时省去掩码移位。两项均可独立于旧的 SIMD 和标量设置启用。`wow64-absolute` 只给 32 位程序增加 `env.GLADIOS_FEX_WOW64_ABSOLUTE_LOADS`，在同一基本块内为相邻读取复用基址，仍分别执行每次读取。部分游戏会变慢，首次转译也可能更久。
+
+新增的两种构建都不含 RIP 相对加载开关。调试、逐条自修改检查、持久缓存、代码映射或重定位路径会跳过新增优化。启动日志反映模块请求状态，实际应用范围还受每次编译的限制。手动调优仍只接受标准候选的六项。下方的历史结果不适用于本地候选。
 
 主机测试可用下列命令，指定其他缓存时分别加上 `--cache`。第一项检查默认关闭时两种架构的解码、JIT 和映射。第二项还核对启用时的分支汇合、循环回边、混合宽度、YMM 高位、同址重读及保护页故障。验证纯标量候选时改用 `--variant scalar`，跳过仅适用于额外寻址开关的检查。
 
@@ -123,6 +135,9 @@ python3 -B Tests/Runtime/Translation/check.py --research-fex "$RESEARCH_FEX" --v
 | `env.GLADIOS_FEX_BRANCH_MOVES = 1` | 条件分支和一条寄存器复制改为条件选择 | 独立复制、访存、回边、需要保留中断检查或额外的指令位置标记 |
 | `env.GLADIOS_FEX_SETCC = 1` | SETcc 写低字节时省去不必要的合并 | 同一块内未证明原寄存器全零、写高字节或内存 |
 | `env.GLADIOS_FEX_RIP_LOADS = 1` | `scalar-rip` 的 ARM64EC 模块复用相邻读取的基址 | WoW64、向量 TSO、重定位或调试状态 |
+| `env.GLADIOS_FEX_MOVMSKPS = 1` | `vector` 的单精度符号位提取 | 双精度或 256 位操作 |
+| `env.GLADIOS_FEX_BLEND_MASK = 1` | `vector` 的向量比较掩码复用 | 掩码被覆盖、比较宽度不足、跨基本块 |
+| `env.GLADIOS_FEX_WOW64_ABSOLUTE_LOADS = 1` | `wow64-absolute` 的相邻绝对地址读取 | 64 位程序、分段、变址、16 位寻址、可修补位移 |
 
 当 LEA 的基址、索引和目标是三个不同的寄存器时，只对同一基本块内已有移位加法结果的算式做简化。保留部分原指令可避免混合分支负载中实测到的布局回退。
 
@@ -177,7 +192,7 @@ echo "$OUT"
 - 编译检查在两种架构上分别构建原始和标准 FEXCore。按地址和五种乱序逐字节比较解码、JIT、入口及页面登记。计时轮数须为偶数，每两轮各执行一次正序和反序。省略 `--rounds` 只检查一致性。
 - 运行检查同时验证标准指令路径与显式开启全部可用指令优化的路径。性能计时只比较原始和标准配置。两版必须共享进程缓存键，FXCC 文件逐字节相同，并能双向完整或局部重定位。
 - [故障位置测试](../Tests/Runtime/Translation/check_scalar.py)用两条远距离奇偶分支和 4,500 条加载指令触发重试。原版可能将保护页上的第一条加载误报为来宾偏移 `+19`。标准候选在默认配置和开启全部可用优化时都必须恢复到 `+16`。[解码测试](../Tests/Runtime/Translation/check_invalidation.cpp)还会在已缓存的区间内分别对操作码和立即数字段设置断点，检查跨界字段、区间重置及过长指令。
-- [配置测试](../Tests/Runtime/Translation/check_environment.py)使用还原的应用配置读取器、Wine 过滤逻辑和本仓库的 Swift 会话清理入口，覆盖全部 128 种输入组合，旧版本忽略不支持的第七项。还原后运行 `bash Tools/Build/check.sh "$T/src" --standard-fex "$STANDARD_FEX"`，可额外从已校验的标准输入提取两个目标实际使用的 CPU 与调试状态条件。省略此参数时，组件检查仍验证应用设置、默认值、会话清理和中文检索。
+- [配置测试](../Tests/Runtime/Translation/check_environment.py)使用还原的应用配置读取器、Wine 过滤逻辑和本仓库的 Swift 会话清理入口，覆盖十个已知键的 1,024 种输入组合，分别核对每种构建和架构实际支持的键。还原后运行 `bash Tools/Build/check.sh "$T/src" --standard-fex "$STANDARD_FEX"`，可额外从已校验的标准输入提取两个目标实际使用的 CPU 与调试状态条件。省略此参数时，组件检查仍验证应用设置、默认值、会话清理和中文检索。
 
 界面预览可按[构建说明](构建.md)运行 `Tools/Build/simulator.py`，再用 `--fex-profile` 指定上文的构建类型，查看对应选项。不传参数时预览模板设置。界面预览不包含 Wine，也不能用来评价转译性能。
 
