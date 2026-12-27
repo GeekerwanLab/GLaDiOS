@@ -600,6 +600,82 @@ struct LogStore {
         check("companion removed", reversed == 1 && entries == [reverse] && profile.text == standard.fileText
               && !LibraryPrefs.avx("Switch.exe"))
 
+        // A specific rule replaces the standard profile and fills untouched fields.
+        // Values from a previous rule alone do not prove that the player edited them.
+        for pending in [false, true] {
+            for edit in ["none", "fps", "size", "display", "fast", "semaphore", "back60", "all",
+                         "inherited", "editAgain", "defaultFit", "backFit", "text"] {
+                entries = []
+                prefs.values = [:]
+                profile.text = ""
+                var first = standard
+                if edit == "inherited" {
+                    first.fastSync = false
+                    first.semaphoreFastPath = false
+                    first.fpsMode = 4
+                    first.resolution = "1920x1080"
+                    first.display = "fill"
+                }
+                var next = rule
+                let changeScale = edit == "defaultFit" || edit == "backFit"
+                next.display = changeScale ? "stretch" : "fit"
+                GameRecommendations.rule = first
+                GameRecommendations.active.rules[0].recommendation = next
+                GameRecommendations.active.rules[1].recommendation = first
+                let item = LibraryEntry(title: edit, relativePath: "Switch.exe")
+                let accepted = scan([item]) == 1 && profile.text == first.fileText
+                var row = entries[0]
+                let initial = edit != "inherited" || (row.fpsMode == 4 && row.resolution == "1920x1080"
+                    && row.display == "fill" && row.fastSync == false && row.semaphoreFastPath == false)
+                let all = edit == "all"
+                if all || edit == "fps" || edit == "editAgain" { row.fpsMode = 4 }
+                if all || edit == "size" { row.resolution = item.resolution }
+                if all || edit == "display" || edit == "backFit" { row.display = "fill" }
+                if edit == "defaultFit" { row.display = "fit" }
+                if all || edit == "fast" { row.fastSync = false }
+                if all || edit == "semaphore" { row.semaphoreFastPath = false }
+                save(row)
+                if edit == "editAgain" { selectFPS("2") }
+                if edit == "backFit" { row.display = "fit"; save(row) }
+                if edit == "back60" { selectFPS("4"); selectFPS("1") }
+                if edit == "text" { profile.text = "manual = 1" }
+                if pending {
+                    try JSONEncoder().encode(Document(version: 1, entries: entries, pendingScanIDs: [item.id])).write(to: url)
+                }
+                let chosen = entries[0]
+                try Data().write(to: companion)
+                GameProfile.reject = true
+                try reopen()
+                GameProfile.reject = false
+                var held = entries == [chosen]
+                if pending {
+                    // Advance the profile but refuse the library. Recovery must also
+                    // protect the choices when the new stamp already matches.
+                    fail = true
+                    try reopen()
+                    fail = false
+                    let unchanged = try disk()
+                    held = held && unchanged == [chosen]
+                }
+                try reopen()
+                try reopen()
+                let saved = try disk()
+                var expected = item
+                expected.fpsMode = all || ["fps", "back60", "editAgain"].contains(edit) ? chosen.fpsMode : 3
+                expected.resolution = all || edit == "size" ? item.resolution : next.resolution!
+                expected.display = changeScale ? (edit == "backFit" ? "fit" : "stretch")
+                                              : (all || edit == "display" ? "fill" : nil)
+                expected.fastSync = !(all || edit == "fast")
+                expected.semaphoreFastPath = !(all || edit == "semaphore")
+                if edit == "text" { expected = chosen }
+                let text = edit == "text" ? "manual = 1\\n" : next.fileText
+                check("standard upgrade \\(edit) pending=\\(pending)", accepted && initial && held
+                      && profile.text == text && saved == [expected] && entries == saved)
+                try FileManager.default.removeItem(at: companion)
+            }
+        }
+        GameRecommendations.rule = standard
+
         // A negative condition can hide a same-name fallback with switches.
         // If all choices are text-only, there is no need to rewrite the library.
         let textOnly = GameRecommendationList.Rule(recommendation: plain, match: .init(programs: [
