@@ -43,6 +43,17 @@ PY
 xcrun clang -std=c11 -O2 -Wall -Werror -I "$tmp" "$tests/PoolReadout.c" -o "$tmp/pool-readout"
 "$tmp/pool-readout"
 app="$native/app/Madeira"
+# Compile the real list navigation against the restored model, without drawing a view.
+sed '/^struct BCDDownload:/,$d' "$app/BCDStore.swift" > "$tmp/GridModel.swift"
+{
+    cat "$tests/LibraryGrid.swift"
+    echo 'extension GridCheck {'
+    sed -En '/^    private func (setGrid|restoreGridFocus)\(/,/^    }$/p' App/Views/DeckLibrary.swift
+    echo '}'
+} > "$tmp/GridCheck.swift"
+xcrun swiftc -swift-version 6 -O -parse-as-library Core/{DeckCatalog,DeckCollections}.swift \
+    App/Integration/DeckHub.swift "$tests/LibraryRefresh.swift" "$tmp"/{GridModel,GridCheck}.swift -o "$tmp/library-grid"
+"$tmp/library-grid"
 xcrun clang -std=c11 -O2 -Wall -Werror -I"$app" "$tests/StartMenuBrand.c" -o "$tmp/start-menu-brand"
 "$tmp/start-menu-brand" "$tmp/start-menu-fixture"
 xcrun clang -std=c11 -fshort-wchar -O2 -Wall -Wextra -Werror "$tests/ToolHost.c" -o "$tmp/tool-host"

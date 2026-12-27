@@ -5,14 +5,48 @@ import Observation
 /// progress lane and never needs to sort the library again during a file transfer.
 @MainActor @Observable final class DeckItem: Identifiable {
     nonisolated let id: String
-    private(set) var game: BCDGame
+    @ObservationIgnored private var storedGame: BCDGame
+    var game: BCDGame {
+        access(keyPath: \.game)
+        return storedGame
+    }
+    // progress() can update the card before load() publishes its catalog row.
+    @ObservationIgnored fileprivate var needsRecord = true
     init(_ game: BCDGame) {
         self.id = game.id
-        self.game = game
+        storedGame = game
     }
     func apply(_ next: BCDGame) {
-        if next != game { game = next }
+        guard next != storedGame || !DeckCatalog.sameSpelling(next.title, storedGame.title) ||
+                !DeckCatalog.sameAliases(next.searchAliases, storedGame.searchAliases) else { return }
+        needsRecord = true
+        // Observation's default setter skips notifications for equal BCDGame values.
+        withMutation(keyPath: \.game) { storedGame = next }
     }
+}
+
+/// The library view owns this snapshot. Column changes only affect how
+/// indices are traversed, never the scroll targets or their order.
+final class DeckLibraryGrid: Equatable {
+    struct Tile: Identifiable {
+        let id: String
+        let item: DeckItem
+    }
+    let tiles: [Tile]
+    let offsets: [String: Int]
+
+    init(_ items: [DeckItem]) {
+        var offsets: [String: Int] = [:]
+        offsets.reserveCapacity(items.count)
+        tiles = items.enumerated().map { index, item in
+            let key = "library.game." + item.id
+            offsets[key] = index
+            return Tile(id: key, item: item)
+        }
+        self.offsets = offsets
+    }
+
+    static func == (lhs: DeckLibraryGrid, rhs: DeckLibraryGrid) -> Bool { lhs === rhs }
 }
 
 extension BCDGame {
@@ -27,13 +61,13 @@ extension BCDGame {
     }
     var deckSteamID: Int? { store == .steam ? DeckTransferIndex.steamID(id) : nil }
     var deckSource: String { isWindowsDesktop ? "Windows" : (store == .local ? "本地" : store.title) }
-    func record(conflicts: Set<String>) -> DeckRecord {
+    func record(steamID: Int?, conflict: Bool) -> DeckRecord {
         var aliases = searchAliases
-        if let appID = deckSteamID.map(String.init), !aliases.contains(appID) { aliases.append(appID) }
+        if let appID = steamID.map(String.init), !aliases.contains(appID) { aliases.append(appID) }
         return DeckRecord(id: id, title: title, aliases: aliases, source: store.rawValue,
                           availability: catalogAvailability, played: lastPlayed, minutes: minutesPlayed,
                           added: added, bytes: size, is32Bit: thirtyTwoBit, hasMacVersion: hasMacVersion,
-                          conflict: conflicts.contains(id))
+                          conflict: conflict)
     }
 }
 
@@ -55,7 +89,15 @@ extension BCDGame {
     private(set) var recent: [DeckItem] = []
     private(set) var ready: [DeckItem] = []
     private(set) var favorites: [DeckItem] = []
-    private(set) var results: [DeckItem] = []
+    private(set) var results: [DeckItem] = [] { didSet { cachedGrid = nil } }
+    @ObservationIgnored private weak var cachedGrid: DeckLibraryGrid?
+    var libraryGrid: DeckLibraryGrid {
+        let items = results // Track results even when reusing the grid.
+        if let cachedGrid { return cachedGrid }
+        let grid = DeckLibraryGrid(items)
+        cachedGrid = grid
+        return grid
+    }
     var query = DeckQuery() { didSet { if !paused && query != oldValue { filter() } } }
 
     init(preferences: UserDefaults = .standard) {
@@ -88,29 +130,60 @@ extension BCDGame {
             recent = []
             ready = []
             favorites = []
-            results = []
+            if !results.isEmpty { results = [] }
             conflicts = []
         } else {
             load(games, differences: differences)
         }
     }
 
-    func load(_ games: [BCDGame], differences: [String]) {
-        guard !paused else { return }
-        let pending = Set(differences)
-        if conflicts != pending { conflicts = pending }
+    // An empty or duplicate ID in the previous input can shift every transfer
+    // offset, even when the new input matches the deduplicated catalog.
+    private func refresh(_ games: [BCDGame], conflicts: Set<String>) -> [DeckRecord]? {
+        var rows = index.records
+        guard games.count == steamIndex.count, games.count == rows.count,
+              games.indices.allSatisfy({ i in
+                  rows[i].id == games[i].id && rows[i].source == games[i].store.rawValue
+              }) else { return nil }
+        for (i, game) in games.enumerated() {
+            guard let card = byID[game.id] else { return nil }
+            card.apply(game)
+            let conflict = conflicts.contains(game.id)
+            if card.needsRecord || rows[i].conflict != conflict {
+                let row = game.record(steamID: game.deckSteamID, conflict: conflict)
+                if rows[i] != row || !DeckCatalog.sameSpelling(rows[i].title, row.title) ||
+                    !DeckCatalog.sameAliases(rows[i].aliases, row.aliases) {
+                    rows[i] = row
+                }
+                card.needsRecord = false
+            }
+        }
+        return rows
+    }
+
+    private func rebuild(_ games: [BCDGame], conflicts: Set<String>) -> [DeckRecord] {
+        let steamIDs = games.map(\.deckSteamID)
         var cards: [String: DeckItem] = [:]
         var rows: [DeckRecord] = []
         cards.reserveCapacity(games.count)
         rows.reserveCapacity(games.count)
-        for game in games where !game.id.isEmpty && cards[game.id] == nil {
+        for (i, game) in games.enumerated() where !game.id.isEmpty && cards[game.id] == nil {
             let card = byID[game.id] ?? DeckItem(game)
             card.apply(game)
+            card.needsRecord = false
             cards[game.id] = card
-            rows.append(game.record(conflicts: pending))
+            rows.append(game.record(steamID: steamIDs[i], conflict: conflicts.contains(game.id)))
         }
         byID = cards
-        steamIndex.rebuild(games) { $0.deckSteamID }
+        steamIndex.rebuild(steamIDs) { $0 }
+        return rows
+    }
+
+    func load(_ games: [BCDGame], differences: [String]) {
+        guard !paused else { return }
+        let pending = Set(differences)
+        if conflicts != pending { conflicts = pending }
+        let rows = refresh(games, conflicts: pending) ?? rebuild(games, conflicts: pending)
         guard index.update(rows) || total != rows.count || rows.isEmpty else { return }
         catalogRevision &+= 1
         total = rows.count
@@ -127,11 +200,19 @@ extension BCDGame {
         filter()
     }
 
-    private func items(_ q: DeckQuery, limit: Int? = nil) -> [DeckItem] {
+    private func resultIDs(_ q: DeckQuery, limit: Int? = nil) -> [String] {
         index.results(q, pinned: collections.favorites, memberIDs: collections.members(q.collection),
-                      limit: limit).compactMap { byID[$0] }
+                      limit: limit)
     }
-    private func filter() { results = items(query) }
+    private func items(_ q: DeckQuery, limit: Int) -> [DeckItem] {
+        resultIDs(q, limit: limit).compactMap { byID[$0] }
+    }
+    private func filter() {
+        let ids = resultIDs(query)
+        // Cards update in place. Only a different ordered ID sequence needs a new grid.
+        guard ids.count != results.count || !results.elementsEqual(ids, by: { $0.id == $1 }) else { return }
+        results = ids.compactMap { byID[$0] }
+    }
     private func refreshFavorites() { favorites = items(.init(scope: .pinned), limit: 18) }
     func changeCollections(_ change: (inout DeckCollections) -> Void) {
         var next = collections

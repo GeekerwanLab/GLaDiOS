@@ -1,5 +1,5 @@
 diff --git a/app/Madeira/BCDSettingsAll.swift b/app/Madeira/BCDSettingsAll.swift
-index 126c0d0..59480a9 100644
+index 126c0d0..794a2de 100644
 --- a/app/Madeira/BCDSettingsAll.swift
 +++ b/app/Madeira/BCDSettingsAll.swift
 @@ -114,7 +114,7 @@ struct BCDAllSettings<Backend: BCDAllSettingsBackend>: View {
@@ -20,32 +20,47 @@ index 126c0d0..59480a9 100644
                      }
                  }
              }
-@@ -254,11 +254,24 @@ struct BCDAllSettings<Backend: BCDAllSettingsBackend>: View {
+@@ -254,10 +254,36 @@ struct BCDAllSettings<Backend: BCDAllSettingsBackend>: View {
      private func add() {
          guard valid(newKey) else { return }
          let known = Array(backend.catalogKeys) + Array(backend.values.keys)
 -        backend.set(BCDSettingsText.realKey(newKey, known: known), newValue.trimmingCharacters(in: .whitespaces))
-+        setOption(BCDSettingsText.realKey(newKey, known: known), newValue.trimmingCharacters(in: .whitespaces))
-         newKey = ""
-         newValue = ""
-         typing = nil
-     }
+-        newKey = ""
+-        newValue = ""
+-        typing = nil
++        let key = BCDSettingsText.realKey(newKey, known: known)
++        let value = newValue.trimmingCharacters(in: .whitespaces)
++        saveOption(key, value, draft: (newKey, newValue))
++    }
 +
 +    private func setOption(_ key: String, _ value: String?) {
++        saveOption(key, value, draft: nil)
++    }
++
++    private func saveOption(_ key: String, _ value: String?, draft: (String, String)?) {
++        let save = { @MainActor in
++            let previous = backend.values[key]
++            backend.set(key, value)
++            if resetResult != nil, backend.values[key] != previous { resetResult = nil }
++            guard let draft, draft == (newKey, newValue),
++                  backend.values[key] == (value == "" ? nil : value) else { return }
++            newKey = ""
++            newValue = ""
++            typing = nil
++        }
 +        if DeckMetalBackend.requiresConfirmation(key: key, value: value) {
 +            model.ask(BCDSettingsConfirm(
 +                title: DeckMetalBackend.confirmTitle,
 +                message: DeckMetalBackend.confirmMessage,
 +                choices: [.init(title: DeckMetalBackend.confirmAction, destructive: true) {
-+                    backend.set(key, value)
++                    save()
 +                }], focusCancel: true))
 +            return
 +        }
-+        backend.set(key, value)
-+    }
++        save()
+     }
  }
  
- /// One option: its title and what the code says about it, the key as shown, and its value.
 diff --git a/app/Madeira/BCDSettingsLive.swift b/app/Madeira/BCDSettingsLive.swift
 index fe16eb4..ba9e076 100644
 --- a/app/Madeira/BCDSettingsLive.swift
@@ -67,8 +82,7 @@ index fe16eb4..ba9e076 100644
      @Published private(set) var direct3D9 = ""
      @Published private(set) var orientation = ""
      @Published private(set) var hudEveryGame = BCDHUDState.everyGame == .off ? "" : BCDHUDState.everyGame.rawValue
-@@ -302,6 +305,8 @@ private enum BCDLiveKey {
-         holdMaximumRate = ProMotionIntent.holdMaximum
+@@ -303,5 +306,7 @@ private enum BCDLiveKey {
          metalFX = values[BCDLiveKey.metalFX] ?? ""
          presentFX = values[BCDLiveKey.presentFX] == "1"
 +        metal4Experimental = DeckMetalBackend.effectiveEnabled(values: values)

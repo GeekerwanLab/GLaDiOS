@@ -1,9 +1,5 @@
 import SwiftUI
 
-private extension DeckItem {
-    nonisolated var tileKey:String { "library.game."+id }
-}
-
 struct DeckLibrary: View {
     static let macNote = "包含仅支持 Intel 的游戏。Steam 双平台游戏可在详情页选择 Mac 版或 Windows 版，其他商店仅下载 Windows 版。"
     static let macEmpty = "暂未找到提供 Mac 版的游戏"
@@ -48,6 +44,7 @@ struct DeckLibrary: View {
         BCDWorkshopSource.backend?.available == true && store.games.contains { $0.store == .steam && $0.state.isInstalled }
     }
     var body: some View {
+        let grid = hub.libraryGrid
         VStack(spacing:0) {
             bar
             if !inlineScopes { filters }
@@ -56,7 +53,7 @@ struct DeckLibrary: View {
                     VStack(alignment:.leading,spacing:15) {
                         Color.clear.frame(height:1).id("deck.grid.start")
                         notices
-                        if visible.isEmpty { blank } else { tiles }
+                        if grid.tiles.isEmpty { blank } else { tiles(grid) }
                     }
                     .padding(.horizontal,m.margin)
                     .padding(.bottom,34)
@@ -89,7 +86,7 @@ struct DeckLibrary: View {
         .sheet(item:$launcher) { spec in DeckLauncherSheet(spec:spec) }
         .onAppear {
             updateSearch()
-            setGrid()
+            setGrid(grid)
             scopePosition.scrollTo(id:hub.query.scopeKey,anchor:.center)
         }
         .onDisappear { focus.removeNavigator("library.game.",owner:gridOwner) }
@@ -100,8 +97,10 @@ struct DeckLibrary: View {
         .onChange(of:hub.query.collection) { old,current in
             if let old,current==nil,focus.focused=="library.scope.folder."+old { focus.focused=hub.query.scopeKey }
         }
-        .onChange(of:columns) { _,_ in setGrid() }
-        .onChange(of:visible.map(\.id)) { _,_ in setGrid() }
+        .onChange(of:columns) { _,_ in setGrid(grid) }
+        .onChange(of:grid) { _,next in setGrid(next) }
+        // A menu can restore a game that was removed from the current collection.
+        .onChange(of:focus.layerOpen) { _,open in if !open { restoreGridFocus(grid) } }
         .sheet(isPresented:$editingCollection,onDismiss:showEditedCollection) {
             DeckOrganize(renaming:renaming)
         }
@@ -115,18 +114,18 @@ struct DeckLibrary: View {
             scopePosition.scrollTo(edge:.trailing)
         }
     }
-    @ViewBuilder private var tiles: some View {
-        let grid = Array(repeating:GridItem(.flexible(),spacing:m.gap,alignment:.top),count:columns)
-        LazyVGrid(columns:grid,alignment:.leading,spacing:list ? 3 : 21) {
-            ForEach(visible,id:\.tileKey) { item in
-                let key=item.tileKey
+    @ViewBuilder private func tiles(_ grid:DeckLibraryGrid) -> some View {
+        let layout = Array(repeating:GridItem(.flexible(),spacing:m.gap,alignment:.top),count:columns)
+        LazyVGrid(columns:layout,alignment:.leading,spacing:list ? 3 : 21) {
+            ForEach(grid.tiles) { tile in
+                let item=tile.item
                 VStack(spacing:0) {
                     if list || largeRows {
-                        DeckListItem(item:item,showImage:!largeRows || !list)
+                        DeckListItem(item:item,identifier:tile.id,showImage:!largeRows || !list)
                     } else {
-                        DeckPoster(item:item,identifier:key) { nav.opened=item.game }
+                        DeckPoster(item:item,identifier:tile.id) { nav.opened=item.game }
                     }
-                }.id(key)
+                }.id(tile.id)
             }
         }
         .scrollTargetLayout()
@@ -142,16 +141,12 @@ struct DeckLibrary: View {
             focus.focused=hub.query.scopeKey
         }
     }
-    private func setGrid() {
-        let keys = visible.map { "library.game." + $0.id }
+    private func setGrid(_ grid:DeckLibraryGrid) {
+        restoreGridFocus(grid)
         let cols = columns
-        let map = Dictionary(uniqueKeysWithValues:keys.enumerated().map{ ($1,$0) })
-        if focus.ownsRoot("library."),let current=focus.focused,
-           (current.hasPrefix("library.game.") && map[current]==nil || current=="library.empty" && !keys.isEmpty) {
-            focus.focused=keys.first ?? "library.empty"
-        }
-        focus.setNavigator("library.game.",owner:gridOwner) { [weak focus,weak hub,weak nav] direction in
-            guard let focus, let id=focus.focused, let i=map[id] else { return false }
+        focus.setNavigator("library.game.",owner:gridOwner) { [weak focus,weak hub,weak nav,weak grid] direction in
+            guard let focus, let id=focus.focused, let grid, let i=grid.offsets[id] else { return false }
+            let last=grid.tiles.count-1
             let target: Int
             switch direction {
             case .up:
@@ -162,19 +157,26 @@ struct DeckLibrary: View {
                 }
                 target=i-cols
             case .down:
-                if i/cols == (keys.count-1)/cols {
+                if i/cols == last/cols {
                     if nav?.tabsBelowContent == true {
                         nav?.returnFromHeader=id
                         focus.focused="deck.header.tab.library"
                     }
                     return true
                 }
-                target=min(keys.count-1,i+cols)
-            case .right: target=cols==1 || i%cols==cols-1 ? i : min(keys.count-1,i+1)
+                target=min(last,i+cols)
+            case .right: target=cols==1 || i%cols==cols-1 ? i : min(last,i+1)
             case .left: target=i%cols==0 ? i : i-1
             }
-            focus.focused=keys[target]
+            focus.focused=grid.tiles[target].id
             return true
+        }
+    }
+    private func restoreGridFocus(_ grid:DeckLibraryGrid) {
+        guard focus.ownsRoot("library."),let current=focus.focused else { return }
+        if (current.hasPrefix("library.game.") && grid.offsets[current]==nil) ||
+            (current=="library.empty" && !grid.tiles.isEmpty) {
+            focus.focused=grid.tiles.first?.id ?? "library.empty"
         }
     }
     private var bar: some View {
@@ -323,16 +325,14 @@ struct DeckLibrary: View {
                     if type != .needsAttention || hub.needsAttention>0 || hub.query.scope == type {
                         chip(type.title,selected:collection==nil && hub.query.scope==type,
                              id:"type."+type.rawValue) {
-                            hub.query.collection=nil
-                            hub.query.scope=type
+                            hub.query.select(scope:type)
                         }
                     }
                 }
                 ForEach(hub.collections.folders) { folder in
                     chip(folder.name,selected:hub.query.collection==folder.id,
                          id:"folder."+folder.id) {
-                        hub.query.scope = .all
-                        hub.query.collection=folder.id
+                        hub.query.select(collection:folder.id)
                     }
                 }
             }.scrollTargetLayout().padding(.horizontal,m.compact ? 5 : m.margin).padding(.vertical,4)
@@ -432,6 +432,7 @@ private struct DeckLauncherSheet: View {
 
 private struct DeckListItem: View {
     let item:DeckItem
+    let identifier:String
     let showImage:Bool
     @Environment(DeckNavigation.self) private var nav
     @EnvironmentObject private var focus:BCDFocus
@@ -448,7 +449,7 @@ private struct DeckListItem: View {
                         .clipShape(RoundedRectangle(cornerRadius:6)).accessibilityHidden(true)
                 }
                 VStack(alignment:.leading,spacing:5) {
-                    DeckLongTitle(text:game.title,active:focus.controllerActive && focus.focused==item.tileKey).font(.headline)
+                    DeckLongTitle(text:game.title,active:focus.controllerActive && focus.focused==identifier).font(.headline)
                     Text(verbatim:game.deckSource+"  ·  "+game.deckState).font(.caption).foregroundStyle(DeckInk.muted)
                 }
                 if !m.accessibility {
@@ -456,6 +457,6 @@ private struct DeckListItem: View {
                     Image(systemName:game.deckStatusSymbol).foregroundStyle(game.deckStatusColor).accessibilityHidden(true)
                 }
             }.padding(9).contentShape(Rectangle())
-        }.bcdFocusable("library.game."+item.id) { nav.opened=game }
+        }.bcdFocusable(identifier) { nav.opened=game }
     }
 }

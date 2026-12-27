@@ -76,6 +76,68 @@ def integrate(read,files,replace,section):
             }''')
     edit('BCDEyebrow(text: title)','BCDEyebrow(text: guide.category(title))')
     edit('BCDConfigRow(entry: entry,','BCDConfigRow(entry: guide.display(entry,technical:technicalNotes),')
+
+    # Share successful All settings edits with the other pages in this window.
+    live='BCDSettingsLive'
+    make='    static func make() -> BCDSettingsBackends {'
+    # Only the single-expression factory needs a return added.
+    implicit=make+'\n        BCDSettingsBackends('
+    if implicit in read(live):
+        replace(live,implicit,make+'\n        return BCDSettingsBackends(')
+    replace(live,make,make+'''
+        let graphics = BCDGraphicsLive()
+        let controls = BCDControlsLive()
+        let allSettings = BCDAllSettingsLive()
+        allSettings.didSave = { [weak graphics, weak controls] key, values in
+            guard let key else {
+                graphics?.applySettings(values)
+                graphics?.refreshMaximumRate()
+                controls?.applySettings(values)
+                return
+            }
+            switch key {
+            case BCDLiveKey.promote:
+                graphics?.refreshMaximumRate()
+            case BCDLiveKey.padMode, BCDLiveKey.padOutput, "env." + BCDLiveKey.xinput:
+                controls?.applySettings(values)
+            case BCDLiveKey.desktopSize, BCDLiveKey.frameCap, BCDLiveKey.metalFX, BCDLiveKey.presentFX,
+                 BCDLiveKey.metal4Backend, DeckMetalBackend.envKey, BCDLiveKey.direct3D9, BCDLiveKey.orientation,
+                 BCDPostFX.presetKey, BCDPostFX.lutKey, BCDPostFX.enableKey:
+                graphics?.applySettings(values)
+            default: break
+            }
+        }''')
+    replace(live,'graphics: BCDGraphicsLive(), controls: BCDControlsLive(),','graphics: graphics, controls: controls,')
+    replace(live,'allSettings: BCDAllSettingsLive(),','allSettings: allSettings,')
+    replace(live,'    @Published private(set) var changed = false','''    @Published private(set) var changed = false
+    fileprivate var didSave: ((String?, [String: String]) -> Void)?''')
+    replace(live,'        values = MadeiraConfig.all()\n        changed = true','''        values = MadeiraConfig.all()
+        if values[key] == stored { didSave?(key, values) }
+        changed = true''')
+    replace(live,'        if count > 0 {\n            changed = true','''        if count > 0 {
+            didSave?(nil, values)
+            changed = true''')
+
+    # Keep the original flag fallback, and enumerate LUTs only on a full read.
+    rate='holdMaximumRate = ProMotionIntent.holdMaximum'
+    luts='        postFXLUTs = BCDPostFXLive.listLUTs()\n'
+    replace(live,'        '+rate+'\n','')
+    replace(live,luts,'')
+    replace(live,'    private func read() {\n        let values = MadeiraConfig.all()\n','''    private func read() {
+        applySettings(MadeiraConfig.all())
+        refreshMaximumRate()
+'''+luts+'''    }
+
+    fileprivate func refreshMaximumRate() { '''+rate+''' }
+
+    fileprivate func applySettings(_ values: [String: String]) {
+''')
+    cache='''    @Published private var values: [String: String] = MadeiraConfig.all()
+    @Published private(set) var restartNeeded = false'''
+    replace(live,cache,cache+'''
+
+    fileprivate func applySettings(_ values: [String: String]) { self.values = values }''')
+
     edit('BCDSettingsID.control(.all, "search"), BCDSettingsID.control(.all, "reset-defaults")',
          'BCDSettingsID.control(.all, "search"), BCDSettingsID.control(.all, "guide"), BCDSettingsID.control(.all, "reset-defaults")')
     # Keep actual matches above the fold while filtering, particularly on phones.
@@ -152,3 +214,7 @@ def integrate(read,files,replace,section):
         if token not in s:raise ValueError(('Settings wording changed',token))
         files[unit]=s.replace(token,'"'+localized+'"')
 
+    # A failed write must leave both the restart flag and the Add form untouched.
+    replace("BCDSettingsLive", '''        guard stored != values[key] else { return }
+        MadeiraConfig.set(key, stored)''', '''        guard stored != values[key] else { return }
+        guard MadeiraConfig.set(key, stored) else { return }''')
