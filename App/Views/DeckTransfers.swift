@@ -227,8 +227,9 @@ private struct DeckTransferRow: View {
         }
     }
     private var jobIsCurrent: Bool {
-        guard let live = store.downloads.first(where: { $0.id == job.id }) else { return false }
-        return live.paused == job.paused && live.failed == job.failed
+        guard let live = store.downloads.first(where: { $0.id == job.id }), live.store == job.store,
+              live.paused == job.paused, live.failed == job.failed else { return false }
+        return !command.resumes || DeckTransferQueue.canResume(job)
     }
     private var windowsTransitioning: Bool { store.windowsStarting || store.windowsClosing }
     private func toggle() {
