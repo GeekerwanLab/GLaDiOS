@@ -784,7 +784,7 @@
   "\"The log was not sent: \\(error.localizedDescription) Your message is still here. Turn off \\u{201C}Send the game's last log\\u{201D} to send it alone.\"": "\"日志未能发送。\\(error.localizedDescription)\\n留言仍保留在这里。可关闭「发送游戏上次运行日志」仅发送留言。\""
  },
  "BCDGameDLC": {
-  "\"Download: the game \\(fixed(gameBytes)) + \\(dlc) =\\u{00A0}\\(fixed(totalBytes))\"": "\"下载量为游戏本体 \\(fixed(gameBytes)) + \\(dlc) = \\(fixed(totalBytes))\""
+  "\"Download: the game \\(fixed(gameBytes)) + \\(dlc) =\\u{00A0}\\(fixed(totalBytes))\"": "\"下载量为游戏本体 \\(fixed(gameBytes)) + \\(dlc) =\\u{00A0}\\(fixed(totalBytes))\""
  },
  "BCDGamePageLive": {
   "\"Next start tries \\(next.joined(separator: \"; \")) (attempt \\(state.decided + 1) of \\(tuned.most)).\"": "\"下次启动将尝试 \\(next.joined(separator: \"; \"))（第 \\(state.decided + 1) 次，共 \\(tuned.most) 次）。\"",
