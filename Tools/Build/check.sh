@@ -156,6 +156,7 @@ xcrun swiftc -parse-as-library "$app"/{BCDMods,BCDGameSetupTables,BCDAspectRatio
 "$tmp/aspect" "$app/aspect-ratio-catalog.json"
 python3 -B Tests/Deployment/check_display.py "$native/app/Madeira"
 python3 -B Tests/Deployment/check_options.py "$native/app/Madeira"
+python3 -B Tests/Runtime/dlc_summary.py "$app"
 python3 -B Tests/Deployment/check_brand.py "$native/app/Madeira"
 python3 -B Tests/Deployment/check_stores.py "$native"
 python3 -B Tests/Deployment/check_partners.py "$native"
