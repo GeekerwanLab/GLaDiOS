@@ -16,6 +16,7 @@
 | [ARM64EC](ARM64EC.patch) | 64 位入口规则和可选的 LEA、条件复制与 SETcc |
 | [WoW64](WoW64.patch) | 32 位入口规则、地址窗口和特性检查 |
 | [ZeroScrub](ZeroScrub.patch) | 按页检查新分配的查找表和返回栈，仅清零有残留内容的页 |
+| [Emission](Emission.patch) | 按实际取指范围检查权限，按需记录子块符号，修复内存 JIT 重试时的来宾指令位置 |
 | [Darwin](Darwin.patch) | Apple 芯片主机对照时保留系统寄存器 |
 
 这些是 GLaDiOS 针对 1023 基线的项目改动。完整实验输入另见[下游审查版本](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/tree/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023)。两者使用各自的清单和补丁顺序。此处的更改不涉及上游 FEX 工程的默认配置。

@@ -9,7 +9,8 @@
         "Branches.patch",
         "Instructions.patch",
         "ARM64EC.patch",
-        "ZeroScrub.patch"
+        "ZeroScrub.patch",
+        "Emission.patch"
       ],
       "inputs": {
         "FEX/FEXCore/Source/CMakeLists.txt": "c2f45d163f0c67ddbda2768a0e2867bb0b9c848372cfdb79b2669fe1ae8ce807",
@@ -34,10 +35,10 @@
         "FEX/FEXCore/Source/CMakeLists.txt": "da8acbb06cea0a60c1b63b6f22ff0eac7e3c12a0367e85aba6cde4bc21dfc663",
         "FEX/FEXCore/Source/Interface/Core/CPUBackend.h": "c812daa243c1d04971d78b22835ffca6e66ec1dbc17b4eaf400637a33ab4928c",
         "FEX/FEXCore/Source/Interface/Core/Core.cpp": "aeaeff2f268781739b61fea1b94ad206d23800fe9dde49e7755f5cbfdaad360a",
-        "FEX/FEXCore/Source/Interface/Core/Frontend.cpp": "8dbfa62de7dfec7d8a1974c7cd72d05ad84f5dd79fb55876ff0af64ce82bf2e6",
+        "FEX/FEXCore/Source/Interface/Core/Frontend.cpp": "14d61100734782e0f3faf22b3c0c06e9ee28085e5e6d4ca413a2d14d4c49e278",
         "FEX/FEXCore/Source/Interface/Core/Frontend.h": "64852b7e623f8af2672927f39523a7dde583e29ca2993981cac5686410df725f",
         "FEX/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp": "56be1096d0262ecc933e8b3ecf190116ea1b75e083ffe0ea73eea5a62a350e30",
-        "FEX/FEXCore/Source/Interface/Core/JIT/JIT.cpp": "69eb0f83889766473e1305176990d955336342bf17c6f6ffb9ec122d1dfbd554",
+        "FEX/FEXCore/Source/Interface/Core/JIT/JIT.cpp": "ced5c25aa75e2f5be3e86ccd6962ad4a5292acab58a0c71ebec7d529c557bef6",
         "FEX/FEXCore/Source/Interface/Core/JIT/JITClass.h": "c8cfabdaa4d1958ab132f8da4f7cfe65f3539369952807477bd8fbe0457ba6b1",
         "FEX/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp": "7e3bcc4c59e463b46278993af3ba999677177062c565097c8a20f0908d1c7e3a",
         "FEX/FEXCore/Source/Interface/Core/OpcodeDispatcher.h": "d60e6b4b0fe79f9bb538afcb05e05e54418ae5ee97e0d6cfcb054db524e5c8ef",
@@ -57,7 +58,8 @@
         "Branches.patch",
         "Instructions.patch",
         "WoW64.patch",
-        "ZeroScrub.patch"
+        "ZeroScrub.patch",
+        "Emission.patch"
       ],
       "inputs": {
         "FEX/FEXCore/Source/CMakeLists.txt": "c2f45d163f0c67ddbda2768a0e2867bb0b9c848372cfdb79b2669fe1ae8ce807",
@@ -82,10 +84,10 @@
         "FEX/FEXCore/Source/CMakeLists.txt": "da8acbb06cea0a60c1b63b6f22ff0eac7e3c12a0367e85aba6cde4bc21dfc663",
         "FEX/FEXCore/Source/Interface/Core/CPUBackend.h": "c812daa243c1d04971d78b22835ffca6e66ec1dbc17b4eaf400637a33ab4928c",
         "FEX/FEXCore/Source/Interface/Core/Core.cpp": "7fce1e6eba309042fba4278a132863d3f82cfa14b75a5f4cea558c1955ecc19c",
-        "FEX/FEXCore/Source/Interface/Core/Frontend.cpp": "8dbfa62de7dfec7d8a1974c7cd72d05ad84f5dd79fb55876ff0af64ce82bf2e6",
+        "FEX/FEXCore/Source/Interface/Core/Frontend.cpp": "14d61100734782e0f3faf22b3c0c06e9ee28085e5e6d4ca413a2d14d4c49e278",
         "FEX/FEXCore/Source/Interface/Core/Frontend.h": "64852b7e623f8af2672927f39523a7dde583e29ca2993981cac5686410df725f",
         "FEX/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp": "a90bba895e030dea9ae48603f97ad221e2ce58592ad8caf3c5f6c1b8653d232f",
-        "FEX/FEXCore/Source/Interface/Core/JIT/JIT.cpp": "a213d20732476cd5a7cace74bdaab73e329a44d647b23240d9811b9c610d8659",
+        "FEX/FEXCore/Source/Interface/Core/JIT/JIT.cpp": "e8cf96f1ebc77664cfcc6eb139da5c406706638440a03d5887bf8b5efaee7a8c",
         "FEX/FEXCore/Source/Interface/Core/JIT/JITClass.h": "6534d89db5c23fa48585d992fa7d241d27f3bbc85d6041ee9bf2611dade1b845",
         "FEX/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp": "07063a8fa6aaa3dd49a0393a77ac0b21ec6bce9f05dc9ec31caef59f227c92cb",
         "FEX/FEXCore/Source/Interface/Core/OpcodeDispatcher.h": "caf017314ab8d346c19d68b83950577c7acf91a49e155e89156b234153da56ee",
@@ -128,6 +130,7 @@
     "AddressTables.patch": "71a169d108495da872f82f35f6ce7060583021b748e5219eb6cfdd5f6e6af6b8",
     "Branches.patch": "3b2b3e586ee1193a08c9c2d72359467cd46beefc3ca5a4c980dc4d428f76f58c",
     "Darwin.patch": "d02e54aa1e41648d718f9e545a2fb070060391236980824698f819fc6f812c15",
+    "Emission.patch": "358656ce86671d6c123ff9e70887ea605a3405576eb23580f300f71b30220df7",
     "IRPasses.patch": "6ad0d78122410e23467cd7ec8a39f899ac6d28eec6cd371f005cac336c8f7fb8",
     "Instructions.patch": "6b84d66ceb24e5f5b1f3102031eb33760737bcf42a85774be5f2c67d4f7979e3",
     "WoW64.patch": "700aeeef51bb7f0f31227757a62dc7ba522533232e4018115c1f0573ea0f0642",

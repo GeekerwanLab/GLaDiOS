@@ -80,12 +80,14 @@ python3 -B Tools/Build/device.py --build fexexp01 --source-fex "$FEX_CHECKOUT"
 - [寄存器分配](../Runtime/Translation/IRPasses.patch)把一个 SSA 值的首选寄存器和实际寄存器放在相邻的两个字节中。逆向扫描保存最近一次访问对应的值，减少重复查询。未登记类别的寄存器数量初始化为零。保留换出、回填和合并约束。
 - [标志计算](../Runtime/Translation/IRPasses.patch)将仅读标志的操作和不碰标志的操作放在同一条短路径上。控制流图仍逐项核对块号，并保留原来的错误计数与日志。
 - [清零检查](../Runtime/Translation/ZeroScrub.patch)用于创建查找表和返回栈。每个 16 KiB 区段先检查开头的 8 个字节，再以 256 字节为一组检查，逐字节核对末尾不足一组的部分。只有发现残留数据才写入该段。短段和未对齐起点使用相同的边界约束。
+- [取指检查](../Runtime/Translation/Emission.patch)逐次核对当前字节或整个字段是否落在已知可执行区间。调试寄存器 DR7 非零、区间失效或字段跨界时，仍执行完整的断点和映射检查。不会预读后续字节。
+- [指令位置表](../Runtime/Translation/Emission.patch)按预计用量预留至多 64 项，实际记录可继续增长。仅在启用块符号命名时收集子块偏移。内存 JIT 因远距离跳转或临时缓冲不足而重新生成代码时，会丢弃上一次尝试留下的指令位置，避免故障回到错误的来宾指令。
 
-标准版保留原来的可执行区间检查、故障位置记录、文件区间查询、链接分配和失效逻辑。原版在远跳重试时可能保留上一次发射的指令偏移。对照会打印两版恢复的偏移。需要评估修正后的偏移和缓存隔离时用下方的实验版。
+标准版保留原来的文件区间查询、链接分配和失效逻辑。启用磁盘缓存读取或生成预编译缓存时，保留原版重试行为和持久化格式。
 
 ## 完整实验版另有的改动
 
-这些改动只在显式传入 `--source-fex` 时生效。关闭六个运行时开关仍会保留它们。
+显式传入 `--source-fex` 时，构建器使用下列实验版实现。关闭六个运行时开关后仍会保留这些编译和缓存改动。
 
 - [取指检查](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/Fetch.patch)只在本条指令的最长范围落入已有可执行区间，且没有调试寄存器断点时复用结果。不会预读整段或扩大读取宽度。
 - [内存 JIT](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/Section.patch)仅在有消费者时查询文件区间。[块元数据](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/Metadata.patch)按需记录子块符号，远跳或缓冲区不足触发重试时清掉上一次的指令偏移。测试用两条远距离奇偶分支和 4,500 条加载指令，检查保护页故障能回到第一条加载。
@@ -112,6 +114,7 @@ echo "$OUT"
 
 - 编译检查在两种架构上分别构建原始和标准 FEXCore。按地址和五种乱序逐字节比较解码、JIT、入口及页面登记。计时轮数须为偶数，每两轮各执行一次正序和反序。省略 `--rounds` 只检查一致性。
 - 运行检查同时验证标准指令路径与显式开启全部可用指令优化的路径。性能计时只比较原始和标准配置。两版必须共享进程缓存键，FXCC 文件逐字节相同，并能双向完整或局部重定位。
+- [故障位置测试](../Tests/Runtime/Translation/check_scalar.py)用两条远距离奇偶分支和 4,500 条加载指令触发重试。原版可能将保护页上的第一条加载误报为来宾偏移 `+19`。标准版在默认配置和开启全部可用优化时都必须恢复到 `+16`。[解码测试](../Tests/Runtime/Translation/check_invalidation.cpp)还会在已缓存的区间内分别对操作码和立即数字段设置断点，检查跨界字段、区间重置及过长指令。
 - [配置测试](../Tests/Runtime/Translation/check_environment.py)从还原的应用、Wine 和已核验的增量中提取实际的配置导出、过滤、条件判断和会话清理代码。主机提供 CPU 特性和调试状态，测试全部 64 种开关组合。完整组件检查还用 Swift 检查三种构建对应的选项、默认值与中文检索。
 
 ## 在 Apple 芯片 Mac 上复现实验版

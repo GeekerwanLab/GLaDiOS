@@ -494,12 +494,12 @@ def main():
             assert len(fault) == 8
             return int.from_bytes(fault, 'little')
         if a.standard:
-            # Keep the old retry metadata behavior visible in the compatibility test.
-            offsets = [retry(exe) for exe in tools]
-            assert len(set(offsets)) == 1, offsets
-            print('Original and standard JIT retry offset:', offsets[0], '(first load is at 16)')
-        else:
-            assert retry(tools[1]) == 16, 'wrong RIP after JIT retry'
+            # The original can retain offsets from the abandoned emission.
+            print('Original JIT retry offset:', retry(tools[0]))
+        for exe in tools[1:]:
+            offset = retry(exe)
+            assert offset == 16, (exe.name, 'wrong RIP after JIT retry', offset)
+        print('Recovered the first load at guest +16 after JIT retry.')
         if a.pairs:
             if a.standard:
                 benchmark.run(reference, tools[:2], 1, None)
