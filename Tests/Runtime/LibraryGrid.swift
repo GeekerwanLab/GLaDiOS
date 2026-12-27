@@ -11,6 +11,8 @@ enum BCDMove { case up, down, left, right }
 @MainActor final class BCDFocus {
     var focused: String? = "library.empty"
     var layerOpen = false
+    var activate: (() -> Void)?
+    var notice: (() -> Void)?
     var route: ((BCDMove) -> Bool)?
     func ownsRoot(_ prefix: String) -> Bool { prefix == "library." && !layerOpen }
     func setNavigator(_ prefix: String, owner: UUID, move: @escaping (BCDMove) -> Bool) {
@@ -19,6 +21,7 @@ enum BCDMove { case up, down, left, right }
     }
 }
 @MainActor final class DeckNavigation {
+    var opened: BCDGame?
     var tabsBelowContent = false
     var returnFromHeader: String?
 }
@@ -133,12 +136,77 @@ enum DeckShellRoute {
         precondition(focus.focused == "library.game.steam.1")
     }
 
+    func checkActivation() {
+        var game = BCDGame(id: "steam.2", title: "Twin", store: .steam, state: .ready)
+        hub.load([game], differences: [])
+        let key = "library.game." + game.id
+        focus.activate = gameAction(game.id, tile: key)
+        weak var previous: DeckItem?
+        previous = hub.item(game.id)
+        game.title = "Twin renamed"
+        hub.load([game], differences: [])
+        focus.activate?()
+        precondition(nav.opened == game && previous === hub.item(game.id))
+
+        // No render or action re-registration between these two publications.
+        hub.load([], differences: [])
+        game.title = "Twin returned"
+        hub.load([game], differences: [])
+        focus.activate?()
+        precondition(nav.opened == game && previous == nil)
+
+        // A queued press may arrive before the next grid is drawn.
+        let other = BCDGame(id: "steam.3", title: "Third", store: .steam, state: .ready)
+        hub.load([game, other], differences: [game.id])
+        nav.opened = other
+        hub.query.text = "Third"
+        focus.activate?()
+        precondition(nav.opened == other)
+        hub.query = DeckQuery(source: "local")
+        focus.activate?()
+        precondition(nav.opened == other)
+        hub.query = DeckQuery(text: "Twin")
+        hub.load([], differences: [])
+        game.title = "Current"
+        hub.load([game, other], differences: [game.id])
+        focus.activate?()
+        precondition(nav.opened == other)
+
+        var folder = ""
+        hub.changeCollections { folder = $0.create("Test", adding: other.id)! }
+        hub.query = DeckQuery(collection: folder)
+        let filtered = hub.libraryGrid
+        focus.activate?()
+        precondition(nav.opened == other && filtered.offsets[key] == nil)
+        focus.notice = gameAction(game.id)
+        focus.notice?()
+        precondition(nav.opened == game)
+
+        nav.opened = nil
+        hub.query.text = "Third"
+        focus.notice?()
+        precondition(nav.opened == nil)
+        hub.query = DeckQuery()
+        hub.load([game, other], differences: [])
+        focus.notice?()
+        precondition(nav.opened == nil)
+        focus.activate?()
+        precondition(nav.opened == game)
+        hub.load([], differences: [])
+        focus.activate?()
+        precondition(nav.opened == game)
+        nav.opened = nil
+        focus.activate?()
+        precondition(nav.opened == nil)
+    }
+
     static func main() {
         LibraryRefresh.check()
         let suite = "test.library.grid." + UUID().uuidString
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
         let hub = DeckHub(preferences: preferences)
+        GridCheck(hub).checkActivation()
         weak var released: DeckLibraryGrid?
         let focus: BCDFocus
         do {

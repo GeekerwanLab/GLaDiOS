@@ -119,17 +119,31 @@ struct DeckLibrary: View {
         LazyVGrid(columns:layout,alignment:.leading,spacing:list ? 3 : 21) {
             ForEach(grid.tiles) { tile in
                 let item=tile.item
+                let activate=gameAction(item.id,tile:tile.id)
                 VStack(spacing:0) {
                     if list || largeRows {
-                        DeckListItem(item:item,identifier:tile.id,showImage:!largeRows || !list)
+                        DeckListItem(item:item,identifier:tile.id,showImage:!largeRows || !list,activate:activate)
                     } else {
-                        DeckPoster(item:item,identifier:tile.id) { nav.opened=item.game }
+                        DeckPoster(item:item,identifier:tile.id,activate:activate)
                     }
                 }.id(tile.id)
             }
         }
         .scrollTargetLayout()
         .padding(.top,6)
+    }
+
+    // Actions may outlive a card or its filter. Conflict notices are outside the grid.
+    private func gameAction(_ id:String,tile:String?=nil) -> () -> Void {
+        { [weak hub,weak nav] in
+            guard let hub,let item=hub.item(id) else { return }
+            if let tile {
+                guard hub.isLibraryResult(item,key:tile) else { return }
+            } else {
+                guard hub.showsSteamNotices,hub.conflictNotices.contains(id) else { return }
+            }
+            nav?.opened=item.game
+        }
     }
 
     private func updateSearch(returning:Bool=false) {
@@ -371,17 +385,18 @@ struct DeckLibrary: View {
             .accessibilityLabel("取消来源筛选，\(store.title)")
             .bcdFocusable("library.source",action:removeSource)
         }
-        if hub.query.text.isEmpty && (hub.query.source==nil || hub.query.source=="steam") {
+        if hub.showsSteamNotices {
             if let steam=store.accounts.first(where:{$0.store == .steam && $0.available}),steam.name==nil {
                 DeckAction(name:"登录 Steam",symbol:"person.crop.circle",small:true){ store.actions?.signIn(.steam) }
                     .bcdFocusable("library.signin"){ store.actions?.signIn(.steam) }
             }
-            ForEach(hub.conflicts.sorted().prefix(3),id:\.self) { id in
+            ForEach(hub.conflictNotices,id:\.self) { id in
                 if let item=hub.item(id) {
-                    Button { nav.opened=item.game } label: {
+                    let activate=gameAction(id)
+                    Button(action:activate) {
                         Label("\(item.game.title) 的本地存档和 Steam 云存档不同，点此检查",systemImage:"exclamationmark.icloud")
                             .foregroundStyle(.orange).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
-                    }.bcdFocusable("library.conflict."+id) { nav.opened=item.game }
+                    }.bcdFocusable("library.conflict."+id,action:activate)
                 }
             }
         }
@@ -434,12 +449,12 @@ private struct DeckListItem: View {
     let item:DeckItem
     let identifier:String
     let showImage:Bool
-    @Environment(DeckNavigation.self) private var nav
+    let activate:()->Void
     @EnvironmentObject private var focus:BCDFocus
     @Environment(\.deck) private var m
     private var game:BCDGame { item.game }
     var body: some View {
-        BCDGameButton(gameID:item.id,tap:{ nav.opened=game }) {
+        BCDGameButton(gameID:item.id,tap:activate) {
             let layout=m.accessibility ? AnyLayout(VStackLayout(alignment:.leading,spacing:8)) : AnyLayout(HStackLayout(spacing:12))
             layout {
                 if showImage {
@@ -457,6 +472,6 @@ private struct DeckListItem: View {
                     Image(systemName:game.deckStatusSymbol).foregroundStyle(game.deckStatusColor).accessibilityHidden(true)
                 }
             }.padding(9).contentShape(Rectangle())
-        }.bcdFocusable(identifier) { nav.opened=game }
+        }.bcdFocusable(identifier,action:activate)
     }
 }

@@ -115,6 +115,16 @@ extension BCDGame {
         return byID[id]
     }
 
+    var showsSteamNotices: Bool { query.text.isEmpty && (query.source == nil || query.source == "steam") }
+    var conflictNotices: ArraySlice<String> { conflicts.sorted().prefix(3) }
+
+    func isLibraryResult(_ item: DeckItem, key: String) -> Bool {
+        if let grid = cachedGrid { return grid.offsets[key] != nil }
+        // A filter can change before SwiftUI creates the next grid. Check the
+        // existing results directly without building a grid for one press.
+        return results.contains { $0 === item }
+    }
+
     func indexOfSteam(_ id: Int) -> Int? { steamIndex[id] }
 
     func progress(_ game: BCDGame) {
