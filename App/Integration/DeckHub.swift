@@ -16,6 +16,11 @@ import Observation
         self.id = game.id
         storedGame = game
     }
+    // Only a catalog load may change the store owning this ID.
+    fileprivate func applyProgress(_ next: BCDGame) {
+        guard next.store == storedGame.store else { return }
+        apply(next)
+    }
     func apply(_ next: BCDGame) {
         guard next != storedGame || !DeckCatalog.sameSpelling(next.title, storedGame.title) ||
                 !DeckCatalog.sameAliases(next.searchAliases, storedGame.searchAliases) else { return }
@@ -114,7 +119,7 @@ extension BCDGame {
 
     func progress(_ game: BCDGame) {
         guard !paused else { return }
-        byID[game.id]?.apply(game)
+        byID[game.id]?.applyProgress(game)
     }
 
     func session(_ running: Bool, games: [BCDGame], differences: [String]) {
