@@ -81,10 +81,11 @@ extension SessionTrial {
         fexSeries = String(repeating: "a", count: 64)
         precondition(DeckTuneLive.fexChoices(entry) == nil)
         fexSeries = series
-        for profile in ["experimental", "research-scalar", "research-scalar-rip", "research-vector", "research-wow64-absolute"] {
+        for profile in ["experimental", "standard-apple-m1", "research-scalar", "research-scalar-rip",
+                        "research-vector", "research-wow64-absolute"] {
             fexBuild = profile
             precondition(DeckTuneLive.fexChoices(entry) == nil)
-            // Even a matching standard digest cannot authorize a research build.
+            // Even a matching standard digest cannot authorize a different build.
             func unexpectedSnapshot() -> DeckTuneFEX.Snapshot? { preconditionFailure("Read research settings") }
             precondition(DeckTuneFEX.Context(build: profile, series: series, bits: 64, keys: [], snapshot: unexpectedSnapshot()) == nil)
         }
@@ -170,7 +171,7 @@ extension SessionTrial {
             try! saved.write(to: file.url, options: .atomic)
         }
         precondition(!MadeiraConfig.present && !initial.wins.isEmpty)
-        for profile in ["research-vector", "research-wow64-absolute"] {
+        for profile in ["standard-apple-m1", "research-vector", "research-wow64-absolute"] {
             for approved in [false, true] {
                 fexBuild = originalBuild
                 fexSeries = originalSeries
@@ -187,7 +188,7 @@ extension SessionTrial {
                 precondition(state.hold)
                 try JSONEncoder().encode(state).write(to: file.url, options: .atomic)
                 fexBuild = profile
-                fexSeries = String(repeating: "b", count: 64)
+                fexSeries = profile == "standard-apple-m1" ? originalSeries : String(repeating: "b", count: 64)
                 precondition(DeckTuneLive.fexChoices(entry) == nil)
                 let first = try session(48, expects: approved ? [] : [.submission])
                 precondition(first.fex == nil && first.hold && first.wins == initial.wins)

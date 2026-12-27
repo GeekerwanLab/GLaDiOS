@@ -346,6 +346,8 @@ def main():
                      help='Build the standard candidate using a verified local GLaDiOS-fex review checkout.')
     fex.add_argument('--source-fex', type=Path, metavar='CHECKOUT',
                      help='Build the experimental translators with a verified GLaDiOS-fex review checkout.')
+    parser.add_argument('--fex-apple-tune', action='store_true',
+                        help='Try Apple M1 scheduling for the Windows translator cores. Requires --standard-fex.')
     translator.add_research_options(parser, fex)
     parser.add_argument('--offline', action='store_true', help='Require all inputs in the cache')
     parser.add_argument('--fetch-only', action='store_true', help='Verify inputs without compiling')
@@ -372,9 +374,11 @@ def main():
     if not re.fullmatch('[a-z][a-z0-9]{1,11}', args.build) or args.build == 'iv':
         parser.error('请选择 2 至 12 位小写字母或数字，以字母开头。iv 保留给资源基线。')
     dest = (args.out or ROOT / 'outputs' / ('GLaDiOS-1023-' + args.build)).absolute()
+    if args.fex_apple_tune and args.standard_fex is None:
+        parser.error('--fex-apple-tune requires --standard-fex CHECKOUT')
     kit = translator.research_kit(parser, args)
     if args.standard_fex:
-        kit = translator.SourceKit(args.standard_fex, standard=True)
+        kit = translator.SourceKit(args.standard_fex, standard=True, apple_tune=args.fex_apple_tune)
     elif args.source_fex:
         kit = translator.SourceKit(args.source_fex)
     if kit is not None:

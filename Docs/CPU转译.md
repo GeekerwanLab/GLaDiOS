@@ -9,6 +9,7 @@
 | --- | --- | --- | --- |
 | 省略 FEX 参数，或 `--template-fex` | 原 iv 模板 | 隐藏这些设置 | 原版 |
 | `--standard-fex CHECKOUT` | [标准候选清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/series.json) | 默认关闭，可独立开启 | 保留原版文件名、版本与失效逻辑 |
+| `--standard-fex CHECKOUT --fex-apple-tune` | 同一标准候选，试用 Apple M1 指令排程 | 六项默认关闭，仅支持配置文件和高级设置 | 与标准候选相同 |
 | `--source-fex CHECKOUT` | [第二轮实验清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/series.json)或[第一轮](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8a49c630d35a2340189f13acae5cb1fb4287aefe/GLaDiOS/1023/series.json) | 条件满足时默认开启，可独立关闭 | 使用独立进程键与 FXCC 版本 |
 | `--research-fex CHECKOUT --variant scalar` | 单独锁定的跨基本块标量候选 | 六项默认关闭 | 与标准候选相同 |
 | `--research-fex CHECKOUT --variant scalar-rip` | 单独锁定的标量与寻址候选 | 七项默认关闭 | 与标准候选相同 |
@@ -41,6 +42,18 @@ git -C "$FEX_CHECKOUT" fetch --depth=1 https://github.com/Yunfei-Geekerwan/GLaDi
 git -C "$FEX_CHECKOUT" checkout --detach FETCH_HEAD
 python3 -B Tools/Build/device.py --build fexexp01 --source-fex "$FEX_CHECKOUT"
 ```
+
+### 试用 Apple M1 指令排程
+
+只在构建标准候选时加 `--fex-apple-tune`。用新构建号分别打包，保持其他参数一致。去掉此参数即可构建原标准候选。省略全部 FEX 参数可退回 iv 模板。
+
+```sh
+python3 -B Tools/Build/device.py --build fextune01 --standard-fex "$STANDARD_FEX" --fex-apple-tune
+```
+
+[排程设置](../Tools/Build/fex-apple.cmake)只给两个 Windows 目标各自的 57 个 `FEXCore_object` 编译单元追加 `-mtune=apple-m1`。ARM64EC 保留 Cortex-A78，WoW64 保留通用 CPU，均沿用 `-march=armv8-a+crc`。构建器校验实际编译命令。环境变量 `FEX_MTUNE` 不会启用此选项。
+
+在独立的 Mac 主机回放中，LLVM-MinGW Clang 22 编译的 Darwin 目标每项测了 48 组正反对照。首次转译耗时的中位降幅为 x64 的 1.21% 和 WoW64 的 0.76%。x64 二次查询耗时中位增加 1.22%，未通过多重比较校正。换用 Apple Clang 后，首次转译未见显著改善。尚未验证手机游戏表现，因此只提供显式选择。
 
 ## 研究构建
 
@@ -114,11 +127,11 @@ python3 -B Tests/Runtime/Translation/check.py --research-fex "$RESEARCH_FEX" --v
 
 构建器检查补丁的目标文件、模板 DLL 摘要、架构、Wine 内置标志、混合架构元数据和导入导出。两个目标都通过后才写入临时应用目录。封包阶段核对三份模块的 SHA-256。安装模板、引擎缓存、`engine.lock.json`、签名身份与依赖版本保持原样。
 
-在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 区分 `standard`、`experimental`、`research-scalar` 和 `research-scalar-rip`，`GLaDiOSFEXSeries` 记录所用清单的 SHA-256。模板不写这两个字段。
+在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 区分 `standard`、`standard-apple-m1`、`experimental` 和各个 `research-*` 构建，`GLaDiOSFEXSeries` 记录所用清单的 SHA-256。两种标准候选的清单摘要相同。模板不写这两个字段。
 
 ## 运行时开关
 
-使用 `--standard-fex` 构建的标准候选可在真机上[手选一项 FEX 实验](自动调优.md#只对这款游戏试用一项-fex-优化)，针对单款游戏测量与撤回。普通自动调优不会自行选择这些开关。
+只有未加 `--fex-apple-tune` 的 `--standard-fex` 构建可在真机上[手选一项 FEX 实验](自动调优.md#只对这款游戏试用一项-fex-优化)，针对单款游戏测量与撤回。普通自动调优不会自行选择这些开关。切换到排程版后启动游戏会取消该游戏的手选 FEX 实验，切回后需重新选择和测量。原有的全局和单游戏显式设置仍生效。
 
 使用任一源码构建时，在「设置 › 高级设置」中搜索 `GLADIOS_FEX` 或中文名称。先只改一项，完整退出并重新打开 GLaDiOS，再启动游戏。用相同场景比较首次加载和预热后的帧耗时。某项导致游戏变慢或显示异常时，选择「关闭」。选择「默认」会删除对应的全局覆盖。
 
