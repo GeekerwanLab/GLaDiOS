@@ -774,6 +774,9 @@ replace("BCDThemeCore", "    var name: String\n", '''    var name: String
         }
     }
 ''')
+# The color wheel updates the preview on every change. Leave the stock palette only once.
+replace("BCDTheme", "        useEditionPalette(false)\n        let profile = BCDThemeProfile.generated(main: main)",
+        "        if usePaper { useEditionPalette(false) }\n        let profile = BCDThemeProfile.generated(main: main)")
 appearance="BCDSettingsAppearance"
 replace(appearance,'BCDSettingsChoice(value: $0.id, label: $0.name)','BCDSettingsChoice(value: $0.id, label: $0.displayName)')
 replace(appearance,'Text(themes.displayed.name)','Text(themes.displayed.displayName)')
