@@ -86,7 +86,10 @@ sdk=$(xcrun --sdk "$sdk_name" --show-sdk-path)
     runtime_parts
 )
 export MONO_PATH="$work/MonoRuntime"
-options=mtriple=arm64-ios,static,asmonly,interp,no-direct-calls,ntrampolines=8192,nrgctx-trampolines=4096
+# Unity games with many generic types can exhaust the old 4096 slots.
+# Reserve more static RGCTX entries in the signed assembly only. Leave
+# specific-method, interface and shared-value-type table sizes alone.
+options=mtriple=arm64-ios,static,asmonly,interp,no-direct-calls,ntrampolines=8192,nrgctx-trampolines=16384
 compiler/mono/mini/mono -O=gsharedvt,float32 --aot="$options,outfile=framework.s" "$MONO_PATH/mscorlib.dll"
 xcrun --sdk "$sdk_name" clang -target "$triple" -x assembler -c framework.s -o framework.o
 lib=ios/mono/mini/.libs/libmonoboehm-2.0.a
