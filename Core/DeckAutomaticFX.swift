@@ -42,10 +42,31 @@ enum DeckAutomaticFX {
     }
 
     private static func flags(_ arguments: String) -> [String] {
-        arguments.lowercased().split { $0.isWhitespace || $0 == "\"" || $0 == "'" }.compactMap {
-            guard $0.first == "-" || $0.first == "/" else { return nil }
-            return String($0.drop(while: { $0 == "-" || $0 == "/" }))
+        var result: [String] = []
+        var token = ""
+        var quoted = false
+
+        func finishToken() {
+            // Preserve '-DX11' without treating apostrophes in names as opening quotes.
+            var flag = token[...]
+            if flag.first == "'", flag.last == "'" { flag = flag.dropFirst().dropLast() }
+            if flag.first == "-" || flag.first == "/" {
+                result.append(String(flag.drop(while: { $0 == "-" || $0 == "/" })))
+            }
+            token = ""
         }
+
+        for character in arguments.lowercased() {
+            if character == "\"" {
+                quoted.toggle()
+            } else if !quoted && character.isWhitespace {
+                finishToken()
+            } else {
+                token.append(character)
+            }
+        }
+        finishToken()
+        return result
     }
 
     static func permits(api: String?, arguments: String, settings: [String:String],
@@ -53,7 +74,7 @@ enum DeckAutomaticFX {
         let api = (api ?? "").lowercased().replacingOccurrences(of:" ",with:"")
         let dx12 = ["d3d12","direct3d12","directx12","dx12"].contains(where: api.contains)
         if !api.isEmpty && !dx12
-            && ["d3d","directx","dx11","dx10","dx9","opengl","vulkan","metal"].contains(where: api.contains) {
+            && ["d3d","direct3d","directx","dx11","dx10","dx9","opengl","vulkan","metal"].contains(where: api.contains) {
             return false
         }
         var requestedDX12 = false
