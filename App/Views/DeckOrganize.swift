@@ -93,7 +93,8 @@ struct DeckFilterSheet: View {
     private let prefix = "deck.filter."
     private var providers:[BCDStoreFront] {
         BCDStoreFront.allCases.filter { value in
-            hub.sources.contains(value) || store.accounts.contains { $0.store == value && $0.available }
+            hub.query.source == value.rawValue || hub.sources.contains(value) ||
+                store.accounts.contains { $0.store == value && $0.available }
         }
     }
     private var order: [String] {
