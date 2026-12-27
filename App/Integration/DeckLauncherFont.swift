@@ -28,7 +28,8 @@ enum DeckLauncherFont {
 
     /// The link to our own bundle is the ownership marker. A regular file,
     /// another link or a changed registry value belongs to the player.
-    static func prepare(prefix: URL, resource: URL?, registryLimit: Int = .max) throws -> Outcome {
+    static func prepare(prefix: URL, resource: URL?, registryLimit: Int = .max,
+                        additionalEdits: ((inout DockReset.RegText, String, String) throws -> Void)? = nil) throws -> Outcome {
         let fm = FileManager.default
         let fonts = prefix.appendingPathComponent("drive_c/windows/Fonts", isDirectory: true)
         let (name, filename) = registration(prefix: prefix)
@@ -49,7 +50,7 @@ enum DeckLauncherFont {
         guard attrs[.type] as? FileAttributeType == .typeRegular,
               attrs[.referenceCount] as? Int == 1, let size = attrs[.size] as? Int,
               size > 0, size <= limit else { return .occupied }
-        let original = try Data(contentsOf: registry)
+        let original = try DeckWineFonts.registryData(registry)
         guard let text = String(data: original, encoding: .utf8),
               text.hasPrefix("WINE REGISTRY Version 2\n") else { return .occupied }
         var file = DockReset.RegText(text)
@@ -66,7 +67,13 @@ enum DeckLauncherFont {
             else { return .occupied }
             if current == nil {
                 file.setValue(key: key, name: name, raw: raw, now: Date())
-                update = Data(file.text.utf8)
+            }
+            // Wine's other font tables share this file, including on a repair
+            // where the launcher's own registration is already up to date.
+            if current == nil || additionalEdits != nil {
+                try additionalEdits?(&file, name, filename)
+                let result = Data(file.text.utf8)
+                if result != original { update = result }
             }
         } else if current == raw {
             file.removeValue(key: key, name: name)
@@ -74,7 +81,7 @@ enum DeckLauncherFont {
         }
         if let update, update.count > limit { return .occupied }
         func save(_ data: Data) throws {
-            guard try Data(contentsOf: registry) == original else { throw CocoaError(.fileWriteUnknown) }
+            guard try DeckWineFonts.registryData(registry) == original else { throw CocoaError(.fileWriteUnknown) }
             try data.write(to: registry, options: .atomic)
         }
 

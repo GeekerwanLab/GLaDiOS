@@ -137,6 +137,68 @@ enum BCDFormat {
         let system = try Data(contentsOf: template.appendingPathComponent("system.reg"))
         let user = try Data(contentsOf: template.appendingPathComponent("user.reg"))
         let userURL = prefix.appendingPathComponent("user.reg")
+        if CommandLine.arguments.count >= 3 {
+            try fm.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[2]), to: first)
+            try fm.removeItem(at: second)
+            let header = "WINE REGISTRY Version 2\n#arch=win64\n#"
+            for upgrade in [false, true] {
+                let target = upgrade ? previousLink : path
+                func reset() throws {
+                    try Data(original.utf8).write(to: reg)
+                    if upgrade {
+                        try fm.createSymbolicLink(atPath: target.path, withDestinationPath: second.path)
+                    }
+                }
+                // Measure the complete edits, including sections created by Wine.
+                try reset()
+                let minimal = Data((header + "\n").utf8)
+                try minimal.write(to: userURL)
+                try Win.prepare(prefix: prefix, resource: first)
+                let bound = try Data(contentsOf: reg).count
+                let room = try Data(contentsOf: userURL).count - minimal.count
+                try expect(nil, .removed)
+                try reset()
+
+                func fillUser(spare: Int) throws -> Data {
+                    let padding = String(repeating: "x", count: bound - minimal.count - spare)
+                    let bytes = Data((header + padding + "\n").utf8)
+                    try bytes.write(to: userURL)
+                    return bytes
+                }
+                func reject(limit: Int, spare: Int) throws {
+                    let before = try fillUser(spare: spare)
+                    do {
+                        try Win.prepare(prefix: prefix, resource: first, registryLimit: limit)
+                        preconditionFailure("accepted an oversized registry")
+                    } catch let error as DeckFileError {
+                        precondition(error == Win.damaged)
+                    }
+                    try verify(original)
+                    precondition((try? Data(contentsOf: userURL)) == before)
+                    let names = try fm.contentsOfDirectory(atPath: fonts.path)
+                    precondition(names == (upgrade ? [previousLeaf] : []))
+                    if upgrade {
+                        precondition((try? fm.destinationOfSymbolicLink(atPath: target.path)) == second.path)
+                    }
+                }
+                try reject(limit: bound - 1, spare: room + 1)
+                try reject(limit: bound, spare: room - 1)
+                try reject(limit: bound, spare: 0)
+                _ = try fillUser(spare: room)
+                try Win.prepare(prefix: prefix, resource: first, registryLimit: bound)
+                let installed = try Data(contentsOf: reg)
+                let fields = try Data(contentsOf: userURL)
+                precondition(installed.count == bound && fields.count == bound)
+                precondition((try? fm.destinationOfSymbolicLink(atPath: target.path)) == first.path)
+                try Win.prepare(prefix: prefix, resource: first, registryLimit: bound)
+                precondition((try? Data(contentsOf: reg)) == installed)
+                precondition((try? Data(contentsOf: userURL)) == fields)
+                try expect(nil, .removed, limit: bound)
+                try expect(nil, .absent)
+                precondition((try? fm.contentsOfDirectory(atPath: fonts.path)) == [])
+            }
+            print("PASS full Wine registry limits, failed and retried upgrades, and launcher retraction")
+        }
         try user.write(to: userURL)
         try system.write(to: reg)
         let latin = template.appendingPathComponent("drive_c/windows/Fonts/tahoma.ttf")
@@ -152,7 +214,6 @@ enum BCDFormat {
         precondition((try? Data(contentsOf: reg)) == once)
         print("PASS real template, TTF import, missing Chinese glyphs and invalid TTC")
         guard CommandLine.arguments.count >= 3 else { return }
-        try fm.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[2]), to: first)
         var hive = DockReset.RegText(String(decoding: once, as: UTF8.self))
         let override = BCDRegValue.string("Custom Font").regText
         hive.setValue(key: Win.aliases, name: "SimSun", raw: override, now: Date())

@@ -102,15 +102,40 @@ enum DeckWineFonts {
         return String(raw.dropLast()) + suffix
     }
 
-    private static func merge(prefix: URL, filename: String, label: String, builtIn: Bool) throws {
-        let url = prefix.appendingPathComponent("system.reg")
-        let original = try data(url, limit: BCDRegistryEdit.maxFileBytes)
+    static func registryData(_ url: URL) throws -> Data {
+        try data(url, limit: BCDRegistryEdit.maxFileBytes)
+    }
+
+    private struct RegistryUpdate {
+        let url: URL
+        let original: Data
+        let result: Data
+
+        func save() throws {
+            guard try registryData(url) == original else { throw damaged }
+            try result.write(to: url, options: .atomic)
+        }
+    }
+
+    private static func plan(_ url: URL, limit: Int, edit: (inout DockReset.RegText) throws -> Void) throws -> RegistryUpdate? {
+        let original = try registryData(url)
+        guard original.count <= limit else { throw damaged }
         guard let text = String(data: original, encoding: .utf8), text.hasPrefix("WINE REGISTRY Version 2\n")
             else { throw damaged }
-        let now = Date()
         var hive = DockReset.RegText(text)
-        guard hive.sectionRange(of: fonts) != nil else { throw damaged }
-        for key in [fonts, wow, legacy] {
+        try edit(&hive)
+        let result = Data(hive.text.utf8)
+        guard result.count <= limit else { throw damaged }
+        guard original != result else { return nil }
+        return RegistryUpdate(url: url, original: original, result: result)
+    }
+
+    private static func merge(_ hive: inout DockReset.RegText, prefix: URL, filename: String,
+                              label: String, builtIn: Bool) throws {
+        let now = Date()
+        // DeckLauncherFont has already checked and edited the primary Fonts key.
+        if !builtIn, hive.sectionRange(of: fonts) == nil { throw damaged }
+        for key in builtIn ? [wow, legacy] : [fonts, wow, legacy] {
             try edit(&hive, key: key) { section in
                 let value = BCDRegValue.string(filename).regText
                 if let prior = section.rawValue(key: key, name: label) {
@@ -145,42 +170,31 @@ enum DeckWineFonts {
                 }
             }
         }
-        let result = Data(hive.text.utf8)
-        if original != result {
-            guard result.count <= BCDRegistryEdit.maxFileBytes,
-                  try data(url, limit: BCDRegistryEdit.maxFileBytes) == original else { throw damaged }
-            try result.write(to: url, options: .atomic)
-        }
     }
 
     /// Wine's EDIT controls shape text via Uniscribe. They ask for a Han
     /// fallback directly, even when GDI SystemLink already draws labels.
     /// Preserve every user override and leave other scripts and locales alone.
-    private static func prepareTextFields(_ prefix: URL) throws {
-        let url = prefix.appendingPathComponent("user.reg")
-        let original = try data(url, limit: BCDRegistryEdit.maxFileBytes)
-        guard let text = String(data: original, encoding: .utf8), text.hasPrefix("WINE REGISTRY Version 2\n")
-            else { throw damaged }
-        var hive = DockReset.RegText(text)
-        try edit(&hive, key: uniscribe) { section in
-            guard section.rawValue(key: uniscribe, name: hanTag) == nil else { return }
-            section.setValue(key: uniscribe, name: hanTag, raw: BCDRegValue.string(family).regText, now: Date())
+    private static func prepareTextFields(_ prefix: URL, limit: Int) throws -> RegistryUpdate? {
+        try plan(prefix.appendingPathComponent("user.reg"), limit: limit) { hive in
+            try edit(&hive, key: uniscribe) { section in
+                guard section.rawValue(key: uniscribe, name: hanTag) == nil else { return }
+                section.setValue(key: uniscribe, name: hanTag, raw: BCDRegValue.string(family).regText, now: Date())
+            }
         }
-        let result = Data(hive.text.utf8)
-        guard original != result else { return }
-        guard result.count <= BCDRegistryEdit.maxFileBytes,
-              try data(url, limit: BCDRegistryEdit.maxFileBytes) == original else { throw damaged }
-        try result.write(to: url, options: .atomic)
     }
 
-    static func prepare(prefix: URL, resource: URL) throws {
+    static func prepare(prefix: URL, resource: URL, registryLimit: Int = .max) throws {
         let face = try inspect(data(resource, limit: maxFile))
         guard face.chinese, face.name == family else { throw invalid }
-        let result = try DeckLauncherFont.prepare(prefix: prefix, resource: resource)
+        let limit = min(registryLimit, BCDRegistryEdit.maxFileBytes)
+        var user: RegistryUpdate?
+        let result = try DeckLauncherFont.prepare(prefix: prefix, resource: resource, registryLimit: limit) { hive, name, filename in
+            try merge(&hive, prefix: prefix, filename: filename, label: name, builtIn: true)
+            user = try prepareTextFields(prefix, limit: limit)
+        }
         guard result == .registered || result == .retained else { throw damaged }
-        let faceID = DeckLauncherFont.registration(prefix: prefix)
-        try merge(prefix: prefix, filename: faceID.filename, label: faceID.name, builtIn: true)
-        try prepareTextFields(prefix)
+        try user?.save()
     }
 
     /// Never install into the system, and never copy the file under a name
@@ -205,7 +219,10 @@ enum DeckWineFonts {
             try body.write(to: url, options: .withoutOverwriting)
         }
         do {
-            try merge(prefix: prefix, filename: filename, label: "\(brand) \(key) (TrueType)", builtIn: false)
+            let update = try plan(prefix.appendingPathComponent("system.reg"), limit: BCDRegistryEdit.maxFileBytes) { hive in
+                try merge(&hive, prefix: prefix, filename: filename, label: "\(brand) \(key) (TrueType)", builtIn: false)
+            }
+            try update?.save()
         } catch {
             if !exists, (try? data(url, limit: maxFile)) == body { try? FileManager.default.removeItem(at: url) }
             throw error
