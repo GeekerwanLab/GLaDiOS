@@ -124,11 +124,12 @@ enum BCDLocalFX {
                 if k == temporal {t = n} else {s = n}
             }
         } else {return .failure(.mode)}
-        // Two free choices determine the third. When all three are specified,
-        // allow only integer pixel rounding, never quietly change a factor.
-        let middle: Size, first: Size
-        if let r = render {
-            first = r
+        // Even rounding is not reversible. Reuse a valid inferred plan only
+        // when the supplied render size matches it in both dimensions.
+        let inferred = inferredPlan(output:output,temporal:t ?? 1.5,spatial:s ?? 1.6)
+        let plan: Plan?
+        if let r = render, r != inferred?.render {
+            let middle: Size
             if let temporal = t {
                 let q = r.scale(temporal)
                 if let spatial = s {
@@ -142,21 +143,28 @@ enum BCDLocalFX {
                 middle = Size(max(output.w/2 + (output.w/2)%2,min(output.w,r.scale(chosen).w)),
                               max(output.h/2 + (output.h/2)%2,min(output.h,r.scale(chosen).h)))
             }
+            plan = checkedPlan(render:r,middle:middle,output:output)
         } else {
-            let spatial = s ?? 1.6
-            let temporal = t ?? 1.5
-            var w = even(Double(output.w)/spatial), h = even(Double(output.h)/spatial)
-            if w*2 < output.w {w += 2}
-            if h*2 < output.h {h += 2}
-            middle = Size(w,h)
-            let p = middle.scale(1/temporal)
-            first = Size(p.w*2 < w ? p.w+2 : p.w, p.h*2 < h ? p.h+2 : p.h)
+            plan = inferred
         }
+        guard let plan else {return .failure(.limits)}
+        return .success(plan)
+    }
+    private static func inferredPlan(output: Size, temporal: Double, spatial: Double) -> Plan? {
+        var w = even(Double(output.w)/spatial), h = even(Double(output.h)/spatial)
+        if w*2 < output.w {w += 2}
+        if h*2 < output.h {h += 2}
+        let middle = Size(w,h)
+        let p = middle.scale(1/temporal)
+        let first = Size(p.w*2 < w ? p.w+2 : p.w, p.h*2 < h ? p.h+2 : p.h)
+        return checkedPlan(render:first,middle:middle,output:output)
+    }
+    private static func checkedPlan(render first: Size, middle: Size, output: Size) -> Plan? {
         guard first.w >= 256, first.h >= 160, middle.w >= 640, middle.h >= 360,
               first.w <= middle.w, first.h <= middle.h, middle.w <= output.w, middle.h <= output.h,
               middle.w <= first.w*2, middle.h <= first.h*2,
-              output.w <= middle.w*2, output.h <= middle.h*2 else {return .failure(.limits)}
-        return .success(Plan(render:first,middle:middle,output:output))
+              output.w <= middle.w*2, output.h <= middle.h*2 else {return nil}
+        return Plan(render:first,middle:middle,output:output)
     }
 }
 
