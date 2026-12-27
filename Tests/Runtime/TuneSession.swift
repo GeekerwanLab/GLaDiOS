@@ -132,11 +132,30 @@ struct LogStore {
             let echo = AutoTune.echo(option.line) + "\n"
             var applied = echo + option.receipt + "\n"
             if option == .instructions {
-                let enabled = option.receipt + "true FRINTTS=false RPRES=false\n"
-                let probe = "[WineProc] FEX host feature probe: AFP=0,CSSC=1,MOPS=0\n"
-                precondition(!check(launch + echo + enabled))
-                precondition(!check(launch + echo + probe + option.receipt + "false FRINTTS=false RPRES=false\n"))
-                applied = echo + probe + enabled
+                func probe(_ feature: String) -> String {
+                    "[WineProc] FEX host feature probe: AFP=1,\(feature)=1,MOPS=0\n"
+                }
+                func receipt(_ values: String) -> String {
+                    "FEX: apple-features-v1 madeira-bcd \(values) (MADEIRA_FEX_APPLE_FEATURES=1)\n"
+                }
+                let cssc = receipt("CSSC=1 FRINTTS=0 RPRES=0")
+                let allOff = receipt("CSSC=0 FRINTTS=0 RPRES=0")
+                precondition(!check(launch + echo + cssc))
+                precondition(!check(launch + echo + probe("RPRES") + cssc))
+                precondition(!check(launch + echo + probe("XCSSC") + cssc))
+                precondition(!check(launch + echo + probe("CSSC") + cssc + allOff))
+                for name in ["CSSC", "FRINTTS", "RPRES"] {
+                    let fields = "CSSC=0 FRINTTS=0 RPRES=0"
+                    let enabled = fields.replacingOccurrences(of: name + "=0", with: name + "=1")
+                    let input = launch + echo + probe(name)
+                    precondition(check(input + receipt(enabled)))
+                    precondition(!check(input + allOff))
+                    precondition(!check(input + receipt(enabled.replacingOccurrences(of: "=1", with: "=10"))))
+                    precondition(!check(input + receipt(enabled.replacingOccurrences(of: name, with: "X" + name))))
+                    precondition(!check(input + receipt(enabled.replacingOccurrences(of: "=1", with: "=true"))))
+                    precondition(!check(input.replacingOccurrences(of: "=1,", with: "=10,") + receipt(enabled)))
+                }
+                applied = echo + probe("CSSC") + cssc
             }
             precondition(check(launch + applied))
             precondition(!check(launch + echo))

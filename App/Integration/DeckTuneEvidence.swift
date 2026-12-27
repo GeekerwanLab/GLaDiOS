@@ -12,6 +12,13 @@ extension DeckTuneRun {
     private static let unmap = "[iOS-xrem] via=section tracker="
     private static let host = "[WineProc] FEX host feature probe:"
     private static let instructions = ["CSSC", "FRINTTS", "RPRES"]
+    // CPUFeatures.cpp passes the three unsigned bitfields directly to fmt.
+    // The scanner matches substrings. Match a whole known record to distinguish
+    // the digits from longer values, other keys and the trailing opt-in flag.
+    private static let instructionRows = (0..<8).map { mask in
+        [DeckTuneOption.instructions.receipt +
+            "\(mask & 1) FRINTTS=\((mask >> 1) & 1) RPRES=\((mask >> 2) & 1) (MADEIRA_FEX_APPLE_FEATURES=1)"]
+    }
     private static let refusedHelpers = ["[eco-native] madeira-bcd", "refused"]
     private static let refusedHints = ["[sched] hints given:", "refused"]
 
@@ -24,7 +31,8 @@ extension DeckTuneRun {
             items.append([AutoTune.echo(option.line)])
             switch option {
             case .instructions:
-                items += Self.instructions.map { [option.receipt, $0 + "=true"] }
+                items.append([option.receipt])
+                items += Self.instructionRows
             case .helpers: items += [[option.receipt], Self.refusedHelpers]
             case .hints: items += [[option.receipt], Self.refusedHints]
             case .mapping: break // The DXMT route is checked for every session.
@@ -52,9 +60,11 @@ extension DeckTuneRun {
         for option in options {
             guard seen([AutoTune.echo(option.line)]) else { return false }
             if option == .instructions {
-                guard Self.instructions.contains(where: {
-                    seen([Self.host, ",\($0)=1,"]) && seen([option.receipt, $0 + "=true"])
-                }) else { return false }
+                let total = hits[[option.receipt]] ?? 0
+                guard total > 0, let mask = Self.instructionRows.firstIndex(where: { hits[$0] == total }),
+                      Self.instructions.enumerated().contains(where: { index, name in
+                          mask & (1 << index) != 0 && seen([Self.host, ",\(name)=1,"])
+                      }) else { return false }
             } else if !seen([option.receipt]) { return false }
         }
         if let fex { return FEXSignals(fex, bits: profile.bits).matches(hits) }
