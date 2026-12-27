@@ -64,3 +64,145 @@ final class ShopTests: XCTestCase {
         XCTAssertNil(DeckSteamLink.art(host+path,app:1))
     }
 }
+
+/// Each response is supplied by the test. Never fall through to the network.
+private final class ShopStub: URLProtocol, @unchecked Sendable {
+    @MainActor static var next: ((ShopStub) -> Void)?
+    let stopped = XCTestExpectation(description: "transport stopped")
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Task { @MainActor in
+            guard let reply = Self.next else {
+                XCTFail("Unexpected store request")
+                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                return
+            }
+            Self.next = nil
+            reply(self)
+        }
+    }
+    override func stopLoading() { stopped.fulfill() }
+
+    func headers(status: Int = 200, length: Int? = nil) {
+        // Without a MIME type URLSession can wait for body bytes before delivering headers.
+        var fields = ["Content-Type": "application/json"]
+        if let length { fields["Content-Length"] = String(length) }
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: fields)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    }
+    func send(_ data: Data) { client?.urlProtocol(self, didLoad: data) }
+    func finish(_ id: Int, paddedTo size: Int? = nil) {
+        let body = Data(#"{"top_sellers":{"items":[{"type":0,"id":\#(id),"name":"本地列表"}]}}"#.utf8)
+        headers(length: size ?? body.count)
+        send(body)
+        if let size { send(Data(repeating: 32, count: size - body.count)) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    /// Hold a live request until the test explicitly delivers or cancels it.
+    @MainActor static func pending(_ client: DeckShopClient, refresh: Bool = false) async throws
+        -> (Task<DeckShowcase, Error>, ShopStub) {
+        var request: ShopStub?
+        let started = XCTestExpectation(description: "request started")
+        next = { request = $0; started.fulfill() }
+        let load = Task { try await client.load(region: "CN", refresh: refresh) }
+        if await XCTWaiter.fulfillment(of: [started], timeout: 5) != .completed {
+            next = nil
+            load.cancel()
+        }
+        return (load, try XCTUnwrap(request))
+    }
+}
+
+@MainActor
+extension ShopTests {
+    func testShopRegionRefreshAndIndependentSearch() async throws {
+        let client = DeckShopClient(protocolClass: ShopStub.self)
+        ShopStub.next = { stub in
+            XCTAssertEqual(stub.request.url, DeckSteamLink.link("/api/featuredcategories", country: "CN"))
+            XCTAssertEqual(stub.request.value(forHTTPHeaderField: "Accept-Language"), "zh-CN,zh;q=0.9,en;q=0.5")
+            stub.finish(1, paddedTo: 2_000_000)
+        }
+        let page = try await client.load(region: "cn")
+        XCTAssertEqual(page[.hot].first?.title, "本地列表")
+        let cached = try await client.load(region: "CN")
+        XCTAssertEqual(cached[.hot].first?.id, 1)
+
+        ShopStub.next = { $0.finish(2) }
+        let refreshed = try await client.load(region: "CN", refresh: true)
+        XCTAssertEqual(refreshed[.hot].first?.id, 2)
+        for id in [10, 11] {
+            ShopStub.next = { stub in
+                XCTAssertEqual(stub.request.url, DeckSteamLink.link("/api/storesearch/", term: "测试 +", country: "US"))
+                stub.headers()
+                stub.send(Data(#"{"items":[{"type":"app","id":\#(id),"name":"结果"}]}"#.utf8))
+                stub.client?.urlProtocolDidFinishLoading(stub)
+            }
+            let results = try await client.load(term: "  测试 + ", region: "us")
+            XCTAssertEqual(results[.hot].first?.id, UInt32(id))
+        }
+        let home = try await client.load(region: "cn")
+        XCTAssertEqual(home[.hot].first?.id, 2)
+        ShopStub.next = { stub in
+            XCTAssertEqual(stub.request.url, DeckSteamLink.link("/api/featuredcategories", country: "US"))
+            stub.finish(3)
+        }
+        let other = try await client.load(region: "us")
+        XCTAssertEqual(other[.hot].first?.id, 3)
+    }
+
+    func testSlowHomeCannotReplaceNewerRefresh() async throws {
+        let client = DeckShopClient(protocolClass: ShopStub.self)
+        let (slow, request) = try await ShopStub.pending(client)
+        defer { slow.cancel() }
+        ShopStub.next = { $0.finish(2) }
+        let fresh = try await client.load(region: "CN", refresh: true)
+        request.finish(1)
+        let first = try await slow.value
+        let cached = try await client.load(region: "CN")
+        XCTAssertEqual(first[.hot].first?.id, 1)
+        XCTAssertEqual(fresh[.hot].first?.id, 2)
+        XCTAssertEqual(cached[.hot].first?.id, 2)
+    }
+
+    func testCancelledRefreshLeavesCacheIntact() async throws {
+        let client = DeckShopClient(protocolClass: ShopStub.self)
+        ShopStub.next = { $0.finish(1) }
+        _ = try await client.load(region: "CN")
+        let (load, request) = try await ShopStub.pending(client, refresh: true)
+        request.headers()
+        request.send(Data("{}".utf8))
+        load.cancel()
+        do { _ = try await load.value; XCTFail("Expected cancellation") }
+        catch { XCTAssertTrue(error is CancellationError || (error as? URLError)?.code == .cancelled) }
+        let stopped = await XCTWaiter.fulfillment(of: [request.stopped], timeout: 5)
+        XCTAssertEqual(stopped, .completed)
+        let cached = try await client.load(region: "CN")
+        XCTAssertEqual(cached[.hot].first?.id, 1)
+    }
+
+    func testShopStopsOversizedRepliesBeforeEndOfBody() async throws {
+        for (status, length, expected): (Int, Int?, DeckShopError) in [
+            (200, 2_000_001, .tooLarge), (200, nil, .tooLarge), (429, 2_000_001, .service(429))
+        ] {
+            let client = DeckShopClient(protocolClass: ShopStub.self)
+            let (load, request) = try await ShopStub.pending(client)
+            request.headers(status: status, length: length)
+            if length == nil {
+                request.send(Data(repeating: 32, count: 2_000_000))
+                request.send(Data([32]))
+            }
+            // No EOF. A client that buffers the entire reply will never finish.
+            let stopped = await XCTWaiter.fulfillment(of: [request.stopped], timeout: 5)
+            guard stopped == .completed else {
+                load.cancel()
+                XCTFail("Transport did not stop for \(expected)")
+                continue
+            }
+            do { _ = try await load.value; XCTFail("Expected \(expected)") }
+            catch { XCTAssertEqual(error as? DeckShopError, expected) }
+        }
+    }
+}

@@ -142,11 +142,12 @@ enum DeckShopError: Error, Sendable, Equatable {
     }
 }
 struct DeckShowcase: Sendable {
+    fileprivate static let maxBytes = 2_000_000
     var groups:[DeckShelf:[DeckOffer]]=[:]
     subscript(_ shelf:DeckShelf)->[DeckOffer] {groups[shelf] ?? []}
 
     static func parse(_ data:Data,search:Bool,now:Double=Date().timeIntervalSince1970) throws -> Self {
-        guard data.count <= 2_000_000 else { throw DeckShopError.tooLarge }
+        guard data.count <= maxBytes else { throw DeckShopError.tooLarge }
         typealias Map = [String:Any]
         guard let document = try? JSONSerialization.jsonObject(with:data) as? Map else {throw DeckShopError.response}
         var page=Self()
@@ -183,16 +184,56 @@ struct DeckShowcase: Sendable {
 actor DeckShopClient {
     static let shared = DeckShopClient()
     private let session:URLSession
-    private var recent:(region:String?,expires:Date,page:DeckShowcase)?
-    private final class Scope: NSObject,URLSessionTaskDelegate,@unchecked Sendable {
+    private var homeRequest = 0
+    private var recent:(region:String?,expires:Date,page:DeckShowcase,request:Int)?
+
+    // One delegate per task. URLSession's serial delegate queue owns the budget.
+    private final class Scope: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let chunks: AsyncThrowingStream<Data, Error>.Continuation
+        private var remaining = DeckShowcase.maxBytes
+
+        init(_ chunks: AsyncThrowingStream<Data, Error>.Continuation) { self.chunks = chunks }
+
         func urlSession(_ session: URLSession,task: URLSessionTask,
                         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                         completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
             completionHandler(request.url.map(DeckSteamLink.accepts) == true ? request : nil)
         }
+
+        private static func rejection(for response: URLResponse) -> DeckShopError? {
+            guard let http = response as? HTTPURLResponse,
+                  http.url.map(DeckSteamLink.accepts) == true else { return .unavailable }
+            guard http.statusCode == 200 else { return .service(http.statusCode) }
+            // Encoded lengths may differ from the decoded bytes delivered below.
+            if http.expectedContentLength > DeckShowcase.maxBytes,
+               http.value(forHTTPHeaderField: "Content-Encoding") == nil { return .tooLarge }
+            return nil
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+            guard let error = Self.rejection(for: response) else { return completionHandler(.allow) }
+            chunks.finish(throwing: error)
+            completionHandler(.cancel)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            guard data.count <= remaining else {
+                chunks.finish(throwing: DeckShopError.tooLarge)
+                dataTask.cancel()
+                return
+            }
+            remaining -= data.count
+            chunks.yield(data)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            chunks.finish(throwing: error)
+        }
     }
-    private init() {
+    init(protocolClass: URLProtocol.Type? = nil) {
         let config=URLSessionConfiguration.ephemeral
+        if let protocolClass { config.protocolClasses=[protocolClass] }
         config.httpShouldSetCookies=false
         config.httpCookieStorage=nil
         config.urlCredentialStorage=nil
@@ -200,21 +241,35 @@ actor DeckShopClient {
         config.timeoutIntervalForRequest=8
         config.timeoutIntervalForResource=13
         config.httpAdditionalHeaders=["Accept-Language":"zh-CN,zh;q=0.9,en;q=0.5"]
-        session=URLSession(configuration:config,delegate:Scope(),delegateQueue:nil)
+        session=URLSession(configuration:config)
     }
+    deinit { session.invalidateAndCancel() }
+
     func load(term:String="",region:String?=Locale.current.region?.identifier,refresh:Bool=false) async throws -> DeckShowcase {
         let query=DeckSteamLink.clean(term)
         let cc=DeckSteamLink.region(region)
         if query.isEmpty,!refresh,let recent,recent.region==cc,recent.expires>Date() {return recent.page}
         let url=DeckSteamLink.link(query.isEmpty ? "/api/featuredcategories" : "/api/storesearch/",
                                    term:query.isEmpty ? nil : query,country:cc)
-        let (data,res)=try await session.data(from:url)
         try Task.checkCancellation()
-        guard let http=res as? HTTPURLResponse,
-              http.url.map(DeckSteamLink.accepts)==true else {throw DeckShopError.unavailable}
-        guard http.statusCode==200 else { throw DeckShopError.service(http.statusCode) }
+        if query.isEmpty { homeRequest += 1 }
+        let request = homeRequest
+
+        let task = session.dataTask(with: url)
+        let (stream, chunks) = AsyncThrowingStream<Data, Error>.makeStream()
+        task.delegate = Scope(chunks)
+        chunks.onTermination = { if case .cancelled = $0 { task.cancel() } }
+        task.resume()
+        var data = Data()
+        for try await chunk in stream { data.append(chunk) }
+        try Task.checkCancellation()
+
         let page=try DeckShowcase.parse(data,search:!query.isEmpty)
-        if query.isEmpty {recent=(cc,Date().addingTimeInterval(300),page)}
+        try Task.checkCancellation()
+        // A later successful refresh may have finished while this request was suspended.
+        if query.isEmpty, request > (recent?.request ?? 0) {
+            recent=(cc,Date().addingTimeInterval(300),page,request)
+        }
         return page
     }
 }
