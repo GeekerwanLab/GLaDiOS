@@ -16,6 +16,7 @@ import SwiftUI
         var prompt:String
         var frame:[Int]
         var hints:[String]
+        var tuning: [String]?
     }
     private struct Walk:Encodable {
         var steps=[Step]()
@@ -53,7 +54,7 @@ import SwiftUI
                 }
                 log.steps.append(.init(cpuWrites:cpuWrites,key:key,id:now,active:focus.controllerActive,editing:focus.deckAdjusting != nil,
                     playBar:DeckPlayVisibility.global,favorites:store.deck.collections.favorites.count,prompt:DeckJITNetwork.shared.quickPrompt.title,
-                    frame:rect(focus.frame(of:now)),hints:focus.hints.map(\.title)))
+                    frame:rect(focus.frame(of:now)),hints:focus.hints.map(\.title),tuning:DeckTunePreview.snapshot))
                 try? JSONEncoder().encode(log).write(to:file,options:.atomic)
             }
             try? await Task.sleep(for:.milliseconds(1250))

@@ -1,0 +1,298 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 GeekerwanLab
+# Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+"""Attach per-game performance trials to the existing launch and exit hooks."""
+
+
+def integrate(replace, section):
+    unit = "AutoTune"
+
+    def patch(old, new):
+        replace(unit, old, new)
+
+    # The ticket is prepared from the *actual* FX-adjusted launch entry, but
+    # Library.begin records the original. Bind by game, not by global last run.
+    patch("    private static var armed: Marker?", """    private static var armed: Marker?
+    private static var deckPrepared: (path: String, run: DeckTuneRun)?
+    static var deckRun: DeckTuneRun? { armed?.deckRun }
+    static func deckSample(_ sample: DeckTuneSample?, rejected: Bool = false) {
+        armed?.deckSample = sample
+        armed?.deckRun?.rejectedByPlayer = rejected
+    }""")
+    patch("        var layer: [String]?", """        var layer: [String]?
+        var deckRun: DeckTuneRun?
+        var deckSample: DeckTuneSample?""")
+    patch("    static func exportLayer(for entry: LibraryEntry) -> [String: String] {",
+          """    static func exportLayer(for entry: LibraryEntry) -> [String: String] {
+        deckPrepared = nil""")
+    replace("LibraryBCD", "static func applyLibrary(_ entry: LibraryEntry, sessionLog: Bool = true)",
+            "static func applyLibrary(_ entry: LibraryEntry, sessionLog: Bool = true, measure: Bool = true)")
+    replace("LibraryBCD", "AutoTune.exportLayer(for: entry)", "AutoTune.exportLayer(for: entry, measure: measure)")
+    replace("ContentView", "let layer = BCDLaunch.applyLibrary(profile, sessionLog: false)",
+            "let layer = BCDLaunch.applyLibrary(profile, sessionLog: false, measure: originalProfile != nil)")
+    patch("static func exportLayer(for entry: LibraryEntry)", "static func exportLayer(for entry: LibraryEntry, measure: Bool = true)")
+    patch("        let lines = layer.filter { !blocked.contains(AutoTuneRules.key($0)) }",
+          """        let performance = measure ? DeckTuneLive.prepare(entry, state: s, blockedKeys: blocked) : nil
+        deckPrepared = performance.map { (path, $0) }
+        let lines = layer.filter { !blocked.contains(AutoTuneRules.key($0)) } + (performance?.lines ?? [])""")
+    patch(r'var text = "# BCD auto-tune, attempt \(s.attempts.count) for \(entry.title)\n"',
+          r'var text = "# BCD auto-tune, attempt \(s.attempts.count)\n"')
+    patch("        guard enabled, eligible(entry), !dockWithoutEntry, isOn(entry.windowsPath), let url = markerURL else { return }",
+          """        defer { deckPrepared = nil }
+        guard enabled, eligible(entry), !dockWithoutEntry, isOn(entry.windowsPath), let url = markerURL else { return }""")
+    anchor = "        if let d = try? JSONEncoder().encode(m) { try? d.write(to: url, options: .atomic) }\n        armed = m"
+    patch(anchor, """        if remember, let prepared = deckPrepared, prepared.path == entry.windowsPath {
+            m.deckRun = prepared.run
+        }
+""" + anchor)
+    patch("    static func reset(_ windowsPath: String) {", """    static func reset(_ windowsPath: String) {
+        try? DeckTuneLive.store(windowsPath)?.reset()""")
+    replace("LibraryBCD", "(AutoTune.stateURL(old), AutoTune.stateURL(new))]",
+            """(AutoTune.stateURL(old), AutoTune.stateURL(new)),
+                           (DeckTuneLive.store(old)?.url, DeckTuneLive.store(new)?.url)]""")
+
+    # One pass over the log. Preserve the compatibility candidate at the
+    # suffix, including its opt-in DLL handling. A clean quit can produce a
+    # performance decision too, so a rapid relaunch must wait off-main.
+    patch("let holdsNextStart = !end.quitRequested || end.crashStatus != nil",
+          "let holdsNextStart = m.deckRun?.testing == true || !end.quitRequested || end.crashStatus != nil")
+    # Technical receipts must not crowd actual errors out of the 24-line report.
+    replace("AutoTuneCore", "    private var evidenced: [Bool]",
+            """    private var evidenced: [Bool]
+    private var deckReceipts = 0..<0""")
+    replace("AutoTuneCore", "static func scan(_ url: URL, signals: [AutoTuneSignal])",
+            "static func scan(_ url: URL, signals: [AutoTuneSignal], receipts: Range<Int> = 0..<0)")
+    replace("AutoTuneCore", "        let scanner = AutoTuneLogScanner(signals: signals)",
+            """        let scanner = AutoTuneLogScanner(signals: signals)
+        scanner.deckReceipts = receipts""")
+    replace("AutoTuneCore", "if !evidenced[i] && evidence.count < 24 {",
+            "if !evidenced[i] && evidence.count < 24 && !deckReceipts.contains(i) {")
+    patch("        let ruleSignals = AutoTuneEngine.signals(rules)",
+          """        let performanceSignals = m.deckRun?.signals ?? []
+        let ruleSignals = AutoTuneEngine.signals(rules) + performanceSignals""")
+    patch('if report.outcome == "inconclusive", end.deckUnansweredClose(scanner.facts) {',
+          'if report.outcome == "inconclusive", m.deckRun?.applied.isEmpty != false, end.deckUnansweredClose(scanner.facts) {')
+    patch("        guard let scanner = AutoTuneLogScanner.scan(log, signals: ruleSignals + tried) else { return }",
+          """        let receipts = (ruleSignals.count - performanceSignals.count)..<ruleSignals.count
+        guard let scanner = AutoTuneLogScanner.scan(log, signals: ruleSignals + tried, receipts: receipts) else { return }
+        // A non-game early return releases the ticket but consumes no attempt.
+        var settled = false
+        defer { if !settled { DeckTuneLive.cancel(m.deckRun, path: m.windowsPath) } }
+        let performanceCounts = scanner.counts.dropLast(tried.count).suffix(performanceSignals.count)""")
+    anchor = '        // The app never came back and the log does not say why: ask before deciding anything,'
+    patch(anchor, """        let unstable = end.killed || end.crashStatus != nil || scanner.facts.gpuErrors > 0
+            || scanner.facts.metalAssertion || scanner.facts.lockFreezeAtQuit || scanner.facts.spinFreezeAtQuit
+        if m.deckRun?.applied.isEmpty == false && (!report.played || unstable || m.deckRun?.rejectedByPlayer == true) {
+            // Do not start a repair search for a failure with an experimental overlay.
+            // The next run will use the previously working configuration.
+            settled = true
+            let result = DeckTuneLive.finish(m.deckRun, path: m.windowsPath, sample: m.deckSample,
+                report: report, compatible: false, counts: performanceCounts)
+            if let result {
+                let offer = AutoTuneOffer(title: m.title, windowsPath: m.windowsPath, report: report,
+                                          state: before, reason: nil, deckEvent: result, deckStopped: true)
+                DispatchQueue.main.async { AutoTuneOffers.shared.offer = offer }
+            }
+            return
+        }
+""" + anchor)
+    patch("        save(after, m.windowsPath)", """        save(after, m.windowsPath)
+        settled = true
+        let performance = DeckTuneLive.finish(m.deckRun, path: m.windowsPath, sample: m.deckSample,
+            report: report, compatible: !unstable && before.candidate == nil && after.kept == before.kept &&
+                (after.status == "ok" || after.status == "found"), counts: performanceCounts)""")
+    patch(".flatMap { id in AutoTuneState.deckRuleReason(id) ?? rules.first { $0.id == id }?.reason })",
+          """.flatMap { id in AutoTuneState.deckRuleReason(id) ?? rules.first { $0.id == id }?.reason },
+                                  deckEvent: m.deckRun?.testing == true ? performance : nil)""")
+    patch("    var ask = false", """    var ask = false
+    var deckEvent: DeckTuneEvent?
+    var deckStopped = false""")
+    patch("    var headline: String {", r"""    var headline: String {
+        if deckStopped { return "《\(title)》已撤回性能调整" }""")
+    patch("    var message: String {", """    var message: String {
+        if deckStopped, let deckEvent { return deckEvent.summary }""")
+    patch('            text += "未添加额外设置。"', '            if deckEvent == nil { text += "未添加额外设置。" }')
+    patch("        return text\n    }\n    /// Night round 2026-11-11 (T3 S3)",
+          r"""        if let deckEvent, state.status == "ok" || state.status == "found" {
+            text += (text.isEmpty ? "" : "\n\n") + deckEvent.summary
+        }
+        return text
+    }
+    /// Night round 2026-11-11 (T3 S3)""")
+    replace("AutoTuneViews", "            if offer.ask {", """            if offer.deckStopped {
+                Button("好", role: .cancel) { offers.offer = nil }
+            } else if offer.ask {""")
+
+    # The final recorder snapshot belongs to this session and is already
+    # computed before AutoTune.sessionEnded. Do not parse rounded log text.
+    recorder = "BCDSessionRecorderLive"
+    replace(recorder, "enum BCDSessionRecorder {", """enum BCDSessionRecorder {
+    static func deckSettingChanged() { onMain { DeckTuneSampler.shared.settingChanged() } }""")
+    replace(recorder, "        bcd_frame_stats_begin()", """        bcd_frame_stats_begin()
+        if AutoTune.enabled { DeckTuneSampler.shared.begin(AutoTune.deckRun, entry: entry) }""")
+    replace(recorder, "        LogStore.shared.log(summary(partial: false).line())",
+            """        let final = summary(partial: false)
+        LogStore.shared.log(final.line())
+        if AutoTune.enabled {
+            let sampler = DeckTuneSampler.shared
+            let rejected = sampler.rejected
+            AutoTune.deckSample(sampler.end(final), rejected: rejected)
+        }""")
+    replace("BCDHUDLive", "madeira_gpu_meter_enable(0)", "DeckTuneGPU.hud = false")
+    replace("BCDHUDLive", "madeira_gpu_meter_enable(wantGPU ? 1 : 0)", "DeckTuneGPU.hud = wantGPU")
+    replace("BCDSessionLive", "        BCDSessionLayer(hud: live.hud, actions: live)",
+            """        BCDSessionLayer(hud: live.hud, actions: live)
+            .overlay(alignment: .bottom) { if AutoTune.enabled { DeckTuneBanner() } }""")
+    replace("BCDSessionLive", "        guard hud.menu == nil else { return }",
+            """        guard hud.menu == nil else { return }
+        if AutoTune.enabled { DeckTuneSampler.shared.interrupt() }""")
+    replace("BCDMenuMore", "        if let activeID = BCDPerfTraceLive.shared.activePerformanceGameID,",
+            """        if AutoTune.enabled {
+            if let row = DeckTuneSampler.shared.row { rows.append(row) }
+            if let feedback = DeckTuneSampler.shared.feedback { rows.append(feedback) }
+        }
+        if let activeID = BCDPerfTraceLive.shared.activePerformanceGameID,""")
+    replace("BCDMenuMore", '        case "mm.performance.sampling":',
+            """        case "mm.tune.scene": DeckTuneSampler.shared.start()
+        case "mm.performance.sampling":""")
+    replace("Library", "    func setFPS(_ mode: Int) {\n        fpsMode = mode",
+            """    func setFPS(_ mode: Int) {
+        if AutoTune.enabled && fpsMode != mode { BCDSessionRecorder.deckSettingChanged() }
+        fpsMode = mode""")
+    anchor = '''        case "shot.photos": BCDScreenshotLive.toPhotos = on
+        case "look.noscroll": input.disableLookScroll = on
+        case "eco":'''
+    replace("BCDSessionLive", anchor, anchor + """
+            if AutoTune.enabled && eco != on { DeckTuneSampler.shared.settingChanged() }""")
+    replace("BCDMenuMore", '        case "mm.log.pause": logToggle(on)', '''        case "mm.tune.reject":
+            DeckTuneSampler.shared.reject(on)
+        case "mm.log.pause": logToggle(on)''')
+    for method in ("toggle(_ row: String, _ on: Bool", "choose(_ row: String, _ value: String"):
+        head = "    static func " + method + ", refresh: @escaping () -> Void) {"
+        replace("BCDMenuMore", head, head + '''
+        if AutoTune.enabled && (row == "mm.frames" || row == "mm.upscale" || row.hasPrefix("mm.postfx.")
+            || row.hasPrefix("mm.lsfg.") || row.hasPrefix("mm.fgen.")) {
+            DeckTuneSampler.shared.settingChanged()
+        }''')
+    page(replace, section)
+
+
+def page(replace, section):
+    unit = "BCDGamePage"
+
+    def patch(old, new):
+        replace(unit, old, new)
+
+    patch("    var waiting: [String] = []", """    var waiting: [String] = []
+    var performance: DeckTuneSearch?
+    var asksPerformance = false
+    var repairFirst = false
+    var performanceUnavailable = false""")
+    patch("a.found == b.found && a.waiting == b.waiting",
+          """a.found == b.found && a.waiting == b.waiting
+            && a.performance == b.performance && a.asksPerformance == b.asksPerformance
+            && a.repairFirst == b.repairFirst && a.performanceUnavailable == b.performanceUnavailable""")
+    patch("private struct BCDGameRowView: View {", "struct BCDGameRowView: View {")
+    patch("    case tuning\n    case config", """    case tuning
+    case tuningShortcut
+    case performance(shortcut: Bool)
+    case config""")
+    patch('        case .tuning: return owner("tuning")', '''        case .tuning: return owner("tuning")
+        case .tuningShortcut: return nil
+        case .performance(let shortcut): return (shortcut ? .tuningShortcut : .tuning, "game.panel.row.tuning.performance")''')
+    patch('        case .tuning: return "Auto-tune"', '''        case .tuning, .tuningShortcut: return "自动调优"
+        case .performance: return "性能探索"''')
+    patch('        case .tuning: return "game.panel.row.tuning"', '''        case .tuning, .tuningShortcut: return "game.panel.row.tuning"
+        case .performance: return "game.panel.row.performance.enable"''')
+    patch('        case .tuning:\n', '        case .tuning, .tuningShortcut:\n')
+    patch("            if let tuning = model.details.tuning { tuningPage(tuning) }",
+          """            if let tuning = model.details.tuning { tuningPage(tuning) }
+        case .performance:
+            if let tuning = model.details.tuning, tuning.on, tuning.performance != nil {
+                DeckTunePanel(model: model,
+                    share: { sharing = BCDGameShare(item: $0) })
+            } else {
+                Text("暂时无法使用性能探索，请返回自动调优。")
+            }""")
+    patch('        if !tuning.waiting.isEmpty {',
+          '''        if tuning.on, let state = tuning.performance {
+            rows.append(BCDGameRow(id: "tuning.performance", title: "性能探索", symbol: "speedometer",
+                value: state.headline, detail: tuning.repairFirst ? "先处理兼容性问题，性能试验已暂缓。" :
+                    state.nextStep(ask: tuning.asksPerformance), chevron: true,
+                run: { show(.performance(shortcut: page == .tuningShortcut), nil) }))
+        } else if tuning.performanceUnavailable {
+            rows.append(BCDGameRow(id: "tuning.unavailable", title: "无法读取性能记录",
+                detail: "性能试验已停用。请检查存储空间，或撤销自动调优后重新测量。", tone: .warning, still: true))
+        }
+        if !tuning.waiting.isEmpty {''')
+    patch('model.request(.setTuning(!tuning.on))', 'model.request(.setTuning(model.details.tuning?.on != true))')
+    patch('            ForEach(rows) { BCDGameRowView(row: $0) }\n            if !history.isEmpty {',
+          """            ForEach(rows.prefix(2)) { BCDGameRowView(row: $0) }
+            if tuning.on, let event = tuning.performance?.latest, event.sample != nil {
+                DeckTuneCard(event: event)
+            }
+            ForEach(rows.dropFirst(2)) { BCDGameRowView(row: $0) }
+            if !history.isEmpty {""")
+    patch('BCDEyebrow(text: "What it tried")', 'BCDEyebrow(text: "兼容性记录")')
+    patch('message: "The lines it added and what it tried so far are removed. Your own config stays."',
+          'message: "将清空兼容性修复、性能试验和记录。你手动保存的游戏配置不变。"')
+    patch('title: "Keep what it found", detail:', 'title: "将兼容性修复写入游戏配置", detail:')
+    patch('关闭自动调优后仍会保留，调优历史将清空。', '关闭自动调优后仍会保留。性能设置不写入，调优记录将清空。')
+    patch('detail: "Removes the lines it added and what it tried."',
+          'detail: "清空兼容性修复、性能试验和记录，保留手动配置。"')
+    patch('detail: "What it tried and how each start ended, as text."',
+          'detail: "包括调优设置、性能记录、错误信息和日志片段。分享前请检查个人信息。"')
+    section(unit, '            Text("Off by default. After this game crashes,',
+            '                .font(BCDStyle.body(12))',
+            '''            Text("启动失败时，自动调优会尝试已知修复。游戏可以正常运行后，可开启性能探索。每次试验需重启 GLaDiOS，手动配置优先。")
+''')
+    patch("        .onChange(of: hasOptions) { _, has in if !has { closeOptions() } }",
+          """        #if !IDECK_PREVIEW
+        .onReceive(NotificationCenter.default.publisher(for: DeckTuneLive.changed)) { _ in model.reload() }
+        #endif
+        .onChange(of: hasOptions) { _, has in if !has { closeOptions() } }""")
+
+    live = "BCDGamePageLive"
+    replace("AutoTune", 'default: return "已结束"', '''case "ran": return "正常运行"
+        case "quit": return "主动退出"
+        case "inconclusive": return "证据不足，未计分"
+        default: return "已结束"''')
+    replace("AutoTuneAsk", 'offer.message.replacingOccurrences(of: "The next start tries: ", with: "Auto-tune would try: ")',
+            '''offer.message.replacingOccurrences(of: "下次启动将尝试 ", with: "建议下次尝试 ")''')
+    section("AutoTuneAsk", '            .replacingOccurrences(of: " Restart ', '            + "\\n\\n选择',
+            '''            .replacingOccurrences(of: " 请重启 GLaDiOS 后再试。", with: "")
+''')
+    section("AutoTuneAsk", '    static func pageStatus(_ lines: [String]) -> String {', '\n    }',
+            r'''    static func pageStatus(_ lines: [String]) -> String {
+        "建议尝试 \(lines.joined(separator: "、"))。确认后才会在下次启动时应用。"''')
+    replace(live, 'let steps = state.attempts.reversed().map { step -> (title: String, detail: String) in',
+            'let steps = state.attempts.suffix(12).reversed().map { step -> (title: String, detail: String) in')
+    section(live, '            return (step.rule.map { $0 == "retry"', '\n        }\n        var status: String',
+            r'''            let method = step.rule == "retry" ? "相同设置重试" : step.rule == nil ? "常规启动" : "兼容性试验"
+            let why = step.rule.flatMap(AutoTuneState.deckRuleReason).map { "\n" + $0 } ?? ""
+            return ("\(method) · \(BCDFormat.reportTime(step.date))", words.joined(separator: " · ") + lines + why)''')
+    replace(live, "                                 waiting: waiting)", """                                 waiting: waiting)
+        if tuned.on, DeckTuneLive.eligible(entry) {
+            let performance = try? DeckTuneLive.store(path)?.load()
+            d.tuning?.repairFirst = DeckTuneLive.waitingForRepair(state)
+            d.tuning?.performance = performance
+            d.tuning?.performanceUnavailable = performance == nil
+            d.tuning?.asksPerformance = AutoTuneAsk.on
+            if performance == nil || performance?.revision != nil { d.tuning?.canUndo = true }
+        }""")
+    replace(live, '        out.append("starts:")', '''        if let performance = try? DeckTuneLive.store(path)?.load(),
+           !performance.history.isEmpty {
+            out.append(performance.report(ask: AutoTuneAsk.on))
+        }
+        out.append("starts:")''')
+    replace(live, 'case "ok": status = "无需调整即可运行。"', 'case "ok": status = "上次运行无需兼容性修复。"')
+    replace("BCDSettingsSections", 'BCDSettingsGroup(title: "After a crash")',
+            'BCDSettingsGroup(title: "自动调优与故障诊断")')
+    section("BCDSettingsSections", '                                     note: "On by default for every game (each game',
+            "                                     isOn: backend.crashTuning)",
+            '''                                     note: "默认开启。退出后分析启动问题，并在游戏选项的「自动调优」中显示帧率与卡顿。性能探索须为每款游戏单独开启。更改总开关后请重启 GLaDiOS。",
+''')
+    section("BCDSettingsSections", '                                         note: "Auto-tune still reads the log after a crash,',
+            "                                         isOn: backend.asksBeforeFix)",
+            '''                                         note: "开启后，新的兼容性修复和每次性能试验均需你确认。可在游戏选项的「自动调优」里查看和确认。",
+''')

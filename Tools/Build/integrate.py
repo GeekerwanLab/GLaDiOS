@@ -175,6 +175,7 @@ replace("BCDGamePage", """                    if BCDInterfaceDesign.isEdition {
                         if m.upright { upright(game, m) } else { landscape(game, m) }
                     }""","""                    DeckDetails(game:game,model:model,embedded:embeddedInNavigation,
                                 from:from,options:hasOptions,close:close,configure:{ openOptions(.main) },
+                                tune:{ openOptions(.tuningShortcut) },
                                 achievements:{ achievements=$0 },restoreControls:installButtons)""")
 section("BCDGamePage","    // MARK: Art\n","    private var gone: some View", "")
 section("BCDGamePage","    // MARK: The game, its actions and the lines under them",
@@ -851,4 +852,6 @@ import game_files
 game_files.integrate(replace)
 import branding
 branding.integrate(read, files, replace)
+import auto_tune
+auto_tune.integrate(replace, section)
 emit()

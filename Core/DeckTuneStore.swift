@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+import Foundation
+import Darwin
+
+/// One small sidecar per GameProfile. Keep compatibility files independently
+/// decodable and prevent a late background analysis from undoing a reset,
+/// an edit or a newer launch. No lock is held while scanning the log.
+struct DeckTuneStore {
+    enum Failure: Error { case changed, invalid }
+    private static let lock = NSLock()
+    private static let limit = 192 * 1024
+    let url: URL
+
+    private func read() throws -> DeckTuneSearch {
+        // Never use cached URLResourceValues after atomic replacement. Check
+        // and read the same descriptor, even if the path changes meanwhile.
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        if fd == -1 && errno == ENOENT { return DeckTuneSearch() }
+        guard fd >= 0 else { throw Failure.invalid }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              (1...Int64(Self.limit)).contains(info.st_size),
+              let data = try file.read(upToCount: Self.limit + 1), data.count == info.st_size
+        else { throw Failure.invalid }
+        let state = try JSONDecoder().decode(DeckTuneSearch.self, from: data)
+        guard state.history.count <= DeckTuneSearch.historyLimit,
+              state.wins.count <= DeckTuneOption.allCases.count,
+              state.tried.count <= DeckTuneOption.allCases.count else { throw Failure.invalid }
+        return state
+    }
+
+    func load() throws -> DeckTuneSearch {
+        try Self.lock.withLock { try read() }
+    }
+
+    private func save(_ state: DeckTuneSearch) throws {
+        let data = try JSONEncoder().encode(state)
+        guard data.count <= Self.limit else { throw Failure.invalid }
+        try data.write(to: url, options: .atomic)
+    }
+
+    func change(_ action: DeckTuneSearch.Action, expecting revision: UUID?) throws -> DeckTuneSearch {
+        try Self.lock.withLock {
+            var state = try read()
+            guard state.revision == revision else { throw Failure.changed }
+            if state.inFlight != nil {
+                // Always permit opting out, even if analysis was interrupted.
+                guard action == .toggle && state.enabled else { throw Failure.changed }
+                state.inFlight = nil
+                state.clearPlan()
+            }
+            state.change(action)
+            state.revision = UUID()
+            try save(state)
+            return state
+        }
+    }
+
+    func prepare(_ profile: DeckTuneProfile, ask: Bool, repair: Bool, blocked: String?) throws -> DeckTuneRun {
+        try Self.lock.withLock {
+            var state = try read()
+            let ticket = state.prepare(profile, ask: ask, repair: repair, blocked: blocked)
+            try save(state)
+            return ticket
+        }
+    }
+
+    @discardableResult
+    func finish(_ run: DeckTuneRun, sample: DeckTuneSample?, played: Bool,
+                compatible: Bool, verified: Bool) throws -> DeckTuneEvent? {
+        try Self.lock.withLock {
+            var state = try read()
+            guard let event = state.finish(run, sample: sample, played: played, compatible: compatible,
+                                           verified: verified) else { return nil }
+            try save(state)
+            return event
+        }
+    }
+
+    /// An installer, abandoned sign-in or other non-game must cost no attempt.
+    func cancel(_ id: UUID) throws {
+        try Self.lock.withLock {
+            var state = try read()
+            guard state.revision == id else { return }
+            state.inFlight = nil
+            state.revision = UUID()
+            try save(state)
+        }
+    }
+
+    func reset() throws {
+        try Self.lock.withLock {
+            if unlink(url.path) != 0 && errno != ENOENT { throw Failure.invalid }
+        }
+    }
+}
