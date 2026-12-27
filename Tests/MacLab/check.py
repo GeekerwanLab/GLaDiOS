@@ -11,6 +11,8 @@ from run import WORK
 
 
 def main():
+    subprocess.run([sys.executable, "-B", str(ROOT / "Tests/MacLab/test_steam_usb.py")],
+                   cwd=ROOT, check=True, timeout=45)
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         source = folder / "src"

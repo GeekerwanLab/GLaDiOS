@@ -32,13 +32,20 @@ static bool DeckObserveBooleanInit(void) {
 static void *DeckServiceSymbol(const GuestLinkSet *set, const char *symbol, void *value) {
     if (!set || !symbol || !value) return value;
     bool modern = !strcmp(symbol, "SteamInternal_SteamAPI_Init");
+#if !GLADIOS_MAC_STEAM_USB
     if (!modern && strcmp(symbol, "SteamAPI_Init")) return value;
+#endif
     const GuestLibrary *lib = gl_library_at(set, (uintptr_t)value);
     if (!lib || !lib->path) return value;
     const char *leaf = strrchr(lib->path, '/');
     if (!leaf || (strcmp(leaf + 1, "libsteam_api.dylib") &&
                   (strcmp(leaf + 1, "steam_api") ||
                    !strstr(lib->path, "/steam_api.bundle/Contents/MacOS/steam_api")))) return value;
+#if GLADIOS_MAC_STEAM_USB
+    extern void *DeckUSBResolve(const char *, const char *, void *);
+    value = DeckUSBResolve(lib->path, symbol, value);
+    if (!value || (!modern && strcmp(symbol, "SteamAPI_Init"))) return value;
+#endif
     if (modern) {
         DeckClientInit known = NULL, original = (DeckClientInit)value;
         if (!atomic_compare_exchange_strong(&deckClientInit, &known, original) && known != original)

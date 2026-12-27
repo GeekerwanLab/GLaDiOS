@@ -97,7 +97,7 @@ import Darwin
                         if observation.clientPrompt && monitor.persistent == nil {
                             DeckMacSession.updateService("游戏未找到运行中的桌面 Steam 客户端。应用内登录可下载游戏。若游戏提示 Steam 错误，可直接点画面中的「退出」。", clientPrompt: true)
                         } else {
-                            DeckMacSession.updateService(observation.manualHelp)
+                            DeckMacSession.updateService(observation.manualHelp, clientPrompt: observation.checkingMenu)
                         }
                         if observation.claimRecent(blocked: monitor.persistent != nil) { played() }
                     }

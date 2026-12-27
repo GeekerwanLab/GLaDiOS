@@ -96,6 +96,10 @@ void DeckMacObserveException(NSException *error) {
 
 extern bool DeckMacSeal(NSString *, NSString *, NSDictionary *);
 extern bool DeckMacImagesReady(void);
+#if GLADIOS_MAC_STEAM_USB
+extern bool DeckUSBBegin(uint32_t app, NSDictionary *verified);
+extern void DeckUSBFinish(void);
+#endif
 extern int DeckMonoConfigure(NSString *, NSDictionary *, NSDictionary *);
 extern int DeckCLRConfigure(NSString *program, NSDictionary *hashes, NSDictionary *managed);
 
@@ -242,6 +246,9 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
             ng_set_exit_observer(observeExit, NULL);
             prepareUnityMetal(frameworks, hashes);
         }
+#if GLADIOS_MAC_STEAM_USB
+        if (program && !DeckUSBBegin(appID, hashes)) return 12;
+#endif
         ok = ng_initialize(path.fileSystemRepresentation, frameworks.fileSystemRepresentation,
                            map.fileSystemRepresentation, sink, true);
     } @catch (NSException *exception) {
@@ -250,6 +257,9 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         return 11;
     } @finally {
         observingStartup = false;
+#if GLADIOS_MAC_STEAM_USB
+        if (program) DeckUSBFinish();
+#endif
         // Hooks and worker threads can outlive main. Retain the sink, but
         // always return to the host directory, including on an exception.
         fchdir(previous);

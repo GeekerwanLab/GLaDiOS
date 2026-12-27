@@ -39,6 +39,13 @@ const void *DeckCLRNative(const char *module, const char *symbol) {
     if (!index) return NULL;
     void *value = placed_symbol(0, index, symbol, true);
     if (!value || gl_library_at(&carried, (uintptr_t)value) != &carried.libraries[index - 1]) return NULL;
+#if GLADIOS_MAC_STEAM_USB
+    if (!strcmp(leaf, "libsteam_api.dylib")) {
+        extern void *DeckUSBResolve(const char *, const char *, void *);
+        value = DeckUSBResolve(carried.libraries[index - 1].path, symbol, value);
+        if (!value) return NULL;
+    }
+#endif
     if (strcmp(symbol, "SteamAPI_IsSteamRunning")) return value;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ deckSteamRunning = (bool (*)(void))value; });
