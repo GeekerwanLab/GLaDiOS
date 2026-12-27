@@ -14,6 +14,8 @@
 #import "DeckInput.h"
 #import "DeckLaunchEvent.h"
 
+#include "DeckModLog.inc"
+
 static NativeCodeMemory pool;
 static BOOL entered;
 
@@ -206,6 +208,7 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
             paths[count++] = file.fileSystemRepresentation;
         }
         ng_set_libraries(NULL, paths, count);
+        DeckConfigureModLog(appID, program, hashes, NSHomeDirectory());
     } else if (![path.stringByResolvingSymlinksInPath isEqual:path] ||
                (appID == 1091500 && !archiveNames(root))) return 3;
     NSString *frameworks = NSBundle.mainBundle.privateFrameworksPath;

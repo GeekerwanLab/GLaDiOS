@@ -126,6 +126,13 @@ static void *hook(const char *name) {
             target = @"/System/Library/Frameworks/OpenGLES.framework/OpenGLES";
         }
 """)
+    end = "    *value=(uintptr_t)pointer; return pointer || weak;"
+    change(guest, end, """    if (pointer && named && !absent && !gsv_enabled() &&
+        [native_profile_identifier isEqualToString:@"steam-macos"]) {
+        extern void *DeckModLogImport(const char *, const char *, void *);
+        pointer = DeckModLogImport(binder->path, name, pointer);
+    }
+""" + end)
     # Keep only the unresolved system interface, never the game's path or
     # the loader's diagnostic stream. Do not change any binding result.
     unresolved = '    if (!pointer && !weak) LOG("[native] unresolved'
