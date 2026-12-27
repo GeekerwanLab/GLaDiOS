@@ -181,6 +181,31 @@ enum BCDFormat {
         let ignored = [current + ".bak", "iDeck-\(key).woff", "GLaDiOS-\(String(repeating: "cd", count: 16)).ttf"]
         precondition(Win.installedFont(in: ignored, key: key, ext: "ttf") == nil)
 
+        do {
+            let upper = "GLaDiOS-\(key).TTF"
+            let file = root.appendingPathComponent(upper)
+            let lower = root.appendingPathComponent(current)
+            let copy = root.appendingPathComponent("copy.bin")
+            let body = Data("same bytes".utf8)
+            try body.write(to: file)
+            try body.write(to: copy)
+            func stamp(_ url: URL) throws -> DeckFileStamp {
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                return try DeckFileStamp.read(handle.fileDescriptor)
+            }
+            let installed = try stamp(file)
+            let duplicate = try stamp(copy)
+            let prior = BCDRegValue.string(current).regText
+            let value = BCDRegValue.string(upper).regText
+            let same = fm.fileExists(atPath: lower.path)
+            if !same { try body.write(to: lower) }
+            precondition(Win.matchesRegistration(prior, value: value, verified: (root, installed)) == same)
+            precondition(!Win.matchesRegistration(prior, value: value, verified: (root, duplicate)))
+            precondition(!Win.matchesRegistration(prior, value: value, verified: nil))
+            precondition(!Win.matchesRegistration(#""custom.ttf""#, value: value, verified: (root, installed)))
+        }
+
         guard CommandLine.arguments.count >= 2 else { return }
         let template = URL(fileURLWithPath: CommandLine.arguments[1])
         let system = try Data(contentsOf: template.appendingPathComponent("system.reg"))

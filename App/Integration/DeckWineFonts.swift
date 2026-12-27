@@ -51,26 +51,31 @@ enum DeckWineFonts {
     }
 
     private static func data(_ url: URL, limit: Int) throws -> Data {
-        try withFile(url, limit: limit) { file, size in
-            guard let bytes = try file.read(upToCount: limit + 1), bytes.count == size else { throw invalid }
+        try withFile(url, limit: limit) { file, info in
+            guard let bytes = try file.read(upToCount: limit + 1), bytes.count == info.size else { throw invalid }
             return bytes
         }
     }
 
-    private static func withFile<T>(_ url: URL, limit: Int, _ read: (FileHandle, Int64) throws -> T) throws -> T {
+    private static func withFile<T>(_ url: URL, limit: Int, _ read: (FileHandle, DeckFileStamp) throws -> T) throws -> T {
         let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw DeckFileError.system }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
         let info = try DeckFileStamp.read(fd)
         guard !info.directory, info.size > 0, info.size <= limit else { throw invalid }
-        let result = try read(file, info.size)
+        let result = try read(file, info)
         guard try DeckFileStamp.read(fd) == info else { throw invalid }
         return result
     }
 
     static func matchesInstalledFile(_ url: URL, body: Data) throws -> Bool {
-        try withFile(url, limit: maxFile) { file, size in
+        try matchingStamp(url, body: body) != nil
+    }
+
+    private static func matchingStamp(_ url: URL, body: Data) throws -> DeckFileStamp? {
+        try withFile(url, limit: maxFile) { file, info in
+            let size = info.size
             var equal = body.count == size
             var offset = 0
             try body.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
@@ -84,7 +89,7 @@ enum DeckWineFonts {
                 }
             }
             guard offset == size else { throw invalid }
-            return equal
+            return equal ? info : nil
         }
     }
 
@@ -156,8 +161,18 @@ enum DeckWineFonts {
         return RegistryUpdate(url: url, original: original, result: result)
     }
 
+    static func matchesRegistration(_ prior: String, value: String, verified: (folder: URL, stamp: DeckFileStamp)?) -> Bool {
+        if prior == value { return true }
+        // Only a case variant of the generated, quoted ASCII name can refer to the verified file.
+        guard let verified, prior.utf8.count == value.utf8.count, prior.utf8.allSatisfy({ $0 < 128 }),
+              prior.lowercased() == value.lowercased() else { return false }
+        let url = verified.folder.appendingPathComponent(String(prior.dropFirst().dropLast()))
+        return (try? withFile(url, limit: maxFile) { _, info in info }) == verified.stamp
+    }
+
     private static func merge(_ hive: inout DockReset.RegText, prefix: URL, filename: String,
-                              label: String, builtIn: Bool) throws {
+                              label: String, builtIn: Bool,
+                              verified: (folder: URL, stamp: DeckFileStamp)? = nil) throws {
         let now = Date()
         // DeckLauncherFont has already checked and edited the primary Fonts key.
         if !builtIn, hive.sectionRange(of: fonts) == nil { throw damaged }
@@ -165,7 +180,7 @@ enum DeckWineFonts {
             try edit(&hive, key: key) { section in
                 let value = BCDRegValue.string(filename).regText
                 if let prior = section.rawValue(key: key, name: label) {
-                    guard prior == value else { throw damaged }
+                    guard matchesRegistration(prior, value: value, verified: verified) else { throw damaged }
                 } else {
                     section.setValue(key: key, name: label, raw: value, now: now)
                 }
@@ -259,14 +274,17 @@ enum DeckWineFonts {
         let filename = installed?.filename ?? "\(brand)-\(key).\(ext)"
         let url = fonts.appendingPathComponent(filename)
         let exists = installed != nil
+        var verified: (folder: URL, stamp: DeckFileStamp)?
         if exists {
-            guard try matchesInstalledFile(url, body: body) else { throw damaged }
+            guard let stamp = try matchingStamp(url, body: body) else { throw damaged }
+            verified = (fonts, stamp)
         } else {
             try body.write(to: url, options: .withoutOverwriting)
         }
         do {
             let update = try plan(prefix.appendingPathComponent("system.reg"), limit: BCDRegistryEdit.maxFileBytes) { hive in
-                try merge(&hive, prefix: prefix, filename: filename, label: "\(brand) \(key) (TrueType)", builtIn: false)
+                try merge(&hive, prefix: prefix, filename: filename, label: "\(brand) \(key) (TrueType)",
+                          builtIn: false, verified: verified)
             }
             try update?.save()
         } catch {
