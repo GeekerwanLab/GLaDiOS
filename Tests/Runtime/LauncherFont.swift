@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
+import Darwin
 
 // DockReset's unrelated backup naming code also compiles in this fixture.
 enum BCDFormat {
@@ -198,10 +199,22 @@ enum BCDFormat {
             let duplicate = try stamp(copy)
             let prior = BCDRegValue.string(current).regText
             let value = BCDRegValue.string(upper).regText
-            let same = fm.fileExists(atPath: lower.path)
-            if !same { try body.write(to: lower) }
+            // A simulator can report ENOENT for a case variant while refusing to create it.
+            let fd = Darwin.open(lower.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+            let same: Bool
+            if fd >= 0 {
+                defer { _ = Darwin.close(fd) }
+                same = try DeckFileStamp.read(fd) == installed
+            } else {
+                guard errno == ENOENT else { throw DeckFileError.system }
+                same = false
+            }
             precondition(Win.matchesRegistration(prior, value: value, verified: (root, installed)) == same)
             precondition(!Win.matchesRegistration(prior, value: value, verified: (root, duplicate)))
+            // Reverse the spellings so the registered path always opens, even on a case-sensitive volume.
+            precondition(installed.inode != duplicate.inode)
+            precondition(Win.matchesRegistration(value, value: prior, verified: (root, installed)))
+            precondition(!Win.matchesRegistration(value, value: prior, verified: (root, duplicate)))
             precondition(!Win.matchesRegistration(prior, value: value, verified: nil))
             precondition(!Win.matchesRegistration(#""custom.ttf""#, value: value, verified: (root, installed)))
         }
