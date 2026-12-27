@@ -10,6 +10,23 @@ final class MacInputTests: XCTestCase {
         XCTAssertEqual(DeckDisplayPolicy.recommended(wide, pixelLimit: 1).value, "1080x360")
     }
 
+    func testBudgetedMinimumRespectsPanelAndExistingModes() {
+        let cases = [
+            (2622, 1206, 1, "782x360"),
+            (2732, 2048, 1, "640x480"),
+            (2200, 2000, 368_640, "640x582"),
+            (640, 481, 1, "640x480"),          // Clip to the panel's even dimensions.
+            (1240, 1120, 368_640, "640x578"),  // Keep the existing valid candidate.
+            (2316, 1512, Int.max, "1158x756")  // Preserve the 2x2 shortcut.
+        ]
+        for (w, h, limit, expected) in cases {
+            for panel in [CGSize(width: w, height: h), CGSize(width: h, height: w)] {
+                let mode = DeckDisplayPolicy.recommended(panel, memory: 8 << 30, pixelLimit: limit)
+                XCTAssertEqual(mode.value, expected, "\(panel) limit=\(limit)")
+            }
+        }
+    }
+
     func testMacUsesFullPanelAndSharedKeyboardCodes() throws {
         for (w, h) in [(2622, 1206), (2868, 1320), (2266, 1488), (2752, 2064)] {
             let panel = CGSize(width: w, height: h)
