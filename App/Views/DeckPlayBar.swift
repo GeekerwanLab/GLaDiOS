@@ -90,6 +90,12 @@ struct DeckPlayBar: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @GestureState private var drag = CGSize.zero
 
+    // The session only uses a reported frame in the viewport it came from.
+    private struct FrameReport: Equatable {
+        let frame: CGRect
+        let viewport: CGSize
+    }
+
     private func placement(_ anchor: CGPoint, shift: CGSize = .zero) -> DeckPlayLayout {
         let safe = CGRect(x: insets.leading, y: insets.top,
                           width: max(0, viewport.width - insets.leading - insets.trailing),
@@ -121,7 +127,9 @@ struct DeckPlayBar: View {
                 ny = end.y
             })
         .position(x: view.frame.midX, y: view.frame.midY)
-        .onChange(of: view.frame, initial: true) { _, frame in report(frame) }
+        .onChange(of: FrameReport(frame: view.frame, viewport: viewport), initial: true) { _, value in
+            report(value.frame)
+        }
         .onDisappear { report(.zero) }
     }
 
