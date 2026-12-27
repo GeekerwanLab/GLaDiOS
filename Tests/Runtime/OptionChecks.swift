@@ -35,7 +35,7 @@ private extension DeckOptionGuide {
                 let item = BCDConfigEntry(key:row.key,title:row.title,kind:.toggle,defaultValue:row.defaultValue,
                                           category:row.category,note:row.note,choices:[])
                 let display = page.display(item,technical:false)
-                precondition(display.title.contains("实验") && display.note.contains("重启游戏"))
+                precondition(display.title.contains("实验") && display.note.contains("重启 GLaDiOS"))
                 precondition(display.key == row.key && display.kind == .toggle && display.defaultValue == value)
                 precondition(page.matches(item,term:"gladios_fex") && page.matches(item,term:display.title))
             }
