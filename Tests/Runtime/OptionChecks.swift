@@ -34,20 +34,26 @@ private extension DeckOptionGuide {
             precondition(rows.map(\.key) == (profile == "research-scalar-rip" ? withRIP : controls))
             for row in rows {
                 precondition(row.kind == .toggle && row.defaultValue == value && row.category == "x86 emulation (FEX)")
-                let item = row
-                let display = page.display(item,technical:false)
+                let display = page.display(row,technical:false)
+                let technical = page.display(row,technical:true)
                 precondition(display.title.contains("实验") && display.note.contains("重启 GLaDiOS"))
-                if row.key == "env.GLADIOS_FEX_SCALAR" {
-                    precondition(display.title.contains("跨基本块") == profile.hasPrefix("research-"))
-                }
                 precondition(display.key == row.key && display.kind == .toggle && display.defaultValue == value)
-                precondition(page.matches(item,term:"gladios_fex") && page.matches(item,term:display.title))
+                precondition(page.matches(row,term:"gladios_fex") && page.matches(row,term:display.title))
+                precondition(page.matches(row,term:display.note), "Missing visible note for \(profile) \(row.key)")
+                precondition(technical.note == row.note && page.matches(row,term:technical.note))
+                let scalar = row.key == "env.GLADIOS_FEX_SCALAR"
+                let researchScalar = scalar && profile.hasPrefix("research-")
+                precondition(display.title.contains("跨基本块") == researchScalar)
+                precondition(display.note.contains("首次转译耗时") == researchScalar)
+                precondition(page.matches(row,term:"首次转译耗时") == researchScalar)
+                if scalar { precondition(page.matches(row,term:"高位为零")) }
             }
         }
         // The unbundled test executable has no profile, just like a template build.
         precondition(Set(withRIP) == DeckFEXOptions.keys)
         precondition(ConfigCatalog.keys.isDisjoint(with:withRIP))
         precondition(page.entries(all, matching: DeckOptionGuide.searchKey("GLADIOS_FEX")).isEmpty)
+        precondition(page.entries(all, matching: DeckOptionGuide.searchKey("首次转译耗时")).isEmpty)
         #endif
         var count = 0
         for entry in all {
@@ -69,6 +75,7 @@ private extension DeckOptionGuide {
             }
             precondition(page.matches(entry,term:entry.key.lowercased()))
             precondition(page.matches(entry,term:ui.title.lowercased()))
+            precondition(page.matches(entry,term:ui.note) && page.matches(entry,term:original.note))
             precondition(page.matches(entry,term:page.category(entry.category).lowercased()))
         }
         precondition(count > 50 && seen == ConfigCatalog.keys)
