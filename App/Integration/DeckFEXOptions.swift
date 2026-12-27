@@ -17,18 +17,40 @@ enum DeckFEXOptions {
 
     // Capture the process defaults before the first Wine launch. The Wine
     // reader then applies bcd.cfg and the merged game file in that order.
-    private static let inherited: [String: String] = {
-        var original = [String: String]()
+    private static let inherited: [String: [CChar]] = {
+        var original = [String: [CChar]]()
         for control in controls {
-            if let p = getenv(control.name) { original[control.name] = String(validatingCString: p) }
+            if let p = getenv(control.name) {
+                // Environment values are NUL-terminated bytes, including a
+                // single NUL for an explicitly set, empty override.
+                original[control.name] = Array(UnsafeBufferPointer(start: p, count: strlen(p) + 1))
+            }
         }
         return original
     }()
 
+    /// Report presence conservatively for case-insensitive configuration
+    /// comparisons, even if Foundation omitted a non-UTF-8 inherited value.
+    /// Only the six known settings are exposed.
+    static let inheritedKeys: Set<String> = {
+        var selected = Set(inherited.keys.map { "env." + $0 })
+        for name in ProcessInfo.processInfo.environment.keys {
+            let key = "env." + name.uppercased()
+            if keys.contains(key) { selected.insert(key) }
+        }
+        return selected
+    }()
+
+    /// Match the module's exact, case-sensitive getenv and "1" test.
+    static let inheritedEnabledKeys = Set(inherited.compactMap { name, bytes in
+        bytes == [0x31, 0] ? "env." + name : nil
+    })
+
     /// Force the snapshot at app startup, before a game or tool can export
     /// its settings. Swift initializes the static property exactly once.
     static func captureInheritedEnvironment() {
-        _ = inherited
+        _ = inheritedKeys
+        _ = inheritedEnabledKeys
     }
 
     /// Called only at session boundaries. Preserve launcher-provided values
@@ -36,7 +58,7 @@ enum DeckFEXOptions {
     static func restoreEnvironment() {
         for control in controls {
             if let value = inherited[control.name] {
-                setenv(control.name, value, 1)
+                value.withUnsafeBufferPointer { _ = setenv(control.name, $0.baseAddress!, 1) }
             } else {
                 unsetenv(control.name)
             }
