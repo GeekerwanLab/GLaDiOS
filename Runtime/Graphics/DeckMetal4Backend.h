@@ -19,8 +19,8 @@
  *    coalescing consecutive compute/blit work into one MTL4ComputeCommandEncoder
  *    without encoder splits or per-encoder MTLFence stalls.
  *  - Unified Compute+Blit encoding via MTL4ComputeCommandEncoder.
- *  - Two-phase batch execution (pre-flight validation -> commit) guaranteeing
- *    zero side effects on unsupported operations and clean Metal 3 fallback.
+ *  - Failure before any commit allows Metal 3 replay. A nonzero completion
+ *    serial on failure identifies submitted work and forbids replay.
  */
 #ifndef DECK_METAL4_BACKEND_H
 #define DECK_METAL4_BACKEND_H
@@ -32,6 +32,7 @@
 #endif
 #include <TargetConditionals.h>
 #include <mach/mach_time.h>
+#include <math.h>
 #include <objc/runtime.h>
 #include <os/lock.h>
 #include <pthread.h>
@@ -99,6 +100,10 @@ enum {
 #define DECK_MTL4_BB_SHRINK_CAP      (512u * 1024u)
 #define DECK_MTL4_MAX_PREPARED       16u
 #define DECK_MTL4_COMMIT_FLAG_CANCEL 1u
+#define DECK_MTL4_COMMIT_FLAG_VERIFY_PRODUCER 2u
+#ifndef DECK_MTL4_WAIT_MS
+#define DECK_MTL4_WAIT_MS 10000u
+#endif
 
 /* Mode values */
 enum DeckMTL4Mode {
@@ -171,6 +176,8 @@ enum DeckMTL4BatchFlags {
     DECK_MTL4_BATCH_FLAG_PREVALIDATED   = 1u << 6, /* stream pre-validated by trusted caller (skip redundant probes) */
     DECK_MTL4_BATCH_FLAG_NO_DEDUP       = 1u << 7, /* disable hot-loop state & argument-table deduplication */
     DECK_MTL4_BATCH_FLAG_NO_PARALLEL    = 1u << 8, /* force single-threaded encoding even for large render passes */
+    DECK_MTL4_BATCH_FLAG_LOCAL_HANDOFF  = 1u << 9, /* SYNC_CALLBACK accepts a GPU-only MTLEvent on this device */
+    DECK_MTL4_BATCH_FLAG_VERIFY_PRODUCER = 1u << 10, /* diagnostic CPU gate on external MTLSharedEvent */
 };
 
 /* Fallback reason codes (0 = executed on Metal 4 successfully) */
@@ -187,6 +194,14 @@ enum DeckMTL4FallbackReason {
     DECK_MTL4_FB_INVALID_RESOURCE  = 9u,
     DECK_MTL4_FB_ENCODER_FAILED    = 10u,
     DECK_MTL4_FB_ALLOCATOR_TIMEOUT = 11u,
+    /* Post-submit failures. Do not replay a batch with out_completion_serial != 0. */
+    DECK_MTL4_FB_WAIT_TIMEOUT      = 12u,
+    DECK_MTL4_FB_FEEDBACK_TIMEOUT  = 13u,
+    DECK_MTL4_FB_QUEUE_FAULTED     = 14u,
+    DECK_MTL4_FB_PARTIAL_SUBMIT    = 15u,
+    DECK_MTL4_FB_UNMET_WAIT        = 16u,
+    DECK_MTL4_FB_SUSPECT_WAIT      = 17u,
+    DECK_MTL4_FB_PRODUCER_TIMEOUT  = 18u, /* pre-submit, no consumer or signal issued */
 };
 
 /* Flat binary batch opcodes */
@@ -425,7 +440,7 @@ typedef struct DeckMTL4WmtBatchReq {
 typedef struct DeckMTL4CommitPreparedReq {
     uint64_t queue_handle;
     uint32_t prepared_token;
-    uint32_t flags;               /* bit0: cancel & release CB without committing */
+    uint32_t flags;               /* DECK_MTL4_COMMIT_FLAG_* */
     uint64_t wait_event_handle;
     uint64_t wait_value;
     uint64_t signal_event_handle;
@@ -913,7 +928,6 @@ typedef struct DeckMTL4BBPoolSlot {
 typedef struct DeckMTL4PreparedEntry {
     uint32_t gen;                /* non-zero when occupied */
     uint32_t slot_idx;           /* index in q->slots[] exclusively owned by this entry */
-    uint32_t auto_res_dirty;
     uint32_t pad;
     uint64_t loc_draws;
     uint64_t loc_ind_draws;
@@ -988,7 +1002,8 @@ typedef struct DeckMTL4SubmitTrace {
     uint32_t seg_count;
     uint32_t done;
     int32_t  error_code;
-    uint32_t pad;
+    uint32_t timed;
+    uint64_t feedback_ns;
     double   gpu_start_s;
     double   gpu_end_s;
 } DeckMTL4SubmitTrace;
@@ -1000,6 +1015,7 @@ typedef struct DeckMTL4FeedbackState {
     _Atomic uint32_t faulted;
     _Atomic uint32_t fault_logged;
     _Atomic uint32_t stall_logged;
+    _Atomic uint32_t untimed_logged;
     _Atomic int32_t  last_error_code;
     _Atomic uint64_t last_error_serial;
     _Atomic uint64_t batches_completed;
@@ -1040,6 +1056,8 @@ typedef struct DeckMTL4Queue {
     void           *device;          /* id<MTLDevice> */
     void           *queue;           /* id<MTL4CommandQueue> */
     void           *internal_event;  /* id<MTLSharedEvent> */
+    void           *handoff_event;   /* optional id<MTLEvent>, never used for CPU retirement */
+    uint64_t        handoff_value;
     void           *internal_rset;   /* id<MTLResidencySet> */
     DeckMTL4FeedbackState *fb;
     void           *fx_compiler;     /* id<MTL4Compiler> (lazy, for MTL4FXTemporalScaler) */
@@ -1047,6 +1065,7 @@ typedef struct DeckMTL4Queue {
     uint64_t        fx_lru_clock;
     void           *ext_rsets[DECK_MTL4_MAX_EXT_RESSETS];
     uint32_t        ext_rset_count;
+    uint32_t        auto_res_dirty;  /* shared set, protected by q->lock even across prepare/cancel */
     uint64_t        auto_res_keys[DECK_MTL4_AUTO_RES_SLOTS];
     uint32_t        auto_res_count;
     uint32_t        slot_count;
@@ -1068,9 +1087,9 @@ typedef struct DeckMTL4Queue {
 
 /* ---- Monotonic clock helper --------------------------------------------- */
 static inline uint64_t deck_mtl4_now_ns(void) {
-    static mach_timebase_info_data_t tb = {0, 0};
-    if (__builtin_expect(tb.denom == 0, 0))
-        mach_timebase_info(&tb);
+    static mach_timebase_info_data_t tb;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ mach_timebase_info(&tb); });
     uint64_t t = mach_absolute_time();
     if (tb.numer == tb.denom) return t;
     return (uint64_t)(((__uint128_t)t * tb.numer) / tb.denom);
@@ -1654,7 +1673,8 @@ DeckMTL4Slot *deck_mtl4_acquire_slot_locked(DeckMTL4Queue *q, uint32_t flags, ui
             uint64_t done_before = [iev signaledValue];
             uint64_t wt0 = deck_mtl4_now_ns();
             q->stats.allocator_waits++;
-            BOOL done = [iev waitUntilSignaledValue:slot->in_flight_serial timeoutMS:10000u];
+            BOOL done = [iev waitUntilSignaledValue:slot->in_flight_serial timeoutMS:DECK_MTL4_WAIT_MS]
+                && iev.signaledValue >= slot->in_flight_serial;
             double wait_ms = (double)(deck_mtl4_now_ns() - wt0) / 1e6;
             if (wait_ms >= 500.0) {
                 static _Atomic uint32_t g_slot_stall_logged = 0u;
@@ -1719,6 +1739,22 @@ typedef struct DeckMTL4ParWorkerOut {
     uint64_t pad[3]; /* 64-byte cacheline padding */
 } DeckMTL4ParWorkerOut;
 
+/* A cache hit in B can depend on an allocation added by an uncommitted
+ * (or cancelled) A. Only the shared set knows if a commit is due. */
+static API_AVAILABLE(ios(26.0), macos(26.0))
+void deck_mtl4_flush_residency_locked(DeckMTL4Queue *q) {
+    if (!q->auto_res_dirty) return;
+    id<MTLResidencySet> set = DECK_MTL4_BORROW(q->internal_rset);
+    [set commit];
+    [set requestResidency];
+    q->auto_res_dirty = 0;
+}
+
+static inline int deck_mtl4_valid_gpu_time(double start, double end) {
+    return isfinite(start) && isfinite(end) && start > 0.0 &&
+           end >= start && end * 1e9 < 0x1p64;
+}
+
 static void deck_mtl4_fb_dump_ring_locked(const DeckMTL4FeedbackState *fb, const char *reason) {
     uint64_t now_ns = deck_mtl4_now_ns();
     uint32_t n = fb->ring_count;
@@ -1735,15 +1771,15 @@ static void deck_mtl4_fb_dump_ring_locked(const DeckMTL4FeedbackState *fb, const
         const DeckMTL4SubmitTrace *e = &fb->ring[idx];
         if (now_ns > e->ts_ns && (now_ns - e->ts_ns) > 10000000000ULL) break;
         double age_ms = now_ns >= e->ts_ns ? (double)(now_ns - e->ts_ns) / 1e6 : 0.0;
-        double gpu_ms = (e->done && e->gpu_end_s > e->gpu_start_s && e->gpu_start_s > 0.0)
-            ? (e->gpu_end_s - e->gpu_start_s) * 1e3 : 0.0;
-        fprintf(stderr, "[mtl4-fb-ring]   -%7.1fms ext=%llu int=%llu wait=%llu done_at_sub=%llu seg=%u done=%u err=%d gpu=%.3fms\n",
+        double gpu_ms = e->timed ? (e->gpu_end_s - e->gpu_start_s) * 1e3 : -1.0;
+        double wall_ms = e->done ? (double)(e->feedback_ns - e->ts_ns) / 1e6 : -1.0;
+        fprintf(stderr, "[mtl4-fb-ring]   -%7.1fms ext=%llu int=%llu wait=%llu done_at_sub=%llu seg=%u done=%u err=%d timed=%u wall=%.3fms gpu=%.3fms start_s=%.9f end_s=%.9f\n",
                 age_ms,
                 (unsigned long long)e->ext_serial,
                 (unsigned long long)e->internal_serial,
                 (unsigned long long)e->wait_value,
                 (unsigned long long)e->completed_at_submit,
-                e->seg_count, e->done, e->error_code, gpu_ms);
+                e->seg_count, e->done, e->error_code, e->timed, wall_ms, gpu_ms, e->gpu_start_s, e->gpu_end_s);
         shown++;
     }
 }
@@ -1757,8 +1793,12 @@ uint32_t deck_mtl4_commit_with_feedback_locked(DeckMTL4Queue *q,
                                                uint64_t internal_serial,
                                                uint64_t wait_value,
                                                uint32_t seg_count,
-                                               uint64_t completed_at_submit,
-                                               dispatch_semaphore_t sync_sem) {
+                                               uint64_t wait_handle,
+                                               dispatch_group_t sync_group) {
+    deck_mtl4_flush_residency_locked(q);
+    id event = wait_handle && wait_value ? DECK_MTL4_HANDLE_OBJ(wait_handle) : nil;
+    id<MTLSharedEvent> producer = [event respondsToSelector:@selector(signaledValue)] ? event : nil;
+    uint64_t completed_at_submit = producer.signaledValue;
     DeckMTL4FeedbackState *fb = q->fb;
     if (!fb) {
         [m4q commit:cb_arr count:count];
@@ -1777,12 +1817,14 @@ uint32_t deck_mtl4_commit_with_feedback_locked(DeckMTL4Queue *q,
     tr->seg_count = seg_count;
     tr->done = 0u;
     tr->error_code = 0;
-    tr->pad = 0u;
+    tr->timed = 0u;
+    tr->feedback_ns = 0;
     tr->gpu_start_s = 0.0;
     tr->gpu_end_s = 0.0;
     uint64_t submit_ns = tr->ts_ns;
     os_unfair_lock_unlock(&fb->ring_lock);
 
+    if (sync_group) dispatch_group_enter(sync_group);
     deck_mtl4_fb_retain(fb);
     MTL4CommitOptions *opts = [[MTL4CommitOptions alloc] init];
     [opts addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
@@ -1791,9 +1833,26 @@ uint32_t deck_mtl4_commit_with_feedback_locked(DeckMTL4Queue *q,
         double ge = feedback.GPUEndTime;
         NSError *err = feedback.error;
         double wall_ms = (fb_now_ns >= submit_ns) ? (double)(fb_now_ns - submit_ns) / 1e6 : 0.0;
-        double gpu_ms = (!err && gs > 0.0 && ge >= gs) ? (ge - gs) * 1e3 : 0.0;
-        int is_silent_stall = (!err && wall_ms >= 2000.0 && gpu_ms < 500.0);
+        int timed = !err && deck_mtl4_valid_gpu_time(gs, ge);
+        double gpu_ms = timed ? (ge - gs) * 1e3 : -1.0;
+        int is_silent_stall = (timed && wall_ms >= 2000.0 && gpu_ms < 500.0);
+        /* A delayed producer can still be unsignalled when Metal reports a
+         * successful copy. The same event may already have been advanced
+         * by a later signal, so distinguish proof from a timing suspicion.
+         * Quarantine affects future submissions only. Never replay this one. */
         int32_t ecode = 0;
+        /* Plain MTLEvent has no CPU-readable counter. A genuine long wait
+         * there is still a stall, with no evidence of a missed dependency. */
+        if (!err && producer && completed_at_submit < wait_value) {
+            uint64_t observed = producer.signaledValue;
+            if (observed < wait_value)
+                ecode = -DECK_MTL4_FB_UNMET_WAIT;
+            else if (wall_ms >= 3500.0 && (!timed || gpu_ms < 500.0))
+                ecode = -DECK_MTL4_FB_SUSPECT_WAIT;
+            if (ecode)
+                fprintf(stderr, "[mtl4-dependency] int=%llu wait=%llu shared=%d before=%llu now=%llu wall_ms=%.3f gpu_ms=%.3f code=%d\n",
+                        internal_serial, wait_value, producer != nil, completed_at_submit, observed, wall_ms, gpu_ms, ecode);
+        }
         if (err) {
             ecode = (int32_t)err.code;
             if (ecode == 0) ecode = -1;
@@ -1815,17 +1874,21 @@ uint32_t deck_mtl4_commit_with_feedback_locked(DeckMTL4Queue *q,
             atomic_fetch_add_explicit(&fb->batches_gpu_errors, 1ull, memory_order_relaxed);
             if (is_timeout) atomic_fetch_add_explicit(&fb->batches_gpu_timeouts, 1ull, memory_order_relaxed);
             if (is_revoked) atomic_fetch_add_explicit(&fb->batches_gpu_revoked, 1ull, memory_order_relaxed);
+        }
+        os_unfair_lock_lock(&fb->ring_lock);
+        if (err || (ecode && !atomic_load_explicit(&fb->faulted, memory_order_acquire))) {
             atomic_store_explicit(&fb->last_error_code, ecode, memory_order_relaxed);
             atomic_store_explicit(&fb->last_error_serial, ext_serial ? ext_serial : internal_serial, memory_order_relaxed);
             atomic_store_explicit(&fb->faulted, 1u, memory_order_release);
         }
-        os_unfair_lock_lock(&fb->ring_lock);
         DeckMTL4SubmitTrace *e = &fb->ring[ring_idx];
         if (e->internal_serial == internal_serial) {
             e->done = 1u;
             e->error_code = ecode;
-            e->gpu_start_s = gs;
-            e->gpu_end_s = ge;
+            e->feedback_ns = fb_now_ns;
+            e->timed = timed;
+            e->gpu_start_s = timed ? gs : 0.0;
+            e->gpu_end_s = timed ? ge : 0.0;
         }
         if (err && atomic_fetch_add_explicit(&fb->fault_logged, 1u, memory_order_relaxed) < 4u) {
             fprintf(stderr, "[mtl4-fb-fault] ext=%llu int=%llu wait=%llu domain=%s code=%ld desc=%s\n",
@@ -1836,6 +1899,10 @@ uint32_t deck_mtl4_commit_with_feedback_locked(DeckMTL4Queue *q,
                     (long)err.code,
                     err.localizedDescription ? err.localizedDescription.UTF8String : "(none)");
             deck_mtl4_fb_dump_ring_locked(fb, "gpu-fault");
+        } else if (!err && !timed) {
+            if (atomic_fetch_add_explicit(&fb->untimed_logged, 1u, memory_order_relaxed) < 4u || wall_ms >= 2000.0)
+                fprintf(stderr, "[mtl4-fb-untimed] ext=%llu int=%llu wait=%llu wall_ms=%.1f start=%g end=%g\n",
+                        ext_serial, internal_serial, wait_value, wall_ms, gs, ge);
         } else if (is_silent_stall) {
             atomic_fetch_add_explicit(&fb->batches_silent_stalls, 1ull, memory_order_relaxed);
             if (atomic_fetch_add_explicit(&fb->stall_logged, 1u, memory_order_relaxed) < 8u) {
@@ -1849,12 +1916,12 @@ uint32_t deck_mtl4_commit_with_feedback_locked(DeckMTL4Queue *q,
         }
         os_unfair_lock_unlock(&fb->ring_lock);
 
-        atomic_fetch_add_explicit(&fb->batches_completed, 1ull, memory_order_relaxed);
-        if (!err && gs > 0.0 && ge >= gs) {
+        if (timed) {
             atomic_fetch_add_explicit(&fb->batches_gpu_timed, 1ull, memory_order_relaxed);
             atomic_fetch_add_explicit(&fb->total_gpu_ns, (uint64_t)((ge - gs) * 1e9), memory_order_relaxed);
         }
-        if (sync_sem) dispatch_semaphore_signal(sync_sem);
+        atomic_fetch_add_explicit(&fb->batches_completed, 1ull, memory_order_release);
+        if (sync_group) dispatch_group_leave(sync_group);
         deck_mtl4_fb_release(fb);
     }];
     [m4q commit:cb_arr count:count options:opts];
@@ -1862,19 +1929,74 @@ uint32_t deck_mtl4_commit_with_feedback_locked(DeckMTL4Queue *q,
     return ring_idx;
 }
 
-static uint64_t deck_mtl4_ev_signaled_safe(uint64_t ev_handle) {
-    if (!ev_handle) return 0;
-    id obj = DECK_MTL4_HANDLE_OBJ(ev_handle);
-    if ([obj respondsToSelector:@selector(signaledValue)])
-        return (uint64_t)[(id<MTLSharedEvent>)obj signaledValue];
-    return 0;
+/* Host failures are negative in op 63. Keep actual Metal errors and timeout
+ * counts distinct, and never synthesize completion by advancing the event. */
+static void deck_mtl4_host_fault(DeckMTL4FeedbackState *fb, uint32_t reason, uint64_t serial) {
+    os_unfair_lock_lock(&fb->ring_lock);
+    if (!atomic_load_explicit(&fb->faulted, memory_order_acquire)) {
+        atomic_store_explicit(&fb->last_error_code, -(int32_t)reason, memory_order_relaxed);
+        atomic_store_explicit(&fb->last_error_serial, serial, memory_order_relaxed);
+        atomic_store_explicit(&fb->faulted, 1u, memory_order_release);
+    }
+    os_unfair_lock_unlock(&fb->ring_lock);
+}
+
+/* Both encoders share one wait budget. A group covers every M4 commit in
+ * the batch, including the prefix of a stream ending in SYNC_CALLBACK. */
+static API_AVAILABLE(ios(26.0), macos(26.0))
+int deck_mtl4_finish_batch_locked(DeckMTL4Queue *q, DeckMTL4BatchReq *req, uint64_t serial,
+                                  uint64_t last_commit, uint32_t ring_idx, dispatch_group_t group) {
+    req->out_completion_serial = serial;
+    if (!group) {
+        pthread_mutex_unlock(&q->lock);
+        return 1;
+    }
+    id<MTLSharedEvent> ev = DECK_MTL4_BORROW(q->internal_event);
+    void *event_ref = DECK_MTL4_STORE_RETAIN(ev);
+    DeckMTL4FeedbackState *fb = q->fb;
+    deck_mtl4_fb_retain(fb);
+    pthread_mutex_unlock(&q->lock);
+    uint64_t begin = deck_mtl4_now_ns();
+    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, DECK_MTL4_WAIT_MS * (int64_t)NSEC_PER_MSEC);
+    BOOL waited = [ev waitUntilSignaledValue:serial timeoutMS:DECK_MTL4_WAIT_MS];
+    uint64_t reached = ev.signaledValue;
+    uint32_t reason = DECK_MTL4_FB_NONE;
+    if (!waited || reached < serial)
+        reason = DECK_MTL4_FB_WAIT_TIMEOUT;
+    else if (dispatch_group_wait(group, deadline) != 0)
+        reason = DECK_MTL4_FB_FEEDBACK_TIMEOUT;
+    else if (atomic_load_explicit(&fb->faulted, memory_order_acquire))
+        reason = DECK_MTL4_FB_QUEUE_FAULTED;
+    DECK_MTL4_RELEASE_PTR(event_ref);
+    DECK_MTL4_LOCAL_RELEASE(group);
+    double ms = (double)(deck_mtl4_now_ns() - begin) / 1e6;
+    if (reason || ms >= 500.0) {
+        fprintf(stderr, "[mtl4-wait] ext=%llu int=%llu reached=%llu waited=%d reason=%u elapsed_ms=%.3f\n",
+                req->signal_value, serial, reached, (int)waited, reason, ms);
+    }
+    if (reason) {
+        deck_mtl4_host_fault(fb, reason, req->signal_value ?: serial);
+        req->out_fallback_reason = reason;
+    } else if (req->flags & DECK_MTL4_BATCH_FLAG_MEASURE_GPU) {
+        /* Report only the last M4 commit. A trailing callback has no M4
+         * timestamp of its own and must not inherit one for op 63. */
+        os_unfair_lock_lock(&fb->ring_lock);
+        const DeckMTL4SubmitTrace *e = &fb->ring[ring_idx];
+        if (e->internal_serial == last_commit && e->done && e->timed) {
+            req->out_gpu_start_s = e->gpu_start_s;
+            req->out_gpu_end_s = e->gpu_end_s;
+        }
+        os_unfair_lock_unlock(&fb->ring_lock);
+    }
+    deck_mtl4_fb_release(fb);
+    return reason == DECK_MTL4_FB_NONE;
 }
 
 static DECK_MTL4_UNUSED void deck_mtl4_queue_get_feedback(DeckMTL4Queue *q, DeckMTL4FeedbackQuery *out) {
     if (!q || q->magic != DECK_MTL4_QUEUE_MAGIC || !out) return;
     DeckMTL4FeedbackState *fb = q->fb;
     if (!fb) return;
-    out->batches_completed    += atomic_load_explicit(&fb->batches_completed, memory_order_relaxed);
+    out->batches_completed    += atomic_load_explicit(&fb->batches_completed, memory_order_acquire);
     out->batches_gpu_errors   += atomic_load_explicit(&fb->batches_gpu_errors, memory_order_relaxed);
     out->batches_gpu_timeouts += atomic_load_explicit(&fb->batches_gpu_timeouts, memory_order_relaxed);
     out->batches_gpu_revoked  += atomic_load_explicit(&fb->batches_gpu_revoked, memory_order_relaxed);
@@ -1882,9 +2004,11 @@ static DECK_MTL4_UNUSED void deck_mtl4_queue_get_feedback(DeckMTL4Queue *q, Deck
     out->batches_silent_stalls += atomic_load_explicit(&fb->batches_silent_stalls, memory_order_relaxed);
     out->total_gpu_ns         += atomic_load_explicit(&fb->total_gpu_ns, memory_order_relaxed);
     if (atomic_load_explicit(&fb->faulted, memory_order_acquire)) {
+        os_unfair_lock_lock(&fb->ring_lock);
         out->faulted = 1u;
         out->last_error_code = atomic_load_explicit(&fb->last_error_code, memory_order_relaxed);
         out->last_error_serial = atomic_load_explicit(&fb->last_error_serial, memory_order_relaxed);
+        os_unfair_lock_unlock(&fb->ring_lock);
     }
     if (out->lookup_serial != 0 || out->dump_ring != 0) {
         os_unfair_lock_lock(&fb->ring_lock);
@@ -2680,7 +2804,7 @@ int deck_mtl4_try_parallel_render_locked(DeckMTL4Queue *q, DeckMTL4BatchReq *req
     const int wait_complete = (req->flags & DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE) != 0;
     DECK_MTL4_UNRETAINED id<MTLSharedEvent> iev = DECK_MTL4_BORROW(q->internal_event);
     DECK_MTL4_UNRETAINED id<MTL4CommandQueue> m4q = DECK_MTL4_BORROW(q->queue);
-    dispatch_semaphore_t fb_sem = nil;
+    dispatch_group_t fb_group = nil;
     uint32_t fb_ring_idx = 0;
     uint64_t serial = 0;
 
@@ -2691,11 +2815,11 @@ int deck_mtl4_try_parallel_render_locked(DeckMTL4Queue *q, DeckMTL4BatchReq *req
         id<MTL4CommandBuffer> cb_arr[DECK_MTL4_PAR_MAX_THREADS];
         for (uint32_t t = 0; t < K; t++) cb_arr[t] = DECK_MTL4_BORROW(ctx.slots[t]->cmdbuf);
         serial = ++q->next_serial;
-        if (measure_gpu) fb_sem = dispatch_semaphore_create(0);
+        if (measure_gpu || wait_complete) fb_group = dispatch_group_create();
         fb_ring_idx = deck_mtl4_commit_with_feedback_locked(
             q, m4q, cb_arr, K,
             req->signal_value, serial, req->wait_value, 1u,
-            deck_mtl4_ev_signaled_safe(req->wait_event_handle), fb_sem);
+            req->wait_event_handle, fb_group);
         [m4q signalEvent:iev value:serial];
         for (uint32_t t = 0; t < K; t++) ctx.slots[t]->in_flight_serial = serial;
         q->next_slot += K;
@@ -2718,26 +2842,7 @@ int deck_mtl4_try_parallel_render_locked(DeckMTL4Queue *q, DeckMTL4BatchReq *req
 
     uint64_t t_cpu1 = deck_mtl4_now_ns();
     q->stats.total_cpu_encode_ns += (t_cpu1 - t_cpu0);
-    pthread_mutex_unlock(&q->lock);
-
-    req->out_completion_serial = serial;
-    if (wait_complete || measure_gpu) {
-        [iev waitUntilSignaledValue:serial timeoutMS:10000u];
-        if (measure_gpu && fb_sem) {
-            long waited = dispatch_semaphore_wait(fb_sem, dispatch_time(DISPATCH_TIME_NOW, 10LL * NSEC_PER_SEC));
-            if (waited == 0 && q->fb) {
-                os_unfair_lock_lock(&q->fb->ring_lock);
-                const DeckMTL4SubmitTrace *e = &q->fb->ring[fb_ring_idx];
-                if (e->internal_serial == serial && e->done) {
-                    req->out_gpu_start_s = e->gpu_start_s;
-                    req->out_gpu_end_s = e->gpu_end_s;
-                }
-                os_unfair_lock_unlock(&q->fb->ring_lock);
-            }
-        }
-    }
-    if (fb_sem) DECK_MTL4_LOCAL_RELEASE(fb_sem);
-    return 1;
+    return deck_mtl4_finish_batch_locked(q, req, serial, serial, fb_ring_idx, fb_group);
 }
 
 #endif /* __IPHONE_26_0 || __MAC_26_0 */
@@ -2915,10 +3020,13 @@ static int deck_mtl4_queue_wait_serial(DeckMTL4Queue *q, uint64_t serial, uint32
         pthread_mutex_lock(&q->lock);
         uint64_t target = serial ? serial : q->next_serial;
         id<MTLSharedEvent> ev = DECK_MTL4_BORROW(q->internal_event);
+        void *event_ref = DECK_MTL4_STORE_RETAIN(ev);
         pthread_mutex_unlock(&q->lock);
-        if (target == 0) return 1;
-        if ([ev signaledValue] >= target) return 1;
-        return [ev waitUntilSignaledValue:target timeoutMS:timeout_ms ? timeout_ms : 10000u] ? 1 : 0;
+        BOOL done = !target || ev.signaledValue >= target ||
+            ([ev waitUntilSignaledValue:target timeoutMS:timeout_ms ? timeout_ms : DECK_MTL4_WAIT_MS]
+             && ev.signaledValue >= target);
+        DECK_MTL4_RELEASE_PTR(event_ref);
+        return done;
     }
 #endif
     (void)serial;
@@ -3005,10 +3113,24 @@ static DECK_MTL4_UNUSED int deck_mtl4_queue_remove_residency_set(DeckMTL4Queue *
 
 static void deck_mtl4_queue_destroy(DeckMTL4Queue *q) {
     if (!q || q->magic != DECK_MTL4_QUEUE_MAGIC) return;
-    deck_mtl4_queue_wait_idle(q, 10000u);
 #if defined(__IPHONE_26_0) || defined(__MAC_26_0)
     if (@available(iOS 26.0, macOS 26.0, *)) {
         @autoreleasepool {
+            /* The caller has detached q. Keep residency, command allocators
+             * and scratch storage alive until the actual final signal. */
+            if (!deck_mtl4_queue_wait_idle(q, DECK_MTL4_WAIT_MS)) {
+                uint64_t target = q->next_serial;
+                id<MTLSharedEvent> ev = DECK_MTL4_BORROW(q->internal_event);
+                fprintf(stderr, "[mtl4-destroy-deferred] int=%llu reached=%llu\n", target, ev.signaledValue);
+                MTLSharedEventListener *listener = [[MTLSharedEventListener alloc] init];
+                [ev notifyListener:listener atValue:target block:^(id<MTLSharedEvent> event, uint64_t value) {
+                    (void)event;
+                    (void)value;
+                    deck_mtl4_queue_destroy(q);
+                }];
+                DECK_MTL4_LOCAL_RELEASE(listener);
+                return;
+            }
             pthread_mutex_lock(&q->lock);
             id<MTL4CommandQueue> m4q = DECK_MTL4_BORROW(q->queue);
             for (uint32_t i = 0; i < q->ext_rset_count; i++) {
@@ -3047,6 +3169,7 @@ static void deck_mtl4_queue_destroy(DeckMTL4Queue *q) {
                 DECK_MTL4_RELEASE_PTR(q->slots[i].allocator);
             }
             DECK_MTL4_RELEASE_PTR(q->internal_rset);
+            DECK_MTL4_RELEASE_PTR(q->handoff_event);
             DECK_MTL4_RELEASE_PTR(q->internal_event);
             DECK_MTL4_RELEASE_PTR(q->queue);
             DECK_MTL4_RELEASE_PTR(q->device);
@@ -3564,6 +3687,24 @@ int deck_mtl4_encode_fx_temporal_locked(DeckMTL4Queue *q,
 }
 #endif
 
+/* Opt-in control for an external producer already submitted independently.
+ * Never wait under the backend lock. Callers must not hold a lock required
+ * by that producer. Keep the GPU wait for visibility even after this check. */
+static uint32_t deck_mtl4_verify_producer(uint64_t handle, uint64_t target) {
+    if (!target) return DECK_MTL4_FB_NONE;
+    id<MTLSharedEvent> event = DECK_MTL4_HANDLE_OBJ(handle);
+    if (![event respondsToSelector:@selector(signaledValue)]) return DECK_MTL4_FB_INVALID_ARGS;
+    if (event.signaledValue >= target) return DECK_MTL4_FB_NONE;
+    uint64_t begin = deck_mtl4_now_ns();
+    BOOL waited = [event waitUntilSignaledValue:target timeoutMS:DECK_MTL4_WAIT_MS];
+    uint64_t reached = event.signaledValue;
+    double ms = (double)(deck_mtl4_now_ns() - begin) / 1e6;
+    if (!waited || reached < target || ms >= 500.0)
+        fprintf(stderr, "[mtl4-producer] target=%llu reached=%llu waited=%d elapsed_ms=%.3f\n",
+                target, reached, (int)waited, ms);
+    return waited && reached >= target ? DECK_MTL4_FB_NONE : DECK_MTL4_FB_PRODUCER_TIMEOUT;
+}
+
 /* ---- Core Batch Execution Engine (Single-Pass + Tight Render Inner Loop) - */
 static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req, uint32_t *out_prep_token) {
     const int is_prepare = (out_prep_token != NULL);
@@ -3624,7 +3765,17 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
         const int prevalidated  = (req->flags & DECK_MTL4_BATCH_FLAG_PREVALIDATED) != 0;
         const int dedup         = (req->flags & DECK_MTL4_BATCH_FLAG_NO_DEDUP) == 0;
 
+        uint32_t guard = DECK_MTL4_FB_NONE;
+        if (!is_prepare && (req->flags & DECK_MTL4_BATCH_FLAG_VERIFY_PRODUCER))
+            guard = deck_mtl4_verify_producer(req->wait_event_handle, req->wait_value);
         pthread_mutex_lock(&q->lock);
+        if (guard || atomic_load_explicit(&q->fb->faulted, memory_order_acquire)) {
+            q->stats.batches_fallback++;
+            q->stats.last_fallback_reason = guard ? guard : DECK_MTL4_FB_DISABLED;
+            pthread_mutex_unlock(&q->lock);
+            req->out_fallback_reason = guard ? guard : DECK_MTL4_FB_DISABLED;
+            return 0;
+        }
         /* Large pure render passes automatically leverage Metal 4 Suspending/Resuming
          * parallel encoding across pooled allocator slots into ONE single TBDR pass. */
         if (!is_prepare) {
@@ -3671,16 +3822,17 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
         DECK_MTL4_UNRETAINED id<MTL4CommandQueue> m4q = DECK_MTL4_BORROW(q->queue);
         int failed = 0;
         uint32_t bad_op = 0;
-        uint64_t serial = 0;
+        uint64_t serial = 0, last_commit = 0;
         int retried_scratch = 0;
         int did_segment_commit = 0;
-        uint64_t pending_internal_wait = 0;
+        uint64_t pending_wait = req->wait_value;
+        uint64_t pending_event = req->wait_event_handle;
+        const int local_handoff = (req->flags & DECK_MTL4_BATCH_FLAG_LOCAL_HANDOFF) != 0;
         uint32_t fb_ring_idx = 0;
-        dispatch_semaphore_t fb_sem = nil;
+        dispatch_group_t fb_group = nil;
 
     retry_single_pass:;
         int need_scratch_grow = 0;
-        int auto_res_dirty = 0;
         int cb_open = 0;
         failed = 0;
         bad_op = 0;
@@ -3732,7 +3884,7 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
 #define DECK_MTL4_AUTO_RES_TRACK(obj) do { \
     if (__builtin_expect(auto_res, 0)) { \
         if (is_prepare) pthread_mutex_lock(&q->lock); \
-        auto_res_dirty |= deck_mtl4_auto_res_track(q, (obj)); \
+        q->auto_res_dirty |= deck_mtl4_auto_res_track(q, (obj)); \
         if (is_prepare) pthread_mutex_unlock(&q->lock); \
     } \
 } while (0)
@@ -4989,39 +5141,45 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                     [cb endCommandBuffer];
                     cb_open = 0;
 
-                    if (auto_res_dirty) {
-                        id<MTLResidencySet> irset = DECK_MTL4_BORROW(q->internal_rset);
-                        [irset commit];
-                        [irset requestResidency];
-                        auto_res_dirty = 0;
+                    if (local_handoff && !q->handoff_event) {
+                        id<MTLEvent> ev = [(id<MTLDevice>)DECK_MTL4_BORROW(q->device) newEvent];
+                        if (!ev) { failed = DECK_MTL4_FB_UNAVAILABLE; bad_op = h->op; break; }
+                        q->handoff_event = DECK_MTL4_STORE_RETAIN(ev);
+                        DECK_MTL4_LOCAL_RELEASE(ev);
                     }
-                    if (!did_segment_commit && req->wait_event_handle && req->wait_value) {
-                        [m4q waitForEvent:DECK_MTL4_HANDLE_OBJ(req->wait_event_handle) value:req->wait_value];
-                    }
-                    if (pending_internal_wait) {
-                        [m4q waitForEvent:iev value:pending_internal_wait];
-                        pending_internal_wait = 0;
-                    }
+                    if (pending_event && pending_wait)
+                        [m4q waitForEvent:DECK_MTL4_HANDLE_OBJ(pending_event) value:pending_wait];
                     id<MTL4CommandBuffer> cb_seg[1] = { cb };
                     uint64_t sig_mid = ++q->next_serial;
-                    deck_mtl4_commit_with_feedback_locked(
-                        q, m4q, cb_seg, 1,
-                        0, sig_mid, (!did_segment_commit ? req->wait_value : pending_internal_wait), 1u,
-                        deck_mtl4_ev_signaled_safe(!did_segment_commit ? req->wait_event_handle : 0), nil);
+                    last_commit = sig_mid;
+                    if (!fb_group && (measure_gpu || wait_complete)) fb_group = dispatch_group_create();
+                    fb_ring_idx = deck_mtl4_commit_with_feedback_locked(
+                        q, m4q, cb_seg, 1, 0, sig_mid, pending_wait, 1u,
+                        pending_event, fb_group);
+                    pending_wait = 0;
+                    void *event = local_handoff ? q->handoff_event : q->internal_event;
+                    uint64_t ready = local_handoff ? ++q->handoff_value : sig_mid;
+                    if (local_handoff)
+                        [m4q signalEvent:DECK_MTL4_BORROW(event) value:ready];
                     [m4q signalEvent:iev value:sig_mid];
                     slot->in_flight_serial = sig_mid;
                     q->next_slot++;
                     did_segment_commit = 1;
 
-                    uint64_t sig_after = ++q->next_serial;
+                    /* Publish the return value only if the callback accepted
+                     * responsibility for signalling it. A rejected callback
+                     * must never leave an unreachable retirement target. */
+                    uint64_t sig_after = ready + 1;
                     DeckMTL4SyncCallbackFn fn = (DeckMTL4SyncCallbackFn)(uintptr_t)c->fn_ptr;
-                    int cb_ok = fn((void *)(uintptr_t)c->ctx_ptr, q->internal_event, sig_mid, sig_after);
-                    if (!cb_ok) {
+                    if (!fn((void *)(uintptr_t)c->ctx_ptr, event, ready, sig_after)) {
                         failed = DECK_MTL4_FB_ENCODER_FAILED;
                         bad_op = h->op;
                         break;
                     }
-                    pending_internal_wait = sig_after;
+                    if (local_handoff) q->handoff_value = sig_after;
+                    else q->next_serial = sig_after;
+                    pending_event = (uintptr_t)event;
+                    pending_wait = sig_after;
                     q->stats.segmented_handoffs++;
                     p += sz;
 
@@ -5069,15 +5227,8 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                     DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(c->seg.output_tex));
                     if (c->seg.mask_tex)     DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(c->seg.mask_tex));
                     if (c->seg.exposure_tex) DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(c->seg.exposure_tex));
-                    if (auto_res_dirty) {
-                        if (is_prepare) pthread_mutex_lock(&q->lock);
-                        id<MTLResidencySet> irset = DECK_MTL4_BORROW(q->internal_rset);
-                        [irset commit];
-                        [irset requestResidency];
-                        auto_res_dirty = 0;
-                        if (is_prepare) pthread_mutex_unlock(&q->lock);
-                    }
                     if (is_prepare) pthread_mutex_lock(&q->lock);
+                    deck_mtl4_flush_residency_locked(q);
                     int fx_ok = deck_mtl4_encode_fx_temporal_locked(q, cb, &c->seg);
                     if (is_prepare) pthread_mutex_unlock(&q->lock);
                     if (!fx_ok) {
@@ -5130,7 +5281,6 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                     pe->gen = pgen;
                     pe->pad = 0;
                     pe->slot_idx = slot_idx;
-                    pe->auto_res_dirty = (uint32_t)auto_res_dirty;
                     pe->loc_draws = loc_draws;
                     pe->loc_ind_draws = loc_ind_draws;
                     pe->loc_disps = loc_disps;
@@ -5174,19 +5324,8 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                 q->stats.intra_encoder_barriers     += loc_intra_barriers;
                 q->stats.queue_barriers             += loc_queue_barriers;
 
-                if (auto_res_dirty) {
-                    id<MTLResidencySet> irset = DECK_MTL4_BORROW(q->internal_rset);
-                    [irset commit];
-                    [irset requestResidency];
-                    auto_res_dirty = 0;
-                }
-                if (!did_segment_commit && req->wait_event_handle && req->wait_value) {
-                    [m4q waitForEvent:DECK_MTL4_HANDLE_OBJ(req->wait_event_handle) value:req->wait_value];
-                }
-                if (pending_internal_wait) {
-                    [m4q waitForEvent:iev value:pending_internal_wait];
-                    pending_internal_wait = 0;
-                }
+                if (pending_event && pending_wait)
+                    [m4q waitForEvent:DECK_MTL4_HANDLE_OBJ(pending_event) value:pending_wait];
                 if (p == end && did_segment_commit && slot->in_flight_serial != 0) {
                     /* Stream ended immediately after SYNC_CALLBACK; queue already waited on sig_after */
                     serial = ++q->next_serial;
@@ -5194,12 +5333,13 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                 } else {
                     id<MTL4CommandBuffer> cb_arr[1] = { cb };
                     serial = ++q->next_serial;
-                    if (measure_gpu) fb_sem = dispatch_semaphore_create(0);
+                    last_commit = serial;
+                    if (!fb_group && (measure_gpu || wait_complete)) fb_group = dispatch_group_create();
                     fb_ring_idx = deck_mtl4_commit_with_feedback_locked(
                         q, m4q, cb_arr, 1,
-                        req->signal_value, serial, req->wait_value,
+                        req->signal_value, serial, pending_wait,
                         (uint32_t)(loc_render_enc + loc_compute_enc),
-                        deck_mtl4_ev_signaled_safe(req->wait_event_handle), fb_sem);
+                        pending_event, fb_group);
                     [m4q signalEvent:iev value:serial];
                     slot->in_flight_serial = serial;
                     q->next_slot++;
@@ -5213,8 +5353,22 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                 if (!did_segment_commit) {
                     [alloc reset];
                     q->stats = stats_snap;
+                    q->stats.batches_fallback++;
+                } else {
+                    /* Never reset an in-flight allocator or replay the prefix.
+                     * Join an accepted callback even when tail encoding failed. */
+                    /* A shared callback already owns next_serial. Advancing
+                     * it here on a timed-out GPU wait could retire too early. */
+                    if (pending_wait && local_handoff) {
+                        [m4q waitForEvent:DECK_MTL4_HANDLE_OBJ(pending_event) value:pending_wait];
+                        [m4q signalEvent:iev value:++q->next_serial];
+                    }
+                    req->out_completion_serial = q->next_serial;
+                    fprintf(stderr, "[mtl4-partial] int=%llu reason=%d op=%u\n", q->next_serial, failed, bad_op);
+                    failed = DECK_MTL4_FB_PARTIAL_SUBMIT;
+                    deck_mtl4_host_fault(q->fb, failed, q->next_serial);
+                    if (fb_group) DECK_MTL4_LOCAL_RELEASE(fb_group);
                 }
-                q->stats.batches_fallback++;
                 q->stats.last_fallback_reason = (uint64_t)failed;
                 q->stats.last_unsupported_op = bad_op;
             }
@@ -5261,32 +5415,14 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
 
         uint64_t t_cpu1 = deck_mtl4_now_ns();
         q->stats.total_cpu_encode_ns += (t_cpu1 - t_cpu0);
-        pthread_mutex_unlock(&q->lock);
-
         if (failed) {
+            pthread_mutex_unlock(&q->lock);
             req->out_fallback_reason = (uint32_t)failed;
             req->out_unsupported_op = bad_op;
             return 0;
         }
 
-        req->out_completion_serial = serial;
-        if (wait_complete || measure_gpu) {
-            [iev waitUntilSignaledValue:serial timeoutMS:10000u];
-            if (measure_gpu && fb_sem) {
-                long waited = dispatch_semaphore_wait(fb_sem, dispatch_time(DISPATCH_TIME_NOW, 10LL * NSEC_PER_SEC));
-                if (waited == 0 && q->fb) {
-                    os_unfair_lock_lock(&q->fb->ring_lock);
-                    const DeckMTL4SubmitTrace *e = &q->fb->ring[fb_ring_idx];
-                    if (e->internal_serial == serial && e->done) {
-                        req->out_gpu_start_s = e->gpu_start_s;
-                        req->out_gpu_end_s = e->gpu_end_s;
-                    }
-                    os_unfair_lock_unlock(&q->fb->ring_lock);
-                }
-            }
-        }
-        if (fb_sem) DECK_MTL4_LOCAL_RELEASE(fb_sem);
-        return 1;
+        return deck_mtl4_finish_batch_locked(q, req, serial, last_commit, fb_ring_idx, fb_group);
     }
 #endif
     req->out_fallback_reason = DECK_MTL4_FB_UNAVAILABLE;
@@ -5313,6 +5449,17 @@ static DECK_MTL4_UNUSED int deck_mtl4_commit_prepared(DeckMTL4Queue *q, const De
             pthread_mutex_unlock(&q->lock);
             return 0;
         }
+        uint32_t guard = DECK_MTL4_FB_NONE;
+        int cancel = (req->flags & DECK_MTL4_COMMIT_FLAG_CANCEL) != 0;
+        if (!cancel && (req->flags & DECK_MTL4_COMMIT_FLAG_VERIFY_PRODUCER) && req->wait_value) {
+            pthread_mutex_unlock(&q->lock);
+            guard = deck_mtl4_verify_producer(req->wait_event_handle, req->wait_value);
+            pthread_mutex_lock(&q->lock);
+            if (pe->gen != gen) { /* cancelled while waiting */
+                pthread_mutex_unlock(&q->lock);
+                return 0;
+            }
+        }
         DeckMTL4PreparedEntry entry = *pe;
         memset(pe, 0, sizeof(*pe));
         if (entry.slot_idx >= q->slot_count) {
@@ -5320,27 +5467,20 @@ static DECK_MTL4_UNUSED int deck_mtl4_commit_prepared(DeckMTL4Queue *q, const De
             return 0;
         }
         DeckMTL4Slot *slot = &q->slots[entry.slot_idx];
-        if ((req->flags & DECK_MTL4_COMMIT_FLAG_CANCEL) ||
-            (q->fb && atomic_load_explicit(&q->fb->faulted, memory_order_acquire))) {
-            int was_faulted = !(req->flags & DECK_MTL4_COMMIT_FLAG_CANCEL);
+        if (cancel || guard || atomic_load_explicit(&q->fb->faulted, memory_order_acquire)) {
             if (slot->allocator) {
                 [(id<MTL4CommandAllocator>)DECK_MTL4_BORROW(slot->allocator) reset];
                 q->stats.allocator_resets++;
             }
             slot->in_flight_serial = 0;
-            if (was_faulted) {
+            if (!cancel) {
                 q->stats.batches_fallback++;
-                q->stats.last_fallback_reason = DECK_MTL4_FB_DISABLED;
+                q->stats.last_fallback_reason = guard ? guard : DECK_MTL4_FB_DISABLED;
             }
             pthread_mutex_unlock(&q->lock);
-            return was_faulted ? 0 : 1;
+            return cancel;
         }
         @autoreleasepool {
-            if (entry.auto_res_dirty && q->internal_rset) {
-                id<MTLResidencySet> irset = DECK_MTL4_BORROW(q->internal_rset);
-                [irset commit];
-                [irset requestResidency];
-            }
             DECK_MTL4_UNRETAINED id<MTL4CommandQueue> m4q = DECK_MTL4_BORROW(q->queue);
             DECK_MTL4_UNRETAINED id<MTLSharedEvent> iev = DECK_MTL4_BORROW(q->internal_event);
             if (req->wait_event_handle && req->wait_value) {
@@ -5352,7 +5492,7 @@ static DECK_MTL4_UNUSED int deck_mtl4_commit_prepared(DeckMTL4Queue *q, const De
                 q, m4q, cb_arr, 1,
                 req->signal_value, serial, req->wait_value,
                 (uint32_t)(entry.loc_render_enc + entry.loc_compute_enc),
-                deck_mtl4_ev_signaled_safe(req->wait_event_handle), nil);
+                req->wait_event_handle, nil);
             [m4q signalEvent:iev value:serial];
             slot->in_flight_serial = serial;
             q->next_slot++;
@@ -5382,6 +5522,45 @@ static DECK_MTL4_UNUSED int deck_mtl4_commit_prepared(DeckMTL4Queue *q, const De
     }
 #endif
     return 0;
+}
+
+/* Native opt-in for an independently submitted M3 producer. Register before
+ * committing M3 so CPU encoding of the consumer can overlap the producer.
+ * Keep the queue, producer resources and a single-owner token alive across
+ * the call. Do not wait under a lock required by producer completion.
+ * The caller owns the returned semaphore under MRC. */
+static DECK_MTL4_UNUSED dispatch_semaphore_t deck_mtl4_track_m3(id<MTLCommandBuffer> producer) {
+    if (!producer) return nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [producer addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+        (void)cb;
+        dispatch_semaphore_signal(done);
+    }];
+    return done;
+}
+
+/* The producer must encode both timeline and wait_event_handle signals.
+ * A CPU-updated timeline alone is insufficient evidence of producer success.
+ * On timeout cancel only the unsubmitted consumer. M3 can still be in flight. */
+static DECK_MTL4_UNUSED int deck_mtl4_commit_after_m3(
+    DeckMTL4Queue *q, DeckMTL4CommitPreparedReq *req, id<MTLCommandBuffer> producer,
+    dispatch_semaphore_t done, id<MTLSharedEvent> timeline, uint32_t timeout_ms) {
+    if (!req) return 0;
+    uint64_t start = deck_mtl4_now_ns();
+    int valid = done && producer && timeline && req->wait_value && req->wait_event_handle && !req->flags;
+    int timeout = valid && dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)timeout_ms * NSEC_PER_MSEC)) != 0;
+    if (!valid || timeout || producer.status != MTLCommandBufferStatusCompleted ||
+        producer.error || timeline.signaledValue < req->wait_value) {
+        DeckMTL4CommitPreparedReq cancel = *req;
+        cancel.flags = DECK_MTL4_COMMIT_FLAG_CANCEL;
+        int cancelled = deck_mtl4_commit_prepared(q, &cancel);
+        fprintf(stderr, "[mtl4-m3-reject] valid=%d timeout=%d status=%lu error=%ld target=%llu reached=%llu cancelled=%d ms=%.3f\n",
+                valid, timeout, (unsigned long)producer.status, (long)producer.error.code,
+                req->wait_value, timeline.signaledValue, cancelled, (deck_mtl4_now_ns() - start) / 1e6);
+        return 0;
+    }
+    return deck_mtl4_commit_prepared(q, req);
 }
 
 static DECK_MTL4_UNUSED int deck_mtl4_query_fx_caps(id<MTLDevice> device, DeckMTL4FXQueryReq *out) {
