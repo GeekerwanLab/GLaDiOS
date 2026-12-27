@@ -77,12 +77,24 @@ func jit_task_map_range(_ low: inout UInt64, _ high: inout UInt64) -> Bool {
         }
         func env(_ key: String) -> String? { getenv(key).map { String(cString: $0) } }
         reset()
+        for option in DeckFEXOptions.controls { unsetenv(option.name) }
+        setenv("GLADIOS_FEX_SCALAR", "1", 1)
+        DeckFEXOptions.captureInheritedEnvironment()
+        setenv("GLADIOS_FEX_SCALAR", "0", 1)
+        DeckFEXOptions.captureInheritedEnvironment()
         DeckWindowsSession.apply(nil, tool: nil, dock: dock, installing: false)
+        precondition(env("GLADIOS_FEX_SCALAR") == "1")
+        // Simulate exported game values and a launch aborted before the
+        // normal end callback. The following launch must restore its inputs.
+        for option in DeckFEXOptions.controls { setenv(option.name, "0", 1) }
         precondition(env(Policy.gl) == "zink" && env(Policy.gdi) == "1" && env(Policy.gc) == "400000000")
         reset()
         let direct = LibraryEntry(relativePath: relative, steamAppID: 77, steamProgram: "Bin/Render.exe",
                                   startsSteamGameDirectly: true)
         DeckWindowsSession.apply(direct, tool: nil, dock: nil, installing: false)
+        for option in DeckFEXOptions.controls {
+            precondition(env(option.name) == (option.name == "GLADIOS_FEX_SCALAR" ? "1" : nil))
+        }
         precondition(env(Policy.gl) == "zink" && env(Policy.gdi) == "1")
         reset()
         let manual = LibraryEntry(relativePath: "External/SSD/Game/Launch.exe")

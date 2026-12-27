@@ -20,7 +20,8 @@ with tempfile.TemporaryDirectory() as td:
     generated=base/'ConfigCatalog.generated.swift'
     compile_options(path,generated,preview='--partial' in sys.argv)
     binary=path/'options'
-    subprocess.run(['xcrun','swiftc','-O','-parse-as-library',base/'ConfigCatalog.swift',generated,
-                    ROOT/'App/Integration/DeckOptionGuide.swift',records,ROOT/'Tests/Runtime/OptionChecks.swift','-o',binary],check=True)
+    flags = [] if '--partial' in sys.argv else ['-D', 'CHECK_FEX_OPTIONS']
+    subprocess.run(['xcrun','swiftc','-O','-parse-as-library',*flags,base/'ConfigCatalog.swift',generated,
+                    ROOT/'App/Integration/DeckFEXOptions.swift',ROOT/'App/Integration/DeckOptionGuide.swift',records,ROOT/'Tests/Runtime/OptionChecks.swift','-o',binary],check=True)
     subprocess.run([binary]+sys.argv[2:],check=True,cwd=path)
 

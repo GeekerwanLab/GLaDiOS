@@ -83,7 +83,12 @@ class BuildInputTests(unittest.TestCase):
     def test_never_replace_outputs_or_use_reserved_tag(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(device.fetch_inputs, 'resolve') as get:
             for args in (['--out', folder], ['--build', '../bad'], ['--build', 'iv'],
-                         ['--frame-probe', '--windows-kit'], ['--pipeline-trial', '--windows-kit']):
+                         ['--frame-probe', '--windows-kit'], ['--pipeline-trial', '--windows-kit'],
+                         ['--mac-steam-usb', '--windows-kit'],
+                         ['--source-fex', folder, '--mac-steam-usb', '--windows-kit'],
+                         ['--standard-fex', folder, '--mac-steam-usb', '--windows-kit'],
+                         ['--source-fex', folder, '--template-fex'], ['--standard-fex', folder, '--template-fex'],
+                         ['--source-fex', folder, '--standard-fex', folder], ['--standard-fex']):
                 with patch.object(sys, 'argv', ['device.py', *args]), contextlib.redirect_stderr(io.StringIO()):
                     with self.assertRaises(SystemExit) as stop:
                         device.main()
@@ -92,15 +97,58 @@ class BuildInputTests(unittest.TestCase):
 
     def test_fetch_only_avoids_build_tools(self):
         with patch.object(sys, 'argv', ['device.py', '--fetch-only', '--offline']), \
+             patch.object(device.translator, 'SourceKit', wraps=device.translator.SourceKit) as kit, \
              patch.object(device, 'configure') as tools, patch.object(device, 'compile_host') as host, \
              patch.object(device, 'resolve_font') as font, \
              patch.object(device, 'run') as mac_run, \
              patch.object(device.kosmickrisp, 'resolve') as kk, \
              patch.object(device.fetch_inputs, 'resolve', return_value=(1, 2, 3, 4, 5)) as get:
             device.main()
+            kit.assert_not_called()
             get.assert_called_once_with(device.CACHE, True)
             font.assert_called_once_with(device.CACHE, True, None)
             kk.assert_called_once_with(device.CACHE, True)
             mac_run.assert_called_once()
             tools.assert_not_called()
             host.assert_not_called()
+
+    def test_source_builds_require_an_explicit_checkout(self):
+        with patch.object(device, 'resolve_font'), patch.object(device, 'run'), \
+             patch.object(device.kosmickrisp, 'resolve'), \
+             patch.object(device.fetch_inputs, 'resolve', return_value=(1, 2, 3, 4, 5)), \
+             patch.object(device.translator, 'SourceKit') as kit:
+            args = ['device.py', '--offline', '--fetch-only']
+            with patch.object(sys, 'argv', [*args, '--template-fex']):
+                device.main()
+                kit.assert_not_called()
+            with patch.object(sys, 'argv', [*args, '--source-fex', 'checkout']):
+                device.main()
+                kit.assert_called_once_with(Path('checkout'))
+            kit.reset_mock()
+            with patch.object(sys, 'argv', [*args, '--standard-fex', 'checkout']):
+                device.main()
+                kit.assert_called_once_with(Path('checkout'), standard=True)
+
+    def test_mac_steam_usb_remains_independent_of_local_fex_selection(self):
+        for flag in ('--source-fex', '--standard-fex'):
+            with self.subTest(flag=flag), tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
+                args = ['device.py', flag, 'checkout', '--offline', '--mac-steam-usb',
+                        '--out', str(Path(temp) / 'result')]
+                stack.enter_context(patch.object(sys, 'argv', args))
+                for method in ('resolve_font', 'configure', 'compile_host'):
+                    stack.enter_context(patch.object(device, method))
+                stack.enter_context(patch.object(engine_cache, 'runtime_key', return_value=engine_cache.RUNTIME_KEY))
+                stack.enter_context(patch.object(device.fetch_inputs, 'resolve', return_value=(1, 2, 3, 4, 5)))
+                stack.enter_context(patch.object(device.kosmickrisp, 'resolve'))
+                kit = stack.enter_context(patch.object(device.translator, 'SourceKit'))
+                run = stack.enter_context(patch.object(device, 'run'))
+                assemble = stack.enter_context(patch.object(device, 'assemble'))
+                device.main()
+                if flag == '--standard-fex':
+                    kit.assert_called_once_with(Path('checkout'), standard=True)
+                else:
+                    kit.assert_called_once_with(Path('checkout'))
+                self.assertNotIn('--mac-steam-usb', run.call_args_list[0].args)
+                self.assertIn('--mac-steam-usb', run.call_args_list[1].args)
+                self.assertIs(assemble.call_args.kwargs['source_fex'], kit.return_value)
+                self.assertFalse(assemble.call_args.args[6])

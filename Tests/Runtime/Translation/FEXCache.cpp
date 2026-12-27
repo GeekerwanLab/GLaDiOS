@@ -232,7 +232,11 @@ static void checkPageEntries() {
         a.InvalidateRange(base + 4096, 1);
         b.InvalidateRange(base + 4096, 1);
     }
+#ifdef CHECK_STANDARD
+    assert(a.CodePages == b.CodePages);
+#else
     assert(b.CodePages.at(base >> 12).capacity() <= 1024);
+#endif
     // A partially installed FXCC section may have links without BlockList entries.
     auto drain = [&](auto& map) {
         unsigned id = 0;
@@ -263,6 +267,7 @@ static void checkPageEntries() {
     assert(a.CodePages == b.CodePages);
 }
 
+#ifndef CHECK_STANDARD
 static void checkLinks() {
     const auto before = live;
     {
@@ -315,6 +320,8 @@ static void checkOwnership() {
     }
 }
 
+#endif
+
 static void checkScrub() {
     constexpr size_t page = 16384;
     auto *arena = static_cast<unsigned char*>(mmap(nullptr, 5 * page, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0));
@@ -345,10 +352,12 @@ static void checkScrub() {
 int main() {
     checkWorklist();
     checkPageEntries();
+#ifndef CHECK_STANDARD
     checkLinks();
     checkOwnership();
+#endif
     for (auto full : {false, true}) for (auto folded : {false, true}) compare(full, folded);
     checkScrub();
     assert(!live);
-    puts("PASS FEX flag worklist, block pages, link storage and removal, 48,000 cache operations and 12,000 protected scan cases");
+    puts("PASS FEX flag worklist, block pages, 48,000 cache operations and 12,000 protected scan cases");
 }

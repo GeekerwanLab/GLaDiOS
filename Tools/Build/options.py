@@ -9,6 +9,13 @@ def compile_options(dist,catalog,preview=False):
     rows=blob['rows']=json.loads((LOCAL/'Options.zh-Hans.json').read_text())
     text=Path(catalog).read_text()
     keys=set(re.findall(r'ConfigOption\(key: "([^"]+)"',text))
+    # These six entries belong to GLaDiOS, and only appear in bundles
+    # carrying a supported translator profile. Keep the engine catalog untouched.
+    app=(ROOT/'App/Integration/DeckFEXOptions.swift').read_text()
+    switches={'env.'+name for name in re.findall(r'\("(GLADIOS_FEX_[A-Z_]+)",',app)}
+    if len(switches)!=6 or not keys.isdisjoint(switches):
+        raise ValueError('Check GLaDiOS FEX option keys and catalog conflicts')
+    keys.update(switches)
     categories=set(re.findall(r', category: "([^"]+)"',text))
     choices=set()
     for ln in text.splitlines():
@@ -49,7 +56,7 @@ def integrate(read,files,replace,section):
     @State private var guide = DeckOptionGuide()
     @State private var technicalNotes = false''')
     edit('        let shown = backend.entries.filter { matches($0) }','''        let term = DeckOptionGuide.searchKey(query.trimmingCharacters(in:.whitespacesAndNewlines))
-        let shown = term.isEmpty ? backend.entries : backend.entries.filter { guide.matches($0,term:term) }''')
+        let shown = guide.entries(backend.entries, matching: term)''')
     edit('            if !model.allQuery.isEmpty { query = model.allQuery }','''            if !model.allQuery.isEmpty { query = model.allQuery }
             #if IDECK_PREVIEW
             if let sample = UserDefaults.standard.string(forKey:"DeckOptionQuery") { query = sample }
@@ -57,6 +64,10 @@ def integrate(read,files,replace,section):
     section(unit,'    private func matches(_ entry: BCDConfigEntry)','    private var unlistedKeys:', '')
     section(unit,'            Text("Every option BCD reads','                .font(BCDStyle.body', '''            Text("大部分选项在重开 GLaDiOS 后生效。选择默认值会移除对应配置，也可在手柄上按 Y 恢复。内存开关位于「内存与性能」。")
 ''')
+    # A stored override may outlive its source build. Never display it
+    # twice, or as a stray text box when returning to the template.
+    edit('!backend.catalogKeys.contains(key)',
+         '!backend.catalogKeys.contains(key) && !DeckFEXOptions.keys.contains(key)')
     edit('            searchField(count: shown.count)','''            searchField(count: shown.count)
             BCDSettingsGroup {
                 BCDSettingsActionRow(id: BCDSettingsID.control(.all, "guide"),

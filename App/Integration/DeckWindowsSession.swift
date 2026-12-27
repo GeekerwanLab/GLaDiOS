@@ -65,6 +65,8 @@ enum DeckWindowsSession {
     }
 
     static func apply(_ entry: LibraryEntry?, tool: DeckWindowsProgram?, dock: DockTarget?, installing: Bool) {
+        // Runs for tools, Dock and ordinary launches, even after a failed attempt.
+        DeckFEXOptions.restoreEnvironment()
         typealias Policy = DeckWindowsPolicy
         var settings = MadeiraConfig.all()
         // Use the final merged profile. A user value suppresses automatic

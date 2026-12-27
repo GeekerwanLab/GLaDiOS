@@ -12,5 +12,5 @@ tmp="$2"
 xcrun swiftc -parse-as-library -O -swift-version 5 -I Runtime/Files/DeckCompression \
     "$app/BCDGraphicsScan.swift" "$tmp/LaunchPaths.swift" \
     Core/{DeckFileRoot,DeckInstallLocation,DeckToolRun,DeckWindowsPolicy}.swift \
-    App/Integration/DeckWindowsSession.swift Tests/Runtime/WindowsSession.swift -o "$tmp/windows-session"
+    App/Integration/{DeckFEXOptions,DeckWindowsSession}.swift Tests/Runtime/WindowsSession.swift -o "$tmp/windows-session"
 "$tmp/windows-session"
