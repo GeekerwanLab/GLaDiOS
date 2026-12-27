@@ -5,17 +5,49 @@ import Foundation
 
 /// App-owned settings. The verified compatibility catalog is left intact.
 enum DeckFEXOptions {
-    static let commonControls: [(name: String, title: String, note: String)] = [
-        ("GLADIOS_FEX_SCALAR", "Scalar arithmetic", "Skip upper-lane merges for proven zeros when AFP is off."),
-        ("GLADIOS_FEX_SIMD", "SIMD shuffle and mask", "Simplify vector shuffles and comparison masks."),
-        ("GLADIOS_FEX_BITFIELDS", "Bitfield operations", "Fold a shift and mask when the flags are unused."),
-        ("GLADIOS_FEX_LEA", "32-bit LEA results", "Only in 64-bit games. Calculate the low 32 bits of eligible addresses."),
-        ("GLADIOS_FEX_BRANCH_MOVES", "Conditional register moves", "Only in 64-bit games. Select a register value across eligible forward branches."),
-        ("GLADIOS_FEX_SETCC", "Low-byte SETcc", "Only in 64-bit games. Skip merging into a known zero register.")
+    // The process snapshot and cleanup only need names. Keep the display
+    // table lazy and independent of the active profile, even after a downgrade.
+    enum Control: String, CaseIterable {
+        case scalar = "GLADIOS_FEX_SCALAR"
+        case simd = "GLADIOS_FEX_SIMD"
+        case bitfields = "GLADIOS_FEX_BITFIELDS"
+        case lea = "GLADIOS_FEX_LEA"
+        case branchMoves = "GLADIOS_FEX_BRANCH_MOVES"
+        case setCC = "GLADIOS_FEX_SETCC"
+        case ripLoads = "GLADIOS_FEX_RIP_LOADS"
+        case movmskps = "GLADIOS_FEX_MOVMSKPS"
+        case blendMask = "GLADIOS_FEX_BLEND_MASK"
+        case absolute = "GLADIOS_FEX_WOW64_ABSOLUTE_LOADS"
+
+        var name: String { rawValue }
+    }
+    enum Target { case both, arm64ec, wow64 }
+    enum Group { case common, rip, vector, absolute }
+
+    // Tools/Build/options.py reads the same literal entries for host checks.
+    // Targets describe module support. The settings page lists the union.
+    static let rows: [(key: Control, target: Target, group: Group, title: String, note: String)] = [
+        (.scalar, .both, .common, "Scalar arithmetic", "Skip upper-lane merges for proven zeros when AFP is off."),
+        (.simd, .both, .common, "SIMD shuffle and mask", "Simplify vector shuffles and comparison masks."),
+        (.bitfields, .both, .common, "Bitfield operations", "Fold a shift and mask when the flags are unused."),
+        (.lea, .arm64ec, .common, "32-bit LEA results", "Only in 64-bit games. Calculate the low 32 bits of eligible addresses."),
+        (.branchMoves, .arm64ec, .common, "Conditional register moves", "Only in 64-bit games. Select a register value across eligible forward branches."),
+        (.setCC, .arm64ec, .common, "Low-byte SETcc", "Only in 64-bit games. Skip merging into a known zero register."),
+        (.ripLoads, .arm64ec, .rip, "RIP-relative vector loads", "Only in 64-bit games. Reuse a nearby base address for scalar and vector reads."),
+        (.movmskps, .both, .vector, "MOVMSKPS sign bits", "Extract four sign bits with integer vector operations. May increase translation time."),
+        (.blendMask, .both, .vector, "BLENDV comparison masks", "Reuse fully defined comparison masks. The effect depends on the instruction sequence."),
+        (.absolute, .wow64, .absolute, "WoW64 absolute loads", "Only in 32-bit games. Reuse a nearby address for independent reads. Some workloads run slower.")
     ]
-    static let controls = commonControls + [
-        ("GLADIOS_FEX_RIP_LOADS", "RIP-relative vector loads", "Only in 64-bit games. Reuse a nearby base address for scalar and vector reads.")
+    static let profiles: [String: (fallback: String, group: Group)] = [
+        "standard": ("0", .common),
+        "experimental": ("1", .common),
+        "research-scalar": ("0", .common),
+        "research-scalar-rip": ("0", .rip),
+        "research-vector": ("0", .vector),
+        "research-wow64-absolute": ("0", .absolute)
     ]
+
+    static let controls = Control.allCases
     static let keys = Set(controls.map { "env." + $0.name })
 
     // Capture the process defaults before the first Wine launch. The Wine

@@ -4,16 +4,32 @@ import json,plistlib,re
 ROOT=Path(__file__).resolve().parents[2]
 LOCAL=ROOT/'Tools/Localization'
 
+def fex_profiles():
+    """Read the app-owned literal tables without Swift generation or app startup I/O."""
+    app = (ROOT / 'App/Integration/DeckFEXOptions.swift').read_text()
+    names = re.findall(r'^\s*case (\w+) = "(GLADIOS_FEX_[A-Z0-9_]+)"$', app, re.M)
+    rows = re.findall(r'^\s*\(\.(\w+), \.(both|arm64ec|wow64), \.(\w+), "', app, re.M)
+    profiles = re.findall(r'^\s*"([a-z0-9-]+)": \("([01])", \.(\w+)\),?$', app, re.M)
+    keys = dict(names)
+    groups = {group for _, _, group in rows}
+    if (not names or not profiles or len(keys) != len(names) or len(set(keys.values())) != len(names)
+            or list(keys) != [key for key, _, _ in rows] or len(set(p for p, _, _ in profiles)) != len(profiles)
+            or {group for _, _, group in profiles} != groups or 'common' not in groups):
+        raise ValueError('Inconsistent GLaDiOS FEX option declarations')
+    available = {}
+    for profile, fallback, extra in profiles:
+        targets = {keys[key]: target for key, target, group in rows if group in ('common', extra)}
+        available[profile] = fallback, targets
+    return {'env.' + key for key in keys.values()}, available
+
+
 def compile_options(dist,catalog,preview=False):
     blob=json.loads((LOCAL/'ChoiceLabels.json').read_text())
     rows=blob['rows']=json.loads((LOCAL/'Options.zh-Hans.json').read_text())
     text=Path(catalog).read_text()
     keys=set(re.findall(r'ConfigOption\(key: "([^"]+)"',text))
-    # These seven entries belong to GLaDiOS, and only appear in bundles
-    # carrying a supported translator profile. Keep the engine catalog untouched.
-    app=(ROOT/'App/Integration/DeckFEXOptions.swift').read_text()
-    switches={'env.'+name for name in re.findall(r'\("(GLADIOS_FEX_[A-Z_]+)",',app)}
-    if len(switches)!=7 or not keys.isdisjoint(switches):
+    switches, _ = fex_profiles()
+    if not keys.isdisjoint(switches):
         raise ValueError('Check GLaDiOS FEX option keys and catalog conflicts')
     keys.update(switches)
     categories=set(re.findall(r', category: "([^"]+)"',text))

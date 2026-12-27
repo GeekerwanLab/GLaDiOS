@@ -6,15 +6,12 @@
 #import <Foundation/Foundation.h>
 #include <cassert>
 #include <cstring>
+#include <initializer_list>
 
 #include "filter.inc"
 #include "locked.inc"
 
-static const char *names[] = {
-    "GLADIOS_FEX_SCALAR", "GLADIOS_FEX_BITFIELDS", "GLADIOS_FEX_SIMD",
-    "GLADIOS_FEX_LEA", "GLADIOS_FEX_BRANCH_MOVES", "GLADIOS_FEX_SETCC",
-    "GLADIOS_FEX_RIP_LOADS",
-};
+#include "controls.inc"
 
 static void loadSettings() {
     NSString *docs = NSFileManager.defaultManager.currentDirectoryPath;
@@ -51,12 +48,12 @@ static void checkExports(unsigned mask) {
 
 #ifdef CHECK_STANDARD_FEX
 // Supply the CPU and debugger inputs normally provided by the Windows modules.
-static bool validation, debug, fullCheck;
+static bool validation, debug, symbols, step, fullCheck;
 namespace FEXCore::Config {
     static bool Get_ENABLECODECACHEVALIDATION() { return validation; }
     static bool Get_GDBSERVER() { return debug; }
-    static bool Get_GDBSYMBOLS() { return false; }
-    static bool Get_SINGLESTEP() { return false; }
+    static bool Get_GDBSYMBOLS() { return symbols; }
+    static bool Get_SINGLESTEP() { return step; }
     static bool Get_SMCCHECKS() { return fullCheck; }
     constexpr bool CONFIG_SMC_FULL = true;
 }
@@ -67,9 +64,11 @@ struct Features {
     bool SupportsAVX() const { return avx; }
     bool SupportsSVE() const { return ProcessFeatures.SupportsSVE128 || ProcessFeatures.SupportsSVE256; }
     bool FoldScalarInserts{}, FoldBitfields{}, FoldSIMD{}, FoldLEA{}, FoldBranchMoves{}, FoldSetCC{}, FoldRIPLoads{};
+    bool FoldMovmskps{}, FoldBlendMask{}, FoldWow64Absolute{};
     unsigned mask() const {
         return FoldScalarInserts + 2 * FoldBitfields + 4 * FoldSIMD +
-               8 * FoldLEA + 16 * FoldBranchMoves + 32 * FoldSetCC + 64 * FoldRIPLoads;
+               8 * FoldLEA + 16 * FoldBranchMoves + 32 * FoldSetCC + 64 * FoldRIPLoads +
+               128 * FoldMovmskps + 256 * FoldBlendMask + 512 * FoldWow64Absolute;
     }
 };
 
@@ -78,7 +77,7 @@ static unsigned ec(Features HostFeatures = {}, bool BcdCommon = true) {
     return HostFeatures.mask();
 }
 
-static unsigned wow(Features HostFeatures = {}, bool AllowFolds = true) {
+static unsigned wow(Features HostFeatures = {}, bool active = true) {
 #include "wow.inc"
     return HostFeatures.mask();
 }
@@ -117,48 +116,48 @@ int main() {
         assert(!ec() && !wow());
 #endif
         endSession();
-#ifdef CHECK_RIP_LOADS
-        constexpr unsigned supported = 127;
-#else
-        constexpr unsigned supported = 63;
-#endif
-        for (unsigned mask = 0; mask < 128; ++mask) {
+        constexpr unsigned count = 1u << (sizeof(names) / sizeof(*names));
+        constexpr unsigned alternate = 0x2aa;
+        for (unsigned mask = 0; mask < count; ++mask) {
             // Invert alternate global options. A game overrides just those
             // keys, with a duplicate line to check the last value wins.
-            writeSettings("bcd.cfg", mask ^ 106, 127);
-            writeSettings("game.cfg", mask, 106);
+            writeSettings("bcd.cfg", mask ^ alternate, count - 1);
+            writeSettings("game.cfg", mask, alternate);
             setenv("MADEIRA_CFG_GAME", "game.cfg", 1);
             loadSettings();
             checkExports(mask);
 #ifdef CHECK_STANDARD_FEX
-            assert(ec() == (mask & supported) && wow() == (mask & 7));
-            assert(ec({.SupportsAFP=true}) == (mask & supported & ~1u) && wow({.SupportsAFP=true}) == (mask & 6));
+            assert(ec() == (mask & supportedEC) && wow() == (mask & supportedWoW));
+            assert(ec({.SupportsAFP=true}) == (mask & supportedEC & ~1u));
+            assert(wow({.SupportsAFP=true}) == (mask & supportedWoW & ~1u));
             assert(!ec({}, false) && !wow({}, false) && !wow({.avx=true}));
             Features sve;
             sve.ProcessFeatures.SupportsSVE128 = true;
             assert(!ec(sve) && !wow(sve));
+            sve.ProcessFeatures = {false, true};
+            assert(!ec(sve) && !wow(sve));
             GuestWindow::Base = false;
+            assert(!wow() && ec() == (mask & supportedEC));
+            GuestWindow::Base = true;
             validation = true;
             assert(!ec() && !wow());
             validation = false;
-            GuestWindow::Base = true;
-            debug = true;
-            assert(ec() == (mask & 15));
-            debug = false;
-            fullCheck = true;
-            assert(ec() == (mask & 15));
-            fullCheck = false;
+            for (auto* guard : {&debug, &symbols, &step, &fullCheck}) {
+                *guard = true;
+                assert(ec() == (mask & 15) && wow() == (mask & 7));
+                *guard = false;
+            }
 #endif
             endSession();
             unsetenv("MADEIRA_CFG_GAME");
             loadSettings();
-            checkExports(mask ^ 106);
+            checkExports(mask ^ alternate);
 #ifdef CHECK_STANDARD_FEX
-            assert(ec() == ((mask ^ 106) & supported) && wow() == ((mask ^ 106) & 7));
+            assert(ec() == ((mask ^ alternate) & supportedEC) && wow() == ((mask ^ alternate) & supportedWoW));
 #endif
             endSession();
         }
-        puts("PASS 128 FEX option combinations, game overrides, Wine filters and app session cleanup");
+        printf("PASS %u FEX option combinations, game overrides, Wine filters and app session cleanup\n", count);
 #ifdef CHECK_STANDARD_FEX
         puts("PASS ARM64EC and WoW64 feature eligibility");
 #endif

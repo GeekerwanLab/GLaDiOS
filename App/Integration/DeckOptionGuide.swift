@@ -25,18 +25,13 @@ final class DeckOptionGuide {
     }
 
     static func translationEntries(profile: String?) -> [BCDConfigEntry] {
-        let fallback: String
-        switch profile {
-        case "standard", "research-scalar", "research-scalar-rip": fallback = "0"
-        case "experimental": fallback = "1"
-        default: return []
-        }
-        let available = profile == "research-scalar-rip" ? DeckFEXOptions.controls : DeckFEXOptions.commonControls
-        let research = profile == "research-scalar" || profile == "research-scalar-rip"
-        return available.map {
-            let title = research && $0.name == "GLADIOS_FEX_SCALAR" ? scalarReview : $0.title
-            return BCDConfigEntry(key: "env." + $0.name, title: title, kind: .toggle,
-                                  defaultValue: fallback, category: "x86 emulation (FEX)", note: $0.note, choices: [])
+        guard let profile, let choice = DeckFEXOptions.profiles[profile] else { return [] }
+        let research = profile.hasPrefix("research-")
+        return DeckFEXOptions.rows.compactMap { row in
+            guard row.group == .common || row.group == choice.group else { return nil }
+            let title = research && row.key == .scalar ? scalarReview : row.title
+            return BCDConfigEntry(key: "env." + row.key.name, title: title, kind: .toggle,
+                                  defaultValue: choice.fallback, category: "x86 emulation (FEX)", note: row.note, choices: [])
         }
     }
 

@@ -25,13 +25,20 @@ private extension DeckOptionGuide {
         let strict = !CommandLine.arguments.contains("--partial")
         #if CHECK_FEX_OPTIONS
         let controls = ["SCALAR","SIMD","BITFIELDS","LEA","BRANCH_MOVES","SETCC"].map { "env.GLADIOS_FEX_" + $0 }
-        let withRIP = controls + ["env.GLADIOS_FEX_RIP_LOADS"]
+        let rip = ["env.GLADIOS_FEX_RIP_LOADS"]
+        let vector = ["env.GLADIOS_FEX_MOVMSKPS", "env.GLADIOS_FEX_BLEND_MASK"]
+        let wow = ["env.GLADIOS_FEX_WOW64_ABSOLUTE_LOADS"]
+        let known = Set(controls + rip + vector + wow)
         precondition(DeckOptionGuide.translationEntries(profile:nil).isEmpty)
-        precondition(DeckOptionGuide.translationEntries(profile:"unsupported").isEmpty)
-        for (profile, value) in [("standard","0"), ("experimental","1"), ("research-scalar","0"), ("research-scalar-rip","0")] {
+        for profile in ["unsupported", "template", "research", "vector", "research-vector-rip"] {
+            precondition(DeckOptionGuide.translationEntries(profile:profile).isEmpty)
+        }
+        for (profile, value, extra) in [("standard", "0", [String]()), ("experimental", "1", []),
+                                        ("research-scalar", "0", []), ("research-scalar-rip", "0", rip),
+                                        ("research-vector", "0", vector), ("research-wow64-absolute", "0", wow)] {
             let page = DeckOptionGuide()
             let rows = DeckOptionGuide.translationEntries(profile:profile)
-            precondition(rows.map(\.key) == (profile == "research-scalar-rip" ? withRIP : controls))
+            precondition(rows.map(\.key) == controls + extra)
             for row in rows {
                 precondition(row.kind == .toggle && row.defaultValue == value && row.category == "x86 emulation (FEX)")
                 let display = page.display(row,technical:false)
@@ -47,11 +54,18 @@ private extension DeckOptionGuide {
                 precondition(display.note.contains("首次转译耗时") == researchScalar)
                 precondition(page.matches(row,term:"首次转译耗时") == researchScalar)
                 if scalar { precondition(page.matches(row,term:"高位为零")) }
+                if wow.contains(row.key) {
+                    precondition(display.note.contains("32 位") && display.note.contains("变慢"))
+                }
+                if vector.contains(row.key) {
+                    let mnemonic = row.key.hasSuffix("MOVMSKPS") ? "MOVMSKPS" : "BLENDV"
+                    precondition(display.title.contains(mnemonic) && page.matches(row,term:mnemonic.lowercased()))
+                }
             }
         }
         // The unbundled test executable has no profile, just like a template build.
-        precondition(Set(withRIP) == DeckFEXOptions.keys)
-        precondition(ConfigCatalog.keys.isDisjoint(with:withRIP))
+        precondition(known == DeckFEXOptions.keys)
+        precondition(ConfigCatalog.keys.isDisjoint(with:known))
         precondition(page.entries(all, matching: DeckOptionGuide.searchKey("GLADIOS_FEX")).isEmpty)
         precondition(page.entries(all, matching: DeckOptionGuide.searchKey("首次转译耗时")).isEmpty)
         #endif

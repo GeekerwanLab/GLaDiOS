@@ -81,7 +81,9 @@ func jit_task_map_range(_ low: inout UInt64, _ high: inout UInt64) -> Bool {
         let original: [String: [CChar]] = [
             "GLADIOS_FEX_SCALAR": [49, 0], "GLADIOS_FEX_BITFIELDS": [-1, -2, 0],
             "GLADIOS_FEX_LEA": [48, 0], "GLADIOS_FEX_SIMD": [0],
-            "GLADIOS_FEX_BRANCH_MOVES": [48, 49, 0], "GLADIOS_FEX_RIP_LOADS": [48, 0]
+            "GLADIOS_FEX_BRANCH_MOVES": [48, 49, 0], "GLADIOS_FEX_RIP_LOADS": [48, 0],
+            "GLADIOS_FEX_MOVMSKPS": [-1, 0], "GLADIOS_FEX_BLEND_MASK": [0],
+            "GLADIOS_FEX_WOW64_ABSOLUTE_LOADS": [49, 0]
         ]
         for (name, value) in original {
             value.withUnsafeBufferPointer { precondition(setenv(name, $0.baseAddress!, 1) == 0) }
@@ -93,7 +95,7 @@ func jit_task_map_range(_ low: inout UInt64, _ high: inout UInt64) -> Bool {
         DeckFEXOptions.captureInheritedEnvironment()
         func checkInherited() {
             precondition(DeckFEXOptions.inheritedKeys == DeckFEXOptions.keys)
-            precondition(DeckFEXOptions.inheritedEnabledKeys == ["env.GLADIOS_FEX_SCALAR"])
+            precondition(DeckFEXOptions.inheritedEnabledKeys == ["env.GLADIOS_FEX_SCALAR", "env.GLADIOS_FEX_WOW64_ABSOLUTE_LOADS"])
             for (name, value) in original {
                 guard let p = getenv(name) else { preconditionFailure("Missing inherited " + name) }
                 precondition(Array(UnsafeBufferPointer(start: p, count: strlen(p) + 1)) == value)

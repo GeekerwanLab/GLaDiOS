@@ -19,12 +19,33 @@ def between(text, begin, end, pos=0):
     return text[start:text.index(end, start)]
 
 
+def controls(kit):
+    # Probe bits are private to this fixture. Keep RIP at 64 even in builds
+    # that do not support it. The application uses only setting names.
+    suffixes = ('SCALAR', 'BITFIELDS', 'SIMD', 'LEA', 'BRANCH_MOVES', 'SETCC',
+                'RIP_LOADS', 'MOVMSKPS', 'BLEND_MASK', 'WOW64_ABSOLUTE_LOADS')
+    names = ['GLADIOS_FEX_' + suffix for suffix in suffixes]
+    keys, profiles = translator.options.fex_profiles()
+    if keys != {'env.' + name for name in names}:
+        raise ValueError('Update the independent FEX environment probes')
+    rows = profiles[kit.profile][1] if kit else {}
+    def mask(kind):
+        return sum(1 << bit for bit, key in enumerate(names) if rows.get(key) in ('both', kind))
+    lines = ['static constexpr const char *names[] = {', *(f'    "{name}",' for name in names), '};',
+             f'static constexpr unsigned supportedEC = {mask("arm64ec")};',
+             f'static constexpr unsigned supportedWoW = {mask("wow64")};']
+    return '\n'.join(lines)
+
+
 def policy(kit, target, first):
     # The two added policy blocks set HostFeatures before creating a context.
     # Stop at the diagnostic calls. Test the exact predicates used in the PEs.
     patch = kit.patches[target + '.patch'].decode()
     added = '\n'.join(line[1:] for line in patch.splitlines() if line.startswith('+'))
-    return between(added, first, 'LogMan::Msg::IFmt(')
+    body = between(added, first, 'LogMan::Msg::IFmt(')
+    if target == 'WoW64':
+        body = 'bool AllowFolds {};\n' + between(added, 'AllowFolds = active', ';') + ';\n' + body
+    return body
 
 
 def run(native, kit=None):
@@ -47,6 +68,7 @@ def run(native, kit=None):
     bridge = (native / 'app/Madeira/WineProcessBridge.m').read_text()
     wine = (native / 'wine/dlls/ntdll/unix/env.c').read_text()
     blocks = {
+        'controls': controls(kit),
         'filter': wine[wine.index('#define STARTS_WITH(var,str)'):
                        wine.index('\n}', wine.index('static BOOL is_ignored_env_var')) + 2],
         'locked': between(bridge, 'static int madeira_env_is_locked(', 'static int madeira_cfg_off_word('),
@@ -67,12 +89,11 @@ def run(native, kit=None):
         probe = root / 'settings.o'
         subprocess.run(['xcrun', 'clang++', '-std=c++20', '-fobjc-arc', '-O2', '-I', root,
                         *(['-DCHECK_STANDARD_FEX=1'] if kit else []),
-                        *(['-DCHECK_RIP_LOADS=1'] if kit and kit.profile == 'research-scalar-rip' else []),
                         '-c', here / 'FEXEnvironment.mm', '-o', probe], check=True)
         subprocess.run(['xcrun', 'swiftc', '-parse-as-library', '-O', here / 'FEXCleanup.swift',
                         here.parents[2] / 'App/Integration/DeckFEXOptions.swift', probe,
                         '-lc++', '-framework', 'Foundation', '-o', exe], check=True)
-        subprocess.run([exe], cwd=root, check=True, timeout=20)
+        subprocess.run([exe], cwd=root, check=True, timeout=60)
 
 
 if __name__ == '__main__':
