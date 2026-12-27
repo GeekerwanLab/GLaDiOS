@@ -40,6 +40,7 @@ enum DeckFEXOptions {
     ]
     static let profiles: [String: (fallback: String, group: Group)] = [
         "standard": ("0", .common),
+        "standard-apple-m1": ("0", .common),
         "experimental": ("1", .common),
         "research-scalar": ("0", .common),
         "research-scalar-rip": ("0", .rip),

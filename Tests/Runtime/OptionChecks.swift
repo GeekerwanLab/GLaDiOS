@@ -34,6 +34,7 @@ private extension DeckOptionGuide {
             precondition(DeckOptionGuide.translationEntries(profile:profile).isEmpty)
         }
         for (profile, value, extra) in [("standard", "0", [String]()), ("experimental", "1", []),
+                                        ("standard-apple-m1", "0", []),
                                         ("research-scalar", "0", []), ("research-scalar-rip", "0", rip),
                                         ("research-vector", "0", vector), ("research-wow64-absolute", "0", wow)] {
             let page = DeckOptionGuide()
