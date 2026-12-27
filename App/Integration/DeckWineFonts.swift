@@ -51,15 +51,41 @@ enum DeckWineFonts {
     }
 
     private static func data(_ url: URL, limit: Int) throws -> Data {
+        try withFile(url, limit: limit) { file, size in
+            guard let bytes = try file.read(upToCount: limit + 1), bytes.count == size else { throw invalid }
+            return bytes
+        }
+    }
+
+    private static func withFile<T>(_ url: URL, limit: Int, _ read: (FileHandle, Int64) throws -> T) throws -> T {
         let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw DeckFileError.system }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
         let info = try DeckFileStamp.read(fd)
-        guard !info.directory, info.size > 0, info.size <= limit,
-              let bytes = try file.read(upToCount: limit + 1), bytes.count == info.size,
-              try DeckFileStamp.read(fd) == info else { throw invalid }
-        return bytes
+        guard !info.directory, info.size > 0, info.size <= limit else { throw invalid }
+        let result = try read(file, info.size)
+        guard try DeckFileStamp.read(fd) == info else { throw invalid }
+        return result
+    }
+
+    static func matchesInstalledFile(_ url: URL, body: Data) throws -> Bool {
+        try withFile(url, limit: maxFile) { file, size in
+            var equal = body.count == size
+            var offset = 0
+            try body.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+                try DeckFileRoot.forEachChunk(of: file, sizeHint: size) { chunk in
+                    guard offset + chunk.count <= size else { throw invalid }
+                    // Finish reading even after a mismatch so read errors still propagate.
+                    if equal {
+                        equal = memcmp(bytes.baseAddress! + offset, chunk.baseAddress!, chunk.count) == 0
+                    }
+                    offset += chunk.count
+                }
+            }
+            guard offset == size else { throw invalid }
+            return equal
+        }
     }
 
     private static func folder(_ prefix: URL) throws -> URL {
@@ -197,24 +223,44 @@ enum DeckWineFonts {
         try user?.save()
     }
 
+    private static let fontExtensions = ["ttf", "otf", "ttc"]
+
+    static func installedFont(in names: [String], key: String, ext: String) -> (brand: String, filename: String)? {
+        let old = "ideck-\(key)."
+        let current = "gladios-\(key)."
+        let candidates = Set(fontExtensions.flatMap { [old + $0, current + $0] })
+        var matches = [String: String]()
+        for name in names {
+            let lower = name.lowercased()
+            guard candidates.contains(lower) else { continue }
+            matches[lower] = min(matches[lower] ?? name, name)
+        }
+        // Prefer the requested extension, then use a fixed order. iDeck wins ties.
+        let order = [ext] + fontExtensions.filter { $0 != ext }
+        for suffix in order {
+            if let name = matches[old + suffix] { return ("iDeck", name) }
+            if let name = matches[current + suffix] { return ("GLaDiOS", name) }
+        }
+        return nil
+    }
+
     /// Never install into the system, and never copy the file under a name
     /// supplied by the picker. Re-import of identical bytes is idempotent.
     static func add(prefix: URL, from source: URL) throws -> Face {
         let ext = source.pathExtension.lowercased()
-        guard source.isFileURL, ["ttf","ttc","otf"].contains(ext) else { throw invalid }
+        guard source.isFileURL, fontExtensions.contains(ext) else { throw invalid }
         let body = try data(source, limit: maxFile)
         let face = try inspect(body)
         let key = SHA256.hash(data: body).prefix(16).map { String(format: "%02x", $0) }.joined()
         let fonts = try folder(prefix)
         let names = try FileManager.default.contentsOfDirectory(atPath: fonts.path)
-        let suffix = "-" + key + "." + ext
-        let old = names.contains { $0.caseInsensitiveCompare("iDeck" + suffix) == .orderedSame }
-        let brand = old ? "iDeck" : "GLaDiOS"
-        let filename = brand + suffix
+        let installed = installedFont(in: names, key: key, ext: ext)
+        let brand = installed?.brand ?? "GLaDiOS"
+        let filename = installed?.filename ?? "\(brand)-\(key).\(ext)"
         let url = fonts.appendingPathComponent(filename)
-        let exists = names.contains { $0.caseInsensitiveCompare(filename) == .orderedSame }
+        let exists = installed != nil
         if exists {
-            guard try data(url, limit: maxFile) == body else { throw damaged }
+            guard try matchesInstalledFile(url, body: body) else { throw damaged }
         } else {
             try body.write(to: url, options: .withoutOverwriting)
         }
@@ -224,7 +270,9 @@ enum DeckWineFonts {
             }
             try update?.save()
         } catch {
-            if !exists, (try? data(url, limit: maxFile)) == body { try? FileManager.default.removeItem(at: url) }
+            if !exists, (try? matchesInstalledFile(url, body: body)) == true {
+                try? FileManager.default.removeItem(at: url)
+            }
             throw error
         }
         return face

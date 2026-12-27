@@ -13,6 +13,35 @@ enum BCDFormat {
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: root) }
+
+        do {
+            let file = root.appendingPathComponent("compare.bin")
+            let chunk = 256 << 10
+            var bytes = Data(repeating: 0x41, count: 2 * chunk + 1)
+            bytes[chunk] = 0x42
+            bytes[2 * chunk] = 0x43
+            try bytes.write(to: file)
+            func check(_ body: Data, _ expected: Bool) throws {
+                let equal = try DeckWineFonts.matchesInstalledFile(file, body: body)
+                precondition(equal == expected)
+            }
+            try check(bytes, true)
+            try check(bytes.dropLast(), false)
+            try check(bytes + Data([0]), false)
+            for index in [0, chunk - 1, chunk, bytes.count - 1] {
+                var changed = bytes
+                changed[index] ^= 1
+                try check(changed, false)
+            }
+            try Data().write(to: file)
+            do {
+                _ = try DeckWineFonts.matchesInstalledFile(file, body: bytes)
+                preconditionFailure()
+            } catch let error as DeckFileError {
+                precondition(error == DeckWineFonts.invalid)
+            }
+        }
+
         let prefix = root.appendingPathComponent("wine")
         let fonts = prefix.appendingPathComponent("drive_c/windows/Fonts")
         let path = fonts.appendingPathComponent(Font.filename)
@@ -132,6 +161,26 @@ enum BCDFormat {
         precondition(Win.link(linked, filename: "cjk.otf") == nil)
         precondition(Win.link("hex(7):de,ad", filename: "cjk.otf") == nil)
         if (try? Win.inspect(Data("not an OTF file".utf8))) != nil { fatalError("accepted a bad font") }
+
+        let key = String(repeating: "ab", count: 16)
+        let current = "GLaDiOS-\(key).ttf"
+        let previous = "iDeck-\(key).ttf"
+        for brand in ["GLaDiOS", "iDeck"] {
+            for suffix in ["ttf", "otf", "TTC"] {
+                let name = "\(brand)-\(key).\(suffix)"
+                let match = Win.installedFont(in: [name], key: key, ext: "otf")
+                precondition(match?.brand == brand && match?.filename == name)
+            }
+        }
+        let other = "iDeck-\(key).otf"
+        for names in [[other, current], [current, other]] {
+            precondition(Win.installedFont(in: names, key: key, ext: "ttf")?.filename == current)
+            precondition(Win.installedFont(in: names + [previous], key: key, ext: "ttf")?.filename == previous)
+            precondition(Win.installedFont(in: names, key: key, ext: "ttc")?.filename == current)
+        }
+        let ignored = [current + ".bak", "iDeck-\(key).woff", "GLaDiOS-\(String(repeating: "cd", count: 16)).ttf"]
+        precondition(Win.installedFont(in: ignored, key: key, ext: "ttf") == nil)
+
         guard CommandLine.arguments.count >= 2 else { return }
         let template = URL(fileURLWithPath: CommandLine.arguments[1])
         let system = try Data(contentsOf: template.appendingPathComponent("system.reg"))
