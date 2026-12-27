@@ -148,7 +148,8 @@ private struct DeckPatchPicker: View {
                 items = []
                 problem = nil
                 do {
-                    let data = try await Task.detached { try location.list(folder) }.value
+                    let task = Task.detached { try location.list(folder) }
+                    let data = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
                     if !Task.isCancelled { items = data.items }
                 } catch { if !Task.isCancelled { problem = DeckFileError.text(error) } }
             }
