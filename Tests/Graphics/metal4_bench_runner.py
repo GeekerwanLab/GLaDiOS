@@ -104,30 +104,101 @@ def parse_bench_log(log_path):
     return meta, series, series_ok
 
 
+def parse_arm_spec(spec):
+    """Parse --arm NAME=REPO_OR_BIN[:ENV1=VAL1,ENV2=VAL2] or NAME=bin:/path[:ENV...]."""
+    if "=" not in spec:
+        raise ValueError(f"bad --arm {spec!r}; expected NAME=REPO_OR_BIN[:ENV1=VAL1,...]")
+    name, rest = spec.split("=", 1)
+    if not name:
+        raise ValueError(f"empty arm name in {spec!r}")
+    is_explicit_bin = False
+    if rest.startswith("bin:"):
+        is_explicit_bin = True
+        rest = rest[4:]
+    env_overrides = {}
+    path_part = rest
+    if ":" in rest:
+        cand_path, cand_env = rest.rsplit(":", 1)
+        if cand_env and all("=" in kv for kv in cand_env.split(",")):
+            path_part = cand_path
+            for kv in cand_env.split(","):
+                ek, ev = kv.split("=", 1)
+                if not ek or any(ch.isspace() for ch in ek):
+                    raise ValueError(f"invalid env key {ek!r} in --arm {spec!r}")
+                env_overrides[ek] = ev
+    if not path_part:
+        raise ValueError(f"empty path in --arm {spec!r}")
+    return name, is_explicit_bin, Path(path_part), env_overrides
+
+
+def fmt_env(env_overrides):
+    if not env_overrides:
+        return ""
+    return ",".join(f"{k}={env_overrides[k]}" for k in sorted(env_overrides))
+
+
+def get_loadavg_1m():
+    try:
+        return os.getloadavg()[0]
+    except OSError:
+        return 0.0
+
+
+def wait_for_quiet(max_load, timeout_s, label):
+    load1 = get_loadavg_1m()
+    if max_load is None or load1 <= max_load:
+        return load1, 0.0, False
+    t0 = time.monotonic()
+    print(f"[quiet] {label}: loadavg_1m={load1:.2f} > {max_load:.2f}; waiting up to {timeout_s:.0f}s...",
+          file=sys.stderr, flush=True)
+    while load1 > max_load:
+        elapsed = time.monotonic() - t0
+        if elapsed >= timeout_s:
+            print(f"[quiet-timeout] {label}: proceeding under contention loadavg_1m={load1:.2f} > {max_load:.2f} after {elapsed:.1f}s",
+                  file=sys.stderr, flush=True)
+            return load1, elapsed, True
+        time.sleep(min(2.0, max(0.2, timeout_s - elapsed)))
+        load1 = get_loadavg_1m()
+    elapsed = time.monotonic() - t0
+    print(f"[quiet] {label}: settled to loadavg_1m={load1:.2f} <= {max_load:.2f} after {elapsed:.1f}s",
+          file=sys.stderr, flush=True)
+    return load1, elapsed, False
+
+
 def default_suite(fast=False):
-    """Canonical G10/G11 benchmark matrix covering W1, W2, W3, W4."""
+    """Canonical G10/G11 benchmark matrix covering W1, W2, W3, W4, W5."""
     if fast:
         return [
             {"id": "W1_d256",  "workload": "w1", "variants": ["m3", "m4_op58", "m4_split"],
              "args": ["--frames", "32", "--draws", "256", "--depth", "1", "--working-set", "640"]},
             {"id": "W1_d1024", "workload": "w1", "variants": ["m3", "m4_op58", "m4_split"],
              "args": ["--frames", "32", "--draws", "1024", "--depth", "1", "--working-set", "640"]},
+            {"id": "W1_d1024_ws1536", "workload": "w1", "variants": ["m3", "m4_op58", "m4_split"],
+             "args": ["--frames", "32", "--draws", "1024", "--depth", "1", "--unique-buffers", "1536"]},
             {"id": "W2_d4",    "workload": "w2", "variants": ["m3", "m4_op58", "m4_split"],
              "args": ["--frames", "32", "--depth", "4", "--rounds", "8"]},
             {"id": "W3_cpu_open", "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
              "args": ["--frames", "32", "--schedule", "cpu_open"]},
             {"id": "W3_cpu_open_r8", "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
              "args": ["--frames", "32", "--schedule", "cpu_open", "--rounds", "8"]},
+            {"id": "W3_cpu_open_r16", "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
+             "args": ["--frames", "24", "--schedule", "cpu_open", "--rounds", "16"]},
+            {"id": "W3_cpu_open_heavy", "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
+             "args": ["--frames", "16", "--schedule", "cpu_open", "--rounds", "40", "--draws", "4"]},
             {"id": "W3_gpu_busy", "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
              "args": ["--frames", "32", "--schedule", "gpu_busy"]},
             {"id": "W4_sustained", "workload": "w4", "variants": ["m3", "m4_op58"],
              "args": ["--frames", "128", "--depth", "8", "--rounds", "4"]},
+            {"id": "W5_blit_burst", "workload": "w5", "variants": ["m3", "m4_op58", "m4_split"],
+             "args": ["--frames", "32", "--depth", "4", "--rounds", "4"]},
         ]
     return [
         {"id": "W1_d256",  "workload": "w1", "variants": ["m3", "m4_op58", "m4_split"],
          "args": ["--frames", "128", "--draws", "256", "--depth", "1", "--working-set", "640"]},
         {"id": "W1_d1024", "workload": "w1", "variants": ["m3", "m4_op58", "m4_split"],
          "args": ["--frames", "128", "--draws", "1024", "--depth", "1", "--working-set", "640"]},
+        {"id": "W1_d1024_ws1536", "workload": "w1", "variants": ["m3", "m4_op58", "m4_split"],
+         "args": ["--frames", "128", "--draws", "1024", "--depth", "1", "--unique-buffers", "1536"]},
         {"id": "W1_d4096", "workload": "w1", "variants": ["m3", "m4_op58", "m4_split"],
          "args": ["--frames", "64", "--draws", "4096", "--depth", "1", "--working-set", "640"]},
         {"id": "W2_d1",    "workload": "w2", "variants": ["m3", "m4_op58", "m4_split"],
@@ -136,18 +207,24 @@ def default_suite(fast=False):
          "args": ["--frames", "128", "--depth", "4", "--rounds", "8"]},
         {"id": "W2_d8",    "workload": "w2", "variants": ["m3", "m4_op58", "m4_split"],
          "args": ["--frames", "128", "--depth", "8", "--rounds", "8"]},
-        {"id": "W3_cpu_open",    "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
+        {"id": "W3_cpu_open",       "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
          "args": ["--frames", "256", "--schedule", "cpu_open"]},
-        {"id": "W3_cpu_open_r8", "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
+        {"id": "W3_cpu_open_r8",    "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
          "args": ["--frames", "128", "--schedule", "cpu_open", "--rounds", "8"]},
-        {"id": "W3_gpu_busy",    "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
+        {"id": "W3_cpu_open_r16",   "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
+         "args": ["--frames", "96", "--schedule", "cpu_open", "--rounds", "16"]},
+        {"id": "W3_cpu_open_heavy", "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
+         "args": ["--frames", "64", "--schedule", "cpu_open", "--rounds", "40", "--draws", "4"]},
+        {"id": "W3_gpu_busy",       "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
          "args": ["--frames", "128", "--schedule", "gpu_busy"]},
-        {"id": "W3_gap16_in",    "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
+        {"id": "W3_gap16_in",       "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
          "args": ["--frames", "256", "--schedule", "gap16_inphase"]},
-        {"id": "W3_gap16_out",   "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
+        {"id": "W3_gap16_out",      "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
          "args": ["--frames", "256", "--schedule", "gap16_outphase"]},
-        {"id": "W4_sustained",   "workload": "w4", "variants": ["m3", "m4_op58", "m4_split"],
+        {"id": "W4_sustained",      "workload": "w4", "variants": ["m3", "m4_op58", "m4_split"],
          "args": ["--frames", "2048", "--depth", "8", "--rounds", "4"]},
+        {"id": "W5_blit_burst",     "workload": "w5", "variants": ["m3", "m4_op58", "m4_split"],
+         "args": ["--frames", "128", "--depth", "4", "--rounds", "8"]},
     ]
 
 
@@ -167,11 +244,18 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("out_dir", type=Path, help="new output directory for logs, CSV, JSON")
     ap.add_argument("--src", type=Path, required=True, help="restored BCD/DXMT src directory (for winemetal.h)")
-    ap.add_argument("--arm", action="append", metavar="NAME=REPO_OR_BIN",
-                    help="arm spec: NAME=/path/to/repo (compiled fresh) or NAME=bin:/path/to/exec; repeatable")
+    ap.add_argument("--arm", action="append", metavar="NAME=REPO_OR_BIN[:ENV1=VAL1,...]",
+                    help="arm spec: NAME=/path/to/repo[:K=V,...] or NAME=[bin:]/path/to/exec[:K=V,...]; repeatable")
     ap.add_argument("--pairs", type=int, default=4,
                     help="ABBA/BAAB pairs per case (2*pairs fresh processes; default 4 => 8 procs)")
-    ap.add_argument("--only", nargs="+", help="filter case IDs (e.g. W1_d1024 W3_cpu_open)")
+    ap.add_argument("--only", nargs="+", help="filter case IDs (e.g. W1_d1024 W3_cpu_open W5_blit_burst)")
+    ap.add_argument("--variants", nargs="+", help="filter variants within selected cases (e.g. m3 m4_op58)")
+    ap.add_argument("--pega-min-score", type=int, default=None,
+                    help="override W3 PEGA cost-model minimum work score (passed as --pega-min-score)")
+    ap.add_argument("--wait-quiet", type=float, default=None, metavar="MAX_LOAD",
+                    help="wait before cases until 1m host loadavg <= MAX_LOAD (always logged & labeled)")
+    ap.add_argument("--wait-quiet-timeout", type=float, default=120.0,
+                    help="max seconds to wait per check for --wait-quiet before proceeding labeled contended")
     ap.add_argument("--validate", action="store_true",
                     help="run correctness validation pass with MTL_DEBUG_LAYER=1 (smaller frames, 1 pair)")
     ap.add_argument("--asan", action="store_true", help="compile binaries with ASan/UBSan")
@@ -181,6 +265,8 @@ def main():
 
     if args.pairs < 1:
         ap.error("--pairs must be >= 1")
+    if args.wait_quiet is not None and args.wait_quiet <= 0.0:
+        ap.error("--wait-quiet must be > 0")
     winemetal_inc = args.src.resolve() / "dxmt/src/winemetal"
     if not (winemetal_inc / "winemetal.h").is_file():
         ap.error(f"missing {winemetal_inc / 'winemetal.h'}")
@@ -191,26 +277,41 @@ def main():
 
     arm_specs = args.arm or [f"local={Path(__file__).resolve().parents[2]}"]
     arms = []
+    arm_meta = []
     seen = set()
+    compiled_by_repo = {}
     for spec in arm_specs:
-        if "=" not in spec:
-            ap.error(f"bad --arm {spec!r}; expected NAME=REPO_OR_BIN")
-        name, val = spec.split("=", 1)
-        if not name or name in seen:
-            ap.error(f"invalid/duplicate arm {name!r}")
+        try:
+            name, is_explicit_bin, raw_path, env_overrides = parse_arm_spec(spec)
+        except ValueError as exc:
+            ap.error(str(exc))
+        if name in seen:
+            ap.error(f"duplicate arm {name!r}")
         seen.add(name)
-        if val.startswith("bin:"):
-            exe = Path(val[4:]).resolve()
-            if not exe.is_file():
-                ap.error(f"missing binary {exe}")
-            arms.append((name, exe))
+        resolved = raw_path.resolve()
+        if is_explicit_bin or resolved.is_file():
+            if not resolved.is_file():
+                ap.error(f"missing binary {resolved}")
+            exe = resolved
+            src_repo = None
         else:
-            repo = Path(val).resolve()
-            exe = bin_dir / f"bench-{name}"
-            dt = compile_bench(repo, winemetal_inc, exe, mrc=not args.arc,
-                               opt="-O1" if args.asan else "-O2", asan=args.asan)
-            print(f"[build] arm={name} mrc={int(not args.arc)} asan={int(args.asan)} compiled in {dt:.3f}s -> {exe}", flush=True)
-            arms.append((name, exe))
+            if not (resolved / "Runtime/Graphics").is_dir():
+                ap.error(f"invalid repo or binary path {resolved} for arm {name!r}")
+            src_repo = str(resolved)
+            if resolved in compiled_by_repo:
+                exe = compiled_by_repo[resolved]
+                print(f"[build] arm={name} reusing compiled binary -> {exe} env={fmt_env(env_overrides) or 'none'}", flush=True)
+            else:
+                exe = bin_dir / f"bench-{name}"
+                dt = compile_bench(resolved, winemetal_inc, exe, mrc=not args.arc,
+                                   opt="-O1" if args.asan else "-O2", asan=args.asan)
+                compiled_by_repo[resolved] = exe
+                print(f"[build] arm={name} mrc={int(not args.arc)} asan={int(args.asan)} compiled in {dt:.3f}s -> {exe} env={fmt_env(env_overrides) or 'none'}", flush=True)
+        arms.append((name, exe, env_overrides))
+        arm_meta.append({
+            "name": name, "binary": str(exe), "source_repo": src_repo,
+            "env": env_overrides, "env_str": fmt_env(env_overrides),
+        })
 
     cases = default_suite(fast=args.validate)
     if args.only:
@@ -218,36 +319,52 @@ def main():
         cases = [c for c in cases if c["id"] in want]
         if not cases:
             ap.error(f"no cases matched --only {args.only}")
+    if args.variants:
+        want_v = set(args.variants)
+        filtered = []
+        for c in cases:
+            vs = [v for v in c["variants"] if v in want_v]
+            if vs:
+                filtered.append({**c, "variants": vs})
+        cases = filtered
+        if not cases:
+            ap.error(f"no cases/variants matched --variants {args.variants}")
 
     pairs = 1 if args.validate else args.pairs
-    run_env = dict(os.environ)
-    run_env["MTL_DEBUG_LAYER"] = "1" if args.validate else "0"
+    base_env = dict(os.environ)
+    base_env["MTL_DEBUG_LAYER"] = "1" if args.validate else "0"
+    load_threshold = args.wait_quiet if args.wait_quiet is not None else 4.0
 
     run_cols = [
-        "seq", "case_id", "arm", "workload", "variant", "schedule", "rc", "ok",
+        "seq", "case_id", "arm", "arm_env", "workload", "variant", "schedule", "rc", "ok",
         "n", "target", "bad_frames", "gpu_errors", "faulted",
         "m4_done", "m4_timed", "m4_untimed", "raw_fb_stalls", "stalled_frames",
-        "process_ms", "init_ms", "frame0_ms", "loop_ms", "drain_ms", "loadavg_1m",
+        "process_ms", "init_ms", "frame0_ms", "loop_ms", "drain_ms",
+        "loadavg_before", "loadavg_after", "loadavg_1m", "host_state",
         "cpu_encode_sum_ms", "gpu_sum_ms", "alloc_waits", "alloc_resets",
-        "candidates", "m4_admitted", "m3_replayed", "precheck_reject", "lock_reject",
-        "wasted_prepares", "prepare_cancels",
+        "intra_barriers", "queue_barriers",
+        "candidates", "m4_admitted", "m3_replayed", "precheck_reject", "pega_cost_reject", "lock_reject",
+        "wasted_prepares", "prepare_cancels", "work_score", "pega_min_score",
         "p50_ms", "p95_ms", "p99_ms", "max_ms", "sum_ms", "over100", "near4s",
     ]
     summary_cols = [
-        "case_id", "arm", "variant", "procs", "procs_ok", "failed", "timeouts", "faulted",
+        "case_id", "arm", "arm_env", "variant", "procs", "procs_ok", "failed", "timeouts", "faulted",
         "n", "target_total", "bad_frames", "gpu_errors",
         "m4_done", "m4_timed", "m4_untimed", "raw_fb_stalls", "stalled_frames",
         "process_ms", "init_p50_ms", "frame0_p50_ms", "frame0_max_ms",
-        "loop_ms", "drain_ms", "cpu_encode_sum_ms", "gpu_sum_ms", "effective_fps", "max_loadavg",
+        "loop_ms", "drain_ms", "cpu_encode_sum_ms", "gpu_sum_ms", "effective_fps",
+        "max_loadavg", "contended_procs", "host_state",
         "p50_ms", "p95_ms", "p99_ms", "max_ms", "sum_ms", "over100", "near4s",
-        "alloc_waits", "alloc_resets",
-        "candidates", "m4_admitted", "admit_pct", "m3_replayed", "precheck_reject", "lock_reject",
-        "wasted_prepares", "prepare_cancels",
+        "alloc_waits", "alloc_resets", "intra_barriers", "queue_barriers",
+        "candidates", "m4_admitted", "admit_pct", "m3_replayed", "precheck_reject", "pega_cost_reject",
+        "lock_reject", "wasted_prepares", "prepare_cancels", "work_score", "pega_min_score",
     ]
 
     seq_num = 0
     all_summary = []
     any_fail = 0
+    total_contended = 0
+    total_procs = 0
 
     with (args.out_dir / "runs.csv").open("x", newline="") as rf:
         rw = csv.writer(rf)
@@ -256,43 +373,54 @@ def main():
         for case in cases:
             cid = case["id"]
             wl = case["workload"]
-            items = [(arm_name, exe, var) for var in case["variants"] for arm_name, exe in arms]
+            wait_for_quiet(args.wait_quiet, args.wait_quiet_timeout, cid)
+            items = [(arm_name, exe, arm_env, var)
+                     for var in case["variants"]
+                     for arm_name, exe, arm_env in arms]
             schedule = build_abba_baab(items, pairs)
             buckets = {}
-            for arm_name, _, var in items:
+            for arm_name, _, arm_env, var in items:
                 buckets[(arm_name, var)] = {
+                    "arm_env": fmt_env(arm_env),
                     "series": array("d"), "init_ms": array("d"), "frame0_ms": array("d"),
                     "procs": 0, "procs_ok": 0, "failed": 0, "timeouts": 0, "faulted": 0,
                     "target_total": 0, "verified_frames": 0,
                     "bad_frames": 0, "gpu_errors": 0,
                     "m4_done": 0, "m4_timed": 0, "m4_untimed": 0,
                     "raw_fb_stalls": 0, "stalled_frames": 0,
-                    "process_ms": 0.0, "loop_ms": 0.0, "drain_ms": 0.0, "max_loadavg": 0.0,
+                    "process_ms": 0.0, "loop_ms": 0.0, "drain_ms": 0.0,
+                    "max_loadavg": 0.0, "contended_procs": 0,
                     "cpu_encode_sum_ms": 0.0, "gpu_sum_ms": 0.0,
                     "alloc_waits": 0, "alloc_resets": 0,
+                    "intra_barriers": 0, "queue_barriers": 0,
                     "candidates": 0, "m4_admitted": 0, "m3_replayed": 0,
-                    "precheck_reject": 0, "lock_reject": 0, "wasted_prepares": 0, "prepare_cancels": 0,
+                    "precheck_reject": 0, "pega_cost_reject": 0, "lock_reject": 0,
+                    "wasted_prepares": 0, "prepare_cancels": 0,
+                    "work_score": 0, "pega_min_score": 0,
                 }
 
-            for arm_name, exe, var in schedule:
+            for arm_name, exe, arm_env, var in schedule:
                 cmd = [str(exe), "--workload", wl, "--variant", var, *case["args"], "--series"]
+                if wl == "w3" and args.pega_min_score is not None:
+                    cmd.extend(["--pega-min-score", str(args.pega_min_score)])
+                proc_env = dict(base_env)
+                proc_env.update(arm_env)
                 log = args.out_dir / f"{seq_num:04d}-{cid}-{arm_name}-{var}.log"
-                try:
-                    load1 = os.getloadavg()[0]
-                except OSError:
-                    load1 = 0.0
+                load_before = get_loadavg_1m()
                 with log.open("xb") as stream:
                     t0 = time.monotonic_ns()
                     try:
                         rc = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT,
-                                            timeout=args.timeout, env=run_env).returncode
+                                            timeout=args.timeout, env=proc_env).returncode
                     except subprocess.TimeoutExpired:
                         rc = "timeout"
                     proc_ms = (time.monotonic_ns() - t0) / 1e6
-                try:
-                    load1 = max(load1, os.getloadavg()[0])
-                except OSError:
-                    pass
+                load_after = get_loadavg_1m()
+                load1 = max(load_before, load_after)
+                is_contended = load1 > load_threshold
+                host_state = "contended" if is_contended else "quiet"
+                total_procs += 1
+                total_contended += int(is_contended)
 
                 meta, ser, ser_ok = parse_bench_log(log)
                 target = int(meta.get("target", case["args"][case["args"].index("--frames") + 1]))
@@ -329,6 +457,7 @@ def main():
                 b["process_ms"] += proc_ms
                 if load1 > b["max_loadavg"]:
                     b["max_loadavg"] = load1
+                b["contended_procs"] += int(is_contended)
                 if "init_ms" in meta:
                     b["init_ms"].append(float(meta["init_ms"]))
                 if "frame0_ms" in meta:
@@ -339,41 +468,52 @@ def main():
                 b["gpu_sum_ms"] += float(meta.get("gpu_sum_ms", 0.0))
                 b["alloc_waits"] += int(meta.get("alloc_waits", 0))
                 b["alloc_resets"] += int(meta.get("alloc_resets", 0))
+                b["intra_barriers"] += int(meta.get("intra_barriers", 0))
+                b["queue_barriers"] += int(meta.get("queue_barriers", 0))
                 b["candidates"] += int(meta.get("candidates", 0))
                 b["m4_admitted"] += int(meta.get("m4_admitted", 0))
                 b["m3_replayed"] += int(meta.get("m3_replayed", 0))
                 b["precheck_reject"] += int(meta.get("precheck_reject", 0))
+                b["pega_cost_reject"] += int(meta.get("pega_cost_reject", 0))
                 b["lock_reject"] += int(meta.get("lock_reject", 0))
                 b["wasted_prepares"] += int(meta.get("wasted_prepares", 0))
                 b["prepare_cancels"] += int(meta.get("prepare_cancels", 0))
+                if "work_score" in meta:
+                    b["work_score"] = int(meta["work_score"])
+                if "pega_min_score" in meta:
+                    b["pega_min_score"] = int(meta["pega_min_score"])
 
                 rw.writerow([
-                    seq_num, cid, arm_name, wl, var, meta.get("schedule", ""), rc, int(ok),
+                    seq_num, cid, arm_name, b["arm_env"], wl, var, meta.get("schedule", ""), rc, int(ok),
                     len(ser), target, bad, gerr, flt,
                     meta.get("m4_done", ""), meta.get("m4_timed", ""), meta.get("m4_untimed", ""),
                     meta.get("raw_fb_stalls", ""), st_f,
                     f"{proc_ms:.3f}", meta.get("init_ms", ""), meta.get("frame0_ms", ""),
-                    meta.get("loop_ms", ""), meta.get("drain_ms", ""), f"{load1:.2f}",
+                    meta.get("loop_ms", ""), meta.get("drain_ms", ""),
+                    f"{load_before:.2f}", f"{load_after:.2f}", f"{load1:.2f}", host_state,
                     meta.get("cpu_encode_sum_ms", ""), meta.get("gpu_sum_ms", ""),
                     meta.get("alloc_waits", ""), meta.get("alloc_resets", ""),
+                    meta.get("intra_barriers", ""), meta.get("queue_barriers", ""),
                     meta.get("candidates", ""), meta.get("m4_admitted", ""), meta.get("m3_replayed", ""),
-                    meta.get("precheck_reject", ""), meta.get("lock_reject", ""),
+                    meta.get("precheck_reject", ""), meta.get("pega_cost_reject", ""), meta.get("lock_reject", ""),
                     meta.get("wasted_prepares", ""), meta.get("prepare_cancels", ""),
+                    meta.get("work_score", ""), meta.get("pega_min_score", ""),
                     fmt(d["p50_ms"], 6), fmt(d["p95_ms"], 6), fmt(d["p99_ms"], 6),
                     fmt(d["max_ms"], 6), fmt(d["sum_ms"], 6), d["over100"], d["near4s"],
                 ])
                 rf.flush()
                 seq_num += 1
 
-            for arm_name, _, var in items:
+            for arm_name, _, _, var in items:
                 b = buckets[(arm_name, var)]
                 d = dist_stats(b["series"])
                 di = dist_stats(b["init_ms"])
                 df0 = dist_stats(b["frame0_ms"])
                 eff_fps = b["verified_frames"] / (b["process_ms"] / 1000.0) if b["process_ms"] > 0 else 0.0
                 admit_pct = (100.0 * b["m4_admitted"] / b["candidates"]) if b["candidates"] > 0 else 0.0
+                b_host_state = "quiet" if b["contended_procs"] == 0 else "contended"
                 row = {
-                    "case_id": cid, "arm": arm_name, "variant": var,
+                    "case_id": cid, "arm": arm_name, "arm_env": b["arm_env"], "variant": var,
                     "procs": b["procs"], "procs_ok": b["procs_ok"], "failed": b["failed"],
                     "timeouts": b["timeouts"], "faulted": b["faulted"],
                     "n": len(b["series"]), "target_total": b["target_total"],
@@ -389,6 +529,8 @@ def main():
                     "gpu_sum_ms": round(b["gpu_sum_ms"], 3),
                     "effective_fps": round(eff_fps, 2),
                     "max_loadavg": round(b["max_loadavg"], 2),
+                    "contended_procs": b["contended_procs"],
+                    "host_state": b_host_state,
                     "p50_ms": round(d["p50_ms"], 4) if d["p50_ms"] is not None else None,
                     "p95_ms": round(d["p95_ms"], 4) if d["p95_ms"] is not None else None,
                     "p99_ms": round(d["p99_ms"], 4) if d["p99_ms"] is not None else None,
@@ -396,10 +538,13 @@ def main():
                     "sum_ms": round(d["sum_ms"], 3) if d["sum_ms"] is not None else None,
                     "over100": d["over100"], "near4s": d["near4s"],
                     "alloc_waits": b["alloc_waits"], "alloc_resets": b["alloc_resets"],
+                    "intra_barriers": b["intra_barriers"], "queue_barriers": b["queue_barriers"],
                     "candidates": b["candidates"], "m4_admitted": b["m4_admitted"],
                     "admit_pct": round(admit_pct, 2), "m3_replayed": b["m3_replayed"],
-                    "precheck_reject": b["precheck_reject"], "lock_reject": b["lock_reject"],
+                    "precheck_reject": b["precheck_reject"], "pega_cost_reject": b["pega_cost_reject"],
+                    "lock_reject": b["lock_reject"],
                     "wasted_prepares": b["wasted_prepares"], "prepare_cancels": b["prepare_cancels"],
+                    "work_score": b["work_score"], "pega_min_score": b["pega_min_score"],
                 }
                 all_summary.append(row)
 
@@ -409,8 +554,9 @@ def main():
         sw.writerows(all_summary)
 
     peak_load = max((r["max_loadavg"] for r in all_summary), default=0.0)
-    if not args.validate and peak_load > 4.0:
-        print(f"[warn] host 1m loadavg reached {peak_load:.2f} (>4.0); timing results may reflect host contention",
+    suite_host_state = "quiet" if total_contended == 0 else "contended"
+    if not args.validate and total_contended > 0:
+        print(f"[warn] host 1m loadavg exceeded {load_threshold:.2f} (peak={peak_load:.2f}, contended={total_contended}/{total_procs}); timing results labeled CONTENDED",
               file=sys.stderr)
     (args.out_dir / "summary.json").write_text(json.dumps({
         "validate": args.validate,
@@ -418,14 +564,22 @@ def main():
         "asan": args.asan,
         "pairs": pairs,
         "procs_per_variant": 2 * pairs,
+        "arms": arm_meta,
+        "wait_quiet": args.wait_quiet,
+        "load_threshold": load_threshold,
         "max_loadavg": round(peak_load, 2),
+        "contended_procs": total_contended,
+        "total_procs": total_procs,
+        "host_state": suite_host_state,
         "any_fail": any_fail,
         "rows": all_summary,
     }, indent=2) + "\n")
 
-    print("\n| Case | Arm | Variant | Procs OK | n/target | bad/err | p50 | p95 | p99 | max | >100 | >=3.5s | f0_p50 | loop_ms | drain_ms | proc_ms | eff_fps | cpu_enc | gpu_ms | timed/done | admit% |")
-    print("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    print(f"\n[host] state={suite_host_state.upper()} max_loadavg={peak_load:.2f} threshold={load_threshold:.2f} contended_procs={total_contended}/{total_procs}")
+    print("\n| Case | Arm | Variant | Procs OK | n/target | bad/err | p50 | p95 | p99 | max | >100 | >=3.5s | f0_p50 | loop_ms | drain_ms | proc_ms | eff_fps | cpu_enc | gpu_ms | timed/done | admit% | ibar | load |")
+    print("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for r in all_summary:
+        load_tag = f"{r['max_loadavg']:.1f}{'*' if r['contended_procs'] else ''}"
         print(
             f"| {r['case_id']} | {r['arm']} | {r['variant']} | {r['procs_ok']}/{r['procs']} | "
             f"{r['n']}/{r['target_total']} | {r['bad_frames']}/{r['gpu_errors']} | "
@@ -433,7 +587,7 @@ def main():
             f"{r['over100']} | {r['near4s']} | {fmt(r['frame0_p50_ms'])} | "
             f"{fmt(r['loop_ms'], 1)} | {fmt(r['drain_ms'], 1)} | {fmt(r['process_ms'], 1)} | "
             f"{fmt(r['effective_fps'], 1)} | {fmt(r['cpu_encode_sum_ms'], 1)} | {fmt(r['gpu_sum_ms'], 1)} | "
-            f"{r['m4_timed']}/{r['m4_done']} | {fmt(r['admit_pct'], 1)}% |"
+            f"{r['m4_timed']}/{r['m4_done']} | {fmt(r['admit_pct'], 1)}% | {r['intra_barriers']} | {load_tag} |"
         )
     return int(any_fail != 0)
 

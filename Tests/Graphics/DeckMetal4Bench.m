@@ -107,6 +107,47 @@ static NSString *const kBenchShaders = @
 "        }\n"
 "        outBuf[gid] = v;\n"
 "    }\n"
+"}\n"
+"\n"
+"kernel void cs_burst_mix(device const uint32_t *inBuf [[buffer(0)]],\n"
+"                         device uint32_t *outBuf [[buffer(1)]],\n"
+"                         constant uint4 &cfg [[buffer(2)]],\n"
+"                         uint gid [[thread_position_in_grid]]) {\n"
+"    if (gid < cfg.x) {\n"
+"        uint32_t v = inBuf[gid];\n"
+"        v = (v ^ (gid * 2654435761u + cfg.y)) * 1274126177u + cfg.z;\n"
+"        v ^= (v >> 15);\n"
+"        outBuf[gid] = v;\n"
+"    }\n"
+"}\n"
+"\n"
+"kernel void cs_burst_fold(device const uint32_t *b0 [[buffer(0)]],\n"
+"                          device const uint32_t *b1 [[buffer(1)]],\n"
+"                          device const uint32_t *b2 [[buffer(2)]],\n"
+"                          device const uint32_t *b3 [[buffer(3)]],\n"
+"                          device const uint32_t *b4 [[buffer(4)]],\n"
+"                          device const uint32_t *b5 [[buffer(5)]],\n"
+"                          device const uint32_t *b6 [[buffer(6)]],\n"
+"                          device const uint32_t *b7 [[buffer(7)]],\n"
+"                          device uint32_t *sumBuf [[buffer(8)]],\n"
+"                          constant uint4 &cfg [[buffer(9)]],\n"
+"                          uint gid [[thread_position_in_grid]]) {\n"
+"    if (gid < cfg.x) {\n"
+"        uint32_t acc = cfg.y ^ (gid * 2246822519u);\n"
+"        uint stride = cfg.x;\n"
+"        for (uint s = 0; s < cfg.z; s++) {\n"
+"            uint idx = gid + s * stride;\n"
+"            acc = ((acc << 5)  | (acc >> 27)) ^ (b0[idx] * 3u);\n"
+"            acc = ((acc << 7)  | (acc >> 25)) ^ (b1[idx] * 5u);\n"
+"            acc = ((acc << 11) | (acc >> 21)) ^ (b2[idx] * 7u);\n"
+"            acc = ((acc << 13) | (acc >> 19)) ^ (b3[idx] * 11u);\n"
+"            acc = ((acc << 17) | (acc >> 15)) ^ (b4[idx] * 13u);\n"
+"            acc = ((acc << 19) | (acc >> 13)) ^ (b5[idx] * 17u);\n"
+"            acc = ((acc << 23) | (acc >> 9))  ^ (b6[idx] * 19u);\n"
+"            acc = ((acc << 3)  | (acc >> 29)) ^ (b7[idx] * 23u);\n"
+"        }\n"
+"        sumBuf[gid] = acc;\n"
+"    }\n"
 "}\n";
 
 typedef struct BenchVert {
@@ -404,13 +445,16 @@ static void encode_wmt_blit_m3(id<MTLBlitCommandEncoder> benc, const struct wmtc
 }
 
 /* Fair M3 replay of DeckMTL4WmtSegment[]: coalesces consecutive COMPUTE
- * segments into ONE serial MTLComputeCommandEncoder (no strawman split). */
+ * segments into ONE serial MTLComputeCommandEncoder and consecutive BLIT
+ * segments into ONE serial MTLBlitCommandEncoder (no strawman split). */
 static void encode_wmt_segments_m3(id<MTLCommandBuffer> cb, const DeckMTL4WmtSegment *segs, uint32_t count) {
     id<MTLComputeCommandEncoder> cenc = nil;
+    id<MTLBlitCommandEncoder> benc = nil;
     MTLSize cur_tg = MTLSizeMake(8, 8, 1);
     for (uint32_t i = 0; i < count; i++) {
         const DeckMTL4WmtSegment *seg = &segs[i];
         if (seg->kind == DECK_MTL4_WMT_SEG_COMPUTE) {
+            if (benc) { [benc endEncoding]; benc = nil; }
             if (!cenc) {
                 cenc = [cb computeCommandEncoder];
                 assert(cenc != nil);
@@ -418,10 +462,17 @@ static void encode_wmt_segments_m3(id<MTLCommandBuffer> cb, const DeckMTL4WmtSeg
             encode_wmt_compute_m3(cenc, (const struct wmtcmd_base *)(uintptr_t)seg->cmd_head_ptr, &cur_tg);
             continue;
         }
-        if (cenc) {
-            [cenc endEncoding];
-            cenc = nil;
+        if (seg->kind == DECK_MTL4_WMT_SEG_BLIT) {
+            if (cenc) { [cenc endEncoding]; cenc = nil; }
+            if (!benc) {
+                benc = [cb blitCommandEncoder];
+                assert(benc != nil);
+            }
+            encode_wmt_blit_m3(benc, (const struct wmtcmd_base *)(uintptr_t)seg->cmd_head_ptr);
+            continue;
         }
+        if (cenc) { [cenc endEncoding]; cenc = nil; }
+        if (benc) { [benc endEncoding]; benc = nil; }
         if (seg->kind == DECK_MTL4_WMT_SEG_RENDER) {
             const struct WMTRenderPassInfo *rpi = (const struct WMTRenderPassInfo *)(uintptr_t)seg->render_pass_ptr;
             MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -438,14 +489,10 @@ static void encode_wmt_segments_m3(id<MTLCommandBuffer> cb, const DeckMTL4WmtSeg
             assert(renc != nil);
             encode_wmt_render_m3(renc, (const struct wmtcmd_base *)(uintptr_t)seg->cmd_head_ptr);
             [renc endEncoding];
-        } else if (seg->kind == DECK_MTL4_WMT_SEG_BLIT) {
-            id<MTLBlitCommandEncoder> benc = [cb blitCommandEncoder];
-            assert(benc != nil);
-            encode_wmt_blit_m3(benc, (const struct wmtcmd_base *)(uintptr_t)seg->cmd_head_ptr);
-            [benc endEncoding];
         }
     }
     if (cenc) [cenc endEncoding];
+    if (benc) [benc endEncoding];
 }
 
 static int submit_wmt_m4(DeckMTL4Queue *q4, DeckMTL4WmtSegment *segs, uint32_t nseg,
@@ -516,6 +563,12 @@ typedef struct BenchReport {
     uint64_t lock_reject;
     uint64_t wasted_prepares;
     uint64_t prepare_cancels;
+    uint64_t intra_barriers;
+    uint64_t queue_barriers;
+    uint64_t pega_cost_reject;
+    int unique_bufs;
+    int pega_min_score;
+    int work_score;
 } BenchReport;
 
 static void emit_report(const BenchReport *r, const double *series, int count, int emit_series) {
@@ -525,7 +578,8 @@ static void emit_report(const BenchReport *r, const double *series, int count, i
            "over100=%d near4s=%d frame0_ms=%.6f init_ms=%.6f loop_ms=%.6f drain_ms=%.6f wall_ms=%.6f "
            "cpu_encode_sum_ms=%.6f gpu_sum_ms=%.6f alloc_waits=%llu alloc_resets=%llu "
            "candidates=%llu m4_admitted=%llu m3_replayed=%llu precheck_reject=%llu lock_reject=%llu "
-           "wasted_prepares=%llu prepare_cancels=%llu\n",
+           "wasted_prepares=%llu prepare_cancels=%llu intra_barriers=%llu queue_barriers=%llu "
+           "pega_cost_reject=%llu unique_bufs=%d pega_min_score=%d work_score=%d\n",
            r->workload, r->variant, r->schedule, r->completed, r->target, r->depth, r->draws,
            r->validate, !DECK_MTL4_ARC, r->bad_frames, r->gpu_errors, r->faulted,
            (unsigned long long)r->m4_done, (unsigned long long)r->m4_timed, (unsigned long long)r->m4_untimed,
@@ -535,7 +589,9 @@ static void emit_report(const BenchReport *r, const double *series, int count, i
            (unsigned long long)r->alloc_waits, (unsigned long long)r->alloc_resets,
            (unsigned long long)r->candidates, (unsigned long long)r->m4_admitted, (unsigned long long)r->m3_replayed,
            (unsigned long long)r->precheck_reject, (unsigned long long)r->lock_reject,
-           (unsigned long long)r->wasted_prepares, (unsigned long long)r->prepare_cancels);
+           (unsigned long long)r->wasted_prepares, (unsigned long long)r->prepare_cancels,
+           (unsigned long long)r->intra_barriers, (unsigned long long)r->queue_barriers,
+           (unsigned long long)r->pega_cost_reject, r->unique_bufs, r->pega_min_score, r->work_score);
     if (emit_series) {
         for (int b = 0; b < count; b += 64) {
             printf("SERIES %d", b);
@@ -646,8 +702,8 @@ static void build_w1_frame(const W1BuildCtx *ctx, int fidx, int slot,
 }
 
 static int run_w1(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
-                  int frames, int draws, int depth, int working_set, int auto_res,
-                  int validate, int emit_series, uint64_t proc_start_ns) {
+                  int frames, int draws, int depth, int working_set, int unique_buffers,
+                  int auto_res, int validate, int emit_series, uint64_t proc_start_ns) {
     const int is_m3 = !strcmp(variant, "m3");
     const int split_mode = !strcmp(variant, "m4_split");
     assert(is_m3 || !strcmp(variant, "m4_op58") || split_mode);
@@ -656,6 +712,12 @@ static int run_w1(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
     const int RING = 16;
     if (depth < 1) depth = 1;
     if (depth > RING) depth = RING;
+    /* Each index allocates 1 xbuf + 1 tbuf (2 distinct buffer handles).
+     * --unique-buffers U targets exact U distinct buffer handles (pair_set = (U+1)/2),
+     * preserving 100% backward compatibility with --working-set W when U == 0. */
+    if (unique_buffers > 0) {
+        working_set = (unique_buffers + 1) / 2;
+    }
     if (working_set < 16) working_set = 16;
 
     static const struct {
@@ -954,6 +1016,10 @@ static int run_w1(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
     rep.candidates = (uint64_t)completed;
     rep.m4_admitted = is_m3 ? 0 : st.batches_submitted;
     rep.m3_replayed = is_m3 ? (uint64_t)completed : 0;
+    rep.intra_barriers = st.intra_encoder_barriers;
+    rep.queue_barriers = st.queue_barriers;
+    rep.unique_bufs = working_set * 2;
+    rep.work_score = draws + 1;
 
     emit_report(&rep, series, completed, emit_series);
 
@@ -984,6 +1050,7 @@ typedef struct W2BuildCtx {
     NSUInteger W, H;
     size_t rb_bytes;
     int rounds;
+    int draws_per_round;
     uint64_t rpso_h, cs1_h, cs2_h, smp_h, vbuf_h, xbuf_h, tbuf_h, seed_h;
     uint64_t rtA_h[16], mid1_h[16], mid2_h[16], rtP_h[16], rb_h[16];
 } W2BuildCtx;
@@ -992,6 +1059,7 @@ static uint32_t build_w2_frame(const W2BuildCtx *ctx, int fidx, int slot) {
     BenchArena *arena = ctx->arena;
     struct WMTRenderPassInfo *rpis = ctx->rpis;
     DeckMTL4WmtSegment *segs = ctx->segs;
+    const int ndr = ctx->draws_per_round > 0 ? ctx->draws_per_round : 1;
     arena_reset(arena);
     int phase = fidx & 15;
     uint32_t nseg = 0;
@@ -1019,21 +1087,26 @@ static uint32_t build_w2_frame(const W2BuildCtx *ctx, int fidx, int slot) {
         struct wmtcmd_render_setbuffer *tb = arena_alloc(arena, sizeof(*tb));
         tb->type = WMTRenderCommandSetFragmentBuffer; tb->index = 0; tb->buffer = ctx->tbuf_h;
         wmt_chain_push(&rch, tb);
-        float *dyn = arena_alloc(arena, 16);
-        dyn[0] = 0.88f + 0.006f * (float)phase; dyn[1] = 0.94f; dyn[2] = 0.90f - 0.004f * (float)k; dyn[3] = 1.0f;
-        struct wmtcmd_render_setbytes *sb = arena_alloc(arena, sizeof(*sb));
-        sb->type = WMTRenderCommandSetFragmentBytes; sb->index = 1; sb->length = 16; sb->bytes.ptr = dyn;
-        wmt_chain_push(&rch, sb);
         struct wmtcmd_render_settexture *tx = arena_alloc(arena, sizeof(*tx));
         tx->type = WMTRenderCommandSetFragmentTexture; tx->index = 0; tx->texture = inTex_h;
         wmt_chain_push(&rch, tx);
         struct wmtcmd_render_setsamplerstate *sm = arena_alloc(arena, sizeof(*sm));
         sm->type = WMTRenderCommandSetFragmentSamplerState; sm->index = 0; sm->sampler = ctx->smp_h;
         wmt_chain_push(&rch, sm);
-        struct wmtcmd_render_draw *dr = arena_alloc(arena, sizeof(*dr));
-        dr->type = WMTRenderCommandDraw; dr->primitive_type = WMTPrimitiveTypeTriangle;
-        dr->vertex_count = 6; dr->instance_count = 1;
-        wmt_chain_push(&rch, dr);
+        for (int dr_i = 0; dr_i < ndr; dr_i++) {
+            float *dyn = arena_alloc(arena, 16);
+            dyn[0] = 0.88f + 0.006f * (float)phase - 0.002f * (float)(dr_i & 7);
+            dyn[1] = 0.94f - 0.001f * (float)(dr_i & 3);
+            dyn[2] = 0.90f - 0.004f * (float)(k & 15);
+            dyn[3] = 1.0f;
+            struct wmtcmd_render_setbytes *sb = arena_alloc(arena, sizeof(*sb));
+            sb->type = WMTRenderCommandSetFragmentBytes; sb->index = 1; sb->length = 16; sb->bytes.ptr = dyn;
+            wmt_chain_push(&rch, sb);
+            struct wmtcmd_render_draw *dr = arena_alloc(arena, sizeof(*dr));
+            dr->type = WMTRenderCommandDraw; dr->primitive_type = WMTPrimitiveTypeTriangle;
+            dr->vertex_count = 6; dr->instance_count = 1;
+            wmt_chain_push(&rch, dr);
+        }
 
         segs[nseg++] = (DeckMTL4WmtSegment){ .kind = DECK_MTL4_WMT_SEG_RENDER, .flags = 0,
             .render_pass_ptr = (uint64_t)(uintptr_t)&rpis[k], .cmd_head_ptr = (uint64_t)(uintptr_t)rch.head };
@@ -1342,6 +1415,10 @@ static int run_w2_or_w4(id<MTLDevice> dev, id<MTLLibrary> lib, const char *workl
     rep.candidates = (uint64_t)completed;
     rep.m4_admitted = is_m3 ? 0 : st.batches_submitted;
     rep.m3_replayed = is_m3 ? (uint64_t)completed : 0;
+    rep.intra_barriers = st.intra_encoder_barriers;
+    rep.queue_barriers = st.queue_barriers;
+    rep.unique_bufs = 0;
+    rep.work_score = rounds * 7 + 1;
 
     emit_report(&rep, series, completed, emit_series);
 
@@ -1374,12 +1451,16 @@ static int run_w2_or_w4(id<MTLDevice> dev, id<MTLLibrary> lib, const char *workl
  *     sharedBuf -> bgReadback, verified EVERY cycle for stale reads!
  * ========================================================================= */
 static int run_w3(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
-                  const char *schedule, int frames, int work_rounds, int validate,
-                  int emit_series, uint64_t proc_start_ns) {
+                  const char *schedule, int frames, int work_rounds, int draws_per_round,
+                  int pega_min_score, int validate, int emit_series, uint64_t proc_start_ns) {
     const int is_direct_m3 = !strcmp(variant, "direct_m3");
     const int is_g10_guard = !strcmp(variant, "g10_guard");
     const int is_pega_gate = !strcmp(variant, "pega_gate");
     assert(is_direct_m3 || is_g10_guard || is_pega_gate);
+    if (draws_per_round < 1) draws_per_round = 1;
+    if (pega_min_score < 0) pega_min_score = 0;
+    /* Exact PE work-score formula (per M1-C spec: draw+=1, dispatch+=2, copy/fill+=1, barrier+=1). */
+    const int work_score = (work_rounds > 0) ? (work_rounds * (draws_per_round + 6) + 1) : 1;
 
     const int sched_cpu_open   = !strcmp(schedule, "cpu_open");
     const int sched_gpu_busy   = !strcmp(schedule, "gpu_busy");
@@ -1408,7 +1489,9 @@ static int run_w3(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
     id<MTLBuffer> vbuf = nil, xbuf = nil, tbuf = nil;
     id<MTLTexture> seed = nil, rtA = nil, mid1 = nil, mid2 = nil, rtP = nil;
     BenchArena arena;
-    arena_init(&arena, work_rounds > 0 ? ((size_t)work_rounds * 4096u + 64u * 1024u) : 16384u);
+    arena_init(&arena, work_rounds > 0
+        ? ((size_t)work_rounds * ((size_t)draws_per_round * 256u + 4096u) + 64u * 1024u)
+        : 16384u);
     struct WMTRenderPassInfo *rpis = work_rounds > 0
         ? (struct WMTRenderPassInfo *)calloc((size_t)work_rounds, sizeof(*rpis)) : NULL;
     DeckMTL4WmtSegment *wsegs = (DeckMTL4WmtSegment *)calloc((size_t)(work_rounds * 4 + 2), sizeof(*wsegs));
@@ -1439,7 +1522,8 @@ static int run_w3(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
         rtP  = make_tex2d(dev, W, H, MTLPixelFormatRGBA8Unorm, MTLStorageModePrivate, usage);
 
         w2ctx.arena = &arena; w2ctx.rpis = rpis; w2ctx.segs = wsegs;
-        w2ctx.W = W; w2ctx.H = H; w2ctx.rb_bytes = DATA_BYTES; w2ctx.rounds = work_rounds;
+        w2ctx.W = W; w2ctx.H = H; w2ctx.rb_bytes = DATA_BYTES;
+        w2ctx.rounds = work_rounds; w2ctx.draws_per_round = draws_per_round;
         w2ctx.rpso_h = DECK_MTL4_OBJ_HANDLE(rpso); w2ctx.cs1_h = DECK_MTL4_OBJ_HANDLE(cs1);
         w2ctx.cs2_h = DECK_MTL4_OBJ_HANDLE(cs2); w2ctx.smp_h = DECK_MTL4_OBJ_HANDLE(smp);
         w2ctx.vbuf_h = DECK_MTL4_OBJ_HANDLE(vbuf); w2ctx.xbuf_h = DECK_MTL4_OBJ_HANDLE(xbuf);
@@ -1497,6 +1581,7 @@ static int run_w3(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
     uint64_t cpu_encode_ns = 0, m3_gpu_ns = 0;
     uint64_t candidates = 0, m4_admitted = 0, m3_replayed = 0;
     uint64_t precheck_reject = 0, lock_reject = 0, wasted_prepares = 0, prepare_cancels = 0;
+    uint64_t pega_cost_reject = 0;
 
     /* Seed sharedBuf = 0 */
     {
@@ -1592,9 +1677,13 @@ static int run_w3(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
         } else {
             int m3_ready = (!mtl3_last_serial) || (gpu_ev.signaledValue >= mtl3_last_serial);
             int blocked_by_open = is_g10_guard && bg_open_during_cand;
-            if (blocked_by_open || !m3_ready) {
+            /* Cost-model gate applies ONLY when PEGA is active and a gated M3 CB is open. */
+            int blocked_by_pega_cost = is_pega_gate && bg_open_during_cand &&
+                                       pega_min_score > 0 && work_score < pega_min_score;
+            if (blocked_by_open || blocked_by_pega_cost || !m3_ready) {
                 precheck_reject++;
-                /* G10 already skips M4 recording when precheck rejects in list_eligible;
+                if (blocked_by_pega_cost) pega_cost_reject++;
+                /* Precheck rejects before op 61 prepare (0 wasted prepares);
                  * fall directly to M3 replay. */
                 uint64_t te0 = deck_mtl4_now_ns();
                 id<MTLCommandBuffer> cb = [q3 commandBuffer];
@@ -1676,10 +1765,22 @@ static int run_w3(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
             int need_bridge = (mtl4_last_serial > bg_rec_m4)
                 || (gate_gpu_pending > 0 && gate_ev.signaledValue < gate_gpu_pending);
             if (need_bridge) {
+#ifdef DECK_MTL4_COMMIT_FLAG_SIGNAL_ONLY
+                DeckMTL4CommitPreparedReq sr;
+                memset(&sr, 0, sizeof(sr));
+                sr.flags = DECK_MTL4_COMMIT_FLAG_SIGNAL_ONLY;
+                sr.signal_event_handle = DECK_MTL4_OBJ_HANDLE(gate_ev);
+                sr.signal_value = bg_gate_val;
+                if (!deck_mtl4_commit_prepared(q4, &sr)) {
+                    gpu_errors++;
+                    break;
+                }
+#else
                 pthread_mutex_lock(&q4->lock);
                 id<MTL4CommandQueue> m4q = DECK_MTL4_BORROW(q4->queue);
                 [m4q signalEvent:gate_ev value:bg_gate_val];
                 pthread_mutex_unlock(&q4->lock);
+#endif
                 gate_gpu_pending = bg_gate_val;
             } else {
                 gate_ev.signaledValue = bg_gate_val;
@@ -1787,6 +1888,11 @@ static int run_w3(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
     rep.lock_reject = lock_reject;
     rep.wasted_prepares = wasted_prepares;
     rep.prepare_cancels = prepare_cancels;
+    rep.intra_barriers = st.intra_encoder_barriers;
+    rep.queue_barriers = st.queue_barriers;
+    rep.pega_cost_reject = pega_cost_reject;
+    rep.pega_min_score = is_pega_gate ? pega_min_score : 0;
+    rep.work_score = work_score;
 
     emit_report(&rep, series, completed, emit_series);
 
@@ -1815,6 +1921,444 @@ static int run_w3(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
     return (completed != frames || rep.bad_frames || rep.gpu_errors || rep.faulted) ? 1 : 0;
 }
 
+/* =========================================================================
+ * W5: Disjoint Multi-Buffer Blit/Copy Burst + Compute/Blit Chain
+ *     Tests barrier narrowing (DECK_MTL4_BARRIER_NARROW=0 vs 1) and unified
+ *     Compute+Blit encoding with standalone private buffers ([res heap]==nil)
+ *     plus true RAW hazards (Fill->Copy, Copy->Copy, Blit->Compute,
+ *     Compute->Blit, Final Fold->Readback) verified byte-exact every frame.
+ * ========================================================================= */
+enum { W5_STREAMS = 8, W5_RING = 16 };
+
+typedef struct W5BuildCtx {
+    BenchArena *arena;
+    DeckMTL4WmtSegment *segs;
+    size_t buf_u32;
+    size_t buf_bytes;
+    size_t sum_u32;
+    size_t sum_bytes;
+    int rounds;
+    uint64_t mix_pso_h;
+    uint64_t fold_pso_h;
+    uint64_t src_h[W5_RING][W5_STREAMS];
+    uint64_t mid_h[W5_RING][W5_STREAMS];
+    uint64_t out_h[W5_RING][W5_STREAMS];
+    uint64_t dst_h[W5_RING][W5_STREAMS];
+    uint64_t sum_h[W5_RING];
+    uint64_t rb_h[W5_RING];
+} W5BuildCtx;
+
+static uint32_t build_w5_frame(const W5BuildCtx *ctx, int fidx, int slot) {
+    BenchArena *arena = ctx->arena;
+    DeckMTL4WmtSegment *segs = ctx->segs;
+    arena_reset(arena);
+    const int phase = fidx & 15;
+    uint32_t nseg = 0;
+
+    for (int r = 0; r < ctx->rounds; r++) {
+        /* Blit Seg A: 8 disjoint fills/copies, then true RAW on src[0..7] into 8 disjoint copies */
+        WmtChain ba = {NULL, NULL};
+        if (r == 0) {
+            for (int k = 0; k < W5_STREAMS; k++) {
+                struct wmtcmd_blit_fillbuffer *fl = arena_alloc(arena, sizeof(*fl));
+                fl->type = WMTBlitCommandFillBuffer;
+                fl->buffer = ctx->src_h[slot][k];
+                fl->offset = 0;
+                fl->length = ctx->buf_bytes;
+                fl->value = (uint8_t)((phase * 29 + k * 19 + 11) & 255);
+                wmt_chain_push(&ba, fl);
+            }
+        } else {
+            for (int k = 0; k < W5_STREAMS; k++) {
+                struct wmtcmd_blit_copy_from_buffer_to_buffer *cp = arena_alloc(arena, sizeof(*cp));
+                cp->type = WMTBlitCommandCopyFromBufferToBuffer;
+                cp->src = ctx->dst_h[slot][k];
+                cp->src_offset = 0;
+                cp->dst = ctx->src_h[slot][(k + 1) & (W5_STREAMS - 1)];
+                cp->dst_offset = 0;
+                cp->copy_length = ctx->buf_bytes;
+                wmt_chain_push(&ba, cp);
+            }
+        }
+        for (int k = 0; k < W5_STREAMS; k++) {
+            struct wmtcmd_blit_copy_from_buffer_to_buffer *cp = arena_alloc(arena, sizeof(*cp));
+            cp->type = WMTBlitCommandCopyFromBufferToBuffer;
+            cp->src = ctx->src_h[slot][k];
+            cp->src_offset = 0;
+            cp->dst = ctx->mid_h[slot][k];
+            cp->dst_offset = 0;
+            cp->copy_length = ctx->buf_bytes;
+            wmt_chain_push(&ba, cp);
+        }
+        segs[nseg++] = (DeckMTL4WmtSegment){ .kind = DECK_MTL4_WMT_SEG_BLIT, .flags = 0,
+            .render_pass_ptr = 0, .cmd_head_ptr = (uint64_t)(uintptr_t)ba.head };
+
+        /* Compute Seg B: Blit->Compute RAW on mid[0..7], 8 disjoint stream mixes -> out[0..7] */
+        WmtChain cb = {NULL, NULL};
+        struct wmtcmd_compute_setpso *sp = arena_alloc(arena, sizeof(*sp));
+        sp->type = WMTComputeCommandSetPSO;
+        sp->pso = ctx->mix_pso_h;
+        sp->threadgroup_size = (struct WMTSize){64, 1, 1};
+        wmt_chain_push(&cb, sp);
+        for (int k = 0; k < W5_STREAMS; k++) {
+            struct wmtcmd_compute_setbuffer *b0 = arena_alloc(arena, sizeof(*b0));
+            b0->type = WMTComputeCommandSetBuffer; b0->index = 0; b0->buffer = ctx->mid_h[slot][k];
+            wmt_chain_push(&cb, b0);
+            struct wmtcmd_compute_setbuffer *b1 = arena_alloc(arena, sizeof(*b1));
+            b1->type = WMTComputeCommandSetBuffer; b1->index = 1; b1->buffer = ctx->out_h[slot][k];
+            wmt_chain_push(&cb, b1);
+            uint32_t *cfg = arena_alloc(arena, 16);
+            cfg[0] = (uint32_t)ctx->buf_u32;
+            cfg[1] = (uint32_t)(phase * 97 + r * 31 + k * 13 + 5);
+            cfg[2] = (uint32_t)(r * 101 + k * 7 + 3);
+            cfg[3] = 0u;
+            struct wmtcmd_compute_setbytes *sb = arena_alloc(arena, sizeof(*sb));
+            sb->type = WMTComputeCommandSetBytes; sb->index = 2; sb->length = 16; sb->bytes.ptr = cfg;
+            wmt_chain_push(&cb, sb);
+            struct wmtcmd_compute_dispatch *dp = arena_alloc(arena, sizeof(*dp));
+            dp->type = WMTComputeCommandDispatch;
+            dp->size = (struct WMTSize){ctx->buf_u32 / 64u, 1, 1};
+            wmt_chain_push(&cb, dp);
+        }
+        segs[nseg++] = (DeckMTL4WmtSegment){ .kind = DECK_MTL4_WMT_SEG_COMPUTE, .flags = 0,
+            .render_pass_ptr = 0, .cmd_head_ptr = (uint64_t)(uintptr_t)cb.head };
+
+        /* Blit Seg C: Compute->Blit RAW on out[0..7], 8 disjoint copies -> dst[0..7] */
+        WmtChain bc = {NULL, NULL};
+        for (int k = 0; k < W5_STREAMS; k++) {
+            struct wmtcmd_blit_copy_from_buffer_to_buffer *cp = arena_alloc(arena, sizeof(*cp));
+            cp->type = WMTBlitCommandCopyFromBufferToBuffer;
+            cp->src = ctx->out_h[slot][k];
+            cp->src_offset = 0;
+            cp->dst = ctx->dst_h[slot][k];
+            cp->dst_offset = 0;
+            cp->copy_length = ctx->buf_bytes;
+            wmt_chain_push(&bc, cp);
+        }
+        segs[nseg++] = (DeckMTL4WmtSegment){ .kind = DECK_MTL4_WMT_SEG_BLIT, .flags = 0,
+            .render_pass_ptr = 0, .cmd_head_ptr = (uint64_t)(uintptr_t)bc.head };
+    }
+
+    /* Final Compute: fold EVERY uint32_t of all 8 dst buffers -> sumBuf */
+    WmtChain cf = {NULL, NULL};
+    struct wmtcmd_compute_setpso *fp = arena_alloc(arena, sizeof(*fp));
+    fp->type = WMTComputeCommandSetPSO;
+    fp->pso = ctx->fold_pso_h;
+    fp->threadgroup_size = (struct WMTSize){64, 1, 1};
+    wmt_chain_push(&cf, fp);
+    for (int k = 0; k < W5_STREAMS; k++) {
+        struct wmtcmd_compute_setbuffer *bk = arena_alloc(arena, sizeof(*bk));
+        bk->type = WMTComputeCommandSetBuffer; bk->index = (uint8_t)k; bk->buffer = ctx->dst_h[slot][k];
+        wmt_chain_push(&cf, bk);
+    }
+    struct wmtcmd_compute_setbuffer *bs = arena_alloc(arena, sizeof(*bs));
+    bs->type = WMTComputeCommandSetBuffer; bs->index = 8; bs->buffer = ctx->sum_h[slot];
+    wmt_chain_push(&cf, bs);
+    uint32_t *fcfg = arena_alloc(arena, 16);
+    fcfg[0] = (uint32_t)ctx->sum_u32;
+    fcfg[1] = (uint32_t)(phase * 131 + 17);
+    fcfg[2] = (uint32_t)(ctx->buf_u32 / ctx->sum_u32);
+    fcfg[3] = 0u;
+    struct wmtcmd_compute_setbytes *fsb = arena_alloc(arena, sizeof(*fsb));
+    fsb->type = WMTComputeCommandSetBytes; fsb->index = 9; fsb->length = 16; fsb->bytes.ptr = fcfg;
+    wmt_chain_push(&cf, fsb);
+    struct wmtcmd_compute_dispatch *fdp = arena_alloc(arena, sizeof(*fdp));
+    fdp->type = WMTComputeCommandDispatch;
+    fdp->size = (struct WMTSize){ctx->sum_u32 / 64u, 1, 1};
+    wmt_chain_push(&cf, fdp);
+    segs[nseg++] = (DeckMTL4WmtSegment){ .kind = DECK_MTL4_WMT_SEG_COMPUTE, .flags = 0,
+        .render_pass_ptr = 0, .cmd_head_ptr = (uint64_t)(uintptr_t)cf.head };
+
+    /* Final Blit: sumBuf -> readback */
+    WmtChain rb = {NULL, NULL};
+    struct wmtcmd_blit_copy_from_buffer_to_buffer *rcp = arena_alloc(arena, sizeof(*rcp));
+    rcp->type = WMTBlitCommandCopyFromBufferToBuffer;
+    rcp->src = ctx->sum_h[slot];
+    rcp->src_offset = 0;
+    rcp->dst = ctx->rb_h[slot];
+    rcp->dst_offset = 0;
+    rcp->copy_length = ctx->sum_bytes;
+    wmt_chain_push(&rb, rcp);
+    segs[nseg++] = (DeckMTL4WmtSegment){ .kind = DECK_MTL4_WMT_SEG_BLIT, .flags = 0,
+        .render_pass_ptr = 0, .cmd_head_ptr = (uint64_t)(uintptr_t)rb.head };
+    return nseg;
+}
+
+static int run_w5(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
+                  int frames, int depth, int rounds, int validate, int emit_series,
+                  uint64_t proc_start_ns) {
+    const int is_m3 = !strcmp(variant, "m3");
+    const int split_mode = !strcmp(variant, "m4_split");
+    assert(is_m3 || !strcmp(variant, "m4_op58") || split_mode);
+    if (depth < 1) depth = 1;
+    if (depth > W5_RING) depth = W5_RING;
+    if (rounds < 1) rounds = 8;
+
+    const size_t BUF_U32 = 16384u;
+    const size_t BUF_BYTES = BUF_U32 * sizeof(uint32_t);
+    const size_t SUM_U32 = 1024u;
+    const size_t SUM_BYTES = SUM_U32 * sizeof(uint32_t);
+
+    id<MTLCommandQueue> q3 = [dev newCommandQueue];
+    id<MTLComputePipelineState> cMix = make_cpso(dev, lib, @"cs_burst_mix");
+    id<MTLComputePipelineState> cFold = make_cpso(dev, lib, @"cs_burst_fold");
+
+    id<MTLBuffer> srcBuf[W5_RING][W5_STREAMS];
+    id<MTLBuffer> midBuf[W5_RING][W5_STREAMS];
+    id<MTLBuffer> outBuf[W5_RING][W5_STREAMS];
+    id<MTLBuffer> dstBuf[W5_RING][W5_STREAMS];
+    id<MTLBuffer> sumBuf[W5_RING];
+    id<MTLBuffer> rbs[W5_RING];
+    for (int s = 0; s < W5_RING; s++) {
+        sumBuf[s] = nil;
+        rbs[s] = nil;
+        for (int k = 0; k < W5_STREAMS; k++) {
+            srcBuf[s][k] = nil;
+            midBuf[s][k] = nil;
+            outBuf[s][k] = nil;
+            dstBuf[s][k] = nil;
+        }
+    }
+    for (int s = 0; s < depth; s++) {
+        for (int k = 0; k < W5_STREAMS; k++) {
+            srcBuf[s][k] = [dev newBufferWithLength:BUF_BYTES options:MTLResourceStorageModePrivate];
+            midBuf[s][k] = [dev newBufferWithLength:BUF_BYTES options:MTLResourceStorageModePrivate];
+            outBuf[s][k] = [dev newBufferWithLength:BUF_BYTES options:MTLResourceStorageModePrivate];
+            dstBuf[s][k] = [dev newBufferWithLength:BUF_BYTES options:MTLResourceStorageModePrivate];
+            assert(srcBuf[s][k] && midBuf[s][k] && outBuf[s][k] && dstBuf[s][k]);
+            assert(srcBuf[s][k].heap == nil && dstBuf[s][k].heap == nil);
+        }
+        sumBuf[s] = [dev newBufferWithLength:SUM_BYTES options:MTLResourceStorageModePrivate];
+        rbs[s] = [dev newBufferWithLength:SUM_BYTES options:MTLResourceStorageModeShared];
+        assert(sumBuf[s] && rbs[s]);
+        memset(rbs[s].contents, 0, SUM_BYTES);
+    }
+
+    BenchArena arena;
+    arena_init(&arena, (size_t)rounds * 8192u + 32u * 1024u);
+    const uint32_t max_segs = (uint32_t)(rounds * 3 + 2);
+    DeckMTL4WmtSegment *segs = (DeckMTL4WmtSegment *)calloc(max_segs, sizeof(*segs));
+    assert(segs != NULL);
+
+    W5BuildCtx w5ctx;
+    memset(&w5ctx, 0, sizeof(w5ctx));
+    w5ctx.arena = &arena; w5ctx.segs = segs;
+    w5ctx.buf_u32 = BUF_U32; w5ctx.buf_bytes = BUF_BYTES;
+    w5ctx.sum_u32 = SUM_U32; w5ctx.sum_bytes = SUM_BYTES;
+    w5ctx.rounds = rounds;
+    w5ctx.mix_pso_h = DECK_MTL4_OBJ_HANDLE(cMix);
+    w5ctx.fold_pso_h = DECK_MTL4_OBJ_HANDLE(cFold);
+    for (int s = 0; s < depth; s++) {
+        for (int k = 0; k < W5_STREAMS; k++) {
+            w5ctx.src_h[s][k] = DECK_MTL4_OBJ_HANDLE(srcBuf[s][k]);
+            w5ctx.mid_h[s][k] = DECK_MTL4_OBJ_HANDLE(midBuf[s][k]);
+            w5ctx.out_h[s][k] = DECK_MTL4_OBJ_HANDLE(outBuf[s][k]);
+            w5ctx.dst_h[s][k] = DECK_MTL4_OBJ_HANDLE(dstBuf[s][k]);
+        }
+        w5ctx.sum_h[s] = DECK_MTL4_OBJ_HANDLE(sumBuf[s]);
+        w5ctx.rb_h[s] = DECK_MTL4_OBJ_HANDLE(rbs[s]);
+    }
+
+    /* Precompute exact M3 reference checksums across all 16 phase patterns */
+    uint64_t ref_cksums[16] = {0};
+    for (int phase = 0; phase < 16; phase++) @autoreleasepool {
+        uint32_t nseg = build_w5_frame(&w5ctx, phase, 0);
+        id<MTLCommandBuffer> cb = [q3 commandBuffer];
+        encode_wmt_segments_m3(cb, segs, nseg);
+        [cb commit];
+        [cb waitUntilCompleted];
+        assert(cb.status == MTLCommandBufferStatusCompleted);
+        ref_cksums[phase] = fnv1a_64(rbs[0].contents, SUM_BYTES);
+        assert(ref_cksums[phase] != 0);
+        memset(rbs[0].contents, 0, SUM_BYTES);
+    }
+
+    id<MTLResidencySet> rset = nil;
+    DeckMTL4Queue *q4 = NULL;
+    if (!is_m3) {
+        MTLResidencySetDescriptor *rsd = [[MTLResidencySetDescriptor alloc] init];
+        rsd.initialCapacity = (NSUInteger)(depth * (W5_STREAMS * 4 + 2) + 16);
+        NSError *rerr = nil;
+        rset = [dev newResidencySetWithDescriptor:rsd error:&rerr];
+        DECK_MTL4_LOCAL_RELEASE(rsd);
+        assert(rset && !rerr);
+        for (int s = 0; s < depth; s++) {
+            for (int k = 0; k < W5_STREAMS; k++) {
+                [rset addAllocation:srcBuf[s][k]];
+                [rset addAllocation:midBuf[s][k]];
+                [rset addAllocation:outBuf[s][k]];
+                [rset addAllocation:dstBuf[s][k]];
+            }
+            [rset addAllocation:sumBuf[s]];
+            [rset addAllocation:rbs[s]];
+        }
+        [rset commit];
+        [rset requestResidency];
+        q4 = deck_mtl4_queue_create(dev, rset, 16, 0);
+        assert(q4 != NULL);
+    }
+
+    id<MTLSharedEvent> ev = [dev newSharedEvent];
+    double *series = (double *)calloc((size_t)frames, sizeof(double));
+    uint64_t slot_serial[W5_RING] = {0};
+    int slot_phase[W5_RING];
+    id<MTLCommandBuffer> slot_cb[W5_RING];
+    for (int s = 0; s < W5_RING; s++) { slot_phase[s] = -1; slot_cb[s] = nil; }
+
+    int bad_frames = 0, gpu_errors = 0, stalled_frames = 0, over100 = 0, near4s = 0;
+    uint64_t cpu_encode_ns = 0, m3_gpu_ns = 0;
+    const uint64_t init_end_ns = deck_mtl4_now_ns();
+    const uint64_t loop_start_ns = init_end_ns;
+    int completed = 0;
+
+    for (int f = 0; f < frames; f++) @autoreleasepool {
+        int slot = f % depth;
+        const uint64_t t0 = deck_mtl4_now_ns();
+        if (slot_serial[slot] > 0) {
+            if (![ev waitUntilSignaledValue:slot_serial[slot] timeoutMS:10000]) { gpu_errors++; break; }
+            if (is_m3 && slot_cb[slot]) {
+                [slot_cb[slot] waitUntilCompleted];
+                if (slot_cb[slot].status != MTLCommandBufferStatusCompleted) gpu_errors++;
+                else if (slot_cb[slot].GPUEndTime > slot_cb[slot].GPUStartTime)
+                    m3_gpu_ns += (uint64_t)((slot_cb[slot].GPUEndTime - slot_cb[slot].GPUStartTime) * 1e9);
+                DECK_MTL4_LOCAL_RELEASE(slot_cb[slot]);
+                slot_cb[slot] = nil;
+            }
+            if (fnv1a_64(rbs[slot].contents, SUM_BYTES) != ref_cksums[slot_phase[slot]]) bad_frames++;
+        }
+
+        uint32_t nseg = build_w5_frame(&w5ctx, f, slot);
+        uint64_t sig = (uint64_t)(f + 1);
+        if (is_m3) {
+            uint64_t te0 = deck_mtl4_now_ns();
+            id<MTLCommandBuffer> cb = [q3 commandBuffer];
+            encode_wmt_segments_m3(cb, segs, nseg);
+            [cb encodeSignalEvent:ev value:sig];
+            [cb commit];
+            cpu_encode_ns += (deck_mtl4_now_ns() - te0);
+#if !DECK_MTL4_ARC
+            [cb retain];
+#endif
+            slot_cb[slot] = cb;
+        } else {
+            uint64_t te0 = deck_mtl4_now_ns();
+            int ok = submit_wmt_m4(q4, segs, nseg, 0u, split_mode, nil, 0, ev, sig);
+            cpu_encode_ns += (deck_mtl4_now_ns() - te0);
+            if (!ok) { gpu_errors++; break; }
+        }
+        slot_serial[slot] = sig;
+        slot_phase[slot] = f & 15;
+
+        if (depth == 1) {
+            if (![ev waitUntilSignaledValue:sig timeoutMS:10000]) { gpu_errors++; break; }
+            if (is_m3 && slot_cb[slot]) {
+                [slot_cb[slot] waitUntilCompleted];
+                if (slot_cb[slot].status != MTLCommandBufferStatusCompleted) gpu_errors++;
+                else if (slot_cb[slot].GPUEndTime > slot_cb[slot].GPUStartTime)
+                    m3_gpu_ns += (uint64_t)((slot_cb[slot].GPUEndTime - slot_cb[slot].GPUStartTime) * 1e9);
+                DECK_MTL4_LOCAL_RELEASE(slot_cb[slot]);
+                slot_cb[slot] = nil;
+            }
+            if (fnv1a_64(rbs[slot].contents, SUM_BYTES) != ref_cksums[slot_phase[slot]]) bad_frames++;
+            slot_serial[slot] = 0;
+        }
+        double ms = (double)(deck_mtl4_now_ns() - t0) / 1e6;
+        series[f] = ms;
+        if (ms > 100.0) over100++;
+        if (ms >= 2000.0) stalled_frames++;
+        if (ms >= 3500.0) near4s++;
+        completed++;
+    }
+
+    const uint64_t loop_end_ns = deck_mtl4_now_ns();
+    for (int s = 0; s < depth; s++) {
+        if (slot_serial[s] > 0) {
+            if (![ev waitUntilSignaledValue:slot_serial[s] timeoutMS:10000]) gpu_errors++;
+            else {
+                if (is_m3 && slot_cb[s]) {
+                    [slot_cb[s] waitUntilCompleted];
+                    if (slot_cb[s].status != MTLCommandBufferStatusCompleted) gpu_errors++;
+                    else if (slot_cb[s].GPUEndTime > slot_cb[s].GPUStartTime)
+                        m3_gpu_ns += (uint64_t)((slot_cb[s].GPUEndTime - slot_cb[s].GPUStartTime) * 1e9);
+                }
+                if (fnv1a_64(rbs[s].contents, SUM_BYTES) != ref_cksums[slot_phase[s]]) bad_frames++;
+            }
+            if (slot_cb[s]) { DECK_MTL4_LOCAL_RELEASE(slot_cb[s]); slot_cb[s] = nil; }
+            slot_serial[s] = 0;
+        }
+    }
+
+    DeckMTL4Stats st; memset(&st, 0, sizeof(st));
+    DeckMTL4FeedbackQuery fb; memset(&fb, 0, sizeof(fb));
+    if (q4) {
+        if (!deck_mtl4_queue_drain_feedback(q4, 10000, 2000)) gpu_errors++;
+        deck_mtl4_queue_get_stats(q4, &st);
+        deck_mtl4_queue_get_feedback(q4, &fb);
+    }
+    const uint64_t drain_end_ns = deck_mtl4_now_ns();
+
+    BenchReport rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.workload = "w5";
+    rep.variant = variant;
+    rep.schedule = "blit_burst";
+    rep.target = frames;
+    rep.completed = completed;
+    rep.depth = depth;
+    rep.draws = rounds;
+    rep.validate = validate;
+    rep.bad_frames = bad_frames;
+    rep.gpu_errors = gpu_errors + (int)fb.batches_gpu_errors;
+    rep.faulted = (int)fb.faulted;
+    rep.m4_done = fb.batches_completed;
+    rep.m4_timed = fb.batches_gpu_timed;
+    rep.m4_untimed = fb.batches_completed >= fb.batches_gpu_timed ? (fb.batches_completed - fb.batches_gpu_timed) : 0;
+    rep.raw_fb_stalls = fb.batches_silent_stalls;
+    rep.stalled_frames = stalled_frames;
+    rep.over100 = over100;
+    rep.near4s = near4s;
+    rep.frame0_ms = completed > 0 ? series[0] : 0.0;
+    rep.init_ms = (double)(init_end_ns - proc_start_ns) / 1e6;
+    rep.loop_ms = (double)(loop_end_ns - loop_start_ns) / 1e6;
+    rep.drain_ms = (double)(drain_end_ns - loop_end_ns) / 1e6;
+    rep.wall_ms = (double)(drain_end_ns - proc_start_ns) / 1e6;
+    rep.cpu_encode_sum_ms = (double)cpu_encode_ns / 1e6;
+    rep.gpu_sum_ms = is_m3 ? ((double)m3_gpu_ns / 1e6) : ((double)fb.total_gpu_ns / 1e6);
+    rep.alloc_waits = st.allocator_waits;
+    rep.alloc_resets = st.allocator_resets;
+    rep.candidates = (uint64_t)completed;
+    rep.m4_admitted = is_m3 ? 0 : st.batches_submitted;
+    rep.m3_replayed = is_m3 ? (uint64_t)completed : 0;
+    rep.intra_barriers = st.intra_encoder_barriers;
+    rep.queue_barriers = st.queue_barriers;
+    rep.unique_bufs = depth * (W5_STREAMS * 4 + 2);
+    rep.work_score = rounds * (W5_STREAMS * 3 + W5_STREAMS * 2) + 3;
+
+    emit_report(&rep, series, completed, emit_series);
+
+    free(series);
+    free(segs);
+    arena_destroy(&arena);
+    if (q4) deck_mtl4_queue_destroy(q4);
+    if (rset) { [rset endResidency]; DECK_MTL4_LOCAL_RELEASE(rset); }
+    DECK_MTL4_LOCAL_RELEASE(ev);
+    for (int s = 0; s < depth; s++) {
+        for (int k = 0; k < W5_STREAMS; k++) {
+            DECK_MTL4_LOCAL_RELEASE(srcBuf[s][k]);
+            DECK_MTL4_LOCAL_RELEASE(midBuf[s][k]);
+            DECK_MTL4_LOCAL_RELEASE(outBuf[s][k]);
+            DECK_MTL4_LOCAL_RELEASE(dstBuf[s][k]);
+        }
+        DECK_MTL4_LOCAL_RELEASE(sumBuf[s]);
+        DECK_MTL4_LOCAL_RELEASE(rbs[s]);
+    }
+    DECK_MTL4_LOCAL_RELEASE(cFold);
+    DECK_MTL4_LOCAL_RELEASE(cMix);
+    DECK_MTL4_LOCAL_RELEASE(q3);
+
+    return (completed != frames || rep.bad_frames || rep.gpu_errors || rep.faulted) ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     const uint64_t proc_start_ns = deck_mtl4_now_ns();
     @autoreleasepool {
@@ -1823,9 +2367,13 @@ int main(int argc, char **argv) {
         const char *schedule = "cpu_open";
         int frames = 128;
         int draws = 1024;
+        int draws_set = 0;
         int depth = 1;
         int rounds = -1;
         int working_set = 640;
+        int unique_buffers = 0;
+        int pega_min_score = 0;
+        int pega_min_score_set = 0;
         int auto_res = 0;
         int round_robin = 0;
         int emit_series = 0;
@@ -1835,10 +2383,12 @@ int main(int argc, char **argv) {
             else if (!strcmp(argv[i], "--variant") && i + 1 < argc) variant = argv[++i];
             else if (!strcmp(argv[i], "--schedule") && i + 1 < argc) schedule = argv[++i];
             else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
-            else if (!strcmp(argv[i], "--draws") && i + 1 < argc) draws = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--draws") && i + 1 < argc) { draws = atoi(argv[++i]); draws_set = 1; }
             else if (!strcmp(argv[i], "--depth") && i + 1 < argc) depth = atoi(argv[++i]);
             else if (!strcmp(argv[i], "--rounds") && i + 1 < argc) rounds = atoi(argv[++i]);
             else if (!strcmp(argv[i], "--working-set") && i + 1 < argc) working_set = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--unique-buffers") && i + 1 < argc) unique_buffers = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--pega-min-score") && i + 1 < argc) { pega_min_score = atoi(argv[++i]); pega_min_score_set = 1; }
             else if (!strcmp(argv[i], "--auto-res")) auto_res = 1;
             else if (!strcmp(argv[i], "--round-robin")) round_robin = 1;
             else if (!strcmp(argv[i], "--series")) emit_series = 1;
@@ -1847,9 +2397,15 @@ int main(int argc, char **argv) {
                 return 2;
             }
         }
+        if (!pega_min_score_set) {
+            const char *pe = getenv("BENCH_PEGA_MIN_SCORE");
+            if (!pe || !pe[0]) pe = getenv("MADEIRA_MTL4_PEGA_MIN_SCORE");
+            if (pe && pe[0]) pega_min_score = atoi(pe);
+        }
         if (!workload || !variant || frames < 1 || frames > 1000000) {
-            fprintf(stderr, "usage: DeckMetal4Bench --workload w1|w2|w3|w4 --variant <v> "
-                            "[--frames N] [--draws D] [--depth K] [--rounds R] [--working-set W] "
+            fprintf(stderr, "usage: DeckMetal4Bench --workload w1|w2|w3|w4|w5 --variant <v> "
+                            "[--frames N] [--draws D] [--depth K] [--rounds R] "
+                            "[--working-set W] [--unique-buffers U] [--pega-min-score S] "
                             "[--schedule cpu_open|gpu_busy|gap16_inphase|gap16_outphase] "
                             "[--auto-res] [--round-robin] [--series]\n");
             return 2;
@@ -1868,17 +2424,20 @@ int main(int argc, char **argv) {
 
         int rc = 2;
         if (!strcmp(workload, "w1")) {
-            rc = run_w1(dev, lib, variant, frames, draws, depth, working_set, auto_res,
+            rc = run_w1(dev, lib, variant, frames, draws, depth, working_set, unique_buffers, auto_res,
                         validate, emit_series, proc_start_ns);
         } else if (!strcmp(workload, "w2")) {
             rc = run_w2_or_w4(dev, lib, "w2", variant, frames, depth, rounds >= 0 ? rounds : 8, round_robin,
                               validate, emit_series, proc_start_ns);
         } else if (!strcmp(workload, "w3")) {
             rc = run_w3(dev, lib, variant, schedule, frames, rounds >= 0 ? rounds : 0,
-                        validate, emit_series, proc_start_ns);
+                        draws_set ? draws : 1, pega_min_score, validate, emit_series, proc_start_ns);
         } else if (!strcmp(workload, "w4")) {
             rc = run_w2_or_w4(dev, lib, "w4", variant, frames, depth, rounds >= 0 ? rounds : 4, 1,
                               validate, emit_series, proc_start_ns);
+        } else if (!strcmp(workload, "w5")) {
+            rc = run_w5(dev, lib, variant, frames, depth, rounds >= 0 ? rounds : 8,
+                        validate, emit_series, proc_start_ns);
         } else {
             fprintf(stderr, "Unknown workload: %s\n", workload);
         }
