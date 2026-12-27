@@ -71,6 +71,45 @@ final class TuneFEXTests: XCTestCase {
         XCTAssertNil(state.fex)
     }
 
+    func testTrialListAndCountShareOneFilteredSnapshot() throws {
+        var state = withWin()
+        var reads = 0
+        func context(_ bits: Int, keys: Set<String> = []) -> DeckTuneFEX.Context? {
+            reads += 1
+            return DeckTuneFEX.Context(build: "standard", series: series, bits: bits, keys: keys)
+        }
+
+        let ordinary = state.candidates
+        let both = state.trialChoices(fex: context(64, keys: [DeckTuneFEX.lea.key]))
+        XCTAssertEqual(both.ordinary, ordinary)
+        XCTAssertEqual(both.manual?.available, DeckTuneFEX.allCases.filter { $0 != .lea })
+        XCTAssertEqual(both.count, ordinary.count + 5)
+        XCTAssertTrue(both.detail.contains("5 项 FEX"))
+        XCTAssertEqual(reads, 1)
+        state.change(.select(try XCTUnwrap(ordinary.first)))
+        XCTAssertNil(state.trialChoices(fex: context(64)).manual)
+        XCTAssertEqual(reads, 1)
+
+        state = withWin()
+        for _ in ordinary { state.change(.skip) }
+        let manual = state.trialChoices(fex: context(64))
+        XCTAssertEqual(manual.count, 6)
+        XCTAssertTrue(manual.detail.contains("6 项 FEX"))
+        XCTAssertEqual(state.trialChoices(fex: context(32)).count, 0)
+        XCTAssertEqual(state.trialChoices(fex: nil).count, 0)
+        XCTAssertEqual(state.trialChoices(fex: context(64, keys: Set(DeckTuneFEX.allCases.map(\.key)))).count, 0)
+        XCTAssertNil(state.next)
+
+        var wow = DeckTuneSearch()
+        wow.enabled = true
+        wow.profile = DeckTuneProfile(fingerprint: "32", resolution: "800x600", bits: 32,
+                                      processors: 4, api: nil, keys: [], cpuOverride: false)
+        wow.baseline = sample(44)
+        let filtered = wow.trialChoices(fex: context(32, keys: [DeckTuneFEX.scalar.key]))
+        XCTAssertEqual(filtered.manual?.available, [.simd, .bitfields])
+        XCTAssertEqual(filtered.count, wow.candidates.count + 2)
+    }
+
     func testInheritedSwitchChangeInvalidatesOnlyTheManualPlan() throws {
         let before = withWin()
         let original = try XCTUnwrap(DeckTuneFEX.Context(build: "standard", series: series, bits: 64,

@@ -132,6 +132,23 @@ extension DeckTuneSearch {
             choice == nil && confirmation == nil && approved == nil && misses == 0
     }
 
+    // The count and the expanded list must describe the same snapshot.
+    // Reading the live FEX context can touch both the game and global files.
+    struct TrialChoices {
+        let ordinary: [DeckTuneOption]
+        let manual: DeckTuneFEX.Context?
+        var count: Int { ordinary.count + (manual?.available.count ?? 0) }
+        var detail: String {
+            guard let n = manual?.available.count, n > 0 else { return "查看可选项、影响与已锁定的设置。" }
+            return ordinary.isEmpty ? "可手选 \(n) 项 FEX 实验。" : "普通试验 \(ordinary.count) 项，另有 \(n) 项 FEX 实验仅供手选。"
+        }
+    }
+
+    func trialChoices(fex context: @autoclosure () -> DeckTuneFEX.Context?) -> TrialChoices {
+        let manual = canSelectFEX ? context() : nil
+        return TrialChoices(ordinary: candidates, manual: manual?.bits == profile?.bits ? manual : nil)
+    }
+
     mutating func judgeFEX(_ request: DeckTuneFEX.Request, sample: DeckTuneSample?,
                            verified: Bool, stable: Bool) -> (DeckTuneEvent.Result, String) {
         // Never continue the automatic queue on a manual trial's failure.

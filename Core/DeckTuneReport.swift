@@ -72,7 +72,7 @@ extension DeckTuneSearch {
         if reference == nil { return "等待基准" }
         if hold { return "已暂停探索" }
         if capped { return "接近帧率上限" }
-        if next == nil { return "探索完成" }
+        if next == nil { return "自动探索完成" }
         if confirmation != nil { return "等待复测" }
         return "探索中"
     }
@@ -87,7 +87,7 @@ extension DeckTuneSearch {
         if hold { return kept.isEmpty ? "下次使用原配置。" : "仅加载已验证的设置。" }
         if capped { return "已接近帧率上限。请在「显示」中提高上限，或选择「稳帧优先」。" }
         guard let next else {
-            return kept.isEmpty ? "没有更多可用的试验项，继续使用原配置。" : "已完成可用试验，下次沿用已验证的设置。"
+            return kept.isEmpty ? "自动探索已完成，继续使用原配置。" : "自动探索已完成，下次沿用已验证的设置。"
         }
         let when = ask && approved != next ? "等待确认" : confirmation == nil ? "下次尝试" : "下次复测"
         return "\(when) · \(next.title)"

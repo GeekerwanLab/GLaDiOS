@@ -174,7 +174,7 @@ struct DeckTunePanel: View {
             }
             row("skip", "跳过此项", symbol: "forward.end") {
                 apply(.skip)
-                if state.next == nil { focus.focused = prefix + "options" }
+                if state.next == nil { focus.focused = prefix + "enable" }
             }
         }
         if let profile = state.profile, profile.observedDX12 {
@@ -182,10 +182,15 @@ struct DeckTunePanel: View {
                 toggle: state.allowTessellation) { apply(.geometry) }
         }
         if let profile = state.profile, state.reference != nil {
-            row("options", "选择下次试验", symbol: "slider.horizontal.3", value: "\(state.candidates.count) 项",
-                detail: showOptions ? "收起试验清单" : "查看可选项、影响与已锁定的设置。") { showOptions.toggle() }
-            if showOptions {
-                ForEach(state.candidates, id: \.self) { option in
+            let choices = state.trialChoices(fex: fexContext)
+            if choices.count > 0 {
+                row("options", "选择下次试验", symbol: "slider.horizontal.3", value: "\(choices.count) 项",
+                    detail: showOptions ? "收起试验清单" : choices.detail) { showOptions.toggle() }
+            } else {
+                note("当前没有可选的试验项。")
+            }
+            if showOptions || choices.count == 0 {
+                ForEach(choices.ordinary, id: \.self) { option in
                     row("option." + option.rawValue, option.title, value: state.next == option ? "下一项" : nil,
                         detail: option.detail + "\n" + option.line) {
                         apply(.select(option))
@@ -198,8 +203,10 @@ struct DeckTunePanel: View {
                     note("已由全局、推荐或游戏配置指定，自动跳过\n" + protected.map(\.key).joined(separator: "\n"))
                 }
                 if !state.tried.isEmpty { note("已处理 · " + state.tried.map(\.title).joined(separator: "、")) }
-                note("仅显示当前图形接口与设备支持的项目。选择后会恢复探索并确认下一次试验。")
-                fexChoices
+                if !choices.ordinary.isEmpty {
+                    note("选择普通试验后会恢复探索并确认下一次试验。")
+                }
+                if let context = choices.manual { fexChoices(context) }
             }
             row("restart", "重新建立基准", symbol: "arrow.counterclockwise") { request(.restart, clears: true) }
         }
@@ -215,8 +222,8 @@ struct DeckTunePanel: View {
         #endif
     }
 
-    @ViewBuilder private var fexChoices: some View {
-        if state.canSelectFEX, let context = fexContext {
+    @ViewBuilder private func fexChoices(_ context: DeckTuneFEX.Context) -> some View {
+        if !context.available.isEmpty {
             heading("FEX 实验 · 仅手选")
             note("先用此前配置测一次对照。试用和复测都需单独确认，普通探索会暂停。部分游戏可能变慢。")
             ForEach(context.available, id: \.self) { option in
@@ -227,9 +234,9 @@ struct DeckTunePanel: View {
                     focus.focused = prefix + "enable"
                 }
             }
-            if context.available.count != DeckTuneFEX.allCases.filter({ $0.supports(context.bits) }).count {
-                note("已跳过启动环境、全局设置、游戏配置、推荐或兼容性修复指定的项目。")
-            }
+        }
+        if context.available.count != DeckTuneFEX.allCases.filter({ $0.supports(context.bits) }).count {
+            note("已跳过启动环境、全局设置、游戏配置、推荐或兼容性修复指定的 FEX 项目。")
         }
     }
 
