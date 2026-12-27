@@ -22,7 +22,7 @@ RUNTIME = Path(__file__).resolve().parents[2] / 'Runtime'
 BASE = RUNTIME / 'Base'
 # The standard build uses only files in this checkout and the usual 1023
 # archive. The two experimental series must be selected explicitly.
-STANDARD_SHA256 = '0171b87aed0bcb8132a929a9e75e0c181f785f4239396ca73a38261347965235'
+STANDARD_SHA256 = '445866805baa3238d7451794df2a2bd03184dc715e04786262f6bf879abe7546'
 SERIES_SHA256 = '674c283d4e82a92dda8652f50f4e1b5b7f25f42df796abf13f1ecc65cdf1084c'
 # Keep the earlier, independently pinned checkout usable for paired runs.
 PREVIOUS_SERIES_SHA256 = '12c8cbd4b917f55b88b29be381b7bc2b7654cacda1fa8693e1097bf30e07eb46'

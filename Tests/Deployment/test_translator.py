@@ -71,7 +71,7 @@ class TranslationTests(unittest.TestCase):
         self.assertNotIn(kit.series_sha256, (fex.SERIES_SHA256, fex.PREVIOUS_SERIES_SHA256))
         shared = ['IRPasses.patch', 'AddressTables.patch', 'Branches.patch', 'Instructions.patch']
         for target, module in [('arm64ec', 'ARM64EC.patch'), ('wow64', 'WoW64.patch')]:
-            self.assertEqual(kit.targets[target]['series'], shared + [module])
+            self.assertEqual(kit.targets[target]['series'], shared + [module, 'ZeroScrub.patch'])
             self.assertEqual(kit.darwin[target]['series'], ['Darwin.patch'])
             for step in (kit.targets[target], kit.darwin[target]):
                 self.assertEqual(step['inputs'].keys(), step['outputs'].keys())

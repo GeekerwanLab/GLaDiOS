@@ -8,7 +8,8 @@
         "AddressTables.patch",
         "Branches.patch",
         "Instructions.patch",
-        "ARM64EC.patch"
+        "ARM64EC.patch",
+        "ZeroScrub.patch"
       ],
       "inputs": {
         "FEX/FEXCore/Source/CMakeLists.txt": "c2f45d163f0c67ddbda2768a0e2867bb0b9c848372cfdb79b2669fe1ae8ce807",
@@ -26,6 +27,7 @@
         "FEX/FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp": "c5fe768fc043697d8a2cc4c72e9dcf2f4e604945e4d4fb1b36d7a435fb2ad6ba",
         "FEX/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp": "45dfeac1c3ad21863328f5b5e3bf8cacc2fbc71aedc0bd43bf9dca9b7f82776a",
         "FEX/FEXCore/include/FEXCore/Core/HostFeatures.h": "365bd0520f09f6fe9a08c09a9ad01a048ac13e83dfcafb6ec1225701a966d5e0",
+        "FEX/FEXCore/include/FEXCore/Utils/AllocatorHooks.h": "734ff011c593952dbdb8eb223d83f2630e9f9713f001c27e662edcde4598c0ff",
         "FEX/Source/Windows/ARM64EC/Module.cpp": "0f4e917e958ee22f7d05ec3814114cae8f06567be707d7bb7cb7098ef5e6e260"
       },
       "outputs": {
@@ -44,6 +46,7 @@
         "FEX/FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp": "e8d4da25c6e3b0fa971fa59e924d59fae117b5ef2347c1e8776082d7cd78e038",
         "FEX/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp": "89910c9e7979fdecc2444a6791ba80188abbd1a41ba474487d396aaeca3e1189",
         "FEX/FEXCore/include/FEXCore/Core/HostFeatures.h": "c07f9d65af9221f452fe0ffaa422768e127ea498d1a95f881bda3fd22b07a256",
+        "FEX/FEXCore/include/FEXCore/Utils/AllocatorHooks.h": "9b3293ead28061db5e3085e06c47a7cc892ea2a16d87db43f1b348f286654930",
         "FEX/Source/Windows/ARM64EC/Module.cpp": "01860e2025d53e0562bae68354544f664d23fbb8e403b362a16f9a447a600020"
       }
     },
@@ -53,7 +56,8 @@
         "AddressTables.patch",
         "Branches.patch",
         "Instructions.patch",
-        "WoW64.patch"
+        "WoW64.patch",
+        "ZeroScrub.patch"
       ],
       "inputs": {
         "FEX/FEXCore/Source/CMakeLists.txt": "c2f45d163f0c67ddbda2768a0e2867bb0b9c848372cfdb79b2669fe1ae8ce807",
@@ -71,6 +75,7 @@
         "FEX/FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp": "c5fe768fc043697d8a2cc4c72e9dcf2f4e604945e4d4fb1b36d7a435fb2ad6ba",
         "FEX/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp": "45dfeac1c3ad21863328f5b5e3bf8cacc2fbc71aedc0bd43bf9dca9b7f82776a",
         "FEX/FEXCore/include/FEXCore/Core/HostFeatures.h": "365bd0520f09f6fe9a08c09a9ad01a048ac13e83dfcafb6ec1225701a966d5e0",
+        "FEX/FEXCore/include/FEXCore/Utils/AllocatorHooks.h": "734ff011c593952dbdb8eb223d83f2630e9f9713f001c27e662edcde4598c0ff",
         "FEX/Source/Windows/WOW64/Module.cpp": "f3ae0d0d51a47616c53b39468f37ed349b2ec7bf5319840f3d010f5f63503371"
       },
       "outputs": {
@@ -89,6 +94,7 @@
         "FEX/FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp": "e8d4da25c6e3b0fa971fa59e924d59fae117b5ef2347c1e8776082d7cd78e038",
         "FEX/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp": "89910c9e7979fdecc2444a6791ba80188abbd1a41ba474487d396aaeca3e1189",
         "FEX/FEXCore/include/FEXCore/Core/HostFeatures.h": "f675cdc0b3df217d1ecea215ade7b1d94f41df9c386c3c4813f6f6e65fac165a",
+        "FEX/FEXCore/include/FEXCore/Utils/AllocatorHooks.h": "9b3293ead28061db5e3085e06c47a7cc892ea2a16d87db43f1b348f286654930",
         "FEX/Source/Windows/WOW64/Module.cpp": "f330e36bfc7f7e0cb00876f77dab907cb81cd83d2893b2f0c6a5e655b9b8d76b"
       }
     }
@@ -124,6 +130,7 @@
     "Darwin.patch": "d02e54aa1e41648d718f9e545a2fb070060391236980824698f819fc6f812c15",
     "IRPasses.patch": "6ad0d78122410e23467cd7ec8a39f899ac6d28eec6cd371f005cac336c8f7fb8",
     "Instructions.patch": "6b84d66ceb24e5f5b1f3102031eb33760737bcf42a85774be5f2c67d4f7979e3",
-    "WoW64.patch": "700aeeef51bb7f0f31227757a62dc7ba522533232e4018115c1f0573ea0f0642"
+    "WoW64.patch": "700aeeef51bb7f0f31227757a62dc7ba522533232e4018115c1f0573ea0f0642",
+    "ZeroScrub.patch": "8ba2333c903256f6cd6257bb348a3713ec513dafe58a07573c009ffec9c3d5e6"
   }
 }
