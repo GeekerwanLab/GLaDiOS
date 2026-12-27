@@ -273,10 +273,14 @@ def check(program, mode, tools, sections):
         rows.append((calls, size, status, data))
     if not rows:
         return
-    a, b = rows
+    a, b, *standard = rows
     assert a[2:] == b[2:], (program, mode, 'different output or FPSR')
+    if standard:
+        # Same lookup count, generated size, FP status and every output byte.
+        assert standard == [a], (program, mode, 'standard output changed', a[:3], standard[0][:3])
     if sections:
-        assert a[0] > 0 and b[0] == (a[0] if mode in ('map', 'disk') else 0), (program, mode, a[:2], b[:2])
+        expected = a[0] if standard or mode in ('map', 'disk') else 0
+        assert a[0] > 0 and b[0] == expected, (program, mode, a[:2], b[:2])
     if program == 'registers':
         for i in range(256):
             check_registers(b[3][128*i:128*(i+1)], b[3][32768+256*i:32768+256*(i+1)])
@@ -405,6 +409,7 @@ def main():
     p.add_argument('candidate', type=Path)
     p.add_argument('mingw_bin', type=Path)
     p.add_argument('--check-sections', action='store_true')
+    p.add_argument('--standard', action='store_true', help='Time the stock instruction policy and also verify opt-in rewrites')
     modes = p.add_mutually_exclusive_group()
     modes.add_argument('--windows-bc', action='store_true', help='Run Windows x64 decoders with compiler-selected loop expansion')
     modes.add_argument('--windows-compression', action='store_true', help='Run Windows x64 texture compressors')
@@ -441,8 +446,14 @@ def main():
         tools = folder / 'before', folder / 'after'
         build(a.baseline.resolve(), tools[0], False)
         build(a.candidate.resolve(), tools[1], True)
+        if a.standard:
+            tools += (folder / 'standard',)
+            build(a.candidate.resolve(), tools[2], False)
+        timed = tools[0], tools[-1]
         if windows:
-            windows_bc.run(kernels, reference, tools, a.pairs or 1, a.results, count)
+            if a.standard:
+                windows_bc.run(kernels, reference, tools[:2], 1, None, count)
+            windows_bc.run(kernels, reference, timed, a.pairs or 1, a.results, count)
             label = 'compression' if a.windows_compression else 'decoder'
             print(f'Passed Windows x64 {label} output and FPSR checks.')
             return
@@ -452,7 +463,9 @@ def main():
             check('registers', 'noafp', tools, a.check_sections)
             for mode in ('on', 'off', 'noafp', 'tso', 'smc'):
                 check('wow32', mode, tools, False)
-            benchmark.run(reference, tools, a.pairs or 1, a.results)
+            if a.standard:
+                benchmark.run(reference, tools[:2], 1, None)
+            benchmark.run(reference, timed, a.pairs or 1, a.results)
             print('Passed i686 register, nonzero guest-window output and FPSR checks.')
             return
         for prefix in ('sse', 'avx'):
@@ -473,15 +486,24 @@ def main():
         check('guard', 'on', tools, a.check_sections)
         (folder / 'disk').mkdir()
         check('sse-ss', 'disk', tools, a.check_sections)
-        # Both variants keep their files in one machine directory. The process
-        # identifier must differ so a rollback still sees the original cache.
+        # Only the experimental metadata revision needs a distinct process key.
         dbs = [path for path in (folder / 'disk').glob('*/RWCacheDB_*.foz') if not path.name.endswith('_idx.foz')]
-        assert len(dbs) == 2 and dbs[0].parent == dbs[1].parent, dbs
-        # The old binary can report the second load. Require the first on the candidate.
-        fault = subprocess.check_output([tools[1], 'retry', 'on'], cwd=folder, timeout=15)
-        assert len(fault) == 8 and int.from_bytes(fault, 'little') == 16, 'wrong RIP after JIT retry'
+        assert len(dbs) == (1 if a.standard else 2) and len({p.parent for p in dbs}) == 1, dbs
+        def retry(exe):
+            fault = subprocess.check_output([exe, 'retry', 'on'], cwd=folder, timeout=15)
+            assert len(fault) == 8
+            return int.from_bytes(fault, 'little')
+        if a.standard:
+            # Keep the old retry metadata behavior visible in the compatibility test.
+            offsets = [retry(exe) for exe in tools]
+            assert len(set(offsets)) == 1, offsets
+            print('Original and standard JIT retry offset:', offsets[0], '(first load is at 16)')
+        else:
+            assert retry(tools[1]) == 16, 'wrong RIP after JIT retry'
         if a.pairs:
-            benchmark.run(reference, tools, a.pairs, a.results)
+            if a.standard:
+                benchmark.run(reference, tools[:2], 1, None)
+            benchmark.run(reference, timed, a.pairs, a.results)
         print('Passed register, scalar lane, bitfields, LEA, shuffle, mask, FPSR, branch, SMC, TSO, code map and page fault checks.')
 
 

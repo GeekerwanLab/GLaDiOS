@@ -41,6 +41,7 @@ def main():
     parser.add_argument('baseline', type=Path)
     parser.add_argument('candidate', type=Path)
     parser.add_argument('--pairs', type=int, default=0, help='Report paired CPU-time medians after one warm-up')
+    parser.add_argument('--standard', action='store_true', help='Require unmodified FXCC output and two-way compatibility')
     parser.add_argument('--results', type=Path, help='Record every matched pair as JSON')
     parser.add_argument('--link-rounds', type=int, default=4, help='Number of 1024-link rewrite cycles per process')
     args = parser.parse_args()
@@ -60,18 +61,22 @@ def main():
         for exe, archive in zip(tools, archives):
             subprocess.run([exe, 'write', archive], cwd=folder, check=True, timeout=30)
         a, b = (file.read_bytes() for file in archives)
+        version = 2 if args.standard else 0x474C0201
         if (a[:4] != b'FXCC' or a[4:8] != (2).to_bytes(4, 'little') or b[:4] != a[:4]
-                or b[4:8] != (0x474C0201).to_bytes(4, 'little') or a[8:] != b[8:]):
+                or b[4:8] != version.to_bytes(4, 'little') or a[8:] != b[8:]):
             raise ValueError('Unexpected FXCC metadata change')
-        # Readers using the old layout can still handle new pages. The
-        # downstream reader must decline old, unknown and truncated headers.
-        for exe, archive in ((tools[0], archives[0]), (tools[0], archives[1]), (tools[1], archives[1])):
-            for action in ('read', 'partial'):
-                subprocess.run([exe, action, archive], cwd=folder, check=True, timeout=30)
-        invalid = Path(folder) / 'invalid.fxcc'
-        for data in (a, b[:4] + b'????' + b[8:], b[:8]):
-            invalid.write_bytes(data)
-            subprocess.run([tools[1], 'reject', invalid], cwd=folder, check=True, timeout=30)
+        for exe in tools:
+            for archive in archives:
+                if not args.standard and exe == tools[1] and archive == archives[0]:
+                    continue
+                for action in ('read', 'partial'):
+                    subprocess.run([exe, action, archive], cwd=folder, check=True, timeout=30)
+        if not args.standard:
+            # Only the experimental reader rejects old or truncated headers.
+            invalid = Path(folder) / 'invalid.fxcc'
+            for data in (a, b[:4] + b'????' + b[8:], b[:8]):
+                invalid.write_bytes(data)
+                subprocess.run([tools[1], 'reject', invalid], cwd=folder, check=True, timeout=30)
         print('Verified FXCC layout, partial/full rebasing and revision checks.')
         samples = {}
         for count in (1, 6):

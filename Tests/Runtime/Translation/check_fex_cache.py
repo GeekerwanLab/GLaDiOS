@@ -13,7 +13,7 @@ def fex_tree(path):
     return root if (root / 'FEXCore').is_dir() else root / 'FEX'
 
 
-def extract(root, label):
+def extract(root, label, standard):
     text = (root / 'FEXCore/Source/Interface/Core/LookupCache.h').read_text()
     allocator = (root / 'FEXCore/include/FEXCore/Utils/AllocatorHooks.h').read_text()
     wow = 'defined(FEX_GUEST_WINDOW)' in text[:text.index('struct LookupCacheBaseLockToken')]
@@ -25,13 +25,12 @@ def extract(root, label):
     def method(signature):
         return section('  ' + signature, '\n  }\n') + '\n  }\n'
 
-    # Exercise the actual downstream resource, constructor and reset path.
-    # Only the original reference uses a default-resource stand-in.
+    # Only the experimental build replaces the link allocator. Use the
+    # same default-resource stand-in on both sides of the standard test.
     links = ('  std::pmr::map<BlockLinkTag, FEXCore::Context::BlockDelinkerFunc> Links;\n'
              '  decltype(Links)* BlockLinks = &Links;')
     definitions = ''
-    if label == 'After':
-        flags = (root / 'FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp').read_text()
+    if label == 'After' and not standard:
         source = (root / 'FEXCore/Source/Interface/Core/LookupCache.cpp').read_text()
         start = source.index('GuestToHostMap::GuestToHostMap()')
         clear = source.index('void GuestToHostMap::ClearCache(')
@@ -62,6 +61,7 @@ def extract(root, label):
         method('void AddL1Entry('), '};', '}'
     ]
     if label == 'After':
+        flags = (root / 'FEXCore/Source/Interface/IR/Passes/RedundantFlagCalculationElimination.cpp').read_text()
         # LookupCache selects the decoder path by exact type. Keep the older
         # set-based runtime usable as a downstream comparison, too.
         frontend = (root / 'FEXCore/Source/Interface/Core/Frontend.h').read_text()
@@ -80,13 +80,20 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('baseline', type=fex_tree, help='Unmodified target-specific FEX tree')
 parser.add_argument('downstream', type=fex_tree, help='Matching FEX tree with GLaDiOS patches applied')
 parser.add_argument('--sanitize', action='store_true', help='Run with ASan and UBSan')
+parser.add_argument('--standard', action='store_true', help='Expect the original cache types and page registration')
 args = parser.parse_args()
-wow, before = extract(args.baseline, 'Before')
-kind, after = extract(args.downstream, 'After')
+wow, before = extract(args.baseline, 'Before', args.standard)
+kind, after = extract(args.downstream, 'After', args.standard)
 if kind != wow:
     parser.error('Compare two trees for the same guest architecture')
 flags = ['-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all'] if args.sanitize else ['-O3']
 arch = 'FEX_GUEST_WINDOW' if wow else 'ARCHITECTURE_arm64ec'
+if args.standard:
+    flags.append('-DCHECK_STANDARD=1')
+    for file in ('LookupCache.h', 'LookupCache.cpp', 'CodeCache.cpp', 'DiskCache.h', 'DiskCache.cpp'):
+        path = Path('FEXCore/Source/Interface/Core') / file
+        if (args.baseline / path).read_bytes() != (args.downstream / path).read_bytes():
+            raise ValueError('Standard build modified cache source: ' + file)
 with tempfile.TemporaryDirectory() as directory:
     out = Path(directory)
     (out / 'cache_methods.h').write_text('#define ' + arch + ' 1\n' + before + '\n' + after + '\n')
