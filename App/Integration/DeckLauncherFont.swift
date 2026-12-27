@@ -29,6 +29,7 @@ enum DeckLauncherFont {
     /// The link to our own bundle is the ownership marker. A regular file,
     /// another link or a changed registry value belongs to the player.
     static func prepare(prefix: URL, resource: URL?, registryLimit: Int = .max,
+                        beforeLink: () throws -> Void = {},
                         additionalEdits: ((inout DockReset.RegText, String, String) throws -> Void)? = nil) throws -> Outcome {
         let fm = FileManager.default
         let fonts = prefix.appendingPathComponent("drive_c/windows/Fonts", isDirectory: true)
@@ -72,20 +73,21 @@ enum DeckLauncherFont {
             // where the launcher's own registration is already up to date.
             if current == nil || additionalEdits != nil {
                 try additionalEdits?(&file, name, filename)
-                let result = Data(file.text.utf8)
+                guard let result = DeckWineFonts.registryBytes(file, limit: limit) else { return .occupied }
                 if result != original { update = result }
             }
         } else if current == raw {
             file.removeValue(key: key, name: name)
-            update = Data(file.text.utf8)
+            guard let result = DeckWineFonts.registryBytes(file, limit: limit) else { return .occupied }
+            update = result
         }
-        if let update, update.count > limit { return .occupied }
         func save(_ data: Data) throws {
             guard try DeckWineFonts.registryData(registry) == original else { throw CocoaError(.fileWriteUnknown) }
             try data.write(to: registry, options: .atomic)
         }
 
         if let resource {
+            try beforeLink()
             if old != resource.path {
                 // An in-place upgrade changes the application container.
                 // Replace a stale link only if it still points at our own font.
