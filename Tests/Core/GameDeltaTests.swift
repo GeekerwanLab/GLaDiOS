@@ -80,6 +80,80 @@ final class GameDeltaTests: XCTestCase {
         XCTAssertNil(try root.stamp(DeckFilePath("二/lang")))
     }
 
+    func testRepeatedPatchTargetLeavesBatchEmpty() throws {
+        let source = try write("source.dat", Data("main".utf8))
+        try write("patch/01.xdelta", fixture("main", "first"))
+        try write("patch/02.xdelta", fixture("main", "second"))
+        var plan = try DeckDeltaPackage.scan(root, folder: DeckFilePath("patch"))
+        XCTAssertTrue(plan.ready)
+        XCTAssertEqual(plan.mappings.compactMap { $0.target?.id }, [source.id, source.id])
+
+        let batch = try DeckFileBatch(root, title: "apply")
+        XCTAssertThrowsError(try plan.apply(to: batch)) {
+            XCTAssertEqual($0 as? DeckFileError, .duplicate)
+        }
+        plan.mappings.removeLast()
+        try plan.apply(to: batch)
+        XCTAssertEqual(try batch.finish().count, 1)
+    }
+
+    func testAssetOverlappingPatchTargetOnlyConflictsWhenSelected() throws {
+        try write("source.dat", Data("main".utf8))
+        try write("patch/01.xdelta", fixture("main", "patched"))
+        try write("patch/SOURCE.DAT", Data("addon".utf8))
+        try assertAssetConflictThenRetry(targets: ["source.dat"])
+    }
+
+    func testPatchTargetCannotBeAnAncestorOfASelectedAsset() throws {
+        try write("source.dat", Data("main".utf8))
+        try write("patch/01.xdelta", fixture("main", "patched"))
+        try write("patch/SOURCE.DAT/lang/fr.txt", Data("addon".utf8))
+        try assertAssetConflictThenRetry(targets: ["source.dat"])
+    }
+
+    func testSelectedAssetCannotBeAParentOfAPatchTarget() throws {
+        try write("source.dat", Data("main".utf8))
+        try write("one/source.dat", Data("two".utf8))
+        try write("patch/01.xdelta", fixture("main", "first"))
+        try write("patch/02.xdelta", fixture("two", "second"))
+        try write("patch/ONE", Data("addon".utf8))
+        try assertAssetConflictThenRetry(targets: ["source.dat", "one/source.dat"])
+    }
+
+    func testSharedParentsAndSameNamesInDifferentFoldersAreAllowed() throws {
+        try write("one/source.dat", Data("main".utf8))
+        try write("two/source.dat", Data("two".utf8))
+        try write("patch/01.xdelta", fixture("main", "first"))
+        try write("patch/02.xdelta", fixture("two", "second"))
+        try write("patch/one/source.dat.fr", Data("a".utf8))
+        try write("patch/two/source.dat.fr", Data("b".utf8))
+        var plan = try DeckDeltaPackage.scan(root, folder: DeckFilePath("patch"))
+        plan.includeAssets = true
+        let batch = try DeckFileBatch(root, title: "apply")
+        try plan.apply(to: batch)
+        try batch.finish().commit(overwrite: true)
+        XCTAssertEqual(try read("one/source.dat"), Data("first".utf8))
+        XCTAssertEqual(try read("two/source.dat"), Data("second".utf8))
+        XCTAssertEqual(try read("one/source.dat.fr"), Data("a".utf8))
+        XCTAssertEqual(try read("two/source.dat.fr"), Data("b".utf8))
+    }
+
+    private func assertAssetConflictThenRetry(targets: [String]) throws {
+        var plan = try DeckDeltaPackage.scan(root, folder: DeckFilePath("patch"))
+        plan.includeAssets = true
+        XCTAssertTrue(plan.ready)
+        XCTAssertEqual(plan.mappings.compactMap { $0.target?.id }, targets)
+
+        let batch = try DeckFileBatch(root, title: "apply")
+        XCTAssertThrowsError(try plan.apply(to: batch)) {
+            XCTAssertEqual($0 as? DeckFileError, .duplicate)
+        }
+        XCTAssertThrowsError(try batch.finish())
+        plan.includeAssets = false
+        try plan.apply(to: batch)
+        XCTAssertEqual(try batch.finish().count, targets.count)
+    }
+
     func testSingleRequiresTheSelectedPatchInTheSameFolder() throws {
         let patch = try write("one/中文.XDELTA", fixture("before", "after"))
         let folder = try DeckFilePath("one")

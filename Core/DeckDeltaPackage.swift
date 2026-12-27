@@ -123,12 +123,32 @@ struct DeckDeltaPackage: Sendable {
 
     func apply(to batch: DeckFileBatch) throws {
         guard root.matches(batch.root), ready else { throw DeckFileError.changed }
-        var paths = Set<String>()
+        let selectedAssets = includeAssets ? assets : []
+        // Check all destinations before hashing source files or decoding patches.
+        do {
+            var paths = Set<Substring>()
+            for row in mappings {
+                try Task.checkCancellation()
+                guard let target = row.target, !target.folder, !target.patch,
+                      paths.insert(target.path.key[...]).inserted else { throw DeckFileError.duplicate }
+            }
+            for file in selectedAssets {
+                try Task.checkCancellation()
+                guard paths.insert(file.destination.key[...]).inserted else { throw DeckFileError.duplicate }
+            }
+            // Every ancestor must be a directory, regardless of file order.
+            for var key in paths {
+                try Task.checkCancellation()
+                while let slash = key.unicodeScalars.lastIndex(of: "/") {
+                    key = key[..<slash]
+                    guard !paths.contains(key) else { throw DeckFileError.duplicate }
+                }
+            }
+        }
         var total: Int64 = 0
         for row in mappings {
             try Task.checkCancellation()
-            guard let target = row.target, !target.folder, !target.patch,
-                  paths.insert(target.path.key).inserted else { throw DeckFileError.duplicate }
+            guard let target = row.target else { throw DeckFileError.changed }
             let delta = try DeckDeltaDecoder(row.patch, in: root)
             guard delta.header.original == row.header.original, delta.header.result == row.header.result else {
                 throw DeckFileError.changed
@@ -146,11 +166,8 @@ struct DeckDeltaPackage: Sendable {
                       try root.stamp(target.path) == target.stamp else { throw DeckFileError.changed }
             }
         }
-        if includeAssets {
-            for file in assets {
-                guard paths.insert(file.destination.key).inserted else { throw DeckFileError.duplicate }
-                try batch.copy(file.source, to: file.destination)
-            }
+        for file in selectedAssets {
+            try batch.copy(file.source, to: file.destination)
         }
     }
 }
