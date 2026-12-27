@@ -19,6 +19,11 @@ final class DeckOptionGuide {
 
     private static let scalarReview = "FEX 标量运算（跨基本块） · 实验"
 
+    private func scalarReviewNote(for entry: BCDConfigEntry) -> String? {
+        guard entry.key == "env.GLADIOS_FEX_SCALAR", entry.title == Self.scalarReview, catalog != nil else { return nil }
+        return "研究构建沿用原有标量开关。跨基本块检查高位，可能增加首次转译耗时。仅在 AFP 关闭时使用。重启 GLaDiOS 后生效。"
+    }
+
     static func translationEntries(profile: String?) -> [BCDConfigEntry] {
         let fallback: String
         switch profile {
@@ -60,11 +65,9 @@ final class DeckOptionGuide {
             item.title = row[0]
             item.note = technical && !original.note.isEmpty ? original.note : row[1]
         }
-        if original.key == "env.GLADIOS_FEX_SCALAR", original.title == Self.scalarReview {
+        if let note = scalarReviewNote(for: original) {
             item.title = original.title
-            if !technical {
-                item.note = "研究构建沿用原有标量开关。跨基本块检查高位，可能增加首次转译耗时。仅在 AFP 关闭时使用。重启 GLaDiOS 后生效。"
-            }
+            if !technical { item.note = note }
         }
         item.choices = item.choices.map {
             BCDSettingsChoice(value:$0.value,label:catalog.labels[$0.label] ?? $0.label)
@@ -75,7 +78,8 @@ final class DeckOptionGuide {
     func matches(_ entry: BCDConfigEntry, term: Data) -> Bool {
         guard !term.isEmpty else { return true }
         if let saved = index[entry.key] { return saved.range(of:term) != nil }
-        let labels = catalog?.rows[entry.key] ?? []
+        var labels = catalog?.rows[entry.key] ?? []
+        if let note = scalarReviewNote(for: entry) { labels.append(note) }
         let alias = BCDSettingsText.key(entry.key)
         let values = [entry.key,alias,entry.title,entry.note,entry.category,category(entry.category)] + labels
         let combined = Self.searchKey(values.joined(separator:"\n"))
