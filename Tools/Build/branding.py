@@ -94,6 +94,9 @@ def integrate(read, files, replace):
     if count != 10 or 'header(' in setup:
         raise ValueError("Review all onboarding and JIT headings")
     files[wizard] = setup
+    # Reset only the scroll view on a new step or method. Refreshes within a page keep their place.
+    stack_end = "            }\n            .foregroundStyle(BCDStyle.text)"
+    replace(wizard, stack_end, "                .id(model.step).id(jitPath)\n" + stack_end)
     replace(wizard, r'用 GLaDiOS 在此 \(device) 上畅玩 Windows 游戏。',
             r'用 GLaDiOS 在此 \(device) 上运行 Windows 游戏和支持的 Mac 游戏。')
     replace(wizard, r'GLaDiOS 会在 Windows 游戏运行时实时转译 x86 代码，iOS 要求启用 JIT 才能转译。请选择此 \(device) 启用 JIT 的方式。',
