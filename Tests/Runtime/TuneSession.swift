@@ -181,7 +181,31 @@ struct LogStore {
         print("PASS: missing logs release the trial, including consecutive misses and marker recovery")
     }
 
+    static func repairApproval() {
+        defaults.setVolatileDomain([AutoTune.globalKey: true, AutoTuneAsk.key: true], forName: UserDefaults.argumentDomain)
+        defer { AutoTuneAsk.forget(path) }
+        let kept = "env.KEEP = 1", line = "env.FIX = Test? › 暂不"
+        var state = AutoTuneState()
+        state.status = "trying"
+        state.kept = [kept]
+        state.candidate = [line]
+        let report = AutoTuneReport(outcome: "crashed", stage: 1, seconds: 1, presents: 0,
+                                    dock: false, d3d12: false, matched: [], evidence: [])
+        let offer = AutoTuneOffer(title: "Fixture", windowsPath: path, report: report, state: state)
+        precondition(AutoTuneAsk.asks(offer) && AutoTuneAsk.message(offer).contains(line))
+        precondition(AutoTuneAsk.pageStatus([line]).contains(line) && AutoTuneAsk.layer(state, path) == [kept])
+        AutoTuneAsk.decline(state, path)
+        precondition(AutoTuneAsk.quiet(offer) && AutoTuneAsk.layer(state, path) == [kept])
+        AutoTuneAsk.approve(state, path.uppercased())
+        precondition(!AutoTuneAsk.asks(offer) && AutoTuneAsk.layer(state, path) == [kept, line])
+        precondition(DeckTuneLive.waitingForRepair(state))
+        state.candidate = ["env.FIX = 2"]
+        precondition(AutoTuneAsk.layer(state, path) == [kept])
+        print("PASS: approval releases only the matching repair, performance waits for its result")
+    }
+
     static func main() throws {
+        repairApproval()
         defaults.setVolatileDomain([AutoTune.globalKey: true, AutoTuneAsk.key: false], forName: UserDefaults.argumentDomain)
         precondition(AutoTune.enabled)
         receipts()
