@@ -75,10 +75,11 @@ def _integrate_library_batch(replace):
 
     static func projectedEntry(_ entry: LibraryEntry, using rule: GameRecommendation) -> LibraryEntry {
         var projected = entry
-        takeEntryFields(rule, &projected)
+        takeEntryFields(rule, &projected, for: .new)
         return projected
     }
 
+    private enum FieldUse { case new, existing, reset }
     enum ScanRecovery { case applied, manual, retry }
 
     static func recoverScan(_ entry: inout LibraryEntry) -> ScanRecovery {
@@ -96,7 +97,7 @@ def _integrate_library_batch(replace):
         // An older mark for the same rule ID cannot confirm a new version or file.
         guard let rec = recommendation(for: entry) else { return .retry }
         if let mark, mark == stamp(rec) {
-            takeEntryFields(rec, &entry)
+            takeEntryFields(rec, &entry, for: .existing)
             return .applied
         }
         guard let found = due(path, steamAppID: entry.steamAppID, ownLines: entry.config,
@@ -106,27 +107,83 @@ def _integrate_library_batch(replace):
         guard put(found.rec, to: path, found.kind, title: entry.title), marks[key] == stamp(found.rec) else {
             return .retry
         }
-        takeEntryFields(found.rec, &entry)
+        takeEntryFields(found.rec, &entry, for: .existing)
         return .applied
     }
 
 ''' + anchor)
-    # Only a return to 60 in Game details distinguishes it from the default on old entries.
+    # Automatic applications to an existing row include retries after the profile advanced.
+    anchor = '        takeEntryFields(rec, &entry)\n        LogStore.shared.log('
+    replace('GameRecommendationsApply', anchor, anchor.replace('&entry)', '&entry, for: .new)'))
+    signature = '    private static func takeEntryFields(_ rec: GameRecommendation, _ entry: inout LibraryEntry) {'
+    replace('GameRecommendationsApply', signature, '''    private static func takeEntryFields(_ rule: GameRecommendation, _ entry: inout LibraryEntry,
+                                        for use: FieldUse = .reset) {
+        var rec = rule
+        if use == .existing, let edits = entry.iDeckStandardEdits {
+            if edits.fastSync { rec.fastSync = nil }
+            if edits.semaphore { rec.semaphoreFastPath = nil }
+            if edits.fps { rec.fpsMode = nil }
+            if edits.resolution { rec.resolution = nil }
+            if edits.scaling { rec.display = nil }
+        }
+        // The old reset path goes through save just like a manual edit. An empty
+        // set tells that save to skip tracking this one assignment.
+        if use == .reset { entry.iDeckStandardEdits = .init() }
+        else if use == .new || rec.id != standardID { entry.iDeckStandardEdits = nil }''')
+    # A return to 60 in Game details or the session menu differs from an untouched default.
     anchor = '    /// FPS limit: 1 = 60,'
     replace('Library', anchor, '''    enum FPS60Choice: String, Codable { case selected, retry }
     var iDeckFPS60Choice: FPS60Choice?
+
+    mutating func selectFPS(_ mode: Int) {
+        guard mode != fpsMode else { return }
+        iDeckFPS60Choice = mode == 1 ? .selected : nil
+        fpsMode = mode
+    }
+
+    // A non-default value alone may have come from an older recommendation.
+    struct StandardEdits: Codable, Equatable {
+        var fastSync = false, semaphore = false, fps = false, resolution = false, scaling = false
+    }
+    var iDeckStandardEdits: StandardEdits?
+
+    mutating func trackStandardEdits(from prior: Self) {
+        var edits = iDeckStandardEdits ?? StandardEdits()
+        if fastSync != prior.fastSync { edits.fastSync = fastSync != nil }
+        if semaphoreFastPath != prior.semaphoreFastPath { edits.semaphore = semaphoreFastPath != nil }
+        if fpsMode != prior.fpsMode { edits.fps = fpsMode != 1 || iDeckFPS60Choice == .selected }
+        if resolution != prior.resolution || iDeckAutomaticResolution != prior.iDeckAutomaticResolution {
+            edits.resolution = iDeckAutomaticResolution != resolution
+        }
+        if display != prior.display {
+            // Closing the session menu may simply spell out the default Fit.
+            edits.scaling = display != nil && (display != DisplayMode.fit.rawValue || prior.display != nil)
+        }
+        iDeckStandardEdits = edits == StandardEdits() ? nil : edits
+    }
 ''' + anchor)
-    replace('BCDGamePageLive', 'change(game) { $0.fpsMode = mode }', '''change(game) {
-                if $0.fpsMode != mode { $0.iDeckFPS60Choice = mode == 1 ? .selected : nil }
-                $0.fpsMode = mode
-            }''')
+    replace('BCDGamePageLive', 'change(game) { $0.fpsMode = mode }', 'change(game) { $0.selectFPS(mode) }')
+    replace('Library', '        let isNew = !next.contains { $0.id == entry.id || (entry.steamAppID != nil && $0.steamAppID == entry.steamAppID) }',
+            '''        let old = next.first { $0.id == entry.id || (entry.steamAppID != nil && $0.steamAppID == entry.steamAppID) }
+        let isNew = old == nil
+        if let old, old.id == entry.id, old.relativePath == entry.relativePath,
+           entry.iDeckStandardEdits != .init() {
+            entry.trackStandardEdits(from: old)
+        } else { entry.iDeckStandardEdits = nil }''')
+    anchor = '        GameRecommendations.prepare(&entry, new: isNew)'
+    replace('Library', anchor, anchor + '\n        if entry.iDeckStandardEdits == .init() { entry.iDeckStandardEdits = nil }')
     # Both Reset to Recommended actions also discard any pending choice.
     for indent in ('        ', '            '):
         line = '\n' + indent + 'entry.config = nil'
         replace('GameRecommendationsApply', line, line + '\n' + indent + 'entry.iDeckFPS60Choice = nil')
     anchor = '''        guard entry.desktop != true else { return false }
         if let found = due(entry.windowsPath,'''
-    replace('GameRecommendationsApply', anchor, '''        // Only a failed first write carries the choice across saves. A missing rule
+    replace('GameRecommendationsApply', anchor, '''        // Only track edits to an existing entry while its standard rule is in effect.
+        if entry.iDeckStandardEdits != nil,
+           new || entry.desktop == true || marks[entry.windowsPath.lowercased()]?.hasPrefix(standardID + "#") != true {
+            entry.iDeckStandardEdits = nil
+        }
+        // Only a failed first write carries the choice across saves. A missing rule
         // may delay an existing retry, but cannot create one.
         defer {
             if let choice = entry.iDeckFPS60Choice,
@@ -151,7 +208,7 @@ def _integrate_library_batch(replace):
             }
             guard put(found.rec, to: entry.windowsPath, found.kind, title: entry.title),
                   found.kind == .firstSight || (new && marks[entry.windowsPath.lowercased()] == stamp(found.rec)) else { return false }
-            takeEntryFields(fields, &entry)''')
+            takeEntryFields(fields, &entry, for: new ? .new : .existing)''')
     # A matching stamp still needs the original bytes. Defer the read in due until a rule changes.
     replace('GameRecommendationsApply', 'let text = GameProfile(windowsPath: windowsPath).text',
             'var text: String { GameProfile(windowsPath: windowsPath).text }')

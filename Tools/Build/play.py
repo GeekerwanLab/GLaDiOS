@@ -479,6 +479,7 @@ def integrate(read, files, replace, section):
     # Keep explicit saves byte-preserving, even for canonically equivalent renames.
     model = 'final class LibraryModel: ObservableObject {'
     replace('Library', model, 'extension LibraryEntry: Equatable {}\n\n' + model)
+    replace('Library', 'entry.fpsMode = fpsMode;', 'entry.selectFPS(fpsMode);')
     replace('Library', '        if let id = current, var entry = entries.first(where: { $0.id == id }) {',
             '''        var next = entries
         if let id = current, let i = next.firstIndex(where: { $0.id == id }) {
@@ -486,6 +487,7 @@ def integrate(read, files, replace, section):
     replace('Library', '\n            save(entry)\n        }\n    }', '''
             // Duo Home also uses entries notifications to refresh Auto-tune badges.
             guard !readOnly, !BCDDuoFeatures.active else { save(entry); return }
+            entry.trackStandardEdits(from: next[i])
             GameRecommendations.prepare(&entry, new: false)
             // A player can clear and re-enter a custom label using a different Unicode spelling.
             if entry == next[i], zip(entry.controls ?? [], next[i].controls ?? []).allSatisfy({
