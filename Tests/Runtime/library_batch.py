@@ -90,10 +90,9 @@ struct LibraryEntry: Codable, Equatable {
     var config: String?
     var fastSync: Bool?
     var semaphoreFastPath: Bool?
-    var fpsMode = 1
+""" + span("Library", "    var display: String?", "    var fpsMode = 1") + """    var fpsMode = 1
     var resolution = "1280x720" { didSet { iDeckAutomaticResolution = nil } }
     var iDeckAutomaticResolution: String? = "1280x720"
-    var display: String?
 }
 struct LogStore {
     enum Level { case normal, error }
@@ -365,6 +364,52 @@ struct LogStore {
                   && recovered == again && again == entries && again.first?.fpsMode == (key == "fixedDefault" ? 3 : 4)
                   && again.first?.resolution == size && again.first?.iDeckAutomaticResolution == nil
                   && again.first?.fastSync == true && LibraryPrefs.avx(key) && GameProfile(windowsPath: key).text == rule.fileText)
+        }
+
+        // Run the details page's FPS action, including its distinction between 60 and the default.
+        @MainActor func selectFPS(_ value: String) {
+            let game = entries[0]
+            @MainActor func change(_ game: LibraryEntry, _ edit: (inout LibraryEntry) -> Void) {
+                var item = game
+                edit(&item)
+                save(item)
+            }
+""" + span("BCDGamePageLive", '        case "fps":', '        case "orientation":').split("\n", 1)[1] + """
+        }
+        func hasFPSChoice() throws -> Bool {
+            String(decoding: try Data(contentsOf: url), as: UTF8.self).contains("iDeckFPS60Choice")
+        }
+        for action in ["save", "restart", "delay", "automatic", "noRule"] {
+            entries = []
+            let key = "fps-" + action
+            GameRecommendations.rule = action == "noRule" ? nil : rule
+            GameProfile.rejectPath = key
+            writes = 0
+            let added = scan([LibraryEntry(title: key, relativePath: key)])
+            selectFPS("4")
+            if action == "save" { GameProfile.rejectPath = nil }
+            if action == "automatic" {
+                var item = entries[0]
+                item.fpsMode = 1
+                save(item)
+            } else { selectFPS("1") }
+            let retry = try hasFPSChoice()
+            if action == "delay" {
+                try reopen()
+                GameRecommendations.rule = nil
+                selectFPS("1")
+            }
+            GameRecommendations.rule = rule
+            GameProfile.rejectPath = nil
+            try reopen()
+            try reopen()
+            let result = try disk()
+            let pending = try hasFPSChoice()
+            let manual = action != "automatic" && action != "noRule"
+            check(key, added == 1 && retry == (manual && action != "save") && !pending
+                  && writes == (action == "save" ? 3 : action == "delay" ? 5 : 4)
+                  && result == entries && result.first?.fpsMode == (manual ? 1 : 3)
+                  && result.first?.fastSync == true && GameProfile(windowsPath: key).text == rule.fileText)
         }
 
         // A non-nil switch is explicit even when it equals the default. The other still follows the rule.
