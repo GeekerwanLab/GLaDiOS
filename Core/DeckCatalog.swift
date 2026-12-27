@@ -46,6 +46,16 @@ struct DeckQuery: Equatable, Sendable {
         hide32Bit = false
     }
 
+    mutating func select(scope: DeckScope) {
+        self.scope = scope
+        collection = nil
+    }
+
+    mutating func select(collection: String) {
+        self.collection = collection
+        scope = .all
+    }
+
     mutating func show(_ scope: DeckScope = .all) {
         self = DeckQuery(scope:scope,order:order)
     }

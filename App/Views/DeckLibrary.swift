@@ -325,16 +325,14 @@ struct DeckLibrary: View {
                     if type != .needsAttention || hub.needsAttention>0 || hub.query.scope == type {
                         chip(type.title,selected:collection==nil && hub.query.scope==type,
                              id:"type."+type.rawValue) {
-                            hub.query.collection=nil
-                            hub.query.scope=type
+                            hub.query.select(scope:type)
                         }
                     }
                 }
                 ForEach(hub.collections.folders) { folder in
                     chip(folder.name,selected:hub.query.collection==folder.id,
                          id:"folder."+folder.id) {
-                        hub.query.scope = .all
-                        hub.query.collection=folder.id
+                        hub.query.select(collection:folder.id)
                     }
                 }
             }.scrollTargetLayout().padding(.horizontal,m.compact ? 5 : m.margin).padding(.vertical,4)
