@@ -324,6 +324,95 @@ def integrate(read, files, replace, section):
     replace(content, '                if landscape && !library.desktopHome && (!BCDDuoFeatures.active || session) {',
             '''                // The Settings editor is hosted without a running game.
                 if landscape && !library.desktopHome && (session || m.editing) {''')
+    # A read failure is not an empty set of profiles. Retry it before saving,
+    # and publish a change only after the complete file has been committed.
+    feel = 'BCDSessionFeelLive'
+    replace(feel, '    private var all: [String: BCDSessionFeel] = [:]',
+            '''    private var all: [String: BCDSessionFeel]?
+    private var loadedData: Data?
+    private(set) var saveError: String?''')
+    replace(feel, '        saved = all[BCDSessionFeelFile.key(', '        saved = all?[BCDSessionFeelFile.key(')
+    replace(feel, '''        all[BCDSessionFeelFile.key(forWindowsPath: entry.windowsPath)] = next.isEmpty ? nil : next
+        persist()''', '        guard persist(next.isEmpty ? nil : next, for: entry) else { return [] }')
+    replace(feel, '''        all[BCDSessionFeelFile.key(forWindowsPath: entry.windowsPath)] = nil
+        persist()''', '        guard persist(nil, for: entry) else { return }')
+    replace(feel, '            pointerBefore = nil\n        }',
+            '''            pointerBefore = nil
+            let input = InputSettings.shared
+            pointerAtStart = (input.mode, input.relative ? input.sensRel : input.sensAbs)
+        }''')
+    section(feel, '    private func loadAll() {', '\n}', '''    private func loadAll() {
+        saveError = nil
+        readProfiles()
+    }
+
+    private func profileData(at url: URL) throws -> Data? {
+        do { return try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+    }
+
+    private func readProfiles() {
+        do {
+            guard let url = Self.fileURL else { throw CocoaError(.fileReadUnknown) }
+            loadedData = try profileData(at: url)
+            guard let data = loadedData else { all = [:]; return }
+            let decoded = try JSONDecoder().decode([String: BCDSessionFeel].self, from: data)
+            all = decoded.mapValues { $0.sanitized() }.filter { !$0.value.isEmpty }
+        } catch {
+            loadedData = nil
+            all = nil
+            if saveError == nil { saveError = error.localizedDescription }
+        }
+    }
+
+    private func persist(_ value: BCDSessionFeel?, for entry: LibraryEntry) -> Bool {
+        let retrying = all == nil
+        if retrying { readProfiles() }
+        guard var next = all else { return false }
+        let key = BCDSessionFeelFile.key(forWindowsPath: entry.windowsPath)
+        // A profile recovered on retry did not seed this session. Keep its
+        // original read error until the game is reopened with that profile.
+        guard (next[key] ?? BCDSessionFeel()) == saved else { return false }
+        do {
+            guard let url = Self.fileURL else { throw CocoaError(.fileWriteUnknown) }
+            // Even an unchanged save needs the file we loaded. A retry just read it above.
+            if !retrying {
+                let disk = try profileData(at: url)
+                guard disk == loadedData else {
+                    throw CocoaError(disk == nil ? .fileReadNoSuchFile : .fileWriteFileExists)
+                }
+            }
+            saveError = nil
+            guard next[key] != value else { return true }
+            next[key] = value
+            if next.isEmpty {
+                try FileManager.default.removeItem(at: url)
+                loadedData = nil
+            } else {
+                guard let data = BCDSessionFeelFile.encode(next) else { throw CocoaError(.fileWriteUnknown) }
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+                loadedData = data
+            }
+            all = next
+            return true
+        } catch {
+            saveError = error.localizedDescription
+            return false
+        }
+    }''')
+    replace('BCDMenuMore', '        if let note = saveNote {',
+            '''        if let error = feel.saveError {
+            rows.append(BCDMenuRow(id: "mm.save.error", title: error, symbol: "exclamationmark.triangle", kind: .note(.normal)))
+        } else if let note = saveNote {''')
+    replace('BCDMenuMore', '            let words = feel.saveForGame()',
+            '''            let words = feel.saveForGame()
+            if feel.saveError != nil { saveNote = nil; break }''')
+    replace('BCDMenuMore', 'if row == "mm.forget", answer == "forget" { feel.forgetForGame() }',
+            '''if row == "mm.forget", answer == "forget" {
+            feel.forgetForGame()
+            saveNote = nil
+        }''')
     replace('BCDMenuMore', '''"What Windows has open: bring one to the front" + (BCDWindowsLive.shared.desktopSession ? "，也可以显示桌面。" : ".")''',
             '''"查看已打开的窗口并切换到前台" + (BCDWindowsLive.shared.desktopSession ? "，也可以显示桌面。" : "。")''')
     # Main-pool usage is not FEX capacity. Publish the low-region size once
