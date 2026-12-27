@@ -168,7 +168,10 @@ struct DeckDownloadPanel: View {
             } message: { Text("请优先向发布者获取 HTTPS 链接。HTTP 文件可能被替换，系统也可能阻止下载。") }
             .alert("丢弃本次下载？", isPresented: $discard) {
                 Button("取消", role: .cancel) {}
-                Button("丢弃", role: .destructive) { download.reset() }
+                Button("丢弃", role: .destructive) {
+                    copied = false
+                    download.reset()
+                }
             } message: { Text("已下载的临时文件和断点将被清除。") }
         }
     }
