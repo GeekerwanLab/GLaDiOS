@@ -924,5 +924,5 @@ game_files.integrate(replace)
 import branding
 branding.integrate(read, files, replace)
 import auto_tune
-auto_tune.integrate(replace, section)
+auto_tune.integrate(replace, section, read)
 emit()

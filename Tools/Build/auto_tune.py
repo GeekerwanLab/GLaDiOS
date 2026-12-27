@@ -4,7 +4,55 @@
 """Attach per-game performance trials to the existing launch and exit hooks."""
 
 
-def integrate(replace, section):
+def _prompts(read, replace, section):
+    # The standalone app now formats pending actions before inserting game text.
+    # Reject a partial update, including the newer optional reason overloads.
+    def require(unit, present, *anchors):
+        for anchor in anchors:
+            count = read(unit).count(anchor)
+            if count != int(present):
+                raise ValueError((unit, anchor, count, "expected", int(present)))
+
+    localized = "struct AutoTuneText {" in read("AutoTune")
+    reason_call = "AutoTuneState.deckRuleReason(id, pending:"
+    pending = localized and reason_call in read("AutoTune")
+    language = '        switch UserDefaults.standard.object(forKey: "GLaDiOS.interfaceLanguage")'
+    require("AutoTune", localized, "struct AutoTuneText {", "let chinese: Bool", language,
+            "func deckText(_ zh: String, _ en: String)", "func message(waitingForApproval: Bool)",
+            "var candidateReason: String?", "candidateReason: after.candidateRule.")
+    require("AutoTuneAsk", True, "static func message(_ offer: AutoTuneOffer)",
+            "static func pageStatus(_ lines: [String])")
+    require("AutoTuneAsk", localized, "offer.message(waitingForApproval: asks(offer))", "AutoTuneText().deckText(")
+    require("AutoTuneAsk", not localized, "offer.message.replacingOccurrences(", '.replacingOccurrences(of: " Restart ',
+            '+ "\\n\\n选择')
+    display = "AutoTuneAsk.asks(offer) ? AutoTuneAsk.message(display) : display.message"
+    require("AutoTuneViews", not localized, "Text(" + display + ")")
+    require("AutoTuneViews", localized, "let message = " + display,
+            "display.state.candidate == nil ? Text(message) : Text(verbatim: message)")
+    require("AutoTune", pending, reason_call)
+    require("AutoTuneCore", True, "func deckRuleReason(_ id: String)")
+    require("AutoTuneCore", pending, "func deckRuleReason(_ id: String, pending: Bool)")
+    if localized:
+        # Match the host's ChineseInterface instead of reading a second preference.
+        section("AutoTune", language, "\n    }",
+                '        chinese = Bundle.main.preferredLocalizations.first?.hasPrefix("zh-Hans") == true')
+        replace("AutoTune", '            default: return "ended"', '''            case "ran": return "ran normally"
+            case "quit": return "quit"
+            case "inconclusive": return "inconclusive (not scored)"
+            default: return "ended"''')
+        return
+    replace("AutoTuneAsk", 'offer.message.replacingOccurrences(of: "The next start tries: ", with: "Auto-tune would try: ")',
+            '''offer.message.replacingOccurrences(of: "下次启动将尝试 ", with: "建议下次尝试 ")''')
+    section("AutoTuneAsk", '            .replacingOccurrences(of: " Restart ', '            + "\\n\\n选择',
+            '''            .replacingOccurrences(of: " 请重启 GLaDiOS 后再试。", with: "")
+''')
+    section("AutoTuneAsk", '    static func pageStatus(_ lines: [String]) -> String {', '\n    }',
+            r'''    static func pageStatus(_ lines: [String]) -> String {
+        "建议尝试 \(lines.joined(separator: "、"))。确认后才会在下次启动时应用。"''')
+
+
+def integrate(replace, section, read):
+    _prompts(read, replace, section)
     unit = "AutoTune"
 
     def patch(old, new):
@@ -339,14 +387,6 @@ def page(replace, section):
         case "quit": return "主动退出"
         case "inconclusive": return "证据不足，未计分"
         default: return "已结束"''')
-    replace("AutoTuneAsk", 'offer.message.replacingOccurrences(of: "The next start tries: ", with: "Auto-tune would try: ")',
-            '''offer.message.replacingOccurrences(of: "下次启动将尝试 ", with: "建议下次尝试 ")''')
-    section("AutoTuneAsk", '            .replacingOccurrences(of: " Restart ', '            + "\\n\\n选择',
-            '''            .replacingOccurrences(of: " 请重启 GLaDiOS 后再试。", with: "")
-''')
-    section("AutoTuneAsk", '    static func pageStatus(_ lines: [String]) -> String {', '\n    }',
-            r'''    static func pageStatus(_ lines: [String]) -> String {
-        "建议尝试 \(lines.joined(separator: "、"))。确认后才会在下次启动时应用。"''')
     replace(live, 'let steps = state.attempts.reversed().map { step -> (title: String, detail: String) in',
             'let steps = state.attempts.suffix(12).reversed().map { step -> (title: String, detail: String) in')
     section(live, '            return (step.rule.map { $0 == "retry"', '\n        }\n        var status: String',
