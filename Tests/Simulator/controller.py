@@ -468,7 +468,12 @@ def main():
             if memory_settings:
                 _,_,width,height=report["viewport"]
                 verify(height>width if name=="memory-guide" else width>height,("orientation",report["viewport"]))
-                verify(ids[0]=="settings.list.memory" and path[0]["frame"],path[0])
+                start=path[0]
+                verify(start["id"]=="settings.list.memory" and start["active"] and start["frame"],start)
+                # On small landscape phones the directory row can extend below the viewport.
+                x,y,w,h=start["frame"]
+                verify(w>0 and h>0 and 0<x+w/2<width and 0<y+h/2<height,
+                       ("directory focus",start["frame"],report["viewport"]))
                 stops=[s["id"] for s in path if s["key"]=="wait"]
                 verify(stops[:2]==["settings.memory.memoryGuide","ideck.memory.copy"],ids)
             if section or memory_settings:
