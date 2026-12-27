@@ -21,7 +21,7 @@ import MetalFX
         return DeckFramePicker(metal: false, video: false, lossless: lossless)
     }
 
-    static func setting(_ entry: LibraryEntry, _ profile: GameProfile) -> BCDGameSetting {
+    static func setting(_ entry: LibraryEntry, _ profile: GameProfile.Snapshot) -> BCDGameSetting {
         let global = MadeiraConfig.all()
         let saved = DeckFrameMode.selected(profile.values, global: global)
         return picker(entry).setting(saved, inherited: DeckFrameMode.selected([:], global: global))

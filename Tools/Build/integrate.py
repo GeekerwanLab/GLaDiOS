@@ -846,6 +846,42 @@ import stores
 stores.integrate(read, files, replace, section)
 import frame_generation
 frame_generation.integrate(replace, section)
+
+# A details refresh reads many rows from one game file. Only its synchronous
+# presentation helpers get a read-only snapshot. Keep editing and launching live.
+from textwrap import indent
+profiles = read('GameProfiles')
+readers = profiles[profiles.index('    var hasSettings: Bool'):profiles.index('    /// Sets or (nil / "") removes')].rstrip()
+replace('GameProfiles', readers, readers + '''
+
+    struct Snapshot {
+        let text: String
+        let values: [String: String]
+
+''' + indent(readers, '    ') + '''
+    }
+
+    var snapshot: Snapshot {
+        let raw = text
+        return Snapshot(text: raw, values: Self.parse(raw))
+    }''')
+page = 'BCDGamePageLive'
+replace(page, 'let profile = GameProfile(windowsPath: path)\n        d.program = program(entry)',
+        'let profile = GameProfile(windowsPath: path).snapshot\n        d.program = program(entry)')
+for name in ('display', 'direct3D', 'controls'):
+    signature = f'func {name}(_ entry: LibraryEntry, _ profile: GameProfile)'
+    replace(page, signature, signature.replace('GameProfile', 'GameProfile.Snapshot'))
+for unit, signature in (
+    (page, 'func line(_ key: String, _ title: String, _ profile: GameProfile,'),
+    ('BCDGameSetup/BCDGamePageLiveSetup', 'func setupGroups(_ game: BCDGame, _ entry: LibraryEntry, _ profile: GameProfile)'),
+    ('BCDPresentFXLive', 'func controls(_ entry: LibraryEntry, _ file: GameProfile)'),
+):
+    replace(unit, signature, signature.replace('GameProfile', 'GameProfile.Snapshot'))
+replace(page, 'compatibility(entry), controls(entry', 'compatibility(entry, profile), controls(entry')
+replace(page, 'func compatibility(_ entry: LibraryEntry)',
+        'func compatibility(_ entry: LibraryEntry, _ profile: GameProfile.Snapshot)')
+replace(page, 'GameProfile(windowsPath: path).get("env.MADEIRA_JAPANESE")', 'profile.get("env.MADEIRA_JAPANESE")')
+
 import launch_space
 launch_space.integrate(read, replace)
 import aspect_ratio
