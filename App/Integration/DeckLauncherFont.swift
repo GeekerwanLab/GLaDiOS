@@ -28,7 +28,7 @@ enum DeckLauncherFont {
 
     /// The link to our own bundle is the ownership marker. A regular file,
     /// another link or a changed registry value belongs to the player.
-    static func prepare(prefix: URL, resource: URL?) throws -> Outcome {
+    static func prepare(prefix: URL, resource: URL?, registryLimit: Int = .max) throws -> Outcome {
         let fm = FileManager.default
         let fonts = prefix.appendingPathComponent("drive_c/windows/Fonts", isDirectory: true)
         let (name, filename) = registration(prefix: prefix)
@@ -45,9 +45,10 @@ enum DeckLauncherFont {
             .filter { $0.caseInsensitiveCompare(filename) == .orderedSame }
         guard matches == (old == nil ? [] : [filename]) else { return .occupied }
         let attrs = try fm.attributesOfItem(atPath: registry.path)
+        let limit = min(registryLimit, BCDRegistryEdit.maxFileBytes)
         guard attrs[.type] as? FileAttributeType == .typeRegular,
               attrs[.referenceCount] as? Int == 1, let size = attrs[.size] as? Int,
-              size > 0, size <= BCDRegistryEdit.maxFileBytes else { return .occupied }
+              size > 0, size <= limit else { return .occupied }
         let original = try Data(contentsOf: registry)
         guard let text = String(data: original, encoding: .utf8),
               text.hasPrefix("WINE REGISTRY Version 2\n") else { return .occupied }
@@ -56,15 +57,28 @@ enum DeckLauncherFont {
         let raw = BCDRegValue.string(filename).regText
         let current = file.rawValue(key: key, name: name)
         guard current == nil || (current == raw && (old != nil || resource != nil)) else { return .occupied }
-        func save() throws {
-            guard try Data(contentsOf: registry) == original else { throw CocoaError(.fileWriteUnknown) }
-            try Data(file.text.utf8).write(to: registry, options: .atomic)
-        }
 
+        // Check the final UTF-8 size before creating a link or replacing a stale one.
+        var update: Data?
         if let resource {
             guard resource.isFileURL, resource.path.hasSuffix(suffix),
                   try fm.attributesOfItem(atPath: resource.path)[.type] as? FileAttributeType == .typeRegular
             else { return .occupied }
+            if current == nil {
+                file.setValue(key: key, name: name, raw: raw, now: Date())
+                update = Data(file.text.utf8)
+            }
+        } else if current == raw {
+            file.removeValue(key: key, name: name)
+            update = Data(file.text.utf8)
+        }
+        if let update, update.count > limit { return .occupied }
+        func save(_ data: Data) throws {
+            guard try Data(contentsOf: registry) == original else { throw CocoaError(.fileWriteUnknown) }
+            try data.write(to: registry, options: .atomic)
+        }
+
+        if let resource {
             if old != resource.path {
                 // An in-place upgrade changes the application container.
                 // Replace a stale link only if it still points at our own font.
@@ -78,9 +92,8 @@ enum DeckLauncherFont {
                     try fm.createSymbolicLink(atPath: link.path, withDestinationPath: resource.path)
                 }
             }
-            if current == raw { return .retained }
-            file.setValue(key: key, name: name, raw: raw, now: Date())
-            do { try save() }
+            guard let update else { return .retained }
+            do { try save(update) }
             catch {
                 if old == nil, (try? fm.destinationOfSymbolicLink(atPath: link.path)) == resource.path {
                     try? fm.removeItem(at: link)
@@ -89,10 +102,7 @@ enum DeckLauncherFont {
             }
             return .registered
         }
-        if current == raw {
-            file.removeValue(key: key, name: name)
-            try save()
-        }
+        if let update { try save(update) }
         if let old, try fm.destinationOfSymbolicLink(atPath: link.path) == old {
             try fm.removeItem(at: link)
         }

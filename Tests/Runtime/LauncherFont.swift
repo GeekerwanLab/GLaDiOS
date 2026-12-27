@@ -35,8 +35,8 @@ enum BCDFormat {
             try Data("font".utf8).write(to: url)
             return url
         }
-        func expect(_ resource: URL?, _ result: Font.Outcome) throws {
-            let actual = try Font.prepare(prefix: prefix, resource: resource)
+        func expect(_ resource: URL?, _ result: Font.Outcome, limit: Int = .max) throws {
+            let actual = try Font.prepare(prefix: prefix, resource: resource, registryLimit: limit)
             precondition(actual == result, "Expected \(result), got \(actual)")
         }
         func verify(_ text: String) throws {
@@ -65,14 +65,31 @@ enum BCDFormat {
         let remaining = try fm.contentsOfDirectory(atPath: fonts.path)
         precondition(remaining.isEmpty)
 
+        // Use the small UTF-8 fixture's serialized size as the registry limit.
+        let limit = registered.utf8.count
+        try expect(second, .occupied, limit: limit - 1)
+        try verify(original)
+        let afterOverflow = try fm.contentsOfDirectory(atPath: fonts.path)
+        precondition(afterOverflow.isEmpty)
+        try expect(second, .registered, limit: limit)
+        try verify(registered)
+        try expect(second, .retained, limit: limit)
+        try expect(nil, .removed, limit: limit)
+        try verify(original)
+
         precondition(Font.filename.hasPrefix("GLaDiOS-") && Font.name.hasPrefix("GLaDiOS "))
         let previousLeaf = "iDeck-EA-NotoSansCJKsc-Regular.otf"
         let previousName = "iDeck EA Noto Sans CJK SC (TrueType)"
         let previousLink = fonts.appendingPathComponent(previousLeaf)
         let previousHive = registered.replacingOccurrences(of: Font.filename, with: previousLeaf)
             .replacingOccurrences(of: Font.name, with: previousName)
-        try Data(previousHive.utf8).write(to: reg)
         try fm.createSymbolicLink(atPath: previousLink.path, withDestinationPath: first.path)
+        try expect(second, .occupied, limit: previousHive.utf8.count - 1)
+        try verify(original)
+        let stale = try fm.destinationOfSymbolicLink(atPath: previousLink.path)
+        let entries = try fm.contentsOfDirectory(atPath: fonts.path)
+        precondition(stale == first.path && entries == [previousLeaf])
+        try Data(previousHive.utf8).write(to: reg)
         try expect(second, .retained)
         try verify(previousHive)
         let retained = try fm.destinationOfSymbolicLink(atPath: previousLink.path)
