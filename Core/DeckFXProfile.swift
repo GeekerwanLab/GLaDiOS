@@ -81,6 +81,8 @@ enum DeckFXWriteError: Error, Equatable {
 
 enum DeckFXFile {
     typealias FX = BCDLocalFX
+    private static let maxBytes = 4 * 1024 * 1024
+
     private static func lines(_ text: String) -> [Substring] {
         text.split(omittingEmptySubsequences:false) { $0 == "\n" || $0 == "\r\n" }
     }
@@ -121,11 +123,19 @@ enum DeckFXFile {
     }
     static func load(_ url: URL) throws -> String {
         do {
-            let data = try Data(contentsOf:url)
-            guard data.count <= 4*1024*1024, let text=String(data:data,encoding:.utf8),
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            var data = Data()
+            while let chunk = try file.read(upToCount: maxBytes + 1 - data.count), !chunk.isEmpty {
+                guard chunk.count <= maxBytes - data.count else { throw DeckFXWriteError.malformed }
+                data.append(chunk)
+            }
+            guard let text=String(data:data,encoding:.utf8),
                   !text.utf8.contains(0) else { throw DeckFXWriteError.malformed }
             return text
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            // FileHandle can also report .fileNoSuchFile for a directory on macOS.
+            guard !FileManager.default.fileExists(atPath: url.path) else { throw DeckFXWriteError.unavailable }
             return ""
         } catch let error as DeckFXWriteError { throw error }
         catch { throw DeckFXWriteError.unavailable }
@@ -136,6 +146,7 @@ enum DeckFXFile {
         let before = try load(url)
         let after = try merged(before,expected:expected,draft:draft,resolution:resolution,screen:screen)
         guard after != before else { return expected }
+        guard after.utf8.count <= maxBytes else { throw DeckFXWriteError.malformed }
         do { try Data(after.utf8).write(to:url,options:.atomic) }
         catch { throw DeckFXWriteError.unavailable }
         return values(after)
