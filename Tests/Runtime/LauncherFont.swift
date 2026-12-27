@@ -13,6 +13,35 @@ enum BCDFormat {
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: root) }
+
+        do {
+            let file = root.appendingPathComponent("compare.bin")
+            let chunk = 256 << 10
+            var bytes = Data(repeating: 0x41, count: 2 * chunk + 1)
+            bytes[chunk] = 0x42
+            bytes[2 * chunk] = 0x43
+            try bytes.write(to: file)
+            func check(_ body: Data, _ expected: Bool) throws {
+                let equal = try DeckWineFonts.matchesInstalledFile(file, body: body)
+                precondition(equal == expected)
+            }
+            try check(bytes, true)
+            try check(bytes.dropLast(), false)
+            try check(bytes + Data([0]), false)
+            for index in [0, chunk - 1, chunk, bytes.count - 1] {
+                var changed = bytes
+                changed[index] ^= 1
+                try check(changed, false)
+            }
+            try Data().write(to: file)
+            do {
+                _ = try DeckWineFonts.matchesInstalledFile(file, body: bytes)
+                preconditionFailure()
+            } catch let error as DeckFileError {
+                precondition(error == DeckWineFonts.invalid)
+            }
+        }
+
         let prefix = root.appendingPathComponent("wine")
         let fonts = prefix.appendingPathComponent("drive_c/windows/Fonts")
         let path = fonts.appendingPathComponent(Font.filename)

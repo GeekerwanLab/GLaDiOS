@@ -51,15 +51,41 @@ enum DeckWineFonts {
     }
 
     private static func data(_ url: URL, limit: Int) throws -> Data {
+        try withFile(url, limit: limit) { file, size in
+            guard let bytes = try file.read(upToCount: limit + 1), bytes.count == size else { throw invalid }
+            return bytes
+        }
+    }
+
+    private static func withFile<T>(_ url: URL, limit: Int, _ read: (FileHandle, Int64) throws -> T) throws -> T {
         let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw DeckFileError.system }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
         let info = try DeckFileStamp.read(fd)
-        guard !info.directory, info.size > 0, info.size <= limit,
-              let bytes = try file.read(upToCount: limit + 1), bytes.count == info.size,
-              try DeckFileStamp.read(fd) == info else { throw invalid }
-        return bytes
+        guard !info.directory, info.size > 0, info.size <= limit else { throw invalid }
+        let result = try read(file, info.size)
+        guard try DeckFileStamp.read(fd) == info else { throw invalid }
+        return result
+    }
+
+    static func matchesInstalledFile(_ url: URL, body: Data) throws -> Bool {
+        try withFile(url, limit: maxFile) { file, size in
+            var equal = body.count == size
+            var offset = 0
+            try body.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+                try DeckFileRoot.forEachChunk(of: file, sizeHint: size) { chunk in
+                    guard offset + chunk.count <= size else { throw invalid }
+                    // Finish reading even after a mismatch so read errors still propagate.
+                    if equal {
+                        equal = memcmp(bytes.baseAddress! + offset, chunk.baseAddress!, chunk.count) == 0
+                    }
+                    offset += chunk.count
+                }
+            }
+            guard offset == size else { throw invalid }
+            return equal
+        }
     }
 
     private static func folder(_ prefix: URL) throws -> URL {
@@ -220,14 +246,16 @@ enum DeckWineFonts {
         let url = fonts.appendingPathComponent(filename)
         let exists = installed != nil
         if exists {
-            guard try data(url, limit: maxFile) == body else { throw damaged }
+            guard try matchesInstalledFile(url, body: body) else { throw damaged }
         } else {
             try body.write(to: url, options: .withoutOverwriting)
         }
         do {
             try merge(prefix: prefix, filename: filename, label: "\(brand) \(key) (TrueType)", builtIn: false)
         } catch {
-            if !exists, (try? data(url, limit: maxFile)) == body { try? FileManager.default.removeItem(at: url) }
+            if !exists, (try? matchesInstalledFile(url, body: body)) == true {
+                try? FileManager.default.removeItem(at: url)
+            }
             throw error
         }
         return face
