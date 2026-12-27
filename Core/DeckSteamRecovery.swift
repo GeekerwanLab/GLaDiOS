@@ -18,17 +18,17 @@ struct DeckSteamRecovery {
         // directory request. A second offline error at this point is still
         // the same resumable transfer. Never reset the failure limit here.
         guard received > 0 || lastCheckpoint > 0, total < 24 else { return nil }
-        if error is RefreshServers {
-            guard canRefresh else { return nil }
-            if lastCheckpoint == 0 { lastCheckpoint = received }
-            refreshes += 1
-            total += 1
-            return 2
-        }
-        guard Self.transient(error) else { return nil }
+        let refresh = error is RefreshServers
+        guard refresh ? canRefresh : Self.transient(error) else { return nil }
+        // Record progress before a server refresh can clear the snapshot.
         if lastCheckpoint == 0 || (received > lastCheckpoint && received - lastCheckpoint >= 64 << 20) {
             lastCheckpoint = received
             failures = 0
+        }
+        if refresh {
+            refreshes += 1
+            total += 1
+            return 2
         }
         let waits: [UInt64] = [2, 5, 12]
         guard failures < waits.count else { return nil }
