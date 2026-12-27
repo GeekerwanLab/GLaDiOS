@@ -94,15 +94,36 @@ def trim_our_build(binary,workspace):
     out=binary.with_name(binary.name+'.stripped')
     call('xcrun','strip','-S','-o',out,binary)
     old=out.read_bytes()
-    prefix=os.fsencode(str(workspace.resolve())+'/')
-    require(len(prefix)>15 and workspace.resolve()!=Path.home(),'Expected a project build directory')
-    clean=b'/build/ideck/'.ljust(len(prefix)-1,b'_')+b'/'
+    root=workspace.resolve()
+    prefix=os.fsencode(str(root)+'/')
+    require(len(prefix)>15 and root!=Path.home().resolve(),'Expected a project build directory')
     buf=bytearray(old)
-    for a,b in debug_strings(old):
-        block=old[a:b]
-        if prefix in block:
-            buf[a:b]=block.replace(prefix,clean)
-    require(len(old)==len(buf) and not buf.count(prefix),'Non-text path or length change')
+    sections=tuple(debug_strings(old))
+
+    def trim(path):
+        clean=b'/build/ideck/'.ljust(len(path)-1,b'_')+b'/'
+        for a,b in sections:
+            start=buf.find(path,a,b)
+            while start>=0:
+                end=start+len(path)
+                # Keep the existing handling of unframed library paths. For
+                # new Xcode aliases only accept a literal, never a suffix of
+                # e.g. /Volumes/backup/tmp/... . Ambiguous matches fail below.
+                if path==prefix or start==a or buf[start-1]==0:
+                    buf[start:end]=clean
+                start=buf.find(path,end,b)
+        require(len(old)==len(buf) and path not in buf,'Non-text path or length change')
+
+    # Xcode can shorten these system links. Finish checking the full path
+    # first because the short spelling is also its suffix.
+    trim(prefix)
+    for alias in (Path('/var'),Path('/tmp')):
+        target=Path('/private')/alias.name
+        if root.is_relative_to(target) and alias.is_dir() and alias.resolve()==target:
+            short=os.fsencode(str(alias/root.relative_to(target))+'/')
+            if short in buf:
+                require(len(short)>15,'Expected a project build directory')
+                trim(short)
     if buf!=old:out.write_bytes(buf)
     out.chmod(0o755)
     out.replace(binary)
