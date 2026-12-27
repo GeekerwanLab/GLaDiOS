@@ -157,6 +157,11 @@ enum MadeiraDock {
     notices = Path(temp) / "CloudNotice.swift"
     notices.write_text("""
 import Foundation
+import Combine
+struct BCDGame {}
+struct BCDGameQuestion {}
+final class BCDStore {}
+""" + part(menu, "struct BCDMenuItem: Identifiable", "    // MARK: A game") + """}
 enum DockGameEndRules { static let abortStatus: UInt32 = 3 }
 func exitDetail(_ status: UInt32) -> String {
 """ + exit_text + """
@@ -176,6 +181,11 @@ extension SteamOwnedLibrary {
 }
 @MainActor struct NoticeView {
     let library = LibraryModel()
+    let systemMenu = BCDMenuModel()
+""" + part(live, "    private func command(_ name: String) {", "        guard (library.current == nil")
+        .replace("private func command", "func command") + """
+        preconditionFailure("A command escaped to page or prompt routing before closed()")
+    }
 """ + part(view, "    private func cloudClear(", "    /// A Home Screen shortcut waiting")
         .replace("private func cloud", "func cloud") + "}\n")
     subprocess.run(["xcrun", "swiftc", "-O", "-j", "1", "-num-threads", "1", "-parse-as-library", notices,
