@@ -6,13 +6,28 @@ import Foundation
 /// and switches to the new client. Only probe after a successful bootstrap.
 /// Read file metadata only, never the package, service logs or account data.
 struct DeckEAInstallProgress {
+    // A preallocated file can change without growing. A replacement can
+    // also keep the old timestamp, so compare the file number as well.
+    private struct FileStamp: Equatable {
+        let bytes: Int64
+        let modified: Date?
+        let fileNumber: UInt64?
+
+        init(_ attributes: [FileAttributeKey: Any]?) {
+            bytes = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+            modified = attributes?[.modificationDate] as? Date
+            fileNumber = (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value
+        }
+    }
+
     private struct Snapshot: Equatable {
         var folders = [String]()
-        var payload = [Int64]()
+        var payload = [FileStamp]()
+        var packages = [FileStamp]()
         var packageBytes: Int64 = 0
         var complete: Bool {
             folders.count == 1 && payload.count == components.count &&
-                payload.allSatisfy { $0 > 0 } && packageBytes == 0
+                payload.allSatisfy { $0.bytes > 0 } && packages.isEmpty
         }
     }
     private static let components = ["EASteamLauncher.exe", "EABackgroundService.exe",
@@ -23,10 +38,10 @@ struct DeckEAInstallProgress {
 
     private static func snapshot(_ drive: URL) -> Snapshot {
         let fs = FileManager.default
-        func metadata(_ url: URL, _ kind: FileAttributeType) -> Int64? {
+        func metadata(_ url: URL, _ kind: FileAttributeType) -> [FileAttributeKey: Any]? {
             guard let a = try? fs.attributesOfItem(atPath: url.path),
                   a[.type] as? FileAttributeType == kind else { return nil }
-            return (a[.size] as? NSNumber)?.int64Value ?? 0
+            return a
         }
         var root = drive
         for name in ["Program Files", "Electronic Arts", "EA Desktop"] {
@@ -41,8 +56,13 @@ struct DeckEAInstallProgress {
             let item = root.appendingPathComponent(name)
             // The updater leaves its signed download beside the version
             // directories until the swap. Its name varies by client build.
-            if let bytes = metadata(item, .typeRegular) {
-                if bytes >= 1 << 20 { state.packageBytes = max(state.packageBytes, bytes) }
+            if let attributes = metadata(item, .typeRegular) {
+                let file = FileStamp(attributes)
+                if file.bytes >= 1 << 20 {
+                    // Track every candidate but display only the largest.
+                    state.packages.append(file)
+                    state.packageBytes = max(state.packageBytes, file.bytes)
+                }
                 continue
             }
             guard metadata(item, .typeDirectory) != nil else { continue }
@@ -55,11 +75,11 @@ struct DeckEAInstallProgress {
                 client = item.appendingPathComponent("EA Desktop")
                 guard metadata(client, .typeDirectory) != nil else { continue }
             }
-            let sizes = components.map { metadata(client.appendingPathComponent($0), .typeRegular) ?? 0 }
+            let files = components.map { FileStamp(metadata(client.appendingPathComponent($0), .typeRegular)) }
             // An empty mount point may coexist with the version directory.
-            if name == "EA Desktop", !sizes.contains(where: { $0 > 0 }) { continue }
+            if name == "EA Desktop", !files.contains(where: { $0.bytes > 0 }) { continue }
             state.folders.append(name)
-            state.payload.append(contentsOf: sizes)
+            state.payload.append(contentsOf: files)
         }
         return state
     }
