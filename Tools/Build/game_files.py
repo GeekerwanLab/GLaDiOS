@@ -39,6 +39,103 @@ def install_native(app):
 
 
 def _integrate_library_batch(replace):
+    # Only stage recovery when the current rule could change the entry itself.
+    anchor = '    private static var marks: [String: String] {'
+    replace('GameRecommendationsApply', anchor, '''    static func projectedEntry(_ entry: LibraryEntry) -> LibraryEntry {
+        guard let rec = recommendation(for: entry) else { return entry }
+        var projected = entry
+        takeEntryFields(rec, &projected)
+        return projected
+    }
+
+    enum ScanRecovery { case applied, manual, retry }
+
+    static func recoverScan(_ entry: inout LibraryEntry) -> ScanRecovery {
+        let path = entry.windowsPath, key = path.lowercased()
+        let mark = marks[key]
+        if mark == "" { return .manual }
+        // Check the same hash as followsList, but distinguish a read failure from a player's edit.
+        guard entry.desktop != true, let url = GameProfile(windowsPath: path).url else { return .retry }
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            if let mark, !mark.hasSuffix("#" + fileHash(text)) { return .manual }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile && mark == nil {
+            // First sight may still need to create the profile.
+        } catch { return .retry }
+        // An older mark for the same rule ID cannot confirm a new version or file.
+        if let mark {
+            guard let rec = recommendation(for: entry) else { return .retry }
+            if mark == stamp(rec) {
+                takeEntryFields(rec, &entry)
+                return .applied
+            }
+        }
+        guard let found = due(path, steamAppID: entry.steamAppID, ownLines: entry.config, title: entry.title) else {
+            return marks[key] == "" ? .manual : .retry
+        }
+        guard put(found.rec, to: path, found.kind, title: entry.title), marks[key] == stamp(found.rec) else {
+            return .retry
+        }
+        takeEntryFields(found.rec, &entry)
+        return .applied
+    }
+
+''' + anchor)
+    # The first write records which new games may still need their entry fields.
+    replace('Library', '    private struct Document: Codable { var version: Int; var entries: [LibraryEntry] }',
+            '    private struct Document: Codable { var version: Int; var entries: [LibraryEntry]; var pendingScanIDs: [UUID]? }')
+    anchor = '    func remove(_ id: UUID) {'
+    replace('Library', anchor, '''
+    private var pendingScanIDs = Set<UUID>()
+
+    private func sameScanFields(_ a: LibraryEntry, _ b: LibraryEntry) -> Bool {
+        // Assigning even the same resolution can disable automatic panel matching.
+        a.fastSync == b.fastSync && a.semaphoreFastPath == b.semaphoreFastPath
+            && a.fpsMode == b.fpsMode && a.display == b.display
+            && a.resolution == b.resolution && a.iDeckAutomaticResolution == b.iDeckAutomaticResolution
+    }
+
+''' + anchor)
+    replace('Library', '                entries = doc.entries',
+            '                pendingScanIDs = Set(doc.pendingScanIDs ?? [])\n                entries = doc.entries')
+    replace('Library', '    private func persist(_ next: [LibraryEntry]) -> Bool {',
+            '''    private func persist(_ next: [LibraryEntry], newScanIDs: [UUID]? = nil, retryScanIDs: [UUID]? = nil) -> Bool {''')
+    replace('Library', '            try encoder.encode(Document(version: 1, entries: next)).write(to: file, options: .atomic)',
+            '''            var pending = retryScanIDs ?? []
+            if !pendingScanIDs.isEmpty && retryScanIDs == nil {
+                // A prior batch's second write failed. Keep only unchanged surviving rows.
+                var prior: [UUID: LibraryEntry] = [:]
+                for row in entries where pendingScanIDs.contains(row.id) { prior[row.id] = row }
+                for row in next {
+                    guard let old = prior[row.id], old.relativePath == row.relativePath,
+                          old.config == row.config, sameScanFields(old, row) else { continue }
+                    pending.append(row.id)
+                }
+            }
+            if let newScanIDs { pending.append(contentsOf: newScanIDs) }
+            let document = Document(version: 1, entries: next, pendingScanIDs: pending.isEmpty ? nil : pending)
+            try encoder.encode(document).write(to: file, options: .atomic)
+            // Even an empty first-stage list defers publication until preparation finishes.
+            if newScanIDs != nil { return true }
+            pendingScanIDs = Set(pending)''')
+    replace('Library', '        for i in next.indices {\n            if GameRecommendations.prepare(&next[i]) { changed = true }',
+            '''        var retry: [UUID] = []
+        for i in next.indices {
+            if pendingScanIDs.contains(next[i].id) {
+                switch GameRecommendations.recoverScan(&next[i]) {
+                case .applied: changed = true
+                case .manual: break
+                case .retry: retry.append(next[i].id)
+                }
+            } else if GameRecommendations.prepare(&next[i]) { changed = true }''')
+    replace('Library', '        if changed { persist(next) }',
+            '''        if pendingScanIDs.isEmpty {
+            if changed { persist(next) }
+        } else if changed {
+            persist(next, retryScanIDs: retry)
+        } else {
+            pendingScanIDs = Set(retry)
+        }''')
     # Zero means there was nothing new. A failed library save sets the existing
     # error and passes nil to both callers, including the picker behind a sheet.
     anchor = '    func save(_ entry: LibraryEntry) {'
@@ -52,13 +149,28 @@ def _integrate_library_batch(replace):
             error = "GLaDiOS could not read the library file. Keep a copy or fix it before you change anything."
             return nil
         }
-        var next = entries
-        next.reserveCapacity(entries.count + additions.count)
-        for var entry in additions {
-            GameRecommendations.prepare(&entry, new: true)
-            next.append(entry)
+        let prior = entries
+        var next = prior + additions
+        var newScanIDs: [UUID] = []
+        for row in additions where !sameScanFields(row, GameRecommendations.projectedEntry(row)) {
+            newScanIDs.append(row.id)
         }
-        return persist(next) ? additions.count : nil
+        guard persist(next, newScanIDs: newScanIDs) else { return nil }
+        var changed = Set<UUID>()
+        for i in prior.count..<next.count {
+            let original = next[i]
+            if GameRecommendations.prepare(&next[i], new: true), !sameScanFields(original, next[i]) {
+                changed.insert(original.id)
+            }
+        }
+        if changed.isEmpty {
+            entries = next
+        } else if !persist(next) {
+            // The games are registered. Publish the first write and retain the failed field changes.
+            pendingScanIDs.formUnion(changed)
+            entries = prior + additions
+        }
+        return additions.count
     }
 
 ''' + anchor)
