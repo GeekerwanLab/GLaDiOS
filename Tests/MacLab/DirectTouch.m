@@ -55,21 +55,28 @@ static TestApp *NSApp;
 // Count the focus checks, including the one that must never reach the delegate.
 @interface QuitProbe : TouchTest
 @property NSUInteger deliveries;
+@property NSUInteger observed;
 @end
 
 @implementation QuitProbe
 - (void)deckSendQuit {
     [super deckSendQuit];
     self.deliveries++;
+    // Watch for late duplicate sends before changing focus or finishing the check.
+    [self performSelector:@selector(finishObservation) withObject:nil afterDelay:0.01];
 }
+- (void)finishObservation { self.observed++; }
 @end
 
 static void waitForQuitCheck(QuitProbe *view, NSUInteger expected) {
+    assert(view.deliveries + 1 == expected);
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1];
-    while (view.deliveries < expected && deadline.timeIntervalSinceNow > 0) {
-        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    while (view.observed < expected && deadline.timeIntervalSinceNow > 0) {
+        if (![NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode
+                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.002]]) break;
     }
     assert(view.deliveries == expected);
+    assert(view.observed == expected);
 }
 
 int main(void) {
