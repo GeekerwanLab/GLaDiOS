@@ -22,7 +22,9 @@ RUNTIME = Path(__file__).resolve().parents[2] / 'Runtime'
 BASE = RUNTIME / 'Base'
 # Pin just the opt-in, source-only review bundle. The default engine
 # and dependency locks continue to select the regular binary releases.
-SERIES_SHA256 = '12c8cbd4b917f55b88b29be381b7bc2b7654cacda1fa8693e1097bf30e07eb46'
+SERIES_SHA256 = '674c283d4e82a92dda8652f50f4e1b5b7f25f42df796abf13f1ecc65cdf1084c'
+# Keep the earlier, independently pinned checkout usable for paired runs.
+PREVIOUS_SERIES_SHA256 = '12c8cbd4b917f55b88b29be381b7bc2b7654cacda1fa8693e1097bf30e07eb46'
 MODULES = {
     'arm64ec': ('arm64ec-windows/xtajit64.dll', 'arm64ec-windows/xtajit64-avx.dll'),
     'wow64': ('aarch64-windows/xtajit.dll',),
@@ -35,7 +37,9 @@ class SourceKit:
     def __init__(self, checkout):
         directory = checkout.resolve() / 'GLaDiOS/1023'
         manifest = directory / 'series.json'
-        data = json.loads(self._read(manifest, SERIES_SHA256))
+        raw = self._read(manifest, SERIES_SHA256, PREVIOUS_SERIES_SHA256)
+        self.series_sha256 = hashlib.sha256(raw).hexdigest()
+        data = json.loads(raw)
         if data['format'] != 1 or data['archive'] != fetch_inputs.SOURCE_SHA256:
             raise ValueError('FEX source kit is for a different BCD archive')
         self.targets, self.darwin = data['targets'], data['darwin']
@@ -44,12 +48,12 @@ class SourceKit:
             self.patches[name] = self._read(directory / name, digest)
 
     @staticmethod
-    def _read(path, digest):
+    def _read(path, digest, *alternatives):
         # Apply the exact bytes verified here, including in concurrent builds.
         if path.is_symlink() or not path.is_file():
             raise ValueError(f'Expected a regular file in the FEX source kit: {path.name}')
         content = path.read_bytes()
-        if hashlib.sha256(content).hexdigest() != digest:
+        if hashlib.sha256(content).hexdigest() not in (digest, *alternatives):
             raise ValueError(f'FEX source kit SHA-256 mismatch: {path.name}')
         return content
 

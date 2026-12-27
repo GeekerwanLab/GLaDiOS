@@ -285,7 +285,7 @@ int main(int argc, char** argv) {
     Threads::Thread::SetInternalPointers({worker, [] {}});
     Config::Initialize();
 #ifdef FEX_GUEST_WINDOW
-    if (!timed && strcmp(it->name, "wow32")) fail("wrong i686 fixture");
+    if (!timed && strcmp(it->name, "wow32") && strcmp(it->name, "registers")) fail("wrong i686 fixture");
     Config::Set(Config::CONFIG_IS64BIT_MODE, "0");
     Config::Set(Config::CONFIG_GUEST32BASE, std::to_string(windowBase).c_str());
 #else

@@ -62,6 +62,15 @@ def extract(root, label):
         method('void AddL1Entry('), '};', '}'
     ]
     if label == 'After':
+        # LookupCache selects the decoder path by exact type. Keep the older
+        # set-based runtime usable as a downstream comparison, too.
+        frontend = (root / 'FEXCore/Source/Interface/Core/Frontend.h').read_text()
+        if 'DecodedAddresses EntryPoints;' in frontend:
+            start = frontend.index('class DecodedAddresses {')
+            pieces[:0] = ['namespace FEXCore::Frontend {', frontend[start:frontend.index('\n};', start) + 3],
+                          '}', 'using DecoderEntries = FEXCore::Frontend::DecodedAddresses;']
+        else:
+            pieces.insert(0, 'using DecoderEntries = fextl::set<uint64_t>;')
         pieces += ['namespace Graph {', 'using Ref = void*;',
                    flags[flags.index('struct BlockInfo {'):flags.index('struct ControlFlowGraph {')], '}']
     return wow, '\n'.join(pieces)

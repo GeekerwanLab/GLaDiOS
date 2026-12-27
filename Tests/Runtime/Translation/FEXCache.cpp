@@ -194,6 +194,23 @@ static void checkWorklist() {
     }
 }
 
+template<class Entries = DecoderEntries>
+static Entries decoded(const auto& keys) {
+    if constexpr (requires (Entries e) { e.Finish(); }) {
+        Entries result;
+        for (auto it = keys.rbegin(); it != keys.rend(); ++it) {
+            result.Add(*it);
+            result.Add(*it);
+        }
+        if (!keys.empty()) result.Add(*keys.rbegin());
+        result.Finish();
+        assert(std::ranges::equal(result, keys));
+        return result;
+    } else {
+        return Entries(keys.begin(), keys.end());
+    }
+}
+
 static void checkPageEntries() {
     Before::GuestToHostMap a;
     After::GuestToHostMap b;
@@ -208,9 +225,10 @@ static void checkPageEntries() {
     const fextl::set<uint64_t> batches[] {{base + 64, alias + 64}, {base + 7}, {base + 1, base + 2, base + 3, base + 4}};
     for (unsigned i = 0; i < 6144; ++i) {
         const auto& keys = batches[i % 3];
+        const auto entries = decoded(keys);
         assert(append(a, base, keys) == (i == 0));
-        assert(append(b, base, keys) == (i == 0));
-        assert(append(a, base + 4096, keys) && append(b, base + 4096, keys));
+        assert(append(b, base, entries) == (i == 0));
+        assert(append(a, base + 4096, keys) && append(b, base + 4096, entries));
         a.InvalidateRange(base + 4096, 1);
         b.InvalidateRange(base + 4096, 1);
     }
@@ -237,7 +255,7 @@ static void checkPageEntries() {
     fextl::vector<uint64_t> file {base + 1, alias + 1};
     for (unsigned i = 0; i < 4096; ++i) {
         const fextl::set<uint64_t> keys {base + i, alias};
-        assert(append(a, base, keys) == append(b, base, keys));
+        assert(append(a, base, keys) == append(b, base, decoded(keys)));
         assert(append(a, base + 4096, file) == append(b, base + 4096, file));
         auto span = std::span {file};
         assert(append(a, base + 8192, span) == append(b, base + 8192, span));
@@ -285,10 +303,12 @@ static void checkOwnership() {
     for (unsigned n : {0, 1, 2, 3, 4, 17, 129, 2000}) {
         std::set<uint64_t> source;
         for (unsigned i = 0; i < n; ++i) source.insert(i * 4096);
+        auto addresses = decoded(source);
         allocations = 0;
-        Pages a(source), b(std::move(a)), c;
+        Pages a(addresses), b(std::move(a)), c;
         c = std::move(b);
         assert(allocations == (n > 2 ? 1u : 0u) && a.size() == 0 && b.size() == 0);
+        addresses.clear();
         assert(std::ranges::equal(std::span<const uint64_t>{c}, source));
         source.clear();
         for (unsigned i = 0; i < n; ++i) assert(c[i] == i * 4096);

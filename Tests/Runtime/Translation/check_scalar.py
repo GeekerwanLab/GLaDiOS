@@ -7,6 +7,7 @@ import argparse
 import json
 from pathlib import Path
 import shlex
+import struct
 import subprocess
 import tempfile
 
@@ -86,9 +87,46 @@ def check_vector(x, y, avx):
         assert int.from_bytes(y[148:152], 'little') == gt_mask(x[:32], x[32:64])
 
 
+def register_fixture(wow64):
+    src, dst, count = ('edi', 'esi', 'ecx') if wow64 else ('rdi', 'rsi', 'rcx')
+    push, word = ('pushfd', 'dword') if wow64 else ('pushfq', 'qword')
+    ops = ['1:', f'mov eax,[{src}]', f'mov ebx,[{src}+124]', f'movdqu xmm0,[{src}]']
+    # Keep six snapshots live across source overwrites. Both integer copies
+    # compete for the same value, but only one survives each parity test.
+    for i in range(6):
+        ops += ['mov edx,eax', 'mov ebp,eax', 'add eax,ebx',
+                f'movdqa xmm{i+2},xmm0', 'movdqa xmm1,xmm0', f'paddd xmm0,[{src}+{16*i+16}]',
+                'pshufd xmm1,xmm1,0x39', 'pxor xmm0,xmm1', 'cmovp edx,ebx', 'cmovnp ebp,eax',
+                f'mov [{dst}+{16*i}],edx', f'mov [{dst}+{16*i+4}],ebp', push, f'pop {word} ptr [{dst}+{16*i+8}]',
+                'mov ebx,edx']
+    ops += [f'mov [{dst}+96],eax', f'mov [{dst}+100],ebx']
+    ops += [f'movdqu [{dst}+{128+16*i}],xmm{i}' for i in range(8)]
+    return ops + [f'add {src},128', f'add {dst},256', f'dec {count}', 'jnz 1b']
+
+
+def check_registers(x, y):
+    a, b = struct.unpack_from('<I', x)[0], struct.unpack_from('<I', x, 124)[0]
+    lanes = struct.unpack_from('<4I', x)
+    for i in range(6):
+        total = (a + b) & 0xffffffff
+        parity = bin(total & 255).count('1') % 2 == 0
+        pair = (b, a) if parity else (a, total)
+        left, right, flags = struct.unpack_from('<III', y, 16*i)
+        assert (left, right) == pair
+        assert flags & 0x14 == (parity << 2) | ((a ^ b ^ total) & 16)  # PF and AF
+        a, b = total, pair[0]
+        assert struct.unpack_from('<4I', y, 160+16*i) == lanes
+        rotated = lanes[1:] + lanes[:1]
+        addends = struct.unpack_from('<4I', x, 16*i+16)
+        lanes = tuple(((v + w) & 0xffffffff) ^ r for v, w, r in zip(lanes, addends, rotated))
+    assert struct.unpack_from('<II', y, 96) == (a, b)
+    assert struct.unpack_from('<8I', y, 128) == lanes + rotated
+
+
 def assemble(folder, mingw, kernels, reference):
     programs = {('avx-' if avx else 'sse-') + w: fixtures(w, avx)
                 for w in ('ss', 'sd') for avx in (False, True)}
+    programs['registers'] = register_fixture(False)
     programs['sse-vector'] = vector_fixtures(False)
     programs['avx-vector'] = vector_fixtures(True)
     # Positive SHL/SHR and negatives for a live sign, a sparse mask,
@@ -168,13 +206,18 @@ def assemble(folder, mingw, kernels, reference):
                          'mov eax,[r8]', '.endr', '1:']
     programs['guard'] = ['movups xmm3,[rdi+32]', 'movss xmm3,[rdi]', 'addss xmm3,[r8-4]', 'mulss xmm3,[r8]']
     for name, body in programs.items():
-        asm = '.intel_syntax noprefix\n.text\n' + '\n'.join(body) + '\nmov eax,60\nsyscall\n'
-        subprocess.run(['xcrun', 'clang', '--target=x86_64-linux-gnu', '-x', 'assembler', '-c', '-', '-o', 'guest.o'],
-                       input=asm.encode(), cwd=folder, check=True)
-        subprocess.run([mingw / 'llvm-objcopy', '--only-section=.text', '-O', 'binary', 'guest.o', 'guest.bin'],
-                       cwd=folder, check=True)
-        programs[name] = (folder / 'guest.bin').read_bytes()
+        programs[name] = assemble_fixture(folder, mingw, body, wow64=False)
     write_cases(folder, {**programs, **kernels}, reference)
+
+
+def assemble_fixture(folder, mingw, body, *, wow64):
+    cpu, stop = ('i686', 'int 0x2e') if wow64 else ('x86_64', 'syscall')
+    asm = '.intel_syntax noprefix\n.text\n' + '\n'.join(body) + f'\nmov eax,60\n{stop}\n'
+    subprocess.run(['xcrun', 'clang', f'--target={cpu}-linux-gnu', '-x', 'assembler', '-c', '-', '-o', 'guest.o'],
+                   cwd=folder, input=asm, text=True, check=True)
+    subprocess.run([mingw / 'llvm-objcopy', '--only-section=.text', '-O', 'binary', 'guest.o', 'guest.bin'],
+                   cwd=folder, check=True)
+    return (folder / 'guest.bin').read_bytes()
 
 
 def wow_fixture(folder, mingw):
@@ -185,13 +228,8 @@ def wow_fixture(folder, mingw):
             'mov eax,[edi]', '.rept 6', 'shr eax,2', 'and eax,0x1ffff', '.endr', 'mov [esi+32],eax',
             'movups xmm4,[edi+32]', 'pcmpgtb xmm4,xmm1', 'pmovmskb eax,xmm4', 'mov [esi+36],eax',
             'movss xmm5,[edi]', 'addss xmm5,[edi+16]', 'movups [esi+48],xmm5',
-            'add edi,128', 'add esi,256', 'dec ecx', 'jnz 1b', 'mov eax,60', 'int 0x2e']
-    asm = '.intel_syntax noprefix\n.text\n' + '\n'.join(body) + '\n'
-    subprocess.run(['xcrun', 'clang', '--target=i686-linux-gnu', '-x', 'assembler', '-c', '-', '-o', 'fixture.o'],
-                   cwd=folder, input=asm, text=True, check=True)
-    subprocess.run([mingw / 'llvm-objcopy', '-O', 'binary', '--only-section=.text', 'fixture.o', 'fixture.bin'],
-                   cwd=folder, check=True)
-    return (folder / 'fixture.bin').read_bytes()
+            'add edi,128', 'add esi,256', 'dec ecx', 'jnz 1b']
+    return assemble_fixture(folder, mingw, body, wow64=True)
 
 
 def write_cases(folder, programs, reference, text_sizes=None, iterations=1 << 20):
@@ -239,6 +277,10 @@ def check(program, mode, tools, sections):
     assert a[2:] == b[2:], (program, mode, 'different output or FPSR')
     if sections:
         assert a[0] > 0 and b[0] == (a[0] if mode in ('map', 'disk') else 0), (program, mode, a[:2], b[:2])
+    if program == 'registers':
+        for i in range(256):
+            check_registers(b[3][128*i:128*(i+1)], b[3][32768+256*i:32768+256*(i+1)])
+        return
     if program in ('lea-index', 'lea-chain', 'lea-plain'):
         if program == 'lea-chain' and mode == 'on':
             assert b[1] < a[1], (program, mode, 'missing fold', a[1], b[1])
@@ -391,7 +433,9 @@ def main():
         if windows:
             write_cases(folder, kernels, reference, text_sizes, count)
         elif a.wow64:
-            write_cases(folder, {**kernels, 'wow32': wow_fixture(folder, a.mingw_bin.resolve())}, reference)
+            mingw = a.mingw_bin.resolve()
+            registers = assemble_fixture(folder, mingw, register_fixture(True), wow64=True)
+            write_cases(folder, {**kernels, 'wow32': wow_fixture(folder, mingw), 'registers': registers}, reference)
         else:
             assemble(folder, a.mingw_bin.resolve(), kernels, reference)
         tools = folder / 'before', folder / 'after'
@@ -402,11 +446,14 @@ def main():
             label = 'compression' if a.windows_compression else 'decoder'
             print(f'Passed Windows x64 {label} output and FPSR checks.')
             return
+        for mode in ('on', 'off', 'tso', 'smc', 'map'):
+            check('registers', mode, tools, a.check_sections)
         if a.wow64:
+            check('registers', 'noafp', tools, a.check_sections)
             for mode in ('on', 'off', 'noafp', 'tso', 'smc'):
                 check('wow32', mode, tools, False)
             benchmark.run(reference, tools, a.pairs or 1, a.results)
-            print('Passed i686 nonzero guest-window output and FPSR checks.')
+            print('Passed i686 register, nonzero guest-window output and FPSR checks.')
             return
         for prefix in ('sse', 'avx'):
             for width in ('ss', 'sd', 'vector'):
@@ -435,7 +482,7 @@ def main():
         assert len(fault) == 8 and int.from_bytes(fault, 'little') == 16, 'wrong RIP after JIT retry'
         if a.pairs:
             benchmark.run(reference, tools, a.pairs, a.results)
-        print('Passed scalar lane, bitfields, LEA, shuffle, mask, FPSR, branch, SMC, TSO, code map and page fault checks.')
+        print('Passed register, scalar lane, bitfields, LEA, shuffle, mask, FPSR, branch, SMC, TSO, code map and page fault checks.')
 
 
 if __name__ == '__main__':
