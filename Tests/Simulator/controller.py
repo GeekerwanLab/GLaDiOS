@@ -220,6 +220,30 @@ def visible(report,bottom=0,step=None):
     verify(min(w,h)>0 and min(x,y)>=-1 and x+w<=width+1 and y+h<=height-bottom+1,
            ("clipped",last["id"],last["frame"],report["viewport"],bottom))
 
+def check_advanced(name,report,ids):
+    # The 1023 catalog in display order. A lazy row can lack a frame during
+    # a scroll, but each move must still advance by exactly one key.
+    keys=("apicensus arena arena-test background-cpu background-download background-gpu-gate "
+          "background-run background-sound census ctx-frame d3d12 d3d9 desktop-size "
+          "drive-gentle-writes dxmt").split()
+    keys+=["env.BCD_"+k for k in ("AMAZON EA EPIC EPIC_CDN EPIC_CLOUD EPIC_CLOUD_AUTO_UPLOAD "
+          "EPIC_HOST EPIC_HOST_START EPIC_INSTALL EPIC_SERVICES EPIC_SERVICES_DESKTOP "
+          "EPIC_SIGNIN EPIC_TREE GOG GOG_DLC").split()]
+    rows=["settings.all."+k for k in ("search","guide","reset-defaults")]
+    rows+=["settings.all.key."+key for key in keys]
+    path=report["steps"]
+    for i,row in enumerate(rows,1):
+        verify(ids[i]==row,("step",i,"expected",row,"got",ids[i]))
+    inactive=[s["key"] for s in path if not s["active"]]
+    if name=="advanced":
+        verify(not inactive and ids[-1]==rows[-1] and ids[-1] in report["actions"],ids)
+        return
+    stop,touch,wake=path[len(rows)+1:len(rows)+4]
+    visible(report,35,step=stop)
+    verify(inactive==["touch"] and stop["id"]==touch["id"]==wake["id"]==rows[-1],"controller handoff")
+    verify([s["id"] for s in path if s["key"]=="up"]==list(reversed(rows[:-1])),ids)
+    verify(ids[-5:]==["settings.list.all","settings.list.logs"]+["settings.logs.live"]*3,ids)
+
 def check_recommended(name,report,ids):
     prefix="settings.recommended."
     path=report["steps"]
@@ -280,8 +304,8 @@ def main():
     file=Path(sim("get_app_container",device,APP_ID,"data"))/"Library/Caches/IDeckWalk.json"
     args.out.mkdir(mode=0o700,parents=True,exist_ok=False)
     tests=[]
-    def add(name,seed,keys,tab="home",flags="",end=None,section=None,portrait=False):
-        tests.append((name,tab,seed,keys,flags,end,section,portrait))
+    def add(name,seed,keys,tab="home",flags="",end=None,section=None,portrait=False,gap=None):
+        tests.append((name,tab,seed,keys,flags,end,section,portrait,gap))
 
     add("home","home.recent."+GAME,"down",end="home.library")
     add("header","home.continue."+GAME,"up "+"right "*6,end="deck.header.settings")
@@ -332,6 +356,9 @@ def main():
     if args.sections:
         for page in PAGES:
             add("page-"+page,"settings.list."+page,"right "+"down "*10,section=page)
+        # Hold at the controller's repeat rate, hand off to touch, wake and change pages.
+        add("advanced-return","settings.list.all","right "+"down "*32+"wait touch down "+"up "*32+
+            "b down right wait",section="all",gap=120)
         add("recommended-return","settings.list.recommended",
             "right "+"down "*15+"wait a wait down wait down wait b wait "+"up "*15,section="recommended")
         add("recommended-filter","settings.list.recommended","right down down up a right touch down down down",
@@ -351,7 +378,7 @@ def main():
         tests=[t for t in tests if t[0] in wanted]
         verify(len(tests)==len(wanted),"Unrecognized test")
     errors=[]
-    for name,tab,seed,keys,flags,end,section,portrait in tests:
+    for name,tab,seed,keys,flags,end,section,portrait,gap in tests:
         try:
             # Drop only the previous probe's result. Never accept an old file.
             file.unlink(missing_ok=True)
@@ -362,7 +389,7 @@ def main():
                 "-AppleLanguages","("+args.system_language+")","-AppleLocale",
                 {"en":"en_US","zh-Hans":"zh_CN"}[args.system_language],"-BCDOrientation",
                 "portrait" if portrait else "landscape","-DeckWalk",",".join(steps),
-                "-DeckSeed",seed,"-DeckGap","144" if len(steps)>14 else "255",*flags.split())
+                "-DeckSeed",seed,"-DeckGap",str(gap or (144 if len(steps)>14 else 255)),*flags.split())
             until=time.monotonic()+23+len(steps)*.5
             while time.monotonic()<until:
                 if file.exists():
@@ -418,8 +445,8 @@ def main():
                 verify(not path[-1]["cpuWrites"],path)
             elif name=="library":
                 verify(last.startswith("library.game.") and last!=seed and len(set(ids))>=4,ids)
-            elif name=="advanced":
-                verify(last.startswith("settings.all.key.") and len(set(ids))>=30,ids)
+            elif name in ("advanced","advanced-return"):
+                check_advanced(name,report,ids)
             elif name in ("page-recommended","vertical-recommended","recommended-return","recommended-filter","recommended-empty"):
                 check_recommended(name,report,ids)
             elif name=="game-options":
