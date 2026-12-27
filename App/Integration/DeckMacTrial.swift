@@ -586,7 +586,7 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if visible && menuTest {
-            return "本次仅通过 USB 测试启动。请停在主菜单，不要开始游戏或读取存档。可直接点按键以外的空白区域。测试期间不转发存档和成就写入。"
+            return "本次仅通过 USB 测试启动。请停在主菜单，不要开始游戏或读取存档。可直接点按键以外的空白区域。辅助程序不会转发云存档、写入成就或签发游戏会话票据。"
         }
         guard visible, let result = steamResult, result != 0 else { return nil }
         let reason = result == 2 ? "游戏未找到桌面 Steam 客户端。" : "游戏的 Steam 组件初始化失败。"

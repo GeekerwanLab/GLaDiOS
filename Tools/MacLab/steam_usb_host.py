@@ -163,6 +163,8 @@ class Session:
         self.subscriptions = set()
         self.warning_sinks = {}
         self.input = None
+        self.connected = set()
+        self.action_sets = set()
         self.interfaces = {}
         self.apps = {app}
         self.pipe = self.user = self.steam_id = 0
@@ -311,7 +313,25 @@ class Session:
             require(inputs[1] in self.apps, "Unrelated app query refused")
         if name == "SteamAPI_ISteamUGC_GetItemState":
             require(inputs[1] in self.subscriptions, "Unknown Workshop item")
-        if name.startswith("SteamAPI_ISteamInput_Get") and name.endswith("Handle"):
+        if name == "SteamAPI_ISteamInput_ActivateActionSet":
+            require(self.app == 457140 and self.input and self.input == inputs[0],
+                    "Steam Input is not active for this game")
+            device, action = inputs[1:]
+            if not device or not action:
+                return 0, b""
+            require(action in self.action_sets, "Unknown action set")
+            require(device == UINT64 or device in self.connected, "Controller not in this session")
+            # An all-controllers request only applies to devices already
+            # observed by this guest and still connected to this client.
+            # Do not pass a wildcard or a stale handle to the desktop.
+            observed = self.connected if device == UINT64 else {device}
+            if observed:
+                current = set(self.controller_list(self.input))
+                self.connected.intersection_update(current)
+                for live in sorted(observed & self.connected):
+                    self.invoke(name, None, [PTR, U64, U64], self.input, live, action)
+            return 0, b""
+        elif name.startswith("SteamAPI_ISteamInput_Get") and name.endswith("Handle"):
             require(0 < len(inputs[1]) <= 255, "Invalid action name")
         if name == "SteamAPI_ISteamUserStats_RequestGlobalStats":
             require(0 <= inputs[1] <= 60, "Invalid global history window")
@@ -342,8 +362,16 @@ class Session:
         value = self.invoke(name, TYPES[result], [TYPES[t] for t in sig], *inputs)
         if name == "SteamAPI_ISteamInput_Init" and value:
             self.input = inputs[0]
+            self.connected.clear()
+            self.action_sets.clear()
+        if (self.app == 457140 and name == "SteamAPI_ISteamInput_GetActionSetHandle" and
+                value and self.input == inputs[0]):
+            require(len(self.action_sets) < 256 or value in self.action_sets)
+            self.action_sets.add(value)
         if name == "SteamAPI_ISteamInput_Shutdown" and value:
             self.input = None
+            self.connected.clear()
+            self.action_sets.clear()
         if name == "SteamAPI_ISteamUGC_ReleaseQueryUGCRequest" and value:
             self.queries.pop(inputs[1], None)
         if name in INITIALIZERS and value:
@@ -398,6 +426,12 @@ class Session:
         self.outstanding = (handle, kind, size)
         return True
 
+    def controller_list(self, obj):
+        handles = (U64 * 16)()
+        count = self.invoke("SteamAPI_ISteamInput_GetConnectedControllers", I32, [PTR, PTR], obj, handles)
+        require(0 <= count <= len(handles))
+        return handles[:count]
+
     def buffered(self, name, args, data):
         ref, index, size, expected = args
         if name == "SteamAPI_ManualDispatch_GetNextCallback":
@@ -431,6 +465,13 @@ class Session:
             return True, b"\0" + buf.raw
         obj = self.lookup(name, ref)
         require(not expected)
+        if name == "SteamAPI_ISteamUser_UserHasLicenseForApp":
+            require(not data and self.app == 457140 and self.verified and self.initialized)
+            require(index and index == self.steam_id and size in self.apps, "Unrelated license query refused")
+            require(obj == self.interface("User"), "Unrecognized user interface")
+            result = self.invoke(name, I32, [PTR, U64, U32], obj, index, size)
+            require(result in (0, 1, 2), "Unexpected SDK license result")
+            return result, b""
         if name.endswith("_SetWarningMessageHook"):
             require(index in (0, 1) and not size and not data)
             # A paired Mac never runs an iPad code pointer. Do not convert
@@ -441,10 +482,10 @@ class Session:
             return 0, b""
         if name == "SteamAPI_ISteamInput_GetConnectedControllers":
             require(not (index or size or data))
-            handles = (U64 * 16)()
-            count = self.invoke(name, I32, [PTR, PTR], obj, handles)
-            require(0 <= count <= 16)
-            return count, bytes(handles)[:8 * count]
+            handles = self.controller_list(obj)
+            if self.app == 457140 and self.input == obj:
+                self.connected = {h for h in handles if h not in (0, UINT64)}
+            return len(handles), struct.pack(f"<{len(handles)}Q", *handles)
         if name == "SteamAPI_ISteamUGC_GetSubscribedItems":
             require(not (size or data) and 0 <= index <= MAX_DATA // 8)
             # The game can pass a zero-length array. Keep a non-null
@@ -535,6 +576,8 @@ class Session:
             self.invoke("SteamAPI_ISteamUGC_ReleaseQueryUGCRequest", BOOL, [PTR, U64], obj, handle)
         self.queries.clear()
         self.subscriptions.clear()
+        self.connected.clear()
+        self.action_sets.clear()
         if self.input:
             self.invoke("SteamAPI_ISteamInput_Shutdown", BOOL, [PTR], self.input)
             self.input = None
