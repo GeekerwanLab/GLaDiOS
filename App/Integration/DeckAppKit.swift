@@ -109,13 +109,22 @@ enum DeckAppKit {
             contentView.viewDidMoveToWindow()
             if contentView.acceptsFirstResponder { surface.becomeFirstResponder() }
             contentView.needsDisplay = true
-            NotificationCenter.default.addObserver(self, selector: #selector(deactivate),
-                name: UIScene.willDeactivateNotification, object: surface.window?.windowScene)
+
+            // Another window in the same scene can become key while the surface stays first responder.
+            guard let window = surface.window else { return }
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(deactivate),
+                name: UIWindow.didResignKeyNotification, object: window)
+            if let scene = window.windowScene {
+                center.addObserver(self, selector: #selector(deactivate),
+                    name: UIScene.willDeactivateNotification, object: scene)
+            }
         }
 
         @objc private func deactivate() { surface.releaseInput() }
 
         override func viewWillDisappear(_ animated: Bool) {
+            NotificationCenter.default.removeObserver(self, name: UIWindow.didResignKeyNotification, object: nil)
             NotificationCenter.default.removeObserver(self, name: UIScene.willDeactivateNotification, object: nil)
             surface.releaseInput()
             super.viewWillDisappear(animated)
@@ -233,7 +242,7 @@ enum DeckAppKit {
         }
 
         private func endDrag() {
-            if let point = input.drag, let event = input.pointer(.leftMouseUp, point: point) { send(event) }
+            if let event = input.endDrag() { send(event) }
         }
 
         @objc private func hover(_ gesture: UIHoverGestureRecognizer) {

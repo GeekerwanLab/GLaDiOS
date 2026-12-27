@@ -101,6 +101,7 @@ final class MacInputTests: XCTestCase {
         let release = input.releaseAll()
         XCTAssertEqual(release.map(\.type), [.leftMouseUp, .keyUp, .keyUp])
         XCTAssertEqual(release[0].locationInWindow, target)
+        XCTAssertEqual(release[0].clickCount, 2)
         XCTAssertEqual(release.dropFirst().map(\.keyCode), [13, 124])
         XCTAssertTrue(input.releaseAll().isEmpty)
         XCTAssertNil(press(26, down: false))
@@ -109,6 +110,21 @@ final class MacInputTests: XCTestCase {
         XCTAssertEqual(press(26)?.isARepeat, false)
         XCTAssertEqual(press(26, down: false)?.type, .keyUp)
         XCTAssertTrue(input.releaseAll().isEmpty)
+    }
+
+    func testCancelledDragReleasesOnlyMouseAndPreservesClickCount() {
+        var input = DeckMacInput()
+        let edge = CGPoint(x: 320, y: 0)
+        _ = input.key(26, down: true, characters: "w", unmodified: "w", flags: [])
+        _ = input.pointer(.leftMouseDown, point: .zero, clicks: 2)
+        _ = input.pointer(.leftMouseDragged, point: edge, clicks: 2)
+        XCTAssertEqual(input.endDrag(), DeckMacEvent(type: .leftMouseUp, locationInWindow: edge, clickCount: 2))
+        XCTAssertNil(input.endDrag())
+        XCTAssertNil(input.pointer(.leftMouseUp, point: .zero))
+        XCTAssertEqual(input.pointer(.leftMouseDown, point: .zero)?.clickCount, 1)
+        let release = input.releaseAll()
+        XCTAssertEqual(release.map(\.type), [.leftMouseUp, .keyUp])
+        XCTAssertEqual(release.first?.clickCount, 1)
     }
 
     func testVirtualKeysHaveNoCollisions() {
