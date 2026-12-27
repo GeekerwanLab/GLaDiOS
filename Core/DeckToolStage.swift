@@ -13,6 +13,8 @@ final class DeckToolStage {
     private let parent: Int32
     private let folder: Int32
     private(set) var last: DeckToolResult?
+    // A close request can observe a new status before the next poll publishes it.
+    private var latest: DeckToolResult?
     private var emptySince: Date?
     private var closing = false
     var relative: String { directory + "/" + Self.host }
@@ -53,7 +55,10 @@ final class DeckToolStage {
     /// One close request per tap. When the main process has already exited,
     /// the existing Wine keyboard shortcut can still reach a child dialog.
     func requestClose() -> Bool {
-        guard result()?.state == .running else { return false }
+        guard let status = readStatus(), status.state == .running else { return false }
+        // Keep the close prompt visible even before the first running poll.
+        // Leave all other state changes for pollTool to announce.
+        last = status
         do { try create("close", Data()); return true }
         catch { return false }
     }
@@ -69,15 +74,22 @@ final class DeckToolStage {
     }
 
     func result() -> DeckToolResult? {
+        last = readStatus()
+        return last
+    }
+
+    private func readStatus() -> DeckToolResult? {
+        // The single-use host stops reporting after its terminal status.
+        if let latest, latest.finished { return latest }
         let fd = openat(folder, "status", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
-        guard fd >= 0 else { return last }
+        guard fd >= 0 else { return latest }
         defer { close(fd) }
-        guard let stamp = try? DeckFileStamp.read(fd), stamp.size == 12 else { return last }
+        guard let stamp = try? DeckFileStamp.read(fd), stamp.size == 12 else { return latest }
         var bytes = [UInt8](repeating: 0, count: 12)
         if Darwin.read(fd, &bytes, 12) == 12, let result = DeckToolResult(Data(bytes)) {
-            last = result
+            latest = result
         }
-        return last
+        return latest
     }
 
     /// Some Wine versions do not implement job accounting. In either case
