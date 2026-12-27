@@ -88,9 +88,18 @@ class BuildInputTests(unittest.TestCase):
                          ['--source-fex', folder, '--mac-steam-usb', '--windows-kit'],
                          ['--standard-fex', folder, '--mac-steam-usb', '--windows-kit'],
                          ['--source-fex', folder, '--template-fex'], ['--standard-fex', folder, '--template-fex'],
+                         ['--fex-apple-tune'], ['--template-fex', '--fex-apple-tune'],
+                         ['--source-fex', folder, '--fex-apple-tune'],
+                         ['--research-fex', folder, '--variant', 'scalar', '--fex-apple-tune'],
+                         ['--standard-fex', folder, '--fex-apple-tune=native'],
                          ['--research-fex', folder], ['--variant', 'scalar'],
                          ['--variant', 'scalar-rip', '--standard-fex', folder],
                          ['--research-fex', folder, '--variant', 'standard'],
+                         ['--variant', 'vector'],
+                         ['--variant', 'wow64-absolute'],
+                         ['--research-fex', folder, '--variant', 'vector-rip'],
+                         ['--research-fex', folder, '--variant', 'vector', '--standard-fex', folder],
+                         ['--research-fex', folder, '--variant', 'wow64-absolute', '--template-fex'],
                          ['--research-fex', folder, '--variant', 'scalar', '--source-fex', folder],
                          ['--research-fex', folder, '--variant', 'scalar', '--standard-fex', folder],
                          ['--research-fex', folder, '--variant', 'scalar-rip', '--template-fex'],
@@ -130,19 +139,20 @@ class BuildInputTests(unittest.TestCase):
             with patch.object(sys, 'argv', [*args, '--source-fex', 'checkout']):
                 device.main()
                 kit.assert_called_once_with(Path('checkout'))
-            kit.reset_mock()
-            with patch.object(sys, 'argv', [*args, '--standard-fex', 'checkout']):
-                device.main()
-                kit.assert_called_once_with(Path('checkout'), standard=True)
-            for variant in ('scalar', 'scalar-rip'):
+            for extra in ([], ['--fex-apple-tune']):
+                kit.reset_mock()
+                with patch.object(sys, 'argv', [*args, '--standard-fex', 'checkout', *extra]):
+                    device.main()
+                    kit.assert_called_once_with(Path('checkout'), standard=True, apple_tune=bool(extra))
+            for variant in device.translator.research_variants():
                 kit.reset_mock()
                 with patch.object(sys, 'argv', [*args, '--research-fex', 'checkout', '--variant', variant]):
                     device.main()
                     kit.assert_called_once_with(Path('checkout'), research=variant)
 
     def test_mac_steam_usb_remains_independent_of_local_fex_selection(self):
-        selections = [('--source-fex', {}), ('--standard-fex', {'standard': True}),
-                      ('--research-fex', {'research': 'scalar'}), ('--research-fex', {'research': 'scalar-rip'})]
+        selections = [('--source-fex', {}), ('--standard-fex', {'standard': True, 'apple_tune': False}),
+                      *(('--research-fex', {'research': name}) for name in device.translator.research_variants())]
         for flag, kwargs in selections:
             with self.subTest(flag=flag, options=kwargs), tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
                 args = ['device.py', flag, 'checkout', '--offline', '--mac-steam-usb',

@@ -6,6 +6,28 @@ import SwiftUI
 private extension DeckOffer {
     var focusKey:String { "store.game."+String(id) }
 }
+
+// A pull belongs to the scroll view for one submission. Keep that view
+// stable as its contents update loading, layout and controller focus.
+private struct StoreRefresh:ViewModifier {
+    let revision:Int
+    nonisolated let action:@Sendable () async -> Void
+
+    private struct Pull:View,Equatable {
+        let content:StoreRefresh.Content
+        let refresh:StoreRefresh
+        nonisolated static func == (a:Self,b:Self)->Bool { a.refresh.revision==b.refresh.revision }
+        var body:some View {
+            ScrollView { content }
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable(action:refresh.action)
+        }
+    }
+    func body(content:Content)->some View {
+        Pull(content:content,refresh:self).equatable()
+    }
+}
+
 struct DeckStore: View {
     let searchRequest: Int
     @EnvironmentObject private var store: BCDStore
@@ -44,16 +66,13 @@ struct DeckStore: View {
 
     var body:some View {
         ScrollViewReader { reader in
-            ScrollView {
-                VStack(alignment:.leading,spacing:m.compact ? 10 : 17) {
-                    heading.id("store.top")
-                    bar
-                    content
-                    footer
-                }.padding(.horizontal,m.margin).padding(.top,m.compact ? 7 : 16).padding(.bottom,32)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable { await fetch(revision,true) }
+            VStack(alignment:.leading,spacing:m.compact ? 10 : 17) {
+                heading.id("store.top")
+                bar
+                content
+                footer
+            }.padding(.horizontal,m.margin).padding(.top,m.compact ? 7 : 16).padding(.bottom,32)
+            .modifier(StoreRefresh(revision:revision) { [revision] in await fetch(revision,true) })
             .onScrollPhaseChange { _,phase in if phase == .interacting { focus.touched() } }
             .onChange(of:searchRequest) { _,_ in
                 reader.scrollTo("store.top",anchor:.top)

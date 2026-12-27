@@ -87,6 +87,10 @@ struct LogStore {
                         module: String = "") throws -> DeckTuneSearch {
         unsetenv("MADEIRA_CFG_GAME")
         let layer = AutoTune.exportLayer(for: record)
+        if fexBuild?.hasPrefix("research-") == true || fexBuild == "standard-apple-m1" {
+            precondition(fex == nil && DeckTuneFEX.allCases.allSatisfy { layer[$0.key] == nil })
+            precondition(!layer.keys.contains(where: { $0.uppercased().hasPrefix("ENV.GLADIOS_FEX_") }))
+        }
         for option in DeckTuneOption.allCases {
             precondition((layer[option.key] == option.value) == expects.contains(option), option.line)
         }

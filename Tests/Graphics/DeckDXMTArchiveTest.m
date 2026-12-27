@@ -1052,6 +1052,7 @@ static ChildMetrics spawn_child(const char *self_exe, const char *mode_flag,
   }
 
   printf("  [%s] %s", mode_flag, buf);
+  fflush(stdout);  /* Keep the child sample if a later assertion aborts the parent. */
   const char *line = strstr(buf, "RESULT ");
   assert(line != NULL);
 
@@ -1331,6 +1332,31 @@ int main(int argc, char **argv) {
                               ? ((double)m4_cold.peak_kb - (double)m4_warm.post_kb) * 100.0 / (double)m4_cold.peak_kb
                               : 0.0;
     double speedup = m4_warm.ms > 0.0 ? m4_cold.ms / m4_warm.ms : 0.0;
+#if TARGET_OS_IPHONE
+    /* On iOS, MTL4Compiler always runs in-process (no XPC MTLCompilerService),
+     * so warm read-only archive reload drops delta phys_footprint by >80%. */
+    if (delta_drop_pct <= 80.0) {
+      fprintf(stderr, "FAIL Test 1 (Metal 4): expected delta drop > 80%%, got %.17g%% "
+                      "(cold_dpeak=%llu KiB, warm_dpost=%llu KiB)\n",
+              delta_drop_pct, (unsigned long long)m4_cold.dpeak_kb, (unsigned long long)m4_warm.dpost_kb);
+      fflush(stderr);
+    }
+    assert(delta_drop_pct > 80.0);
+#else
+    /* On macOS, Metal.framework delegates compilation out-of-process to
+     * MTLCompilerService.xpc (with occasional in-process fallback when XPC is
+     * saturated); strictly assert clean warm footprint < cold compile peak
+     * (matching DeckArchiveTest.m) while logging exact abs & delta reductions. */
+    if (m4_warm.post_kb >= m4_cold.peak_kb || m4_warm.dpost_kb >= m4_cold.dpeak_kb) {
+      fprintf(stderr, "FAIL Test 1 (Metal 4): expected warm_post < cold_peak and warm_dpost < cold_dpeak (KiB), "
+                      "got warm_post=%llu cold_peak=%llu warm_dpost=%llu cold_dpeak=%llu\n",
+              (unsigned long long)m4_warm.post_kb, (unsigned long long)m4_cold.peak_kb,
+              (unsigned long long)m4_warm.dpost_kb, (unsigned long long)m4_cold.dpeak_kb);
+      fflush(stderr);
+    }
+    assert(m4_warm.post_kb < m4_cold.peak_kb);
+    assert(m4_warm.dpost_kb < m4_cold.dpeak_kb);
+#endif
     printf("PASS Test 1 (Metal 4): warm=%llu/%u (100%%, 0 misses), cold=%.2f ms -> warm=%.2f ms (%.2fx), "
            "phys_footprint cold_peak=%llu KB -> warm=%llu KB (abs drop=%.1f%%; delta +%llu -> +%llu KB, drop=%.1f%%), disk=%llu KB\n",
            (unsigned long long)m4_warm.hits, kTotalPso,
@@ -1338,18 +1364,7 @@ int main(int argc, char **argv) {
            (unsigned long long)m4_cold.peak_kb, (unsigned long long)m4_warm.post_kb, abs_drop_pct,
            (unsigned long long)m4_cold.dpeak_kb, (unsigned long long)m4_warm.dpost_kb, delta_drop_pct,
            (unsigned long long)m4_cold.disk_kb);
-#if TARGET_OS_IPHONE
-    /* On iOS, MTL4Compiler always runs in-process (no XPC MTLCompilerService),
-     * so warm read-only archive reload drops delta phys_footprint by >80%. */
-    assert(delta_drop_pct > 80.0);
-#else
-    /* On macOS, Metal.framework delegates compilation out-of-process to
-     * MTLCompilerService.xpc (with occasional in-process fallback when XPC is
-     * saturated); strictly assert clean warm footprint < cold compile peak
-     * (matching DeckArchiveTest.m) while logging exact abs & delta reductions. */
-    assert(m4_warm.post_kb < m4_cold.peak_kb);
-    assert(m4_warm.dpost_kb < m4_cold.dpeak_kb);
-#endif
+    fflush(stdout);
 
     /* Test 2: Metal 3 Fallback E2E (MADEIRA_PSO_ARCHIVE_MTL4=0) */
     printf("=== Test 2: DXMT Metal 3 Fallback Persistent Archive E2E (96 PSOs) ===\n");

@@ -14,6 +14,18 @@ struct DeckAction: View {
     let small:Bool, action:()->Void
     var body:some View { Button(name,action:action) }
 }
+// Observe just the environment action, independently of the scroll content's updates.
+private struct PullProbe:View,Equatable {
+    @Environment(\.refresh) var refresh
+    static var action:RefreshAction?
+    static var updates=0
+    nonisolated static func == (lhs:Self,rhs:Self)->Bool { true }
+    var body:some View {
+        let _=Self.record(refresh)
+        Color.clear
+    }
+    private static func record(_ value:RefreshAction?) { action=value; updates+=1 }
+}
 struct DeckIcon: View {
     let symbol:String, label:String, size:CGFloat, action:()->Void
     var body:some View { Button(label,action:action) }
@@ -87,8 +99,25 @@ extension DeckStore {
         func dismiss() { step { view.web=nil; view.restore() } }
 
         step { Replies.send([1,2]) }
+        guard let pull=PullProbe.action else { print("Missing refresh action"); exit(1) }
+        let before=PullProbe.updates
+        step { Task { await pull() } }
+        expect(view.loading && Replies.pending.count==1,"Pull did not start one refresh")
+        expect(PullProbe.updates==before,"Starting a pull updated its refresh environment")
+        let beforeMove=PullProbe.updates
+        step { f.move(.down) }
+        expect(PullProbe.updates==beforeMove,"Controller input updated the refresh environment")
+        step { Replies.send([2,3]) }
+        expect(!view.loading && view.games.map(\.id)==[2,3],"Pull did not apply its response")
+        expect(!f.hasControl("store.game.1"),"Removed card stayed registered after the pull")
+        point("store.game.3")
+        step { f.press(.a) }
+        expect(view.web == .product(3),"Refreshed content retained the old card action")
+        dismiss()
         point("store.game.2")
         submit("first")
+        step { Task { await pull() } }
+        guard Replies.pending.count==1 else { print("Stale pull started a different query"); exit(1) }
         bound("store.search","Lost selection while waiting")
         step { Replies.send([3,4]) }
         step { f.move(.down) }

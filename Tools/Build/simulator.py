@@ -1,6 +1,7 @@
 """Compile the same GLaDiOS views against local, offline BCD simulator adapters."""
 import argparse, json, os, plistlib, runpy, shutil, subprocess, sys
 from pathlib import Path
+from options import compile_options, fex_profiles
 
 source = Path(__file__).resolve().parents[2]
 root = source.parent
@@ -8,7 +9,7 @@ p = argparse.ArgumentParser()
 p.add_argument('--engine', type=Path, default=root/'work/bcd/r18/native')
 p.add_argument('--out', type=Path, default=root/'work/bcd/r18/private/sim')
 p.add_argument('--incremental', action='store_true',help='For local iterations only. Use a full build after changing shared SwiftUI modifiers.')
-p.add_argument('--fex-profile', choices=['template','standard','experimental','research-scalar','research-scalar-rip'], default='template',
+p.add_argument('--fex-profile', choices=['template', *fex_profiles()[1]], default='template',
                help='Preview the selected settings only. The simulator UI host does not load Wine.')
 opt = p.parse_args()
 engine, out = opt.engine.resolve(), opt.out.resolve()
@@ -253,7 +254,6 @@ info={
 if opt.fex_profile != 'template':
     info['GLaDiOSFEXProfile'] = opt.fex_profile
 info['UISupportedInterfaceOrientations~ipad']=info['UISupportedInterfaceOrientations']+['UIInterfaceOrientationPortraitUpsideDown']
-from options import compile_options
 import game_files
 game_files.documents(info)
 compile_options(dist,app/'ConfigCatalog.generated.swift',preview=True)

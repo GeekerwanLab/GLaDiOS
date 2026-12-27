@@ -66,10 +66,10 @@ class TranslationTests(unittest.TestCase):
 
     def test_research_uses_a_distinct_directory_and_pin_for_each_variant(self):
         manifest, _, _ = self.kit()
-        self.assertEqual(set(fex.RESEARCH_SHA256), {'scalar', 'scalar-rip'})
+        self.assertEqual(set(fex.RESEARCH_SHA256), {'scalar', 'scalar-rip', 'vector', 'wow64-absolute'})
         all_pins = {fex.STANDARD_SHA256, fex.SERIES_SHA256, fex.PREVIOUS_SERIES_SHA256,
                     *fex.RESEARCH_SHA256.values()}
-        self.assertEqual(len(all_pins), 5)
+        self.assertEqual(len(all_pins), 3 + len(fex.RESEARCH_SHA256))
         for variant in ('', '../standard', 'standard', 'other'):
             with self.assertRaises(ValueError):
                 fex.SourceKit(self.root, research=variant)
@@ -80,7 +80,7 @@ class TranslationTests(unittest.TestCase):
 
         base = manifest.parent / 'research'
         locks = {}
-        for i, variant in enumerate(('scalar', 'scalar-rip'), 1):
+        for i, variant in enumerate(fex.research_variants(), 1):
             folder = base / variant
             folder.mkdir(parents=True)
             shutil.copyfile(manifest.parent / 'edit.patch', folder / 'edit.patch')
@@ -97,6 +97,40 @@ class TranslationTests(unittest.TestCase):
             (base / 'scalar' / 'edit.patch').write_bytes(b'wrong source')
             with self.assertRaisesRegex(ValueError, 'SHA-256.*edit.patch'):
                 fex.SourceKit(self.root, research='scalar')
+
+    def test_declarations_and_pe_controls_match_all_targets(self):
+        keys, profiles = fex.options.fex_profiles()
+        shared = {'SCALAR', 'SIMD', 'BITFIELDS'}
+        ec = shared | {'LEA', 'BRANCH_MOVES', 'SETCC'}
+        vector = {'MOVMSKPS', 'BLEND_MASK'}
+        absolute = {'WOW64_ABSOLUTE_LOADS'}
+        expected = {
+            'standard': (ec, shared),
+            'standard-apple-m1': (ec, shared),
+            'experimental': (ec, shared),
+            'research-scalar': (ec, shared),
+            'research-scalar-rip': (ec | {'RIP_LOADS'}, shared),
+            'research-vector': (ec | vector, shared | vector),
+            'research-wow64-absolute': (ec, shared | absolute),
+        }
+        self.assertEqual(set(profiles), set(expected))
+        self.assertEqual(keys, {'env.GLADIOS_FEX_' + n for n in ec | {'RIP_LOADS'} | vector | absolute})
+        for profile, groups in expected.items():
+            default, rows = profiles[profile]
+            self.assertEqual(default, '1' if profile == 'experimental' else '0')
+            for kind, names in zip(('arm64ec', 'wow64'), groups):
+                with self.subTest(profile=profile, kind=kind):
+                    modules = {'GLADIOS_FEX_' + key for key in names}
+                    self.assertEqual({key for key, target in rows.items() if target in ('both', kind)}, modules)
+                    if profile.startswith('research-') or profile == fex.APPLE_TUNE_PROFILE:
+                        data = b''.join(name.encode() + b'\0' for name in sorted(modules))
+                        fex.check_research_controls(profile, kind, data)
+                        for wrong in (data.split(b'\0', 1)[1], data + b'GLADIOS_FEX_UNKNOWN\0'):
+                            with self.assertRaisesRegex(ValueError, 'Unexpected FEX controls'):
+                                fex.check_research_controls(profile, kind, wrong)
+        with patch.object(fex, 'RESEARCH_SHA256', {'scalar': '0' * 64}):
+            with self.assertRaisesRegex(ValueError, 'manifest pins differ'):
+                fex.research_variants()
 
     def test_standard_and_experimental_kits_are_separate(self):
         # A single checkout may contain both kits. Selecting a different
@@ -115,9 +149,17 @@ class TranslationTests(unittest.TestCase):
         with patch.object(fex, 'STANDARD_SHA256', std), patch.object(fex, 'SERIES_SHA256', exp):
             candidate = fex.SourceKit(self.root, standard=True)
             self.assertEqual((candidate.profile, candidate.series_sha256), ('standard', std))
+            tuned = fex.SourceKit(self.root, standard=True, apple_tune=True)
+            self.assertEqual((tuned.profile, tuned.series_sha256), ('standard-apple-m1', std))
+            self.assertEqual(tuned.patches, candidate.patches)
+            for params in ({}, {'research': 'scalar'}):
+                with self.assertRaisesRegex(ValueError, 'standard FEX kit'):
+                    fex.SourceKit(self.root, apple_tune=True, **params)
             trial = fex.SourceKit(self.root)
             self.assertEqual((trial.profile, trial.series_sha256), ('experimental', exp))
             (standard / 'series.json').write_bytes(manifest.read_bytes())
+            with self.assertRaisesRegex(ValueError, 'SHA-256.*series.json'):
+                fex.SourceKit(self.root, standard=True, apple_tune=True)
             with self.assertRaisesRegex(ValueError, 'SHA-256.*series.json'):
                 fex.SourceKit(self.root, standard=True)
             manifest.write_bytes(raw)
@@ -204,11 +246,39 @@ class TranslationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Wine builtin'):
             fex.interface('tool', self.targets[0], 'arm64ec')
 
-    def simulate_build(self, *, bad_export=False, missing_marker=None):
+    @staticmethod
+    def commands(kind):
+        cpu = ' -mcpu=cortex-a78' if kind == 'arm64ec' else ''
+        return [{'output': f'CMakeFiles/FEXCore_object.dir/{i}.obj',
+                 'command': f'clang++ -march=armv8-a+crc{cpu} -mtune=apple-m1 -c {i}.cpp'}
+                for i in range(57)]
+
+    def test_tuning_is_limited_to_the_expected_cores_and_target_flags(self):
+        for kind in fex.MODULES:
+            commands = self.commands(kind)
+            altered = [commands[:-1], commands[:-1] + commands[:1],
+                       commands + [{'output': 'helper.obj', 'command': 'clang -mtune=apple-m1'}]]
+            good = commands[0]['command']
+            cpu = ' -mcpu=cortex-a78'
+            for wrong in (good.replace('apple-m1', 'apple-m4'), good.replace('-mtune=apple-m1', ''),
+                          good.replace('armv8-a+crc', 'armv8.2-a'),
+                          good.replace(cpu, '') if kind == 'arm64ec' else good + cpu):
+                altered.append([dict(commands[0], command=wrong)] + commands[1:])
+            for rows in altered:
+                (self.root / 'compile_commands.json').write_text(json.dumps(rows))
+                with self.assertRaises(ValueError):
+                    fex.check_apple_tune(self.root, kind)
+
+    def simulate_build(self, *, bad_export=False, missing_marker=None, tuned=False):
         def compile_dll(args, *, cwd, env, check):
             kind = args[-1]
+            self.assertEqual(args, ['bash', new_base / 'fex-make.sh', kind])
             self.assertEqual(env['FEX_ARM64EC_BUILD'], str(cwd / 'out'))
             self.assertNotIn('FEX_MTUNE', env)
+            self.assertNotIn('CMAKE_PROJECT_INCLUDE', env)
+            self.assertNotIn('CMAKE_PROJECT_FEX_INCLUDE', env)
+            cache = cwd / 'out/CMakeCache.txt'
+            self.assertEqual(cache.exists(), tuned)
             out = cwd / 'out/Bin'
             out.mkdir(parents=True)
             marker = b'GLaDiOS: scalar fold=' if kind == 'arm64ec' else b'GLaDiOS: WoW64 bitfields='
@@ -216,6 +286,14 @@ class TranslationTests(unittest.TestCase):
                 marker += b'GLaDiOS: branch moves='
             if kind == 'wow64' and missing_marker == kind:
                 marker = b''
+            if tuned:
+                self.assertEqual(cache.read_text(), 'CMAKE_PROJECT_FEX_INCLUDE:STRING=../out/fex-apple.cmake\n')
+                self.assertIn('FEXCore_object PRIVATE -mtune=apple-m1', (cwd / 'out/fex-apple.cmake').read_text())
+                (cwd / 'out/compile_commands.json').write_text(json.dumps(self.commands(kind)))
+                controls = ['SCALAR', 'BITFIELDS', 'SIMD']
+                if kind == 'arm64ec':
+                    controls.extend(['LEA', 'SETCC', 'BRANCH_MOVES'])
+                marker += b''.join(b'GLADIOS_FEX_' + key.encode() + b'\0' for key in controls)
             (out / ('lib' + kind + 'fex.dll')).write_bytes(STUB + marker + kind.encode())
 
         def report(args, **kw):
@@ -231,10 +309,23 @@ class TranslationTests(unittest.TestCase):
         new_base.mkdir()
         digests = {p.name: hashlib.sha256(STUB).hexdigest() for p in self.targets}
         (new_base / 'provenance.json').write_text(json.dumps({'module_sha256': digests}))
-        with patch.multiple(fex, BASE=new_base, host_tools=lambda *a: self.root, source_tree=lambda *a: None), \
+        profile = 'standard-apple-m1' if tuned else 'standard'
+        with patch.multiple(fex, BASE=new_base, host_tools=lambda *a: self.root, source_tree=lambda *a: a[2].mkdir()), \
                 patch.object(subprocess, 'run', side_effect=compile_dll), \
-                patch.object(subprocess, 'check_output', side_effect=report), patch.dict(os.environ, FEX_MTUNE='native'):
-            return fex.stage(self.root, self.app, None, Mock(spec=fex.SourceKit))
+                patch.object(subprocess, 'check_output', side_effect=report), \
+                patch.dict(os.environ, FEX_MTUNE='native', CMAKE_PROJECT_INCLUDE='other', CMAKE_PROJECT_FEX_INCLUDE='other'):
+            return fex.stage(self.root, self.app, None, Mock(spec=fex.SourceKit, profile=profile))
+
+    def test_apple_tune_uses_original_script_and_private_outputs(self):
+        result = self.simulate_build(tuned=True)
+        self.assertEqual(len(result), 3)
+        self.assertEqual(self.targets[0].read_bytes(), self.targets[1].read_bytes())
+
+    def test_incomplete_wow_tuning_preserves_all_templates(self):
+        rows = [self.commands('arm64ec'), self.commands('wow64')[:-1]]
+        with patch.object(self, 'commands', side_effect=rows), self.assertRaisesRegex(ValueError, '57.*wow64'):
+            self.simulate_build(tuned=True)
+        self.assertTrue(all(path.read_bytes() == STUB for path in self.targets))
 
     def test_both_ec_names_and_wow_are_in_the_ipa_checklist(self):
         result = self.simulate_build()

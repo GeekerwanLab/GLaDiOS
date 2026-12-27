@@ -475,6 +475,26 @@ def integrate(read, files, replace, section):
         deckBar = DeckPlayVisibility(fallback: entry.desktop == true || DeckPlayVisibility.global,
                                      override: entry.deckPlayBar)
         activeEntry = entry; current = entry.id;''')
+    # Session saves always start from the current row, including its latest metadata.
+    # Keep explicit saves byte-preserving, even for canonically equivalent renames.
+    model = 'final class LibraryModel: ObservableObject {'
+    replace('Library', model, 'extension LibraryEntry: Equatable {}\n\n' + model)
+    replace('Library', '        if let id = current, var entry = entries.first(where: { $0.id == id }) {',
+            '''        var next = entries
+        if let id = current, let i = next.firstIndex(where: { $0.id == id }) {
+            var entry = next[i]''')
+    replace('Library', '\n            save(entry)\n        }\n    }', '''
+            // Duo Home also uses entries notifications to refresh Auto-tune badges.
+            guard !readOnly, !BCDDuoFeatures.active else { save(entry); return }
+            GameRecommendations.prepare(&entry, new: false)
+            // A player can clear and re-enter a custom label using a different Unicode spelling.
+            if entry == next[i], zip(entry.controls ?? [], next[i].controls ?? []).allSatisfy({
+                ($0.face?.text ?? "").utf8.elementsEqual(($1.face?.text ?? "").utf8)
+            }) { return }
+            next[i] = entry
+            persist(next)
+        }
+    }''')
     replace('Library', '            entry.touchControls = controls.visible\n',
             '            entry.touchControls = controls.visible\n            entry.deckPlayBar = deckBar.override\n')
     replace('Library', '        controls.deckBarRect = .zero',

@@ -12,7 +12,8 @@ extension SessionTrial {
         let supplied = [
             "GLADIOS_FEX_SCALAR": "0", "GLADIOS_FEX_SIMD": "", "GLADIOS_FEX_BITFIELDS": "01",
             "GLADIOS_FEX_LEA": "1", "gladios_fex_Lea": "+0", "gLaDios_fex_setcc": "false",
-            "GLADIOS_FEX_BRANCH_MOVES_EXTRA": "1", "GLADIOS_FEX_RIP_LOADS": "0"
+            "GLADIOS_FEX_BRANCH_MOVES_EXTRA": "1", "GLADIOS_FEX_RIP_LOADS": "0",
+            "GLADIOS_FEX_MOVMSKPS": "1", "GLADIOS_FEX_BLEND_MASK": "", "GLADIOS_FEX_WOW64_ABSOLUTE_LOADS": "01"
         ]
         for (name, value) in supplied { setenv(name, value, 1) }
         DeckFEXOptions.captureInheritedEnvironment()
@@ -24,14 +25,16 @@ extension SessionTrial {
         ]
         let manual = Set(DeckTuneFEX.allCases.map(\.key))
         precondition(manual == standard && standard.isSubset(of: DeckFEXOptions.keys))
-        let research = "env.GLADIOS_FEX_RIP_LOADS"
-        precondition(!manual.contains(research))
+        let research = ["RIP_LOADS", "MOVMSKPS", "BLEND_MASK", "WOW64_ABSOLUTE_LOADS"].map { "env.GLADIOS_FEX_" + $0 }
+        precondition(manual.isDisjoint(with: research))
         let available = DeckTuneLive.fexChoices(entry)!
-        precondition(available.snapshot.settings[research] == nil)
-        var unrelated = entry
-        unrelated.gameConfigText = research + " = invalid"
-        let unknown = DeckTuneLive.fexChoices(unrelated)!
-        precondition(unknown.available == available.available && unknown.snapshot.settings == available.snapshot.settings)
+        for key in research {
+            precondition(available.snapshot.settings[key] == nil)
+            var unrelated = entry
+            unrelated.gameConfigText = key + " = invalid"
+            let unknown = DeckTuneLive.fexChoices(unrelated)!
+            precondition(unknown.available == available.available && unknown.snapshot.settings == available.snapshot.settings)
+        }
         precondition(available.available == [.branchMoves] && available.snapshot.settings[DeckTuneFEX.lea.key] == .on)
         var wow = entry
         wow.bits = 32
@@ -78,8 +81,14 @@ extension SessionTrial {
         fexSeries = String(repeating: "a", count: 64)
         precondition(DeckTuneLive.fexChoices(entry) == nil)
         fexSeries = series
-        fexBuild = "experimental"
-        precondition(DeckTuneLive.fexChoices(entry) == nil)
+        for profile in ["experimental", "standard-apple-m1", "research-scalar", "research-scalar-rip",
+                        "research-vector", "research-wow64-absolute"] {
+            fexBuild = profile
+            precondition(DeckTuneLive.fexChoices(entry) == nil)
+            // Even a matching standard digest cannot authorize a different build.
+            func unexpectedSnapshot() -> DeckTuneFEX.Snapshot? { preconditionFailure("Read research settings") }
+            precondition(DeckTuneFEX.Context(build: profile, series: series, bits: 64, keys: [], snapshot: unexpectedSnapshot()) == nil)
+        }
         fexBuild = "standard"
 
         let global = MadeiraConfig.url!
@@ -102,6 +111,7 @@ extension SessionTrial {
         _ = try file.change(.toggle, expecting: start.revision)
         _ = try session(46, expects: [.submission])
         let before = try session(47, expects: [.submission])
+        try researchTransitions(before)
         try siblingChanges(before)
         let context = DeckTuneLive.fexChoices(entry)!
         precondition(context.available == DeckTuneFEX.allCases)
@@ -141,6 +151,77 @@ extension SessionTrial {
         try editedDuringHandoff(context, state: reverted, receipt: off + "\n" + probe)
         print("PASS: standard-only manual FEX, fresh control, explicit retry, kept wins and receipt conflict")
     }
+
+    // Keep the build identity fixed in this host fixture. Switching the FEX
+    // profile alone must invalidate an approval, not replay it on another kit.
+    // A real change to the global configuration has its own baseline rules.
+    static func researchTransitions(_ initial: DeckTuneSearch) throws {
+        let saved = try Data(contentsOf: file.url)
+        let global = MadeiraConfig.url!
+        let originalBuild = fexBuild, originalSeries = fexSeries
+        let names = ["GLADIOS_FEX_MOVMSKPS", "GLADIOS_FEX_BLEND_MASK", "GLADIOS_FEX_WOW64_ABSOLUTE_LOADS"]
+        DeckFEXOptions.captureInheritedEnvironment()
+        DeckFEXOptions.restoreEnvironment()
+        let initialEnvironment = names.map { DeckFEXOptions.inheritedSetting($0) }
+        defer {
+            fexBuild = originalBuild
+            fexSeries = originalSeries
+            DeckFEXOptions.restoreEnvironment()
+            try? FileManager.default.removeItem(at: global)
+            try! saved.write(to: file.url, options: .atomic)
+        }
+        precondition(!MadeiraConfig.present && !initial.wins.isEmpty)
+        for profile in ["standard-apple-m1", "research-vector", "research-wow64-absolute"] {
+            for approved in [false, true] {
+                fexBuild = originalBuild
+                fexSeries = originalSeries
+                var state = initial
+                if approved {
+                    state.change(.startFEX(.scalar, DeckTuneLive.fexChoices(entry)!))
+                    state.fex?.baseline = initial.reference
+                    state.fex?.activeSiblings = []
+                    state.change(.approveFEX(state.fex!.descriptor))
+                    precondition(state.fex?.approved == true && state.fex?.stage == .trial)
+                } else if !state.hold {
+                    state.change(.hold)
+                }
+                precondition(state.hold)
+                try JSONEncoder().encode(state).write(to: file.url, options: .atomic)
+                fexBuild = profile
+                fexSeries = profile == "standard-apple-m1" ? originalSeries : String(repeating: "b", count: 64)
+                precondition(DeckTuneLive.fexChoices(entry) == nil)
+                let first = try session(48, expects: approved ? [] : [.submission])
+                precondition(first.fex == nil && first.hold && first.wins == initial.wins)
+                precondition(first.reference == initial.reference && first.tried == initial.tried)
+                precondition(first.latest?.result == (approved ? .skipped : .retained))
+                let receipt = try String(contentsOf: LogStore.shared.logFileURL, encoding: .utf8)
+                precondition(!receipt.contains("GLADIOS_FEX_") && !receipt.contains("GLaDiOS: scalar fold="))
+                for name in names { setenv(name, "1", 1) }
+                DeckFEXOptions.restoreEnvironment()
+                for (i, name) in names.enumerated() {
+                    let actual = getenv(name).map { String(cString: $0) }
+                    let prior = initialEnvironment[i]
+                    if prior != "?" { precondition(actual == prior) }
+                }
+                fexBuild = originalBuild
+                fexSeries = originalSeries
+                let restored = try session(48, expects: [.submission])
+                precondition(restored.fex == nil && restored.hold && restored.wins == initial.wins)
+                precondition(restored.tried == initial.tried && restored.reference == initial.reference)
+            }
+        }
+        // Editing even an invisible research key is a real configuration
+        // change and must not be mistaken for an unchanged background.
+        try saved.write(to: file.url, options: .atomic)
+        let before = DeckTuneLive.fexChoices(entry)!
+        try Data("env.GLADIOS_FEX_WOW64_ABSOLUTE_LOADS = 1\n".utf8).write(to: global, options: .atomic)
+        let edited = DeckTuneLive.fexChoices(entry)!
+        precondition(before.available == edited.available && before.snapshot.settings == edited.snapshot.settings)
+        precondition(before.snapshot.background != edited.snapshot.background)
+        let fresh = try session(42, expects: [])
+        precondition(fresh.fex == nil && fresh.wins.isEmpty && fresh.latest?.result == .baseline)
+    }
+
 
     static func siblingChanges(_ initial: DeckTuneSearch) throws {
         let global = MadeiraConfig.url!
