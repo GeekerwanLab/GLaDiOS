@@ -1,4 +1,4 @@
-"""Settings display only. Preserve the engine catalog and update keys verbatim."""
+"""Settings display and override edits. Preserve the engine catalog and update keys verbatim."""
 from pathlib import Path
 import json,plistlib,re
 ROOT=Path(__file__).resolve().parents[2]
@@ -27,6 +27,22 @@ def compile_options(dist,catalog,preview=False):
     print('Localized settings',len(rows),'of',len(keys),'keys,',len(categories),'groups,',len(choices),'distinct choices')
 
 def integrate(read,files,replace,section):
+    # Match parse and resetOverrides: keep the UTF-8 BOM outside the editable lines.
+    replace("MadeiraConfig",'''        var lines = data.split(separator: 0x0A, omittingEmptySubsequences: false).map { line -> Data in
+            line.last == 0x0D ? Data(line.dropLast()) : Data(line)
+        }''','''        let bom = Data([0xef, 0xbb, 0xbf])
+        var out = data.starts(with: bom) ? bom : Data()
+        let body = data.dropFirst(out.count)
+        var lines = body.split(separator: 0x0A, omittingEmptySubsequences: false).map { line -> Data in
+            line.last == 0x0D ? line.dropLast() : line
+        }''')
+    replace("MadeiraConfig",'''        var out = Data(lines.joined(separator: [0x0A]))
+        if !lines.isEmpty { out.append(0x0A) }''','''        out.reserveCapacity(data.count)
+        for line in lines {
+            out.append(line)
+            out.append(0x0A)
+        }''')
+
     unit="BCDSettingsAll"
     def edit(a,b):replace(unit,a,b)
     edit('    @State private var query = ""','''    @State private var query = ""
@@ -90,6 +106,22 @@ def integrate(read,files,replace,section):
         return first + rows
 ''')
     edit('Text(BCDSettingsText.scrub(entry.note))','Text(verbatim:entry.note)')
+    replace('BCDSettingsLive','var schedHints = BCDSchedHints.mode(MadeiraConfig.get(BCDSchedHints.key)).rawValue',
+            'var schedHints = ""')
+    replace('BCDSettingsLive','        var out: [BCDMemoryKey: String] = [:]','''        let config = MadeiraConfig.all()
+        var out: [BCDMemoryKey: String] = [:]''')
+    replace('BCDSettingsLive','Int(MadeiraConfig.get(name) ?? "")','Int(config[name] ?? "")')
+    replace('BCDSettingsLive','''        backgroundGame = Self.minutes(MadeiraConfig.get(BCDLiveKey.backgroundRun))
+        backgroundDownload = Self.minutes(MadeiraConfig.get(BCDLiveKey.backgroundDownload))
+        backgroundSound = MadeiraConfig.get(BCDLiveKey.backgroundSound) == "1"
+        backgroundCPU = BCDBackgroundCPU.rowValue(MadeiraConfig.get(BCDLiveKey.backgroundCPU))''',
+            '''        backgroundGame = Self.minutes(config[BCDLiveKey.backgroundRun])
+        backgroundDownload = Self.minutes(config[BCDLiveKey.backgroundDownload])
+        backgroundSound = config[BCDLiveKey.backgroundSound] == "1"
+        backgroundCPU = BCDBackgroundCPU.rowValue(config[BCDLiveKey.backgroundCPU])
+        schedHints = BCDSchedHints.mode(config[BCDSchedHints.key]).rawValue''')
+    replace('BCDSettingsLive','        MadeiraConfig.set(BCDSchedHints.key, value.isEmpty ? nil : value)',
+            '        guard MadeiraConfig.set(BCDSchedHints.key, value.isEmpty ? nil : value) else { return }')
     for old,localized in {
         'Reset to Defaults':'恢复默认设置',
         'Restore all options on this page, including custom lines, Steam Cloud options and search results you have filtered out? Your games, saves, per-game settings and dedicated memory switches are kept.':'要重置此页的所有选项吗？自定义配置、Steam 云选项和未显示的搜索结果都将重置。游戏、存档、单独的游戏设置和专用内存开关会保留。',
