@@ -387,13 +387,15 @@ def main():
         flags="-DeckMemoryStartup YES -DeckMemoryProfile unknown -ideck.memoryGuide.shownBuild previous")
     add("memory-granted","home.recent."+GAME,"down",end="home.library",
         flags="-DeckMemoryStartup YES -DeckMemoryProfile granted")
-    # Open the directory explicitly. On portrait phones -DeckSection can hide it behind the detail.
-    add("memory-guide","settings.list.memory","right wait a wait down a wait",
+    # Walk from the default directory row so the controller scrolls Memory into view.
+    memory_rows=["settings.list."+key for key in ("accounts","storage","controls","graphics","memory")]
+    open_memory="down "*(len(memory_rows)-1)+"wait right wait a wait "
+    add("memory-guide","current",open_memory+"down a wait",
         flags="-DeckSettings YES -DeckMemoryProfile missing",end="ideck.memory.mac",portrait=True)
     add("memory-game","game.fix.memory","a wait down down a wait",
         flags="-DeckOpenID "+GAME+" -DeckMemoryProfile stripped",end="ideck.memory.windows")
-    add("memory-back","settings.list.memory","right wait a wait down down down a wait b wait",
-        flags="-DeckSettings YES -DeckMemoryProfile unknown",end="settings.memory.memoryGuide")
+    add("memory-back","current",open_memory+"down down down a wait b wait",
+        flags="-DeckSettings YES -DeckMemoryProfile unknown",end="settings.memory.memoryGuide",gap=255)
     add("memory-quick","deck.quick.memory","a wait wait",flags="-DeckQuick YES -DeckMemoryProfile missing",
         end="settings.list.memory")
     add("play-bar","settings.controls.deckBar","a wait a wait down up",section="controls",end="settings.controls.deckBar")
@@ -507,14 +509,20 @@ def main():
             if memory_settings:
                 _,_,width,height=report["viewport"]
                 verify(height>width if name=="memory-guide" else width>height,("orientation",report["viewport"]))
-                start=path[0]
+                events=[s["key"] for s in path]
+                verify(events==["initial",*steps,"settled"],events)
+                verify(ids[:len(memory_rows)]==memory_rows,ids)
+                visible(report,step=path[0])
+                waits=[s for s in path if s["key"]=="wait"]
+                start=waits[0]
                 verify(start["id"]=="settings.list.memory" and start["active"] and start["frame"],start)
                 # On small landscape phones the directory row can extend below the viewport.
                 x,y,w,h=start["frame"]
                 verify(w>0 and h>0 and 0<x+w/2<width and 0<y+h/2<height,
                        ("directory focus",start["frame"],report["viewport"]))
-                stops=[s["id"] for s in path if s["key"]=="wait"]
-                verify(stops[:2]==["settings.memory.memoryGuide","ideck.memory.copy"],ids)
+                verify([s["id"] for s in waits[1:3]]==["settings.memory.memoryGuide","ideck.memory.copy"],ids)
+                for step in waits[1:3]:
+                    visible(report,step=step)
             if section or memory_settings:
                 verify("settings.done" not in report["actions"],report["actions"])
             if name!="cpu-touch":visible(report,35 if name in {"library","sidebar","advanced","collection"} else 0)
