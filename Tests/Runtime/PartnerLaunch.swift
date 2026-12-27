@@ -216,6 +216,9 @@ import Foundation
             let row = DockInstallScripts.results("begin 1\nstart 1 setup\nexit 1 \(code)\nend\n")
             return DockInstallers.pendingUpdate(row, drive: drive, now: t(offset))
         }
+        func confirm(_ offset: Double, running: Bool = true) -> Bool {
+            DockInstallers.canCloseForRestart(drive: drive, running: running, now: t(offset))
+        }
         DockInstallers.sessionPrograms = programs
         DockInstallers.installsOnly = true
         defer {
@@ -225,9 +228,11 @@ import Foundation
             DockInstallers.resetInstallProgress()
         }
         precondition(status(0) == nil && DockInstallers.restartDue(now: t(45)))
+        precondition(confirm(45))
         DockInstallers.resetInstallProgress()
         DockInstallers.runsEAAppInstaller = true
         precondition(status(0, code: 1603) == nil && DockInstallers.restartDue(now: t(45)))
+        precondition(confirm(45))
         DockInstallers.resetInstallProgress()
         precondition(status(0) != nil && DockInstallers.waitingForEA)
         try client(former)
@@ -277,6 +282,27 @@ import Foundation
             precondition(status(45) != nil && !DockInstallers.restartDue(now: t(45)))
             precondition(status(51) != nil && status(52) == nil && DockInstallers.finishedAt == t(44))
             precondition(!DockInstallers.restartDue(now: t(88)) && DockInstallers.restartDue(now: t(89)))
+        }
+
+        // A confirmation inside the HUD's one-second cache window must observe a new write.
+        for replace in [false, true] {
+            DockInstallers.resetInstallProgress()
+            try fm.setAttributes([.modificationDate: time], ofItemAtPath: desktop.path)
+            precondition(status(0) != nil && status(8) == nil && status(45) == nil && status(46) == nil)
+            precondition(DockInstallers.restartDue(now: t(46)) && confirm(46))
+            DockInstallers.allSucceeded = true
+            if replace {
+                try Data([4]).write(to: desktop, options: .atomic)
+                try fm.setAttributes([.modificationDate: time], ofItemAtPath: desktop.path)
+            } else {
+                try overwrite(desktop, at: 46.0625)
+            }
+            precondition(status(46.125) == nil)
+            precondition(confirm(46.125, running: false) && DockInstallers.finishedAt != nil)
+            precondition(!confirm(46.25))
+            precondition(DockInstallers.waitingForEA && DockInstallers.finishedAt == nil && !DockInstallers.allSucceeded)
+            precondition(status(46.25) != nil && status(54.25) == nil)
+            precondition(!confirm(91) && confirm(91.25))
         }
 
         // A preallocated download can advance even when a larger package stays put.

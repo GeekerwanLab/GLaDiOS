@@ -35,6 +35,7 @@ struct DeckEAInstallProgress {
     private var observed: Snapshot?
     private var changed: Date?
     private var checked: Date?
+    var isMonitoring: Bool { observed != nil }
 
     private static func snapshot(_ drive: URL) -> Snapshot {
         let fs = FileManager.default
@@ -87,8 +88,9 @@ struct DeckEAInstallProgress {
     /// The normal registry-flush countdown starts with a stable payload.
     /// A later download or directory change invalidates the offer. Never
     /// report success because an installer stayed quiet for a long time.
-    mutating func pending(drive: URL, now: Date, finishedAt: inout Date?) -> String? {
-        if checked.map({ !(0..<1).contains(now.timeIntervalSince($0)) }) ?? true {
+    mutating func pending(drive: URL, now: Date, finishedAt: inout Date?, confirming: Bool = false) -> String? {
+        // Keep the HUD's one-second throttle. A tap can arrive just after a background write.
+        if confirming || checked.map({ !(0..<1).contains(now.timeIntervalSince($0)) }) ?? true {
             let next = Self.snapshot(drive)
             if next != observed || (checked ?? now) > now {
                 changed = now
