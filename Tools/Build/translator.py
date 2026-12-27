@@ -20,8 +20,9 @@ else:
 
 RUNTIME = Path(__file__).resolve().parents[2] / 'Runtime'
 BASE = RUNTIME / 'Base'
-# Pin just the opt-in, source-only review bundle. The default engine
-# and dependency locks continue to select the regular binary releases.
+# The standard build uses only files in this checkout and the usual 1023
+# archive. The two experimental series must be selected explicitly.
+STANDARD_SHA256 = '0171b87aed0bcb8132a929a9e75e0c181f785f4239396ca73a38261347965235'
 SERIES_SHA256 = '674c283d4e82a92dda8652f50f4e1b5b7f25f42df796abf13f1ecc65cdf1084c'
 # Keep the earlier, independently pinned checkout usable for paired runs.
 PREVIOUS_SERIES_SHA256 = '12c8cbd4b917f55b88b29be381b7bc2b7654cacda1fa8693e1097bf30e07eb46'
@@ -34,10 +35,16 @@ MODULES = {
 class SourceKit:
     """Consume the GLaDiOS 1023 bundle without executing its checkout's build scripts."""
 
-    def __init__(self, checkout):
-        directory = checkout.resolve() / 'GLaDiOS/1023'
-        manifest = directory / 'series.json'
-        raw = self._read(manifest, SERIES_SHA256, PREVIOUS_SERIES_SHA256)
+    def __init__(self, checkout=None):
+        if checkout is None:
+            self.profile = 'standard'
+            directory = RUNTIME / 'Translation'
+            pins = (STANDARD_SHA256,)
+        else:
+            self.profile = 'experimental'
+            directory = checkout.resolve() / 'GLaDiOS/1023'
+            pins = (SERIES_SHA256, PREVIOUS_SERIES_SHA256)
+        raw = self._read(directory / 'series.json', *pins)
         self.series_sha256 = hashlib.sha256(raw).hexdigest()
         data = json.loads(raw)
         if data['format'] != 1 or data['archive'] != fetch_inputs.SOURCE_SHA256:

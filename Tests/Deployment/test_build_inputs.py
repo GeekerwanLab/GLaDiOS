@@ -83,7 +83,8 @@ class BuildInputTests(unittest.TestCase):
     def test_never_replace_outputs_or_use_reserved_tag(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(device.fetch_inputs, 'resolve') as get:
             for args in (['--out', folder], ['--build', '../bad'], ['--build', 'iv'],
-                         ['--frame-probe', '--windows-kit'], ['--pipeline-trial', '--windows-kit']):
+                         ['--frame-probe', '--windows-kit'], ['--pipeline-trial', '--windows-kit'],
+                         ['--source-fex', folder, '--template-fex']):
                 with patch.object(sys, 'argv', ['device.py', *args]), contextlib.redirect_stderr(io.StringIO()):
                     with self.assertRaises(SystemExit) as stop:
                         device.main()
@@ -92,15 +93,30 @@ class BuildInputTests(unittest.TestCase):
 
     def test_fetch_only_avoids_build_tools(self):
         with patch.object(sys, 'argv', ['device.py', '--fetch-only', '--offline']), \
+             patch.object(device.translator, 'SourceKit', wraps=device.translator.SourceKit) as kit, \
              patch.object(device, 'configure') as tools, patch.object(device, 'compile_host') as host, \
              patch.object(device, 'resolve_font') as font, \
              patch.object(device, 'run') as mac_run, \
              patch.object(device.kosmickrisp, 'resolve') as kk, \
              patch.object(device.fetch_inputs, 'resolve', return_value=(1, 2, 3, 4, 5)) as get:
             device.main()
+            kit.assert_called_once_with(None)
             get.assert_called_once_with(device.CACHE, True)
             font.assert_called_once_with(device.CACHE, True, None)
             kk.assert_called_once_with(device.CACHE, True)
             mac_run.assert_called_once()
             tools.assert_not_called()
             host.assert_not_called()
+
+    def test_template_needs_no_source_kit_and_experiments_require_an_explicit_checkout(self):
+        with patch.object(device, 'resolve_font'), patch.object(device, 'run'), \
+             patch.object(device.kosmickrisp, 'resolve'), \
+             patch.object(device.fetch_inputs, 'resolve', return_value=(1, 2, 3, 4, 5)), \
+             patch.object(device.translator, 'SourceKit') as kit:
+            args = ['device.py', '--offline', '--fetch-only']
+            with patch.object(sys, 'argv', [*args, '--template-fex']):
+                device.main()
+                kit.assert_not_called()
+            with patch.object(sys, 'argv', [*args, '--source-fex', 'checkout']):
+                device.main()
+                kit.assert_called_once_with(Path('checkout'))
