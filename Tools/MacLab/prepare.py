@@ -91,7 +91,11 @@ __attribute__((constructor)) static void deckMonitor(void) {
     kit = translation / "AppKit"
     shutil.copy(LAB / "DeckInput.h", kit)
     shutil.copy(LAB / "DeckLaunchEvent.h", kit)
+    # Both standalone hosts use the viewport's touch and quit checks.
+    for name in ("DeckViews.h", "DeckViews.m"):
+        shutil.copy(LAB / "Adapters" / name, kit)
     main = kit / "AppKit.m"
+    change(main, '#import "AppKit.h"', '#import "AppKit.h"\n#import "DeckViews.h"')
     change(main, '#import "TouchControls.h"', '#import "TouchControls.h"\n#import "DeckInput.h"')
     change(main, 'UIPointerInteractionDelegate, AKTouchControlsDelegate>',
            'UIPointerInteractionDelegate, AKTouchControlsDelegate, DeckInputTarget>')
@@ -391,7 +395,6 @@ def configure_bg3(source: Path) -> None:
     change(kit / "Storyboards.m", "    [self viewWillAppear];\n    [self viewDidAppear];",
            "    [self viewWillAppear];\n    [self viewWillLayout];\n    [self viewDidLayout];\n    [self viewDidAppear];")
     main = kit / "AppKit.m"
-    change(main, '#import "AppKit.h"', '#import "AppKit.h"\n#import "DeckViews.h"')
     change(main, "l.frame = _frame; l.delegate", "l.frame = DeckLayerFrame(self); l.delegate")
     change(main, "    _layer.frame = f;", """    _layer.frame = DeckLayerFrame(self);
     if (!CGSizeEqualToSize(oldSize, f.size)) {
@@ -445,7 +448,7 @@ def configure_bg3(source: Path) -> None:
     anchor = '- (void)postEvent:(NSEvent *)e atStart:(BOOL)atStart {'
     change(main, anchor, anchor + '\n    DeckObserveInput(e);')
     change(main, '        _active=NO; [self ak_notify:', '        DeckObserveInput(nil);\n        _active=NO; [self ak_notify:')
-    for name in ("DeckCocoa.m", "DeckMacDisplay.m", "DeckMacWebView.m", "DeckViews.m", "DeckViews.h",
+    for name in ("DeckCocoa.m", "DeckMacDisplay.m", "DeckMacWebView.m",
                  "DeckDesktopEvents.m", "DeckDesktopGL.m", "DeckDisplayLink.m", "DeckDesktopOptions.m", "DeckDesktopAccessibility.m"):
         shutil.copy(LAB / "Adapters" / name, kit)
 
