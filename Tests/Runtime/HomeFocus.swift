@@ -51,7 +51,7 @@ enum BCDTab: String { case home,library,store,downloads }
 }
 @MainActor final class BCDStore: ObservableObject {
     struct Download { let id:String }
-    let downloads=[Download]()
+    let downloads=[Download(id:"pending")]
     let deck=DeckHub()
 }
 @MainActor final class Events {
@@ -93,9 +93,16 @@ struct DeckLibraryShortcut: View {
     @Environment(\.bcdMenu) private var events
     var body:some View { Text("Library").bcdFocusable("home.library"){ events?.library += 1 }.id("home.library") }
 }
-struct DeckDownloadShortcut: View { var body:some View { EmptyView() } }
+struct DeckDownloadShortcut: View {
+    var body:some View { Text("Downloads").bcdFocusable("home.downloads"){}.id("home.downloads") }
+}
 struct DeckWelcome: View {
-    var body:some View { Text("Welcome").bcdFocusable("home.accounts"){} }
+    var body:some View {
+        VStack {
+            Text("Welcome").bcdFocusable("home.accounts"){}
+            Text("Import").bcdFocusable("home.import"){}
+        }
+    }
 }
 typealias BCDGame = Game
 
@@ -113,6 +120,7 @@ typealias BCDGame = Game
             return DeckShellRoute.move(dir,from:id,focus:f,nav:nav,store:store)
         }
         let root=VStack {
+            Text("Search").bcdFocusable("deck.header.search"){}
             DeckHome()
             SampleDetail(events:events)
         }.coordinateSpace(name:BCDFocus.space).environment(\.bcdMenu,events)
@@ -204,6 +212,23 @@ typealias BCDGame = Game
         step { hub.carousel = [] }
         close()
         expect("home-return", f.focused == "home.accounts", "No route on empty home")
+        for id in ["home.details", "home.more", "home.library", "home.downloads", "deck.header.search"] {
+            step { hub.carousel = [a]; hub.favorites = [a]; nav.spotlight = a.id }
+            point(id)
+            expect("home-return", f.hasControl(id), "Missing starting control \(id)")
+            open()
+            step { hub.carousel = []; hub.favorites = [] }
+            close()
+            let expected = id.hasPrefix("home.") ? "home.accounts" : id
+            expect("home-return", f.controllerActive && f.focused == expected && f.hasControl(expected),
+                   "No usable selection after removing the last game from \(id)")
+        }
+        for id in ["home.accounts", "home.import"] {
+            point(id)
+            open()
+            close()
+            expect("home-return", f.focused == id && f.hasControl(id), "Moved valid welcome control \(id)")
+        }
         if failures > 0 { exit(1) }
         print("Home controller focus checks passed")
     }

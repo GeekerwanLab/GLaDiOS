@@ -66,15 +66,19 @@ struct DeckHome: View {
     private func restoreCardFocus() {
         guard focus.controllerActive, focus.ownsRoot("home."), let id=focus.focused else { return }
         let favorite="home.favorites.", recent="home.recent.", primary="home.continue."
-        guard id.hasPrefix(favorite) || id.hasPrefix(recent) || id.hasPrefix(primary) else { return }
-        guard let current=pick else { focus.focused="home.accounts"; return }
+        guard id.hasPrefix("home.") else { return }
+        guard let current=pick else {
+            // The empty page only keeps the two welcome actions.
+            if id != "home.accounts" && id != "home.import" { focus.focused="home.accounts" }
+            return
+        }
         if id.hasPrefix(favorite) {
             guard !hub.favorites.contains(where: { favorite+$0.id == id }) else { return }
             focus.focused=hub.favorites.first.map { favorite+$0.id } ?? "home.library"
         } else if id.hasPrefix(recent) {
             guard !hub.carousel.contains(where: { recent+$0.id == id }) else { return }
             focus.focused=recent+current.id
-        } else if id != primary+current.id {
+        } else if id.hasPrefix(primary) && id != primary+current.id {
             focus.focused=primary+current.id
         }
     }
