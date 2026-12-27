@@ -645,6 +645,38 @@ printf '#import <Foundation/Foundation.h>\n#import <Metal/Metal.h>\n#define DECK
 xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fno-objc-arc -O1 -g \
     -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
     -IRuntime/Graphics -c "$tmp/mtl4_mrc_check.m" -o "$tmp/mtl4_mrc_check.o"
+python3 -B Tests/Graphics/Metal4PE/run.py "$native" --mode asan
+python3 -B Tests/Graphics/Metal4PE/run.py "$native" --mode tsan
+python3 -B - "$native/dxmt/src/winemetal/unix/winemetal_unix.c" "$tmp/mtl4_unix_table.inc" <<'PY'
+from pathlib import Path
+import sys
+unix = Path(sys.argv[1]).read_text()
+tbl_start = unix.index('#define DECK_MTL4_MAX_QUEUES')
+tbl_end = unix.index('/* ---- Cross-package memory pressure notification contract')
+Path(sys.argv[2]).write_text(unix[tbl_start:tbl_end])
+PY
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fno-objc-arc -O1 -g \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -fsanitize=thread -fno-sanitize-recover=all \
+    -IRuntime/Graphics -I"$native/dxmt/src/winemetal" \
+    -DDECK_MTL4_UNIX_TABLE_INC="\"$tmp/mtl4_unix_table.inc\"" \
+    Tests/Graphics/DeckMetal4ConcurrencyTest.m \
+    -framework Foundation -framework Metal -framework MetalFX -o "$tmp/metal4-concurrency-tsan"
+MTL_SHADER_CACHE_DISABLE=1 MTL_DISABLE_SHADER_CACHE=1 \
+    TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" "$tmp/metal4-concurrency-tsan"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O2 \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -IRuntime/Graphics -I"$native/dxmt/src/winemetal" \
+    -DDECK_MTL4_ENABLE_WMT_TRANSLATOR=1 -DDECK_MTL4_ENABLE_METALFX=1 \
+    Tests/Graphics/DeckMetal4CompatTest.m \
+    -framework Foundation -framework Metal -framework MetalFX -framework IOSurface \
+    -o "$tmp/metal4-compat"
+MTL_DEBUG_LAYER=1 "$tmp/metal4-compat"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O2 \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -IRuntime/Graphics Tests/Graphics/DeckMetal4PegaProofTest.m \
+    -framework Foundation -framework Metal -o "$tmp/metal4-pega-proof"
+MTL_DEBUG_LAYER=1 "$tmp/metal4-pega-proof"
 xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O2 -g \
     -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     Tests/Graphics/DeckFrameGenFlowTest.m \

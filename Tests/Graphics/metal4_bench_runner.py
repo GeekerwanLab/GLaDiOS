@@ -175,6 +175,8 @@ def default_suite(fast=False):
              "args": ["--frames", "32", "--draws", "1024", "--depth", "1", "--working-set", "640"]},
             {"id": "W1_d1024_ws1536", "workload": "w1", "variants": ["m3", "m4_op58", "m4_split"],
              "args": ["--frames", "32", "--draws", "1024", "--depth", "1", "--unique-buffers", "1536"]},
+            {"id": "W1_d1024_ws1536_autores", "workload": "w1", "variants": ["m3", "m4_op58", "m4_split"],
+             "args": ["--frames", "16", "--draws", "1024", "--depth", "1", "--unique-buffers", "1536", "--auto-res"]},
             {"id": "W2_d4",    "workload": "w2", "variants": ["m3", "m4_op58", "m4_split"],
              "args": ["--frames", "32", "--depth", "4", "--rounds", "8"]},
             {"id": "W3_cpu_open", "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
@@ -187,6 +189,8 @@ def default_suite(fast=False):
              "args": ["--frames", "16", "--schedule", "cpu_open", "--rounds", "40", "--draws", "4"]},
             {"id": "W3_gpu_busy", "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
              "args": ["--frames", "32", "--schedule", "gpu_busy"]},
+            {"id": "W4_cold", "workload": "w4", "variants": ["m3", "m4_op58", "m4_split"],
+             "args": ["--frames", "16", "--depth", "4", "--rounds", "4", "--cold-ref"]},
             {"id": "W4_sustained", "workload": "w4", "variants": ["m3", "m4_op58"],
              "args": ["--frames", "128", "--depth", "8", "--rounds", "4"]},
             {"id": "W5_blit_burst", "workload": "w5", "variants": ["m3", "m4_op58", "m4_split"],
@@ -199,6 +203,8 @@ def default_suite(fast=False):
          "args": ["--frames", "128", "--draws", "1024", "--depth", "1", "--working-set", "640"]},
         {"id": "W1_d1024_ws1536", "workload": "w1", "variants": ["m3", "m4_op58", "m4_split"],
          "args": ["--frames", "128", "--draws", "1024", "--depth", "1", "--unique-buffers", "1536"]},
+        {"id": "W1_d1024_ws1536_autores", "workload": "w1", "variants": ["m3", "m4_op58", "m4_split"],
+         "args": ["--frames", "128", "--draws", "1024", "--depth", "1", "--unique-buffers", "1536", "--auto-res"]},
         {"id": "W1_d4096", "workload": "w1", "variants": ["m3", "m4_op58", "m4_split"],
          "args": ["--frames", "64", "--draws", "4096", "--depth", "1", "--working-set", "640"]},
         {"id": "W2_d1",    "workload": "w2", "variants": ["m3", "m4_op58", "m4_split"],
@@ -221,6 +227,8 @@ def default_suite(fast=False):
          "args": ["--frames", "256", "--schedule", "gap16_inphase"]},
         {"id": "W3_gap16_out",      "workload": "w3", "variants": ["direct_m3", "g10_guard", "pega_gate"],
          "args": ["--frames", "256", "--schedule", "gap16_outphase"]},
+        {"id": "W4_cold",           "workload": "w4", "variants": ["m3", "m4_op58", "m4_split"],
+         "args": ["--frames", "64", "--depth", "4", "--rounds", "4", "--cold-ref"]},
         {"id": "W4_sustained",      "workload": "w4", "variants": ["m3", "m4_op58", "m4_split"],
          "args": ["--frames", "2048", "--depth", "8", "--rounds", "4"]},
         {"id": "W5_blit_burst",     "workload": "w5", "variants": ["m3", "m4_op58", "m4_split"],
@@ -252,6 +260,8 @@ def main():
     ap.add_argument("--variants", nargs="+", help="filter variants within selected cases (e.g. m3 m4_op58)")
     ap.add_argument("--pega-min-score", type=int, default=None,
                     help="override W3 PEGA cost-model minimum work score (passed as --pega-min-score)")
+    ap.add_argument("--pega-crossover", action="store_true",
+                    help="preset W3 crossover sweep: expand repo into s0/s64/s128 (BENCH_PEGA_MIN_SCORE=0,64,128)")
     ap.add_argument("--wait-quiet", type=float, default=None, metavar="MAX_LOAD",
                     help="wait before cases until 1m host loadavg <= MAX_LOAD (always logged & labeled)")
     ap.add_argument("--wait-quiet-timeout", type=float, default=120.0,
@@ -275,7 +285,15 @@ def main():
     bin_dir = args.out_dir / "bin"
     bin_dir.mkdir()
 
-    arm_specs = args.arm or [f"local={Path(__file__).resolve().parents[2]}"]
+    default_repo = Path(__file__).resolve().parents[2]
+    if args.pega_crossover and not args.arm:
+        arm_specs = [
+            f"s0={default_repo}:BENCH_PEGA_MIN_SCORE=0",
+            f"s64={default_repo}:BENCH_PEGA_MIN_SCORE=64",
+            f"s128={default_repo}:BENCH_PEGA_MIN_SCORE=128",
+        ]
+    else:
+        arm_specs = args.arm or [f"local={default_repo}"]
     arms = []
     arm_meta = []
     seen = set()
@@ -314,6 +332,8 @@ def main():
         })
 
     cases = default_suite(fast=args.validate)
+    if args.pega_crossover and not args.only:
+        args.only = ["W3_cpu_open", "W3_cpu_open_r8", "W3_cpu_open_r16", "W3_cpu_open_heavy", "W3_gpu_busy"]
     if args.only:
         want = set(args.only)
         cases = [c for c in cases if c["id"] in want]
@@ -339,7 +359,7 @@ def main():
         "seq", "case_id", "arm", "arm_env", "workload", "variant", "schedule", "rc", "ok",
         "n", "target", "bad_frames", "gpu_errors", "faulted",
         "m4_done", "m4_timed", "m4_untimed", "raw_fb_stalls", "stalled_frames",
-        "process_ms", "init_ms", "frame0_ms", "loop_ms", "drain_ms",
+        "process_ms", "init_ms", "frame0_ms", "loop_ms", "drain_ms", "peak_rss_kb", "cold_ref",
         "loadavg_before", "loadavg_after", "loadavg_1m", "host_state",
         "cpu_encode_sum_ms", "gpu_sum_ms", "alloc_waits", "alloc_resets",
         "intra_barriers", "queue_barriers",
@@ -352,7 +372,8 @@ def main():
         "n", "target_total", "bad_frames", "gpu_errors",
         "m4_done", "m4_timed", "m4_untimed", "raw_fb_stalls", "stalled_frames",
         "process_ms", "init_p50_ms", "frame0_p50_ms", "frame0_max_ms",
-        "loop_ms", "drain_ms", "cpu_encode_sum_ms", "gpu_sum_ms", "effective_fps",
+        "loop_ms", "drain_ms", "rss_p50_kb", "rss_max_kb", "cold_ref",
+        "cpu_encode_sum_ms", "gpu_sum_ms", "effective_fps",
         "max_loadavg", "contended_procs", "host_state",
         "p50_ms", "p95_ms", "p99_ms", "max_ms", "sum_ms", "over100", "near4s",
         "alloc_waits", "alloc_resets", "intra_barriers", "queue_barriers",
@@ -383,6 +404,7 @@ def main():
                 buckets[(arm_name, var)] = {
                     "arm_env": fmt_env(arm_env),
                     "series": array("d"), "init_ms": array("d"), "frame0_ms": array("d"),
+                    "peak_rss_kb": array("d"), "cold_ref": 0,
                     "procs": 0, "procs_ok": 0, "failed": 0, "timeouts": 0, "faulted": 0,
                     "target_total": 0, "verified_frames": 0,
                     "bad_frames": 0, "gpu_errors": 0,
@@ -462,6 +484,10 @@ def main():
                     b["init_ms"].append(float(meta["init_ms"]))
                 if "frame0_ms" in meta:
                     b["frame0_ms"].append(float(meta["frame0_ms"]))
+                if "peak_rss_kb" in meta:
+                    b["peak_rss_kb"].append(float(meta["peak_rss_kb"]))
+                if "cold_ref" in meta:
+                    b["cold_ref"] = int(meta["cold_ref"])
                 b["loop_ms"] += float(meta.get("loop_ms", 0.0))
                 b["drain_ms"] += float(meta.get("drain_ms", 0.0))
                 b["cpu_encode_sum_ms"] += float(meta.get("cpu_encode_sum_ms", 0.0))
@@ -490,6 +516,7 @@ def main():
                     meta.get("raw_fb_stalls", ""), st_f,
                     f"{proc_ms:.3f}", meta.get("init_ms", ""), meta.get("frame0_ms", ""),
                     meta.get("loop_ms", ""), meta.get("drain_ms", ""),
+                    meta.get("peak_rss_kb", ""), meta.get("cold_ref", ""),
                     f"{load_before:.2f}", f"{load_after:.2f}", f"{load1:.2f}", host_state,
                     meta.get("cpu_encode_sum_ms", ""), meta.get("gpu_sum_ms", ""),
                     meta.get("alloc_waits", ""), meta.get("alloc_resets", ""),
@@ -509,6 +536,7 @@ def main():
                 d = dist_stats(b["series"])
                 di = dist_stats(b["init_ms"])
                 df0 = dist_stats(b["frame0_ms"])
+                drss = dist_stats(b["peak_rss_kb"])
                 eff_fps = b["verified_frames"] / (b["process_ms"] / 1000.0) if b["process_ms"] > 0 else 0.0
                 admit_pct = (100.0 * b["m4_admitted"] / b["candidates"]) if b["candidates"] > 0 else 0.0
                 b_host_state = "quiet" if b["contended_procs"] == 0 else "contended"
@@ -525,6 +553,9 @@ def main():
                     "frame0_p50_ms": round(df0["p50_ms"], 3) if df0["p50_ms"] is not None else None,
                     "frame0_max_ms": round(df0["max_ms"], 3) if df0["max_ms"] is not None else None,
                     "loop_ms": round(b["loop_ms"], 3), "drain_ms": round(b["drain_ms"], 3),
+                    "rss_p50_kb": int(round(drss["p50_ms"])) if drss["p50_ms"] is not None else None,
+                    "rss_max_kb": int(round(drss["max_ms"])) if drss["max_ms"] is not None else None,
+                    "cold_ref": b["cold_ref"],
                     "cpu_encode_sum_ms": round(b["cpu_encode_sum_ms"], 3),
                     "gpu_sum_ms": round(b["gpu_sum_ms"], 3),
                     "effective_fps": round(eff_fps, 2),
@@ -576,18 +607,19 @@ def main():
     }, indent=2) + "\n")
 
     print(f"\n[host] state={suite_host_state.upper()} max_loadavg={peak_load:.2f} threshold={load_threshold:.2f} contended_procs={total_contended}/{total_procs}")
-    print("\n| Case | Arm | Variant | Procs OK | n/target | bad/err | p50 | p95 | p99 | max | >100 | >=3.5s | f0_p50 | loop_ms | drain_ms | proc_ms | eff_fps | cpu_enc | gpu_ms | timed/done | admit% | ibar | load |")
-    print("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    print("\n| Case | Arm | Variant | Procs OK | n/target | bad/err | p50 | p95 | p99 | max | >100 | >=3.5s | init | f0_p50 | loop_ms | drain_ms | proc_ms | eff_fps | cpu_enc | gpu_ms | timed/done | admit% | ibar | rss_kb | load |")
+    print("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for r in all_summary:
         load_tag = f"{r['max_loadavg']:.1f}{'*' if r['contended_procs'] else ''}"
         print(
             f"| {r['case_id']} | {r['arm']} | {r['variant']} | {r['procs_ok']}/{r['procs']} | "
             f"{r['n']}/{r['target_total']} | {r['bad_frames']}/{r['gpu_errors']} | "
             f"{fmt(r['p50_ms'])} | {fmt(r['p95_ms'])} | {fmt(r['p99_ms'])} | {fmt(r['max_ms'])} | "
-            f"{r['over100']} | {r['near4s']} | {fmt(r['frame0_p50_ms'])} | "
+            f"{r['over100']} | {r['near4s']} | {fmt(r['init_p50_ms'], 1)} | {fmt(r['frame0_p50_ms'])} | "
             f"{fmt(r['loop_ms'], 1)} | {fmt(r['drain_ms'], 1)} | {fmt(r['process_ms'], 1)} | "
             f"{fmt(r['effective_fps'], 1)} | {fmt(r['cpu_encode_sum_ms'], 1)} | {fmt(r['gpu_sum_ms'], 1)} | "
-            f"{r['m4_timed']}/{r['m4_done']} | {fmt(r['admit_pct'], 1)}% | {r['intra_barriers']} | {load_tag} |"
+            f"{r['m4_timed']}/{r['m4_done']} | {fmt(r['admit_pct'], 1)}% | {r['intra_barriers']} | "
+            f"{fmt(r['rss_p50_kb'])} | {load_tag} |"
         )
     return int(any_fail != 0)
 

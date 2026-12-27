@@ -27,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #define WINEMETAL_API
@@ -569,9 +570,22 @@ typedef struct BenchReport {
     int unique_bufs;
     int pega_min_score;
     int work_score;
+    int cold_ref;
+    uint64_t peak_rss_kb;
 } BenchReport;
 
+static uint64_t bench_peak_rss_kb(void) {
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) != 0) return 0;
+#if defined(__APPLE__)
+    return (uint64_t)ru.ru_maxrss / 1024u;
+#else
+    return (uint64_t)ru.ru_maxrss;
+#endif
+}
+
 static void emit_report(const BenchReport *r, const double *series, int count, int emit_series) {
+    uint64_t peak_rss_kb = r->peak_rss_kb ? r->peak_rss_kb : bench_peak_rss_kb();
     printf("BENCH_RESULT workload=%s variant=%s schedule=%s n=%d target=%d depth=%d draws=%d "
            "validate=%d mrc=%d bad_frames=%d gpu_errors=%d faulted=%d "
            "m4_done=%llu m4_timed=%llu m4_untimed=%llu raw_fb_stalls=%llu stalled_frames=%d "
@@ -579,7 +593,8 @@ static void emit_report(const BenchReport *r, const double *series, int count, i
            "cpu_encode_sum_ms=%.6f gpu_sum_ms=%.6f alloc_waits=%llu alloc_resets=%llu "
            "candidates=%llu m4_admitted=%llu m3_replayed=%llu precheck_reject=%llu lock_reject=%llu "
            "wasted_prepares=%llu prepare_cancels=%llu intra_barriers=%llu queue_barriers=%llu "
-           "pega_cost_reject=%llu unique_bufs=%d pega_min_score=%d work_score=%d\n",
+           "pega_cost_reject=%llu unique_bufs=%d pega_min_score=%d work_score=%d "
+           "cold_ref=%d peak_rss_kb=%llu\n",
            r->workload, r->variant, r->schedule, r->completed, r->target, r->depth, r->draws,
            r->validate, !DECK_MTL4_ARC, r->bad_frames, r->gpu_errors, r->faulted,
            (unsigned long long)r->m4_done, (unsigned long long)r->m4_timed, (unsigned long long)r->m4_untimed,
@@ -591,7 +606,8 @@ static void emit_report(const BenchReport *r, const double *series, int count, i
            (unsigned long long)r->precheck_reject, (unsigned long long)r->lock_reject,
            (unsigned long long)r->wasted_prepares, (unsigned long long)r->prepare_cancels,
            (unsigned long long)r->intra_barriers, (unsigned long long)r->queue_barriers,
-           (unsigned long long)r->pega_cost_reject, r->unique_bufs, r->pega_min_score, r->work_score);
+           (unsigned long long)r->pega_cost_reject, r->unique_bufs, r->pega_min_score, r->work_score,
+           r->cold_ref, (unsigned long long)peak_rss_kb);
     if (emit_series) {
         for (int b = 0; b < count; b += 64) {
             printf("SERIES %d", b);
@@ -703,7 +719,7 @@ static void build_w1_frame(const W1BuildCtx *ctx, int fidx, int slot,
 
 static int run_w1(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
                   int frames, int draws, int depth, int working_set, int unique_buffers,
-                  int auto_res, int validate, int emit_series, uint64_t proc_start_ns) {
+                  int auto_res, int cold_ref, int validate, int emit_series, uint64_t proc_start_ns) {
     const int is_m3 = !strcmp(variant, "m3");
     const int split_mode = !strcmp(variant, "m4_split");
     assert(is_m3 || !strcmp(variant, "m4_op58") || split_mode);
@@ -741,7 +757,8 @@ static int run_w1(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
         { YES, MTLBlendOperationAdd,             MTLBlendFactorSourceColor,              MTLBlendFactorOneMinusDestinationAlpha, MTLColorWriteMaskAll },
     };
 
-    id<MTLCommandQueue> q3 = [dev newCommandQueue];
+    id<MTLCommandQueue> qRef = [dev newCommandQueue];
+    id<MTLCommandQueue> q3 = cold_ref ? nil : qRef;
     id<MTLRenderPipelineState> psos[16];
     for (int i = 0; i < 16; i++)
         psos[i] = make_rpso(dev, lib, kPsoCfg[i].blend, kPsoCfg[i].op, kPsoCfg[i].sf, kPsoCfg[i].df, kPsoCfg[i].mask);
@@ -824,7 +841,7 @@ static int run_w1(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
         struct WMTRenderPassInfo rpi;
         DeckMTL4WmtSegment segs[2];
         build_w1_frame(&bctx, phase, 0, &rpi, segs);
-        id<MTLCommandBuffer> cb = [q3 commandBuffer];
+        id<MTLCommandBuffer> cb = [qRef commandBuffer];
         encode_wmt_segments_m3(cb, segs, 2);
         [cb commit];
         [cb waitUntilCompleted];
@@ -833,11 +850,17 @@ static int run_w1(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
         assert(ref_cksums[phase] != 0);
         memset(rbs[0].contents, 0, RB_BYTES);
     }
+    if (cold_ref) {
+        DECK_MTL4_LOCAL_RELEASE(qRef);
+        qRef = nil;
+    }
 
-    /* Setup residency set & Metal 4 queue */
+    /* Setup residency set & timed queue (both q3 and q4 equally cold when cold_ref=1) */
     id<MTLResidencySet> rset = nil;
     DeckMTL4Queue *q4 = NULL;
-    if (!is_m3) {
+    if (is_m3) {
+        if (cold_ref) q3 = [dev newCommandQueue];
+    } else {
         if (!auto_res) {
             MTLResidencySetDescriptor *rsd = [[MTLResidencySetDescriptor alloc] init];
             rsd.initialCapacity = (NSUInteger)(working_set * 2 + 64);
@@ -1020,6 +1043,7 @@ static int run_w1(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
     rep.queue_barriers = st.queue_barriers;
     rep.unique_bufs = working_set * 2;
     rep.work_score = draws + 1;
+    rep.cold_ref = cold_ref;
 
     emit_report(&rep, series, completed, emit_series);
 
@@ -1035,7 +1059,7 @@ static int run_w1(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
     free(xbufs); free(tbufs); free(xbuf_h); free(tbuf_h);
     DECK_MTL4_LOCAL_RELEASE(vbuf);
     for (int i = 0; i < 16; i++) DECK_MTL4_LOCAL_RELEASE(psos[i]);
-    DECK_MTL4_LOCAL_RELEASE(q3);
+    if (q3) DECK_MTL4_LOCAL_RELEASE(q3);
 
     return (completed != frames || rep.bad_frames || rep.gpu_errors || rep.faulted) ? 1 : 0;
 }
@@ -1182,7 +1206,7 @@ static uint32_t build_w2_frame(const W2BuildCtx *ctx, int fidx, int slot) {
 
 static int run_w2_or_w4(id<MTLDevice> dev, id<MTLLibrary> lib, const char *workload,
                         const char *variant, int frames, int depth, int rounds,
-                        int round_robin, int validate, int emit_series, uint64_t proc_start_ns) {
+                        int round_robin, int cold_ref, int validate, int emit_series, uint64_t proc_start_ns) {
     const int is_m3 = !strcmp(variant, "m3");
     const int split_mode = !strcmp(variant, "m4_split");
     assert(is_m3 || !strcmp(variant, "m4_op58") || split_mode);
@@ -1193,7 +1217,8 @@ static int run_w2_or_w4(id<MTLDevice> dev, id<MTLLibrary> lib, const char *workl
     if (depth > RING) depth = RING;
 
     const MTLTextureUsage usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-    id<MTLCommandQueue> q3 = [dev newCommandQueue];
+    id<MTLCommandQueue> qRef = [dev newCommandQueue];
+    id<MTLCommandQueue> q3 = cold_ref ? nil : qRef;
     id<MTLRenderPipelineState> rpso = make_rpso(dev, lib, NO, MTLBlendOperationAdd,
                                                 MTLBlendFactorOne, MTLBlendFactorZero, MTLColorWriteMaskAll);
     id<MTLComputePipelineState> cs1 = make_cpso(dev, lib, @"cs_step1");
@@ -1254,7 +1279,7 @@ static int run_w2_or_w4(id<MTLDevice> dev, id<MTLLibrary> lib, const char *workl
     uint64_t ref_cksums[16] = {0};
     for (int phase = 0; phase < 16; phase++) @autoreleasepool {
         uint32_t nseg = build_w2_frame(&w2ctx, phase, 0);
-        id<MTLCommandBuffer> cb = [q3 commandBuffer];
+        id<MTLCommandBuffer> cb = [qRef commandBuffer];
         encode_wmt_segments_m3(cb, segs, nseg);
         [cb commit];
         [cb waitUntilCompleted];
@@ -1263,10 +1288,16 @@ static int run_w2_or_w4(id<MTLDevice> dev, id<MTLLibrary> lib, const char *workl
         assert(ref_cksums[phase] != 0);
         memset(rbs[0].contents, 0, RB_BYTES);
     }
+    if (cold_ref) {
+        DECK_MTL4_LOCAL_RELEASE(qRef);
+        qRef = nil;
+    }
 
     id<MTLResidencySet> rset = nil;
     DeckMTL4Queue *q4 = NULL;
-    if (!is_m3) {
+    if (is_m3) {
+        if (cold_ref) q3 = [dev newCommandQueue];
+    } else {
         MTLResidencySetDescriptor *rsd = [[MTLResidencySetDescriptor alloc] init];
         rsd.initialCapacity = 128;
         NSError *rerr = nil;
@@ -1419,6 +1450,7 @@ static int run_w2_or_w4(id<MTLDevice> dev, id<MTLLibrary> lib, const char *workl
     rep.queue_barriers = st.queue_barriers;
     rep.unique_bufs = 0;
     rep.work_score = rounds * 7 + 1;
+    rep.cold_ref = cold_ref;
 
     emit_report(&rep, series, completed, emit_series);
 
@@ -1435,7 +1467,7 @@ static int run_w2_or_w4(id<MTLDevice> dev, id<MTLLibrary> lib, const char *workl
     DECK_MTL4_LOCAL_RELEASE(xbuf); DECK_MTL4_LOCAL_RELEASE(tbuf);
     DECK_MTL4_LOCAL_RELEASE(smp); DECK_MTL4_LOCAL_RELEASE(cs1);
     DECK_MTL4_LOCAL_RELEASE(cs2); DECK_MTL4_LOCAL_RELEASE(rpso);
-    DECK_MTL4_LOCAL_RELEASE(q3);
+    if (q3) DECK_MTL4_LOCAL_RELEASE(q3);
 
     return (completed != frames || rep.bad_frames || rep.gpu_errors || rep.faulted) ? 1 : 0;
 }
@@ -2085,7 +2117,7 @@ static uint32_t build_w5_frame(const W5BuildCtx *ctx, int fidx, int slot) {
 }
 
 static int run_w5(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
-                  int frames, int depth, int rounds, int validate, int emit_series,
+                  int frames, int depth, int rounds, int cold_ref, int validate, int emit_series,
                   uint64_t proc_start_ns) {
     const int is_m3 = !strcmp(variant, "m3");
     const int split_mode = !strcmp(variant, "m4_split");
@@ -2099,7 +2131,8 @@ static int run_w5(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
     const size_t SUM_U32 = 1024u;
     const size_t SUM_BYTES = SUM_U32 * sizeof(uint32_t);
 
-    id<MTLCommandQueue> q3 = [dev newCommandQueue];
+    id<MTLCommandQueue> qRef = [dev newCommandQueue];
+    id<MTLCommandQueue> q3 = cold_ref ? nil : qRef;
     id<MTLComputePipelineState> cMix = make_cpso(dev, lib, @"cs_burst_mix");
     id<MTLComputePipelineState> cFold = make_cpso(dev, lib, @"cs_burst_fold");
 
@@ -2163,7 +2196,7 @@ static int run_w5(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
     uint64_t ref_cksums[16] = {0};
     for (int phase = 0; phase < 16; phase++) @autoreleasepool {
         uint32_t nseg = build_w5_frame(&w5ctx, phase, 0);
-        id<MTLCommandBuffer> cb = [q3 commandBuffer];
+        id<MTLCommandBuffer> cb = [qRef commandBuffer];
         encode_wmt_segments_m3(cb, segs, nseg);
         [cb commit];
         [cb waitUntilCompleted];
@@ -2172,10 +2205,16 @@ static int run_w5(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
         assert(ref_cksums[phase] != 0);
         memset(rbs[0].contents, 0, SUM_BYTES);
     }
+    if (cold_ref) {
+        DECK_MTL4_LOCAL_RELEASE(qRef);
+        qRef = nil;
+    }
 
     id<MTLResidencySet> rset = nil;
     DeckMTL4Queue *q4 = NULL;
-    if (!is_m3) {
+    if (is_m3) {
+        if (cold_ref) q3 = [dev newCommandQueue];
+    } else {
         MTLResidencySetDescriptor *rsd = [[MTLResidencySetDescriptor alloc] init];
         rsd.initialCapacity = (NSUInteger)(depth * (W5_STREAMS * 4 + 2) + 16);
         NSError *rerr = nil;
@@ -2333,6 +2372,7 @@ static int run_w5(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
     rep.queue_barriers = st.queue_barriers;
     rep.unique_bufs = depth * (W5_STREAMS * 4 + 2);
     rep.work_score = rounds * (W5_STREAMS * 3 + W5_STREAMS * 2) + 3;
+    rep.cold_ref = cold_ref;
 
     emit_report(&rep, series, completed, emit_series);
 
@@ -2354,7 +2394,7 @@ static int run_w5(id<MTLDevice> dev, id<MTLLibrary> lib, const char *variant,
     }
     DECK_MTL4_LOCAL_RELEASE(cFold);
     DECK_MTL4_LOCAL_RELEASE(cMix);
-    DECK_MTL4_LOCAL_RELEASE(q3);
+    if (q3) DECK_MTL4_LOCAL_RELEASE(q3);
 
     return (completed != frames || rep.bad_frames || rep.gpu_errors || rep.faulted) ? 1 : 0;
 }
@@ -2376,6 +2416,7 @@ int main(int argc, char **argv) {
         int pega_min_score_set = 0;
         int auto_res = 0;
         int round_robin = 0;
+        int cold_ref = 0;
         int emit_series = 0;
 
         for (int i = 1; i < argc; i++) {
@@ -2391,6 +2432,7 @@ int main(int argc, char **argv) {
             else if (!strcmp(argv[i], "--pega-min-score") && i + 1 < argc) { pega_min_score = atoi(argv[++i]); pega_min_score_set = 1; }
             else if (!strcmp(argv[i], "--auto-res")) auto_res = 1;
             else if (!strcmp(argv[i], "--round-robin")) round_robin = 1;
+            else if (!strcmp(argv[i], "--cold-ref")) cold_ref = 1;
             else if (!strcmp(argv[i], "--series")) emit_series = 1;
             else {
                 fprintf(stderr, "Unknown arg: %s\n", argv[i]);
@@ -2407,7 +2449,7 @@ int main(int argc, char **argv) {
                             "[--frames N] [--draws D] [--depth K] [--rounds R] "
                             "[--working-set W] [--unique-buffers U] [--pega-min-score S] "
                             "[--schedule cpu_open|gpu_busy|gap16_inphase|gap16_outphase] "
-                            "[--auto-res] [--round-robin] [--series]\n");
+                            "[--auto-res] [--round-robin] [--cold-ref] [--series]\n");
             return 2;
         }
 
@@ -2425,19 +2467,19 @@ int main(int argc, char **argv) {
         int rc = 2;
         if (!strcmp(workload, "w1")) {
             rc = run_w1(dev, lib, variant, frames, draws, depth, working_set, unique_buffers, auto_res,
-                        validate, emit_series, proc_start_ns);
+                        cold_ref, validate, emit_series, proc_start_ns);
         } else if (!strcmp(workload, "w2")) {
             rc = run_w2_or_w4(dev, lib, "w2", variant, frames, depth, rounds >= 0 ? rounds : 8, round_robin,
-                              validate, emit_series, proc_start_ns);
+                              cold_ref, validate, emit_series, proc_start_ns);
         } else if (!strcmp(workload, "w3")) {
             rc = run_w3(dev, lib, variant, schedule, frames, rounds >= 0 ? rounds : 0,
                         draws_set ? draws : 1, pega_min_score, validate, emit_series, proc_start_ns);
         } else if (!strcmp(workload, "w4")) {
             rc = run_w2_or_w4(dev, lib, "w4", variant, frames, depth, rounds >= 0 ? rounds : 4, 1,
-                              validate, emit_series, proc_start_ns);
+                              cold_ref, validate, emit_series, proc_start_ns);
         } else if (!strcmp(workload, "w5")) {
             rc = run_w5(dev, lib, variant, frames, depth, rounds >= 0 ? rounds : 8,
-                        validate, emit_series, proc_start_ns);
+                        cold_ref, validate, emit_series, proc_start_ns);
         } else {
             fprintf(stderr, "Unknown workload: %s\n", workload);
         }
