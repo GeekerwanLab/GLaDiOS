@@ -168,6 +168,31 @@ extension SteamMacCheck {
         precondition(completed == 0 && shared.supply(0, offset: missing, length: 1) == 0)
         precondition(failed.supply(0, offset: missing, length: 1) == 0)
 
+        // Reverse the deadlines. Hold the second chunk until the short
+        // multi-chunk read returns. The longer read must finish that same
+        // download, and a fresh reader must be able to use the stored bytes.
+        let second = UInt64(block.count)
+        let transfers = Attempts()
+        let began = DispatchSemaphore(value: 0)
+        let (held, release) = AsyncStream<Void>.makeStream()
+        let handoff = try DeckMacStream(root: directory, manifest: manifest) { _, _ in
+            await transfers.count()
+            began.signal()
+            for await _ in held {}
+            try Task.checkCancellation()
+            return block
+        }
+        let short = Task.detached {
+            defer { release.finish() }
+            return handoff.supply(1, offset: 0, length: second + 1, deadline: .now() + .milliseconds(500))
+        }
+        precondition(began.wait(timeout: .now() + 3) == .success)
+        let longer = handoff.supply(1, offset: second, length: 1, deadline: .now() + 3)
+        let first = await short.value
+        let downloads = await transfers.calls
+        precondition(first == ETIMEDOUT && longer == 0 && downloads == 1)
+        precondition(failed.supply(1, offset: second, length: 1) == 0)
+
         // After a cold restart, damage at the same logical length must be
         // detected. A failed re-download must leave the chunk unverified.
         let damaged = try FileHandle(forWritingTo: path)
