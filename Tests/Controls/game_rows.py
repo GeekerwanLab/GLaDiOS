@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 GeekerwanLab
+# Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+"""Run a hidden macOS SwiftUI test on the game options of the restored app/Madeira."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def span(src,a,b):
+    i=src.index(a)
+    return src[i:src.index(b,i)]
+
+
+def whole(src,pattern):
+    i=src.index(pattern)
+    return src[i:src.index('\n}',i)+2]+'\n'
+
+
+def focus_source(src):
+    # Keep the action registry, geometry and press handler. Omit platform controllers.
+    f=src[:src.index('import ')]+'import SwiftUI\n'
+    f+=span(src,'enum BCDMove {','enum BCDRailPosition {')
+    f+=span(src,'@MainActor final class BCDFocus:', '    var enabled = true {')
+    f+='    var enabled = true\n    var steer: ((BCDMove) -> Bool)?\n'
+    f+=span(src,'    // MARK: Registration','    // MARK: Controllers')+'}\n'
+    f+=span(src,'private struct DeckFocusPlacement:', '    /// A scroll target for the controller')+'}\n'
+    return f
+
+
+def row_source(src):
+    # Keep the actual focus modifier, toggle actions, and duplicate-value guard.
+    # Use text for the label and in-memory settings for the rest of the game page.
+    s=src[:src.index('import ')]+'import SwiftUI\n'
+    s+='struct BCDGameQuestion: Equatable {}\n'
+    for name in ['struct BCDGameChoice:', 'struct BCDGameChip:', 'enum BCDGameScreen:', 'struct BCDGameSetting:',
+                 'struct BCDGameSettingGroup:', 'struct BCDGameRow:']:
+        s+=whole(src,name)
+    s+='struct BCDGameTuning { var on:Bool; var status:String? }\n'
+    s+='struct BCDGameDetails {\n    var groups:[BCDGameSettingGroup]\n    var tuning:BCDGameTuning?\n'
+    s+=span(src,'    func setting(_ id: String) -> (group:', '\n}')+'\n}\n'
+    s+=span(src,'struct BCDGameRowView: View {','    private var titleText: some View')
+    s+='    private var content: some View { Text(row.id + (row.toggle == true ? " 1" : " 0")).frame(width:210,height:38) }\n}\n'
+    s+='''
+enum Change {case set(String,String), setTuning(Bool)}
+@MainActor final class Sample:ObservableObject {
+    @Published var details=BCDGameDetails(groups:[BCDGameSettingGroup(id:"items",title:"",symbol:"",settings:[
+        BCDGameSetting(id:"external",title:"",kind:.toggle,value:"0"),
+        BCDGameSetting(id:"zero",title:"",kind:.toggle,value:"0"),
+        BCDGameSetting(id:"one",title:"",kind:.toggle,value:"1"),
+        BCDGameSetting(id:"locked",title:"",kind:.toggle,value:"0",locked:"temporary")
+    ])],tuning:BCDGameTuning(on:false))
+    var messages=[String:String]()
+    @Published var enabled=true
+    var writes=[String]()
+    var requests=0
+    func request(_ action:Change) {
+        requests+=1
+'''
+    s+=span(src,'        if case .set(let id, let value) = action {','        // A first install')
+    s+='''
+        switch action {
+        case .set(let id,let value):
+            let i=details.groups[0].settings.firstIndex { $0.id==id }!
+            writes.append(id+"="+value)
+            details.groups[0].settings[i].value=value
+        case .setTuning(let value):
+            writes.append("tuning="+(value ? "1" : "0"))
+            details.tuning?.on=value
+        }
+    }
+}
+struct Rows:View {
+    @ObservedObject var model:Sample
+    @EnvironmentObject private var focus:BCDFocus
+    enum BCDGameOptionsPage { case main, tuning, config }
+    @State private var options:BCDGameOptionsPage? = .tuning
+    private func keepConfigDraft() { preconditionFailure() }
+'''
+    s+=span(src,'    private func showOptions(', '        focus.focused = id ?? BCDGameOptionsList.firstRow')
+    s+='''
+        focus.focused = id ?? "game.panel.row.tuning"
+    }
+    func row(_ setting:BCDGameSetting)->BCDGameRow {
+        let id=setting.id
+        var row=BCDGameRow(id:id,title:setting.title,changed:setting.changed)
+        switch setting.kind {
+'''
+    s+=span(src,'        case .toggle:\n            row.toggle = setting.isOn','        case .text:')
+    s+='''
+        default:preconditionFailure()
+        }
+        return row
+    }
+    var body:some View {
+        VStack {
+            ForEach(model.details.groups[0].settings) { setting in
+                BCDGameRowView(row:row(setting))
+            }
+            if options == .tuning {
+                if let tuning=model.details.tuning { tuningPage(tuning) }
+            } else {
+                BCDGameRowView(row:BCDGameRow(id:"tuning",title:"",chevron:true,run:{
+                    model.writes.append("open")
+                    showOptions(.tuning)
+                }))
+            }
+            BCDGameRowView(row:BCDGameRow(id:"action",title:"",enabled:model.enabled,run:{ model.writes.append("action") }))
+        }
+        .onAppear {
+            focus.setHandlers([(BCDHint(button:.b,title:""),{ showOptions(.main,focusing:"game.panel.row.tuning") })])
+        }
+    }
+'''
+    # Only the initial switch belongs in this probe. Later rows may vary by game.
+    s+=span(src,'    private func tuningPage(_ tuning:', '\n        if ').replace('var rows =','let rows =')
+    s+='''
+        return VStack {
+            ForEach(rows) { BCDGameRowView(row:$0) }
+        }
+    }
+}
+'''
+    return s
+
+
+def check(trace):
+    expected = [
+        "twice-zero zero=1,zero=0 game.panel.row.zero",
+        "twice-one one=0,one=1 game.panel.row.one",
+        "twice-tuning tuning=1,tuning=0 game.panel.row.tuning",
+        "locked  game.panel.row.locked",
+        "unlocked locked=1 game.panel.row.locked",
+        "relocked  game.panel.row.locked",
+        "changed-to-one external=0 game.panel.row.external",
+        "disabled-action  game.panel.row.action",
+        "reenabled-action action game.panel.row.action",
+        "rebuilt-button-action one=0,one=1 game.panel.row.one",
+        "reopened open,tuning=1,open,tuning=0 game.panel.row.tuning",
+    ]
+    if trace.splitlines() != expected:
+        raise AssertionError(trace)
+
+
+def run(app):
+    with tempfile.TemporaryDirectory() as folder:
+        temp = Path(folder)
+        focus, rows, probe = (temp / name for name in ("Focus.swift", "Rows.swift", "probe"))
+        focus.write_text(focus_source((app / "BCDFocus.swift").read_text()))
+        rows.write_text(row_source((app / "BCDGamePage.swift").read_text()))
+        subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-O", "-j", "1", "-num-threads", "1",
+                        "-whole-module-optimization", focus, rows, ROOT / "Core/DeckFocusLayout.swift",
+                        Path(__file__).with_name("GameRows.swift"), "-o", probe], check=True)
+        check(subprocess.check_output([probe], text=True, timeout=30))
+
+
+if __name__ == "__main__":
+    run(Path(sys.argv[1]))
