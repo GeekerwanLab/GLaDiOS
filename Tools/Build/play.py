@@ -199,6 +199,12 @@ def integrate(read, files, replace, section):
     files[controls] = base.split(marker)[0].rstrip() + '\n'
 
     content = 'ContentView'
+    replace(content, '''        let profile = library.steamEntry(game)
+        guard profile.gameConfigText != nil''',
+            '''        let profile = library.steamEntry(game)
+        guard profile.steamLaunchOption != nil ||
+              !profile.arguments.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+              profile.gameConfigText != nil''')
     replace(content, '    @Published var sessionPanel = false',
             '''    // The picker spans the handoff from play to the editor window.
     @Published var deckPicking = false
