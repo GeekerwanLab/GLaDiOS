@@ -53,7 +53,9 @@ struct DeckStickMotion {
     let compensate: Bool
     private(set) var origin: CGPoint
     private var last: CGPoint
-    private var lastTime: TimeInterval
+    private var lastSample: (point: CGPoint, time: TimeInterval)
+    private var pendingDuration: TimeInterval = 0
+    private static let maxSwipeHold = 0.050
     private var velocity = CGPoint.zero
     private var sliding = false
     private(set) var deadline: TimeInterval?
@@ -66,7 +68,7 @@ struct DeckStickMotion {
         self.compensate = compensate
         origin = start
         last = start
-        lastTime = time
+        lastSample = (start, time)
         let size = diameter.isFinite ? max(1, diameter) : 96
         // Resist the very short travel of a shrunk control. Do not grow
         // without bound when a player enlarges the artwork on iPad.
@@ -110,17 +112,42 @@ struct DeckStickMotion {
     }
 
     private mutating func swipe(to point: CGPoint, time: TimeInterval) {
-        guard time > lastTime else { return }
+        let interval = time - lastSample.time
+        guard interval > 0 else { return }
+        // Each endpoint can round by half a timestamp ULP. Allow for both
+        // at the two strict cutoffs without changing the measured duration.
+        let timestampULP = max(time.ulp, lastSample.time.ulp)
         if let deadline, time >= deadline { stop() }
-        let dx = point.x - last.x, dy = point.y - last.y
+        let previous = lastSample.point
+        lastSample = (point, time)
+        // Filtered samples still count towards travel time, even if the
+        // output has expired. Only a gap in samples indicates a pause.
+        let maxFrame = 1.0 / 30
+        let frame = min(interval, maxFrame)
+        if interval > Self.maxSwipeHold + timestampULP {
+            last = previous
+            pendingDuration = 0
+        }
+        var elapsed = pendingDuration + frame
+        var dx = point.x - last.x, dy = point.y - last.y
+        let threshold = 0.6 + 0.12 * Double(tuning.deadZone)
+        // A fresh flick that clears the start threshold on its own should
+        // not be averaged over, or cancelled by, earlier drift.
+        if elapsed > maxFrame + timestampULP, hypot(point.x - previous.x, point.y - previous.y) >= threshold {
+            dx = point.x - previous.x
+            dy = point.y - previous.y
+            elapsed = frame
+        }
         // A stationary finger never becomes a click or a standing turn. Let
         // small movements accumulate against the last accepted point.
         let reversing = velocity.x * dx + velocity.y * dy < 0
-        let threshold = 0.6 + 0.12 * Double(tuning.deadZone)
         let minimum = sliding ? (reversing ? min(threshold, 0.7) : 0.20) : threshold
-        guard hypot(dx, dy) >= minimum else { return }
-        let dt = min(1.0 / 30, max(1.0 / 240, time - lastTime))
-        let speed = Double(tuning.sensitivity) / (100 * 460 * dt)
+        guard hypot(dx, dy) >= minimum else { pendingDuration = elapsed; return }
+        pendingDuration = 0
+        // Bound smoothing and expiry only after selecting the motion window.
+        let duration = max(1.0 / 240, elapsed)
+        let dt = min(maxFrame, duration)
+        let speed = Double(tuning.sensitivity) / (100 * 460 * duration)
         let v = CGPoint(x: dx * speed, y: dy * speed)
         // A time constant, not a number of frames. Do not average through a
         // reversal or keep the tail of a fast flick on the next small motion.
@@ -129,9 +156,8 @@ struct DeckStickMotion {
         velocity.x += (v.x / limit - velocity.x) * mix
         velocity.y += (v.y / limit - velocity.y) * mix
         last = point
-        lastTime = time
         sliding = true
-        deadline = time + min(0.050, max(0.024, dt * 2.1))
+        deadline = time + min(Self.maxSwipeHold, max(0.024, dt * 2.1))
         output = tuning.response(velocity, compensate: compensate)
     }
 
@@ -172,5 +198,18 @@ struct DeckTouchGate<ID: Hashable> {
 
     mutating func finish(_ id: ID) -> Bool {
         accepted.remove(id) != nil
+    }
+}
+
+/// A pending wakeup can recheck a later swipe deadline, but would miss an earlier one.
+struct DeckSwipeStop {
+    private(set) var wakeup: TimeInterval?
+
+    /// Returns true when the one-shot timer needs to be set, replaced or cancelled.
+    mutating func update(deadline: TimeInterval?) -> Bool {
+        guard deadline != wakeup else { return false }
+        if let wakeup, let deadline, wakeup < deadline { return false }
+        wakeup = deadline
+        return true
     }
 }

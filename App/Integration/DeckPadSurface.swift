@@ -69,6 +69,7 @@ final class DeckPadView: UIView {
     private var latched: UUID?
     private var motion: DeckStickMotion?
     private var expiry: Timer?
+    private var stopSchedule = DeckSwipeStop()
     private var previousSize = CGSize.zero
     private var lastRing: CGSize?
     private var trialPan: UIPanGestureRecognizer?
@@ -140,8 +141,7 @@ final class DeckPadView: UIView {
     }
 
     private func rest() {
-        expiry?.invalidate()
-        expiry = nil
+        armStop(nil)
         motion = nil
         lastRing = nil
         config?.changed(.zero, latched != nil)
@@ -199,7 +199,7 @@ final class DeckPadView: UIView {
         motion = next
         if next.swiping || config.follow { ring(next.swiping ? point : next.origin) }
         if next.output != last { publish(owner, next.output) }
-        armStop()
+        armStop(motion?.deadline)
     }
 
     private func publish(_ owner: UUID, _ output: CGPoint) {
@@ -209,8 +209,11 @@ final class DeckPadView: UIView {
 
     /// Only one pending wakeup per swipe. No frame timer while resting and
     /// no delayed sample from a cancelled gesture or a previous layout.
-    private func armStop() {
-        guard expiry == nil, let limit = motion?.deadline else { return }
+    private func armStop(_ deadline: TimeInterval?) {
+        guard stopSchedule.update(deadline: deadline) else { return }
+        expiry?.invalidate()
+        expiry = nil
+        guard let limit = stopSchedule.wakeup else { return }
         let timer = Timer(timeInterval: max(0, limit - ProcessInfo.processInfo.systemUptime),
                           target: self, selector: #selector(checkStop), userInfo: nil, repeats: false)
         expiry = timer
@@ -218,10 +221,11 @@ final class DeckPadView: UIView {
     }
 
     @objc private func checkStop() {
-        expiry = nil
+        // Consume this wakeup before rechecking a possibly extended deadline.
+        armStop(nil)
         guard let owner = owners.values.first else { return }
         if motion?.expire(at: ProcessInfo.processInfo.systemUptime) == true { publish(owner, .zero) }
-        else { armStop() }
+        else { armStop(motion?.deadline) }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { finish(touches, cancelled: false) }
