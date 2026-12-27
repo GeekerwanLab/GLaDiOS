@@ -119,6 +119,10 @@ enum DeckTuneLive {
         state.candidate != nil || !["ok", "found", "baseline"].contains(state.status)
     }
 
+    // The settings catalog can also contain switches for research builds.
+    // Only the reviewed manual options participate in a standard trial.
+    private static let manualKeys = Set(DeckTuneFEX.allCases.map(\.key))
+
     // Mirror WineProcessBridge's newline set and whitespace around the name
     // after "env.". Case aliases block selection but cannot replace an exact
     // environment variable when the module calls getenv.
@@ -132,7 +136,7 @@ enum DeckTuneLive {
                 guard !line.isEmpty, !line.hasPrefix("#"), let eq = line.firstIndex(of: "=") else { continue }
                 let name = line[..<eq].dropFirst(4).trimmingCharacters(in: .whitespaces)
                 let key = "env." + name.uppercased()
-                guard line.prefix(4).lowercased() == "env.", DeckFEXOptions.keys.contains(key) else {
+                guard line.prefix(4).lowercased() == "env.", manualKeys.contains(key) else {
                     other.append(line)
                     continue
                 }
@@ -168,9 +172,9 @@ enum DeckTuneLive {
         let repair = Settings(layer.filter { !blocked.contains(AutoTuneRules.key($0)) }.joined(separator: "\n"))
 
         var result = DeckTuneFEX.Snapshot()
-        for control in DeckFEXOptions.controls {
-            if let value = DeckFEXOptions.inheritedSetting(control.name) {
-                result.settings["env." + control.name] = DeckTuneFEX.Setting(value)
+        for key in manualKeys {
+            if let value = DeckFEXOptions.inheritedSetting(String(key.dropFirst("env.".count))) {
+                result.settings[key] = DeckTuneFEX.Setting(value)
             }
         }
         // applyGame writes the launch entry before AutoTune's temporary layer,
@@ -196,7 +200,7 @@ enum DeckTuneLive {
         #else
         return DeckTuneFEX.Context(build: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String,
                                    series: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXSeries") as? String,
-                                   bits: entry.bits, keys: keys.union(DeckFEXOptions.inheritedKeys),
+                                   bits: entry.bits, keys: keys.union(DeckFEXOptions.inheritedKeys.intersection(manualKeys)),
                                    snapshot: snapshot(entry, state, profile: profile))
         #endif
     }

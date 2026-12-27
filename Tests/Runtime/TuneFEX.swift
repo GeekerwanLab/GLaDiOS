@@ -12,14 +12,26 @@ extension SessionTrial {
         let supplied = [
             "GLADIOS_FEX_SCALAR": "0", "GLADIOS_FEX_SIMD": "", "GLADIOS_FEX_BITFIELDS": "01",
             "GLADIOS_FEX_LEA": "1", "gladios_fex_Lea": "+0", "gLaDios_fex_setcc": "false",
-            "GLADIOS_FEX_BRANCH_MOVES_EXTRA": "1"
+            "GLADIOS_FEX_BRANCH_MOVES_EXTRA": "1", "GLADIOS_FEX_RIP_LOADS": "0"
         ]
         for (name, value) in supplied { setenv(name, value, 1) }
         DeckFEXOptions.captureInheritedEnvironment()
         fexBuild = "standard"
         fexSeries = DeckTuneFEX.reviewedSeries
-        precondition(Set(DeckTuneFEX.allCases.map(\.key)) == DeckFEXOptions.keys)
+        let standard: Set<String> = [
+            "env.GLADIOS_FEX_SCALAR", "env.GLADIOS_FEX_SIMD", "env.GLADIOS_FEX_BITFIELDS",
+            "env.GLADIOS_FEX_LEA", "env.GLADIOS_FEX_BRANCH_MOVES", "env.GLADIOS_FEX_SETCC"
+        ]
+        let manual = Set(DeckTuneFEX.allCases.map(\.key))
+        precondition(manual == standard && standard.isSubset(of: DeckFEXOptions.keys))
+        let research = "env.GLADIOS_FEX_RIP_LOADS"
+        precondition(!manual.contains(research))
         let available = DeckTuneLive.fexChoices(entry)!
+        precondition(available.snapshot.settings[research] == nil)
+        var unrelated = entry
+        unrelated.gameConfigText = research + " = invalid"
+        let unknown = DeckTuneLive.fexChoices(unrelated)!
+        precondition(unknown.available == available.available && unknown.snapshot.settings == available.snapshot.settings)
         precondition(available.available == [.branchMoves] && available.snapshot.settings[DeckTuneFEX.lea.key] == .on)
         var wow = entry
         wow.bits = 32

@@ -64,10 +64,6 @@ class TranslationTests(unittest.TestCase):
         }))
         return manifest, diff, source
 
-    def test_manual_trials_review_the_pinned_standard_series(self):
-        source = Path(__file__).resolve().parents[2] / 'Core/DeckTuneFEX.swift'
-        self.assertIn(f'static let reviewedSeries = "{fex.STANDARD_SHA256}"', source.read_text())
-
     def test_standard_and_experimental_kits_are_separate(self):
         # A single checkout may contain both kits. Selecting a different
         # profile must never fall through to whichever file is present.
@@ -234,3 +230,7 @@ class TranslationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SHA-256'):
             self.simulate_build()
         self.assertEqual(self.targets[0].read_bytes(), STUB)
+
+    def test_manual_trials_review_the_pinned_standard_series(self):
+        source = Path(__file__).resolve().parents[2] / 'Core/DeckTuneFEX.swift'
+        self.assertIn(f'static let reviewedSeries = "{fex.STANDARD_SHA256}"', source.read_text())
