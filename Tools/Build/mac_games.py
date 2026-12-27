@@ -295,6 +295,12 @@ def integrate(replace, read):
                     guard let channel = macChannel, let account,
                           let delay = recovery.delay(for: error, received: downloads[appID]?.progress.doneBytes ?? 0)
                     else { throw error }
+                    // The download stays active during backoff, so clear the rate for the UI and background replay.
+                    if var item = downloads[appID], item.state == .active, item.progress.bytesPerSecond != 0 {
+                        item.progress.bytesPerSecond = 0
+                        downloads[appID] = item
+                        SteamDownloadBackground.shared.progress(item.progress)
+                    }
                     SteamLog.event("[steam-depot] resuming Mac download app=\(appID) delay=\(delay)")
                     try await Task.sleep(nanoseconds: delay * 1_000_000_000)
                     guard sameLibrary(account), downloads[appID]?.state == .active,
