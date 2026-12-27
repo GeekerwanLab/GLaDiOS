@@ -70,6 +70,15 @@ def integrate(read, files, replace, section):
         guard installsOnly, let done = finishedAt else { return false }
         return now.timeIntervalSince(done) >= Double(restartOfferDelay)
     }
+    // A restart alert may outlive its offer. Only a successful EA bootstrap
+    // starts monitoring. An ended session still needs its ordinary restart.
+    static func canCloseForRestart(drive: URL, running: @autoclosure () -> Bool, now: Date = Date()) -> Bool {
+        guard installsOnly, deckEAProgress.isMonitoring, running() else { return true }
+        waitingForEA = deckEAProgress.pending(drive: systemDrive(drive), now: now,
+                                             finishedAt: &finishedAt, confirming: true) != nil
+        if waitingForEA { allSucceeded = false }
+        return restartDue(now: now)
+    }
     static func closingCountdown(now: Date = Date()) -> String {
         guard let done = finishedAt, installsOnly else { return closingWords }
         if restartDue(now: now) { return "安装流程已结束。请关闭并重新打开 GLaDiOS，再启动游戏。" }
@@ -153,11 +162,20 @@ def integrate(read, files, replace, section):
     replace(live, '            if let note = DockInstallers.note { info.notes.append',
             '''            info.installRestartDue = DockInstallers.restartDue()
             if DockInstallers.finishedAt == nil, let note = DockInstallers.note { info.notes.append''')
+    # Both library interfaces can retain a restart dialog while the installer is running.
+    check_restart = '''guard DockInstallers.canCloseForRestart(drive: MadeiraDock.drive,
+                running: wine_process_is_running() != 0 || wineserver_is_running() != 0) else { return }'''
+    replace('BCDLiveStore', '        store.closeForRestart = {',
+            '        store.closeForRestart = {\n            ' + check_restart)
+    close_log = '                    LogStore.shared.log("[session-once] closed by the user for a restart")'
+    replace('ContentView', close_log,
+            '                    ' + check_restart.replace('\n', '\n        ') + '\n' + close_log)
     replace(live, '        case .showDesktop: dock.showDesktop(model)',
             '''        case .restartInstall:
             // A late confirmation must not terminate a new start or a game.
             guard model.current != nil, model.launching, dock.active, !dock.attention,
                   hud.starting?.info.canRestartInstall == true,
+                  DockInstallers.canCloseForRestart(drive: MadeiraDock.drive, running: true),
                   startingInfo().canRestartInstall else { return }
             BCDSessionRecorder.closingOnPurpose()
             exit(0)

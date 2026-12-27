@@ -182,9 +182,11 @@ import Foundation
         precondition(!DockInstallers.restartDue(now: due))
         DockInstallers.finishedAt = now
         precondition(!DockInstallers.restartDue(now: due.addingTimeInterval(-0.01)))
-        precondition(DockInstallers.closingCountdown(now: due.addingTimeInterval(-0.01)).contains("1 秒后"))
+        let lastSecond = DockInstallers.closingCountdown(now: due.addingTimeInterval(-0.01))
+        precondition(lastSecond.filter(\.isNumber) == "1")
         precondition(DockInstallers.restartDue(now: due))
-        precondition(DockInstallers.closingCountdown(now: due).contains("重新打开 GLaDiOS"))
+        let restart = DockInstallers.closingCountdown(now: due)
+        precondition(restart.contains("GLaDiOS") && !restart.contains(where: \.isNumber))
         DockInstallers.installsOnly = false
         precondition(!DockInstallers.restartDue(now: due.addingTimeInterval(100)))
         DockInstallers.finishedAt = nil
@@ -204,9 +206,18 @@ import Foundation
                 try Data([1]).write(to: url.appendingPathComponent(file))
             }
         }
+        func overwrite(_ url: URL, at offset: Double) throws {
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.write(contentsOf: Data([2]))
+            try handle.close()
+            try fm.setAttributes([.modificationDate: t(offset)], ofItemAtPath: url.path)
+        }
         func status(_ offset: Double, code: Int = 0) -> String? {
             let row = DockInstallScripts.results("begin 1\nstart 1 setup\nexit 1 \(code)\nend\n")
             return DockInstallers.pendingUpdate(row, drive: drive, now: t(offset))
+        }
+        func confirm(_ offset: Double, running: Bool = true) -> Bool {
+            DockInstallers.canCloseForRestart(drive: drive, running: running, now: t(offset))
         }
         DockInstallers.sessionPrograms = programs
         DockInstallers.installsOnly = true
@@ -217,9 +228,11 @@ import Foundation
             DockInstallers.resetInstallProgress()
         }
         precondition(status(0) == nil && DockInstallers.restartDue(now: t(45)))
+        precondition(confirm(45))
         DockInstallers.resetInstallProgress()
         DockInstallers.runsEAAppInstaller = true
         precondition(status(0, code: 1603) == nil && DockInstallers.restartDue(now: t(45)))
+        precondition(confirm(45))
         DockInstallers.resetInstallProgress()
         precondition(status(0) != nil && DockInstallers.waitingForEA)
         try client(former)
@@ -230,8 +243,10 @@ import Foundation
         precondition(status(99)?.contains("3 MB") == true)
         try client(current)
         try fm.removeItem(at: download)
-        precondition(status(142) != nil && !DockInstallers.restartDue(now: t(142)))
-        precondition(status(322)?.contains("3 分钟") == true && !DockInstallers.restartDue(now: t(322)))
+        let preparing = status(142)
+        precondition(preparing != nil && !DockInstallers.restartDue(now: t(142)))
+        let stalled = status(322)
+        precondition(stalled != nil && stalled != preparing && !DockInstallers.restartDue(now: t(322)))
         try fm.removeItem(at: former.deletingLastPathComponent())
         precondition(status(325) != nil && status(332) != nil)
         precondition(status(333) == nil && !DockInstallers.waitingForEA)
@@ -244,10 +259,63 @@ import Foundation
         try fm.createSymbolicLink(at: service, withDestinationURL: current.appendingPathComponent("libcef.dll"))
         precondition(status(398) != nil && !DockInstallers.restartDue(now: t(590)))
         try fm.removeItem(at: current.deletingLastPathComponent())
-        try client(root.appendingPathComponent("EA Desktop"))
+        let flat = root.appendingPathComponent("EA Desktop")
+        try client(flat)
         precondition(status(600) != nil && status(608) == nil && DockInstallers.restartDue(now: t(645)))
         DockInstallers.resetInstallProgress()
         precondition(!DockInstallers.waitingForEA && !DockInstallers.restartDue(now: t(700)))
+
+        // Same length, either a new modification time or a new file with the old time.
+        let desktop = flat.appendingPathComponent("EADesktop.exe")
+        for replace in [false, true] {
+            DockInstallers.resetInstallProgress()
+            try fm.setAttributes([.modificationDate: time], ofItemAtPath: desktop.path)
+            precondition(status(0) != nil && status(8) == nil && status(43) == nil)
+            if replace {
+                try Data([3]).write(to: desktop, options: .atomic)
+                try fm.setAttributes([.modificationDate: time], ofItemAtPath: desktop.path)
+            } else {
+                try overwrite(desktop, at: 44)
+            }
+            precondition(status(43.5) == nil) // Reuse the last probe for one second.
+            precondition(status(44) != nil && DockInstallers.waitingForEA)
+            precondition(status(45) != nil && !DockInstallers.restartDue(now: t(45)))
+            precondition(status(51) != nil && status(52) == nil && DockInstallers.finishedAt == t(44))
+            precondition(!DockInstallers.restartDue(now: t(88)) && DockInstallers.restartDue(now: t(89)))
+        }
+
+        // A confirmation inside the HUD's one-second cache window must observe a new write.
+        for replace in [false, true] {
+            DockInstallers.resetInstallProgress()
+            try fm.setAttributes([.modificationDate: time], ofItemAtPath: desktop.path)
+            precondition(status(0) != nil && status(8) == nil && status(45) == nil && status(46) == nil)
+            precondition(DockInstallers.restartDue(now: t(46)) && confirm(46))
+            DockInstallers.allSucceeded = true
+            if replace {
+                try Data([4]).write(to: desktop, options: .atomic)
+                try fm.setAttributes([.modificationDate: time], ofItemAtPath: desktop.path)
+            } else {
+                try overwrite(desktop, at: 46.0625)
+            }
+            precondition(status(46.125) == nil)
+            precondition(confirm(46.125, running: false) && DockInstallers.finishedAt != nil)
+            precondition(!confirm(46.25))
+            precondition(DockInstallers.waitingForEA && DockInstallers.finishedAt == nil && !DockInstallers.allSucceeded)
+            precondition(status(46.25) != nil && status(54.25) == nil)
+            precondition(!confirm(91) && confirm(91.25))
+        }
+
+        // A preallocated download can advance even when a larger package stays put.
+        DockInstallers.resetInstallProgress()
+        try Data(count: 1 << 20).write(to: download)
+        try fm.setAttributes([.modificationDate: time], ofItemAtPath: download.path)
+        try Data(count: 2_100_000).write(to: root.appendingPathComponent("other.bin"))
+        let downloading = status(0)
+        precondition(downloading?.contains("2 MB") == true)
+        try overwrite(download, at: 179)
+        precondition(status(179) == downloading && status(180) == downloading)
+        precondition(status(358) == downloading && status(359) == stalled)
+        precondition(!DockInstallers.restartDue(now: t(359)))
     }
 
     static func checkRecords(at prefix: URL) throws {

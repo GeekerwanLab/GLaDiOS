@@ -47,8 +47,18 @@ fonts = (app.parent / "GLaDiOS/App/Integration/DeckFontBridge.swift").read_text(
 assert 'subdirectory: "fonts-ea"' in fonts and 'DeckWineFonts.prepare(' in fonts
 assert 'eaFont ?' not in view and 'env.MADEIRA_JAPANESE' not in fonts
 session = (app / "BCDSessionLive.swift").read_text()
-assert "hud.starting?.info.canRestartInstall == true" in session
-assert "startingInfo().canRestartInstall else { return }" in session
+restart_check = "DockInstallers.canCloseForRestart(drive: MadeiraDock.drive,"
+restart = session[session.index("case .restartInstall:"):session.index("case .stopSignIn:")]
+assert restart.index("hud.starting?.info.canRestartInstall == true") < \
+       restart.index(restart_check + " running: true)") < \
+       restart.index("startingInfo().canRestartInstall else { return }") < \
+       restart.index("BCDSessionRecorder.closingOnPurpose()") < restart.index("exit(0)")
+store = (app / "BCDLiveStore.swift").read_text()
+for source, button in ((view, 'Button("Close GLaDiOS") {'), (store, "store.closeForRestart = {")):
+    action = source[source.index(button):]
+    assert action.index("guard " + restart_check) < \
+           action.index("running: wine_process_is_running() != 0 || wineserver_is_running() != 0) else { return }") < \
+           action.index("BCDSessionRecorder.closingOnPurpose()") < action.index("exit(0)")
 assert "let watchEA = !keepInstallScript && DeckPartnerPlan.usesInstalledEABrowser(app: dockGame ?? 0, ea: dockEA)" in view
 assert view.index("deckEALogin = watchEA ? DeckEALoginWindow(") < prepare
 assert "deckEALogin = nil" in (app / "Library.swift").read_text()
@@ -89,9 +99,11 @@ enum ExternalDrives { static let openedRoots: [(name: String, path: String)] = [
     nonisolated static let enabled = true
     static var installsOnly = false
     static var finishedAt: Date?
+    static var allSucceeded = false
     static var runsEAAppInstaller = false
     static var sessionPrograms: [SteamInstallProcess] = []
 """ + part(install, "    nonisolated static let closingWords", "    /// madeira-bcd: the game's lines a session")
+        + part(install, "    nonisolated private static func systemDrive(", "    nonisolated static var builtinRoot:")
         + part(install, "    nonisolated static func found(", "    nonisolated static func machine(") + "}\n")
     out = Path(temp) / "partners"
     core = Path(__file__).resolve().parents[2] / "Core"
