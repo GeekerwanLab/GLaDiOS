@@ -40,6 +40,7 @@ CALLS = {
     "SteamAPI_ISteamInput_Shutdown": "bh",
     "SteamAPI_ISteamInput_RunFrame": "vhb",
     "SteamAPI_ISteamInput_GetActionSetHandle": "qhs",
+    "SteamAPI_ISteamInput_ActivateActionSet": "vhqq",
     "SteamAPI_ISteamInput_GetAnalogActionHandle": "qhs",
     "SteamAPI_ISteamInput_GetDigitalActionHandle": "qhs",
     "SteamAPI_ISteamUGC_SendQueryUGCRequest": "qhq",
@@ -109,6 +110,7 @@ DISABLED = {
 
 # Methods whose output buffers or callback lifetimes need dedicated adapters.
 SPECIAL = (
+    "SteamAPI_ISteamUser_UserHasLicenseForApp",
     "SteamInternal_SteamAPI_Init", "SteamAPI_InitFlat",
     "SteamAPI_ISteamClient_SetWarningMessageHook", "SteamAPI_ISteamUtils_SetWarningMessageHook",
     "SteamAPI_ISteamUGC_GetSubscribedItems",

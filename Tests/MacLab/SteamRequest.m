@@ -14,6 +14,40 @@ static NSString *testHome;
 int main(int argc, char *argv[]) {
     @autoreleasepool {
         assert(argc == 2);
+        uint8_t untouched = 0x51;
+        uint32_t count = 33;
+        assert(!DeckDeclineIssuance(NULL, &untouched, 1, &count));
+        assert(!count && untouched == 0x51);
+        assert(!DeckDeclineIssuance(NULL, NULL, -1, NULL));
+        assert(DeckDeclineValidation(NULL, NULL, 0, 0) != 0);
+        assert(DeckDeclineValidation(NULL, &untouched, 1, 1) != 0);
+        assert(!DeckUSBExport("SteamAPI_ISteamUser_GetAuthSessionTicket"));
+        assert(!DeckUSBExport("SteamAPI_ISteamUser_BeginAuthSession"));
+        assert(!DeckUSBExport("SteamAPI_ISteamUser_CancelAuthTicket"));
+        assert(!DeckUSBExport("SteamAPI_ISteamUser_EndAuthSession"));
+        assert(DeckUSBExport("SteamAPI_ISteamUser_UserHasLicenseForApp"));
+        assert(usb_SteamAPI_ISteamUser_UserHasLicenseForApp(NULL, 1, 457140) == 2);
+        assert(DeckUSBExport("SteamAPI_ISteamApps_BIsDlcInstalled"));
+        assert(DeckUSBExport("SteamAPI_ISteamApps_BIsSubscribed"));
+        // Only an exact SDK image in the selected session receives the
+        // failure-only handlers. Normal local resolution stays unchanged.
+        const char *testImage = "/sample/Library.dylib";
+        const char *issue = "SteamAPI_ISteamUser_GetAuthSessionTicket";
+        const char *check = "SteamAPI_ISteamUser_UserHasLicenseForApp";
+        const char *activate = "SteamAPI_ISteamInput_ActivateActionSet";
+        void *symbol = &untouched;
+        assert(DeckUSBResolve(testImage, issue, symbol) == symbol);
+        deckUSBImage = @(testImage);
+        assert(DeckUSBResolve(testImage, check, symbol) == NULL);
+        assert(DeckUSBResolve(testImage, activate, symbol) == NULL);
+        deckOxygenMenu = true;
+        assert(DeckUSBResolve(testImage, issue, NULL) == NULL);
+        assert(DeckUSBResolve("/other/Library.dylib", issue, symbol) == symbol);
+        assert(DeckUSBResolve(testImage, issue, symbol) == (void *)DeckDeclineIssuance);
+        assert(DeckUSBResolve(testImage, check, symbol) == DeckUSBExport(check));
+        assert(DeckUSBResolve(testImage, activate, symbol) == DeckUSBExport(activate));
+        deckOxygenMenu = false;
+        deckUSBImage = nil;
         testHome = [NSString stringWithUTF8String:argv[1]];
         NSFileManager *files = NSFileManager.defaultManager;
         NSString *dir = [testHome stringByAppendingPathComponent:@"Library/Caches"];

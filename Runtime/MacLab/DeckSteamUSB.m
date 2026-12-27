@@ -48,6 +48,7 @@ _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "USB lab requires litt
 static pthread_mutex_t deckUSBLock = PTHREAD_MUTEX_INITIALIZER;
 static int deckUSBStream = -1;
 static NSString *deckUSBImage;
+static bool deckOxygenMenu;
 static uint8_t deckUSBTokens[DeckUSBRefs];
 
 // The SDK objects stay on the Mac. Only tokens issued by that session may
@@ -239,6 +240,7 @@ bool DeckUSBBegin(uint32_t app, NSDictionary *verified) {
     if (DeckUSBMatch(&plan, app, verified, &match)) {
         deckUSBStream = DeckUSBAccept(&plan);
         if (deckUSBStream >= 0) {
+            deckOxygenMenu = app == 457140;
             deckUSBImage = [match copy];
             DeckObserveService(DeckServiceMenuTest, 1);
         }
@@ -247,10 +249,40 @@ bool DeckUSBBegin(uint32_t app, NSDictionary *verified) {
     return expired || deckUSBImage != nil;
 }
 
+// A menu check has no permission to issue, accept, or forward credentials.
+// SteamUser021 documents handle zero as issuance failure, while result
+// zero for BeginAuthSession would mean *success*. Never read a caller's
+// buffer. Disabled functionality must not look like a missing native DLL.
+// All initialization, subscription and DLC checks remain with the SDK.
+static uint32_t DeckDeclineIssuance(void *user, void *out, int32_t capacity, uint32_t *size) {
+    (void)user; (void)out; (void)capacity;
+    if (size) *size = 0;
+    return 0;
+}
+
+static int32_t DeckDeclineValidation(void *user, const void *bytes, int32_t size, uint64_t identity) {
+    (void)user; (void)bytes; (void)size; (void)identity;
+    return 1; // k_EBeginAuthSessionResultInvalidTicket
+}
+
+// There is no session to end and no ticket to cancel in restricted mode.
+// Do not send a handle or identity to another process.
+static void DeckCloseDeniedSession(void *user, uint64_t identity) { (void)user; (void)identity; }
+static void DeckCloseDeniedTicket(void *user, uint32_t handle) { (void)user; (void)handle; }
+
 void *DeckUSBResolve(const char *path, const char *name, void *original) {
     if (!original || !deckUSBImage || !path || !name ||
         strcmp(path, deckUSBImage.fileSystemRepresentation)) return original;
     if (strncmp(name, "SteamAPI_", 9) && strncmp(name, "SteamInternal_", 14)) return original;
+    if (deckOxygenMenu) {
+        if (!strcmp(name, "SteamAPI_ISteamUser_GetAuthSessionTicket")) return DeckDeclineIssuance;
+        if (!strcmp(name, "SteamAPI_ISteamUser_BeginAuthSession")) return DeckDeclineValidation;
+        if (!strcmp(name, "SteamAPI_ISteamUser_EndAuthSession")) return DeckCloseDeniedSession;
+        if (!strcmp(name, "SteamAPI_ISteamUser_CancelAuthTicket")) return DeckCloseDeniedTicket;
+    } else if (!strcmp(name, "SteamAPI_ISteamUser_UserHasLicenseForApp") ||
+               !strcmp(name, "SteamAPI_ISteamInput_ActivateActionSet")) {
+        return NULL;
+    }
     void *remote = DeckUSBExport(name);
     if (remote) return remote;
     // Report only an exported method name to the paired host, never values.

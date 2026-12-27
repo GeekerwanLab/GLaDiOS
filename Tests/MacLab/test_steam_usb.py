@@ -169,6 +169,34 @@ class USBTests(unittest.TestCase):
         with self.assertRaises(USBError):
             steam_usb.manifest(sample() + b'\n"appid" "457140"', 457140)
 
+    def test_self_license_result(self):
+        method = "SteamAPI_ISteamUser_UserHasLicenseForApp"
+        self.assertNotIn(method, api.CALLS)
+        for app in (457140, 2868840, 3117820):
+            s = Session(None, app, 0, lambda _: None)
+            s.verified = s.initialized = True
+            s.steam_id = 22
+            ref = s.remember("steamuser", 12)
+            s.interface = lambda *_: 12
+            s.invoke = lambda *_: self.fail("unrelated query reached the SDK")
+            for identity, game in ((0, app), (4, app), (22, 5)):
+                with self.assertRaises(USBError):
+                    s.buffered(method, [ref, identity, game, 0], b"")
+            if app != 457140:
+                with self.assertRaises(USBError):
+                    s.buffered(method, [ref, 22, app, 0], b"")
+                continue
+            s.apps.add(100)  # Synthetic DLC returned by the fixture.
+            for code in (0, 1, 2):
+                def invoke(name, return_type, types, interface, who, product):
+                    self.assertEqual((name, interface, who, product), (method, 12, 22, 100))
+                    return code
+                s.invoke = invoke
+                self.assertEqual(s.buffered(method, [ref, 22, 100, 0], b""), (code, b""))
+            s.invoke = lambda *_: 4
+            with self.assertRaises(USBError):
+                s.buffered(method, [ref, 22, 100, 0], b"")
+
     def test_launcher_state(self):
         off = b"[steam-cloud] off (setting)\n"
         steam_usb.launcher_ready(off, isolated=True)
@@ -408,6 +436,102 @@ class USBTests(unittest.TestCase):
                 for invalid in (b"\0", b"A" * 256 + b"\0", b"a\0b\0"):
                     with self.assertRaises(USBError):
                         s.dispatch(name, [ref, 0, 0, 0], invalid)
+
+    def test_action_set_stays_with_live_controller(self):
+        s = Session(None, 457140, 0, lambda _: None)
+        s.verified = True
+        ref = s.remember("steaminput", 51)
+        action = "SteamAPI_ISteamInput_ActivateActionSet"
+        calls = []
+        def invoke(name, result, types, *args):
+            if name.endswith("_GetActionSetHandle"):
+                return 8
+            if name.endswith("_GetConnectedControllers"):
+                args[1][0] = 99
+                return 1
+            if name == action:
+                calls.append(args)
+                return None
+            return True
+        s.invoke = invoke
+        with patch("steam_usb_host.time.monotonic", return_value=1):
+            with self.assertRaises(USBError):
+                s.dispatch(action, [ref, 99, 8, 0], b"")
+            s.dispatch("SteamAPI_ISteamInput_Init", [ref, 0, 0, 0], b"")
+            s.dispatch("SteamAPI_ISteamInput_GetActionSetHandle", [ref, 0, 0, 0], b"Menu\0")
+            s.dispatch(action, [ref, (1 << 64)-1, 8, 0], b"")
+            self.assertFalse(calls)
+            s.dispatch("SteamAPI_ISteamInput_GetConnectedControllers", [ref, 0, 0, 0], b"")
+            for bad in ([ref, 111, 8, 0], [ref, 99, 1, 0]):
+                with self.assertRaises(USBError):
+                    s.dispatch(action, bad, b"")
+            s.dispatch(action, [ref, (1 << 64)-1, 8, 0], b"")
+            self.assertEqual(calls, [(51, 99, 8)])
+            s.dispatch("SteamAPI_ISteamInput_Shutdown", [ref, 0, 0, 0], b"")
+            self.assertFalse(s.connected)
+            self.assertFalse(s.action_sets)
+            with self.assertRaises(USBError):
+                s.dispatch(action, [ref, 99, 8, 0], b"")
+
+    def test_action_set_never_expands_to_new_or_disconnected_controllers(self):
+        s = Session(None, 457140, 0, lambda _: None)
+        s.verified = s.initialized = True
+        s.input = 25
+        ref = s.remember("steaminput", s.input)
+        other = s.remember("steaminput", 51)
+        s.action_sets = {7}
+        activated = []
+        live = [10, 11]
+        def invoke(name, result, types, obj, *args):
+            self.assertEqual(obj, 25)
+            if name.endswith("_GetConnectedControllers"):
+                for i, number in enumerate(live):
+                    args[0][i] = number
+                return len(live)
+            self.assertEqual(name, "SteamAPI_ISteamInput_ActivateActionSet")
+            activated.append(args)
+        s.invoke = invoke
+        action = "SteamAPI_ISteamInput_ActivateActionSet"
+        with patch("steam_usb_host.time.monotonic", return_value=1):
+            count, raw = s.dispatch("SteamAPI_ISteamInput_GetConnectedControllers", [ref, 0, 0, 0], b"")
+            self.assertEqual((count, raw), (2, struct.pack("<QQ", 10, 11)))
+            live[:] = [11, 12]
+            s.dispatch(action, [ref, (1 << 64)-1, 7, 0], b"")
+            self.assertEqual(activated, [(11, 7)])
+            for bad in ([ref, 10, 7, 0], [ref, 12, 7, 0], [other, 11, 7, 0], [ref, 11, 7, 1]):
+                with self.assertRaises(USBError):
+                    s.dispatch(action, bad, b"")
+            live[:] = []
+            s.dispatch(action, [ref, 11, 7, 0], b"")
+            self.assertEqual(activated, [(11, 7)])
+            self.assertFalse(s.connected)
+            s.app = 2868840
+            with self.assertRaises(USBError):
+                s.dispatch(action, [ref, (1 << 64)-1, 7, 0], b"")
+
+    def test_offline_controller_and_license_rejections(self):
+        s = Session(None, 457140, 0, lambda _: None)
+        s.invoke = lambda *_: self.fail("unexpected client call")
+        s.initialized = s.verified = True
+        s.steam_id = 22
+        ref = s.remember("steamuser", 12)
+        s.interface = lambda *_: 25
+        s.input = 15
+        pad = s.remember("steaminput", 15)
+        with patch("steam_usb_host.time.monotonic", return_value=1):
+            for name in ("GetAuthSessionTicket", "BeginAuthSession", "EndAuthSession", "CancelAuthTicket"):
+                op = "SteamAPI_ISteamUser_" + name
+                self.assertNotIn(op, api.METHODS)
+                with self.assertRaises(USBError):
+                    s.dispatch(op, [ref, 0, 0, 0], b"")
+            req = "SteamAPI_ISteamUser_UserHasLicenseForApp"
+            for args, payload in (([ref, 22, 457140, 0], b""), ([pad, 22, 457140, 0], b""),
+                                  ([ref, 22, 457140, 1], b""), ([ref, 22, 457140, 0], b"x")):
+                with self.assertRaises(USBError):
+                    s.dispatch(req, args, payload)
+            for device, key in ((0, 1), (1, 0)):
+                result = s.dispatch("SteamAPI_ISteamInput_ActivateActionSet", [pad, device, key, 0], b"")
+                self.assertEqual(result, (0, b""))
 
     def test_invalid_transport(self):
         for packet in (REQUEST.pack(65535, 0, 0, 0, 0, 0), REQUEST.pack(1, MAX_DATA+1, 0, 0, 0, 0),

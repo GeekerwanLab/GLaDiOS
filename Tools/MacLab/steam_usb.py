@@ -272,6 +272,8 @@ def main():
             if args.methods or not message.startswith(("SDK ", "Unavailable ")):
                 print(message, file=console, flush=True)
         report("本机 Steam 可能显示游戏中并记录时长。此测试不转发存档、成就写入或登录凭据。")
+        if args.app == 457140:
+            report("仅检查当前账号对本游戏及其 DLC 的许可。会话票据不可用，游戏可能限制部分功能。")
         if args.isolated_menu:
             report("允许使用电脑上的另一个授权账号。原版游戏可读取该账号的游戏身份并生成本地设置。仅测试到主菜单。")
         previous = Path.cwd()

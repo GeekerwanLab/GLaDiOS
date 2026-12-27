@@ -31,6 +31,15 @@ static int32_t usb_SteamInternal_SteamAPI_Init(const char *versions, char *diagn
     return DeckUSBInitResult(&p, op_SteamInternal_SteamAPI_Init, diagnostic);
 }
 
+// The client is the sole source of license results. Zero is a positive
+// grant, so losing the link must never take the generic zero-return path.
+static int32_t usb_SteamAPI_ISteamUser_UserHasLicenseForApp(void *user, uint64_t id, uint32_t app) {
+    DeckUSBPacket p = {.arg = {DeckUSBHandle(user), id, app}};
+    if (!id || !app || !DeckUSBInvoke(op_SteamAPI_ISteamUser_UserHasLicenseForApp, &p) ||
+        p.length || p.result > 2) return 2; // k_EUserHasLicenseResultNoAuth
+    return (int32_t)p.result;
+}
+
 // Match the offsets in CallbackMsg_t without copying tail padding or
 // exposing any host pointer. The bytes are valid until FreeLastCallback.
 typedef struct {
