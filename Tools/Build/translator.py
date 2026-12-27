@@ -22,7 +22,7 @@ RUNTIME = Path(__file__).resolve().parents[2] / 'Runtime'
 BASE = RUNTIME / 'Base'
 # Pin just the opt-in, source-only review bundle. The default engine
 # and dependency locks continue to select the regular binary releases.
-SERIES_SHA256 = '20ce9ab00e8e0b4833a75100198ebb3d36fe02f2d6449693839047719fb5aa1d'
+SERIES_SHA256 = '12c8cbd4b917f55b88b29be381b7bc2b7654cacda1fa8693e1097bf30e07eb46'
 MODULES = {
     'arm64ec': ('arm64ec-windows/xtajit64.dll', 'arm64ec-windows/xtajit64-avx.dll'),
     'wow64': ('aarch64-windows/xtajit.dll',),
@@ -151,8 +151,8 @@ def stage(work, app, cache, kit):
         data = dll.read_bytes()
         if any(os.fsencode(p) in data for p in (work, Path.home())):
             raise ValueError(f'Local build path in {dll.name}')
-        marker = b'GLaDiOS: scalar fold=' if kind == 'arm64ec' else b'GLaDiOS: WoW64 bitfields='
-        if marker not in data:
+        markers = (b'GLaDiOS: scalar fold=', b'GLaDiOS: branch moves=') if kind == 'arm64ec' else (b'GLaDiOS: WoW64 bitfields=',)
+        if not all(marker in data for marker in markers):
             raise ValueError(f'Missing GLaDiOS code generation settings: {kind}')
         for path in paths:
             reference = app / path

@@ -137,6 +137,31 @@ def assemble(folder, mingw, kernels, reference):
         '1:', 'mov r8,[rdi]', 'cmp r8,1', 'pushfq', 'pop qword ptr [rsi]', '.rept 8',
         'mov r10,[rdi+8]', 'lea r9d,[r8+2*r10]', 'mov [rsi+8],r9', '.endr',
         'pushfq', 'pop qword ptr [rsi+16]', 'add rdi,128', 'add rsi,256', 'dec rcx', 'jnz 1b']
+    # A second edge reaches the optional MOV directly. Memory sources
+    # must retain the branch. SETcc may drop the merge only for a known-zero register.
+    for case in ('move', 'pair', 'memory', 'copy', 'other', 'set', 'high', 'dirty'):
+        ops = ['1:', 'mov rbx,[rdi]', 'mov r10,[rdi+24]']
+        for j, cc in enumerate('o no b ae e ne be a s ns p np l ge le g'.split()):
+            if case in ('copy', 'other'):
+                # Only a W write to the same register can prove its upper half zero.
+                dest = 'r9d' if case == 'copy' else 'r8d'
+                ops += ['mov r9,[rdi+16]', f'mov {dest},ebx', f'cmp {dest},r10d', f'j{cc} 2f',
+                        'mov r9d,r10d', '2:', f'mov [rsi+{16*j}],r9']
+                continue
+            if case in ('move', 'pair', 'memory'):
+                src = '[rdi+24]' if case == 'memory' else 'r10d'
+                ops += ['mov r9,[rdi+16]', 'test byte ptr [rdi+124],1', 'jnz 3f', 'cmp rbx,[rdi+8]']
+                if case != 'move':
+                    ops += ['setne r11b']
+                ops += [f'j{cc} 2f', '3:', f'mov r9d,{src}', '2:', f'mov [rsi+{16*j}],r9']
+            else:
+                ops += ['xor eax,eax']
+                if case == 'dirty':
+                    ops += ['test byte ptr [rdi+124],1', 'jz 4f', 'mov rax,[rdi+16]', '4:']
+                dst = 'ah' if case == 'high' else 'al'
+                ops += ['cmp rbx,[rdi+8]', f'set{cc} {dst}', f'mov [rsi+{16*j}],rax']
+            ops += ['pushfq', f'pop qword ptr [rsi+{16*j+8}]']
+        programs['pred-' + case] = ops + ['add rdi,128', 'add rsi,256', 'dec rcx', 'jnz 1b']
     # Both parity branches require a second emission pass (TBZ range < 32 KiB).
     # Odd parity falls through to the first load, which must fault at guest +16.
     programs['retry'] = ['mov al,1', 'test al,al', 'jp 1f', 'jp 1f', '.rept 4500',
@@ -169,8 +194,9 @@ def wow_fixture(folder, mingw):
     return (folder / 'fixture.bin').read_bytes()
 
 
-def write_cases(folder, programs, reference, text_sizes=None):
+def write_cases(folder, programs, reference, text_sizes=None, iterations=1 << 20):
     header = ['struct Guest { const char *name; bool avx; unsigned width; const unsigned char *bytes; size_t size, textSize; };']
+    header.append(f'static constexpr unsigned Iterations = {iterations};')
     entries = []
     for i, (name, program) in enumerate(programs.items()):
         data = ','.join(map(str, program))
@@ -228,6 +254,40 @@ def check(program, mode, tools, sections):
                 for _ in range(8):
                     value = (base + 6*value) & 0xffffffff
             assert y[:8] == y[16:] and int.from_bytes(y[8:16], 'little') == value
+        return
+    if program.startswith('pred-'):
+        # Keep the optional block available for its second incoming edge.
+        if mode in ('on', 'off'):
+            expected = {'pred-pair': 1, 'pred-copy': 1, 'pred-set': -1}.get(program, 0) if mode == 'on' else 0
+            assert (b[1] > a[1]) - (b[1] < a[1]) == expected, (program, mode, a[1], b[1])
+        for i in range(256):
+            x = b[3][128*i:128*i+32]
+            old, src = int.from_bytes(x[16:24], 'little'), int.from_bytes(x[24:28], 'little')
+            narrow = program in ('pred-copy', 'pred-other')
+            width = 32 if narrow else 64
+            left = int.from_bytes(x[:width // 8], 'little')
+            right = src if narrow else int.from_bytes(x[8:16], 'little')
+            delta = (left - right) % (1 << width)
+            cf, zf, sf = left < right, delta == 0, bool(delta >> (width-1))
+            of = bool(((left ^ right) & (left ^ delta)) >> (width-1))
+            pf = bin(delta & 255).count('1') % 2 == 0
+            conditions = (of, cf, zf, cf or zf, sf, pf, sf != of, zf or sf != of)
+            expected_flags = cf | (pf << 2) | ((left ^ right ^ delta) & 16) | (zf << 6) | (sf << 7) | (of << 11)
+            direct = program in ('pred-move', 'pred-pair', 'pred-memory') and i & 1
+            for j in range(16):
+                p = 32768 + i*256 + 16*j
+                value = int.from_bytes(b[3][p:p+8], 'little')
+                if not narrow and not direct:
+                    assert int.from_bytes(b[3][p+8:p+16], 'little') & 0x8d5 == expected_flags
+                bit = conditions[j//2] ^ (j & 1)
+                if narrow:
+                    kept = left if program == 'pred-copy' else old
+                    assert value == (kept if bit else src)
+                elif program in ('pred-move', 'pred-pair', 'pred-memory'):
+                    assert value == (old if bit and not direct else src)
+                else:
+                    upper = old & ~255 if program == 'pred-dirty' and i & 1 else 0
+                    assert value == (upper | (bit << (8 if program == 'pred-high' else 0)))
         return
     if program == 'graph':
         assert a[1] == b[1]
@@ -303,14 +363,17 @@ def main():
     p.add_argument('candidate', type=Path)
     p.add_argument('mingw_bin', type=Path)
     p.add_argument('--check-sections', action='store_true')
-    p.add_argument('--windows-bc', action='store_true', help='Run Windows x64 code with compiler-selected loop expansion')
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument('--windows-bc', action='store_true', help='Run Windows x64 decoders with compiler-selected loop expansion')
+    modes.add_argument('--windows-compression', action='store_true', help='Run Windows x64 texture compressors')
     p.add_argument('--wow64', action='store_true', help='Run i686 kernels on two guest-window builds')
     p.add_argument('--bcdec', type=Path, help='Also benchmark BC1–5 with the pinned Wine header in this directory')
     p.add_argument('--pairs', type=int, default=0, help='Also benchmark this many pairs of matched runs')
     p.add_argument('--results', type=Path, help='Record every matched pair as JSON')
     a = p.parse_args()
-    if a.windows_bc and (a.wow64 or not a.bcdec):
-        p.error('--windows-bc requires x86-64 and --bcdec')
+    windows = a.windows_bc or a.windows_compression
+    if windows and (a.wow64 or not a.bcdec):
+        p.error('Windows BC tests require x86-64 and --bcdec')
     if a.pairs < 0:
         p.error('--pairs cannot be negative')
     if a.results and (not a.pairs or a.results.exists()):
@@ -318,14 +381,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix='gladios-scalar-') as temp:
         folder = Path(temp).resolve()
         kernels, reference = {}, {}
-        if a.windows_bc:
+        if windows:
             import windows_bc
-            kernels, text_sizes, reference = windows_bc.compile_windows(folder, a.mingw_bin.resolve(), a.bcdec)
+            kernels, text_sizes, reference, count = windows_bc.compile_windows(
+                folder, a.mingw_bin.resolve(), a.bcdec, a.windows_compression)
         elif a.pairs or a.wow64:
             import benchmark
             kernels, reference = benchmark.compile_kernels(folder, a.mingw_bin.resolve(), a.bcdec, wow64=a.wow64)
-        if a.windows_bc:
-            write_cases(folder, kernels, reference, text_sizes)
+        if windows:
+            write_cases(folder, kernels, reference, text_sizes, count)
         elif a.wow64:
             write_cases(folder, {**kernels, 'wow32': wow_fixture(folder, a.mingw_bin.resolve())}, reference)
         else:
@@ -333,9 +397,10 @@ def main():
         tools = folder / 'before', folder / 'after'
         build(a.baseline.resolve(), tools[0], False)
         build(a.candidate.resolve(), tools[1], True)
-        if a.windows_bc:
-            windows_bc.run(kernels, reference, tools, a.pairs or 1, a.results)
-            print('Passed Windows x64 decoder output and FPSR checks.')
+        if windows:
+            windows_bc.run(kernels, reference, tools, a.pairs or 1, a.results, count)
+            label = 'compression' if a.windows_compression else 'decoder'
+            print(f'Passed Windows x64 {label} output and FPSR checks.')
             return
         if a.wow64:
             for mode in ('on', 'off', 'noafp', 'tso', 'smc'):
@@ -354,6 +419,9 @@ def main():
             check('lea-index', mode, tools, a.check_sections)
             check('lea-chain', mode, tools, a.check_sections)
             check('lea-plain', mode, tools, a.check_sections)
+        for mode in ('on', 'off', 'smc', 'map'):
+            for case in ('move', 'pair', 'memory', 'copy', 'other', 'set', 'high', 'dirty'):
+                check('pred-' + case, mode, tools, a.check_sections)
         check('graph', 'on', tools, a.check_sections)
         check('guard', 'on', tools, a.check_sections)
         (folder / 'disk').mkdir()

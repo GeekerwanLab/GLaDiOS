@@ -109,7 +109,7 @@ class TranslationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Wine builtin'):
             fex.interface('tool', self.targets[0], 'arm64ec')
 
-    def simulate_build(self, *, bad_export=False, missing_marker=False):
+    def simulate_build(self, *, bad_export=False, missing_marker=None):
         def compile_dll(args, *, cwd, env, check):
             kind = args[-1]
             self.assertEqual(env['FEX_ARM64EC_BUILD'], str(cwd / 'out'))
@@ -117,7 +117,9 @@ class TranslationTests(unittest.TestCase):
             out = cwd / 'out/Bin'
             out.mkdir(parents=True)
             marker = b'GLaDiOS: scalar fold=' if kind == 'arm64ec' else b'GLaDiOS: WoW64 bitfields='
-            if kind == 'wow64' and missing_marker:
+            if kind == 'arm64ec' and missing_marker != kind:
+                marker += b'GLaDiOS: branch moves='
+            if kind == 'wow64' and missing_marker == kind:
                 marker = b''
             (out / ('lib' + kind + 'fex.dll')).write_bytes(STUB + marker + kind.encode())
 
@@ -152,9 +154,14 @@ class TranslationTests(unittest.TestCase):
             self.simulate_build(bad_export=True)
         self.assertTrue(all(path.read_bytes() == STUB for path in self.targets))
 
+    def test_reject_missing_ec_branch_settings_before_staging(self):
+        with self.assertRaisesRegex(ValueError, 'code generation settings'):
+            self.simulate_build(missing_marker='arm64ec')
+        self.assertTrue(all(path.read_bytes() == STUB for path in self.targets))
+
     def test_reject_missing_wow_marker_before_staging(self):
         with self.assertRaisesRegex(ValueError, 'code generation settings'):
-            self.simulate_build(missing_marker=True)
+            self.simulate_build(missing_marker='wow64')
         self.assertTrue(all(path.read_bytes() == STUB for path in self.targets))
 
     def test_require_expected_avx_template(self):

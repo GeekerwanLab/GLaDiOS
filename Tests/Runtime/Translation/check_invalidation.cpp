@@ -96,6 +96,30 @@ static void checkDecoder(Thread* thread, Handler& sys) {
     auto* info = decode(true);
     CHECK(info->Blocks.size() == 2 && info->TotalInstructionCount == 4 && info->CodePages.size() == 2);
     CHECK(info->EntryPoints.size() == 1 && info->EntryPoints.contains(pc));
+    // Every JNE has the same target. The final one also falls through
+    // to that target. Pausing after the first JNE leaves two pending PCs.
+    const uint8_t join[] = {0x75, 4, 0x75, 2, 0x75, 0, 0xc3};
+    std::memcpy(p, join, sizeof join);
+    for (bool pause : {false, true}) {
+        const auto* joined = decode(pause);
+        CHECK(joined->Blocks.size() == 4 && joined->TotalInstructionCount == 4);
+        for (size_t i = 0; i < 4; ++i) CHECK(joined->Blocks[i].Entry == pc + 2*i);
+    }
+
+    // A new backward edge splits a retained block at the second NOP.
+    const uint8_t split[] = {0x90, 0x90, 0x75, 0xfd, 0xc3};
+    std::memcpy(p, split, sizeof split);
+    const auto* cut = decode(true);
+    CHECK(cut->Blocks.size() == 3 && cut->TotalInstructionCount == 4);
+    CHECK(cut->Blocks[1].Entry == pc + 1 && cut->Blocks[1].NumInstructions == 2);
+
+    // Both conditions jump into the immediate, not an instruction boundary.
+    const uint8_t omitted[] = {0xb8, 1, 2, 3, 4, 0x74, 0xfa, 0x75, 0xf8, 0xc3};
+    std::memcpy(p, omitted, sizeof omitted);
+    const auto* kept = decode();
+    CHECK(kept->Blocks.size() == 3 && kept->TotalInstructionCount == 4);
+    CHECK(kept->Blocks[1].Entry == pc + 7 && kept->Blocks[2].Entry == pc + 9);
+    std::memcpy(p, code, sizeof code);
     // A breakpoint must win even with the entire range cached.
     auto& s = thread->CurrentFrame->State;
     s.Dr[0] = pc + 1;

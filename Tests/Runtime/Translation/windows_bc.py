@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 GeekerwanLab
 # Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
-"""Hot-loop checks for locally compiled freestanding Windows x64 texture decoders."""
+"""Hot-loop checks for locally compiled freestanding Windows x64 texture compression and decoding."""
 import ctypes
 import json
 from pathlib import Path
@@ -11,7 +11,8 @@ from statistics import median
 
 import benchmark
 
-COUNT = 1 << 19
+DECODE_COUNT = 1 << 19
+ENCODE_COUNT = 1 << 16
 
 
 def sections(path):
@@ -41,7 +42,7 @@ def sections(path):
     return bytes(data), text_size
 
 
-def compile_windows(folder, mingw, include):
+def compile_windows(folder, mingw, include, encode):
     cases, text_sizes, reference = {}, {}, {}
     values = (ctypes.c_uint32 * 16384)()
     seed = 0xd74d2ace
@@ -50,8 +51,19 @@ def compile_windows(folder, mingw, include):
         seed ^= seed >> 17
         seed ^= (seed << 5) & 0xffffffff
         values[i] = seed
-    for kernel in ('bc1', 'bc2', 'bc3', 'bc4', 'bc5'):
-        flags = ['-ffp-contract=off', '-fno-strict-aliasing', '-DDECODE=bcdec_' + kernel,
+    if encode:
+        kernels = ('alpha', 'bc4', 'bc5', 'color1', 'color3', 'color1H', 'color3H')
+        build, levels, count = '-ffunction-sections', ('O2', 'Os'), ENCODE_COUNT
+        # Put the caller first, ahead of any helpers outlined by Clang.
+        (folder / 'order.txt').write_text('guest\n')
+        order = ['/opt:ref', '/order:@order.txt']
+    else:
+        kernels = ('bc1', 'bc2', 'bc3', 'bc4', 'bc5')
+        build, levels, count = '-ffreestanding', ('O2', 'O3', 'Os'), DECODE_COUNT
+        order = []
+    for index, kernel in enumerate(kernels):
+        mode = f'-DENCODE={index}' if encode else '-DDECODE=bcdec_' + kernel
+        flags = ['-ffp-contract=off', '-fno-strict-aliasing', mode,
                  '-I', include.resolve(), Path(__file__).with_name('WindowsBC.c').resolve()]
         lib = folder / (kernel + '.dylib')
         subprocess.run(['xcrun', 'clang', '-O2', '-dynamiclib', '-DHOST', *flags, '-o', lib], check=True)
@@ -59,21 +71,21 @@ def compile_windows(folder, mingw, include):
         native.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64]
         native.restype = None
         expected = (ctypes.c_uint32 * len(values))()
-        native(values, expected, benchmark.SEED, COUNT)
+        native(values, expected, benchmark.SEED, count)
         for isa, cpu in [('sse', '-msse4.2'), ('avx', '-mavx2')]:
-            for opt in ('O2', 'O3', 'Os'):
+            for opt in levels:
                 key = f'{isa}-{opt}-{kernel}'
                 subprocess.run([mingw / 'clang', '--target=x86_64-w64-windows-gnu', cpu, '-' + opt,
-                                '-ffreestanding', '-fno-stack-protector', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
+                                build, '-fno-stack-protector', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
                                 *flags, '-c', '-o', 'guest.obj'], cwd=folder, check=True)
                 subprocess.run([mingw / 'lld-link', '/machine:x64', '/entry:guest', '/subsystem:console',
-                                '/nodefaultlib', '/fixed', '/out:guest.exe', 'guest.obj'], cwd=folder, check=True)
+                                '/nodefaultlib', '/fixed', *order, '/out:guest.exe', 'guest.obj'], cwd=folder, check=True)
                 cases[key], text_sizes[key] = sections(folder / 'guest.exe')
                 reference[key] = bytes(expected)
-    return cases, text_sizes, reference
+    return cases, text_sizes, reference, count
 
 
-def run(cases, reference, tools, pairs, results):
+def run(cases, reference, tools, pairs, results, count):
     # Only the exercised call sites need to be linked. Report hot timing
     # separately from cold compilation and track identical emitted inputs.
     observations = benchmark.paired(reference, tools, pairs)
@@ -89,5 +101,5 @@ def run(cases, reference, tools, pairs, results):
         print(f'Windows {name:14} warm time {change:+.2f}%')
     if results:
         results.write_text(json.dumps({'columns': ['hot_ns_per_iteration', 'fpsr', 'hot_samples'],
-                                        'iterations': COUNT, 'pair': ['before', 'after'],
+                                        'iterations': count, 'pair': ['before', 'after'],
                                         'duplicate_of': duplicate_of, 'cases': samples}, allow_nan=False))

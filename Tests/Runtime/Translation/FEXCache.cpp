@@ -9,6 +9,7 @@
 #include <FEXCore/fextl/map.h>
 #include <FEXCore/fextl/robin_map.h>
 #include <FEXCore/fextl/robin_set.h>
+#include <FEXCore/fextl/set.h>
 #include <FEXCore/fextl/vector.h>
 #include <algorithm>
 #include <array>
@@ -193,6 +194,57 @@ static void checkWorklist() {
     }
 }
 
+static void checkPageEntries() {
+    Before::GuestToHostMap a;
+    After::GuestToHostMap b;
+    const uint64_t alias = base + (1ull << 32);
+    auto append = [](auto& map, uint64_t page, const auto& keys) {
+        auto lock = map.AcquireWriteLock();
+        return map.AddBlockExecutableRange(keys, page, 4096, lock);
+    };
+
+    // Recompile a seven-entry cycle in uneven batches, invalidating
+    // just the second page. Include two addresses with equal low bits.
+    const fextl::set<uint64_t> batches[] {{base + 64, alias + 64}, {base + 7}, {base + 1, base + 2, base + 3, base + 4}};
+    for (unsigned i = 0; i < 6144; ++i) {
+        const auto& keys = batches[i % 3];
+        assert(append(a, base, keys) == (i == 0));
+        assert(append(b, base, keys) == (i == 0));
+        assert(append(a, base + 4096, keys) && append(b, base + 4096, keys));
+        a.InvalidateRange(base + 4096, 1);
+        b.InvalidateRange(base + 4096, 1);
+    }
+    assert(b.CodePages.at(base >> 12).capacity() <= 1024);
+    // A partially installed FXCC section may have links without BlockList entries.
+    auto drain = [&](auto& map) {
+        unsigned id = 0;
+        for (const auto& batch : batches) for (auto guest : batch) {
+            auto lock = map.AcquireWriteLock();
+            auto& link = records[id];
+            link.id = id++;
+            map.AddBlockLink(guest, &link, unlinkGuest, lock);
+        }
+        removed.clear();
+        map.InvalidateRange(base, 1);
+        assert(map.BlockLinks->empty() && map.CodePages.empty() && removed.size() == 7);
+        return removed;
+    };
+    const auto expected = drain(a);
+    assert(drain(b) == expected);
+
+    // One recurring last address cannot justify trimming different batches.
+    // Disk cache spans and FXCC vectors retain every original registration.
+    fextl::vector<uint64_t> file {base + 1, alias + 1};
+    for (unsigned i = 0; i < 4096; ++i) {
+        const fextl::set<uint64_t> keys {base + i, alias};
+        assert(append(a, base, keys) == append(b, base, keys));
+        assert(append(a, base + 4096, file) == append(b, base + 4096, file));
+        auto span = std::span {file};
+        assert(append(a, base + 8192, span) == append(b, base + 8192, span));
+    }
+    assert(a.CodePages == b.CodePages);
+}
+
 static void checkLinks() {
     const auto before = live;
     {
@@ -272,6 +324,7 @@ static void checkScrub() {
 
 int main() {
     checkWorklist();
+    checkPageEntries();
     checkLinks();
     checkOwnership();
     for (auto full : {false, true}) for (auto folded : {false, true}) compare(full, folded);

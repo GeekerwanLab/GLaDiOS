@@ -175,7 +175,6 @@ static void measure(Context::Context* ctx, Thread* thread, const Guest& kernel) 
     using Clock = std::chrono::steady_clock;
     alignas(64) static Real source[16384], result[16384];
     const bool windows = kernel.textSize != 0;
-    const uint32_t Iterations = windows ? 1 << 19 : 1 << 20;
     if (windows) {
         if (sizeof(Real) != 4 || kernel.textSize > kernel.size) fail("bad Windows input");
         uint32_t x = 0xd74d2ace;
@@ -329,6 +328,9 @@ int main(int argc, char** argv) {
     host.FoldBitfields = folds;
     host.FoldSIMD = folds;
     host.FoldLEA = folds && host.ProcessFeatures.Is64BitMode;
+#ifndef FEX_GUEST_WINDOW
+    host.FoldBranchMoves = host.FoldSetCC = folds && strcmp(argv[2], "smc");
+#endif
 #endif
     host.CPUMIDRs.resize(8);
     auto ctx = Context::Context::CreateNewContext(host);
