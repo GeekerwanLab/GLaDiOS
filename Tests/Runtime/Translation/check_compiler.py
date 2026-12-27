@@ -25,7 +25,6 @@ import translator
 
 TARGETS = {'x86_64': ('arm64ec', '-x64.exe', 0x8664), 'i686': ('i386', '-x86.exe', 0x14c)}
 LIBRARIES = ('libc++.dll', 'libomp.dll', 'libwinpthread-1.dll', 'libunwind.dll')
-VERSIONS = ('original', 'previous', 'candidate')
 SEED = 999427
 
 
@@ -91,7 +90,7 @@ def prepare(root, args, kits):
 
         wow = arch == 'i686'
         kind = 'wow64' if wow else 'arm64ec'
-        for version in VERSIONS:
+        for version in ('original', *kits):
             prefix = arch + '-' + version
             source = root / (prefix + '-src')
             build = root / (prefix + '-build')
@@ -99,9 +98,11 @@ def prepare(root, args, kits):
                       *(['--wow'] if wow else []), env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(root)))
             if version != 'original':
                 kits[version].apply(source, kind)
-            # Both immutable kits contain the same Darwin-only register rules.
-            check.build(source, build, tools, kits.get(version, kits['candidate']), wow64=wow)
-            check_scalar.build(build, root / prefix, version != 'original', source=Path(__file__).with_suffix('.cpp').resolve())
+            # Apply the same Darwin-only x18 reservation on both sides.
+            check.build(source, build, tools, kits.get(version, next(iter(kits.values()))), wow64=wow)
+            # Only the experimental modules enable instruction rewrites by default.
+            check_scalar.build(build, root / prefix, version in ('previous', 'candidate'),
+                               source=Path(__file__).with_suffix('.cpp').resolve())
     return inputs
 
 
@@ -112,23 +113,24 @@ def sample(root, group, version, mode, seed=0):
         return raw
     row = list(map(int, raw.split()))
     assert len(row) == 6 and row[0] > 0 and row[1] > 0 and row[3] >= row[2] and row[4] > 0
-    assert row[5] > 0 if version == 'original' else row[5] == 0
+    assert row[5] > 0 if version in ('original', 'standard') else row[5] == 0
     return row
 
 
-def verify(root, inputs):
+def verify(root, inputs, versions):
     proof = {}
     for group, files in inputs.items():
         original = sample(root, group, 'original', 'decode')
-        for version in ('previous', 'candidate'):
+        for version in versions[1:]:
             if sample(root, group, version, 'decode') != original:
                 raise ValueError(f'{group} decoder output changed in {version}')
         totals = list(map(int, original.splitlines()[-1].split()[1:]))
         assert totals[0] == sum(item['count'] for item in files.values()) and totals[3] == 0
         images = {}
         for seed in (0, 37882, 127, 59984, 12036, 73639):
-            before = sample(root, group, 'previous', 'image', seed)
-            after = sample(root, group, 'candidate', 'image', seed)
+            # Compare stock to standard, or compare the two experimental revisions.
+            before = sample(root, group, versions[-2], 'image', seed)
+            after = sample(root, group, versions[-1], 'image', seed)
             if before != after:
                 raise ValueError(f'{group} JIT output or maps changed at seed {seed}')
             size, = struct.unpack_from('<Q', after)
@@ -141,55 +143,63 @@ def verify(root, inputs):
     return proof
 
 
-def measure(root, inputs, rounds):
+def measure(root, inputs, versions, rounds):
     rng = random.Random(SEED)
-    orders = list(itertools.permutations(VERSIONS))
+    orders = list(itertools.permutations(versions))
     jobs = list(itertools.product(inputs, ('sorted', 'shuffled')))
     result = {group + '-' + order: [] for group, order in jobs}
     for i in range(rounds):
         if i % len(orders) == 0:
-            # Each version runs first, second and third equally often.
+            # Each version occupies each position equally often.
             plan = {job: rng.sample(orders, len(orders)) for job in jobs}
         for group, order in rng.sample(jobs, len(jobs)):
             seed = rng.randrange(1, 1 << 31) if order == 'shuffled' else 0
             row = {v: sample(root, group, v, 'compile', seed) for v in plan[group, order][i % len(orders)]}
-            assert row['original'][2:4] == row['previous'][2:4] and row['previous'][2:] == row['candidate'][2:]
+            assert row['original'][2:4] == row[versions[-1]][2:4]
+            assert row[versions[-2]][2:] == row[versions[-1]][2:]
             result[group + '-' + order].append([seed, row])
         if (i + 1) % len(orders) == 0:
             print(i + 1, 'of', rounds, flush=True)
     if rounds:
         for name, rows in result.items():
-            for before in ('original', 'previous'):
-                saved = median(100 * (1 - obs['candidate'][0] / obs[before][0]) for _, obs in rows)
+            for before in versions[:-1]:
+                saved = median(100 * (1 - obs[versions[-1]][0] / obs[before][0]) for _, obs in rows)
                 print(f'{name} CPU time saved vs {before} {saved:+.2f}%')
     return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source-fex', type=Path, required=True)
-    parser.add_argument('--previous-fex', type=Path, required=True)
+    parser.add_argument('--source-fex', type=Path, help='Compare experimental versions instead of stock vs standard')
+    parser.add_argument('--previous-fex', type=Path, help='Earlier experimental kit, required with --source-fex')
     parser.add_argument('--cache', type=Path, default=fetch_inputs.CACHE)
-    parser.add_argument('--rounds', type=int, default=0, help='Multiple of six. Omit for correctness only.')
+    parser.add_argument('--rounds', type=int, default=0, help='Even count (multiple of six for experiments). Omit for correctness only.')
     parser.add_argument('--results', type=Path, help='Unused JSON path. Only timings and metadata are saved.')
     args = parser.parse_args()
     if not __debug__ or (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
         parser.error('Requires native Python on an Apple silicon Mac, without -O')
-    if args.rounds < 0 or args.rounds % 6:
-        parser.error('--rounds must be a nonnegative multiple of six')
+    if bool(args.source_fex) != bool(args.previous_fex):
+        parser.error('Provide both experimental checkouts or neither')
+    panel = 6 if args.source_fex else 2
+    if args.rounds < 0 or args.rounds % panel:
+        parser.error(f'--rounds must be a nonnegative multiple of {panel}')
     if args.results and (args.results.exists() or args.results.is_symlink() or not args.results.parent.is_dir()):
         parser.error('Use a new file in an existing directory')
-    kits = {'previous': translator.SourceKit(args.previous_fex), 'candidate': translator.SourceKit(args.source_fex)}
-    if (kits['previous'].series_sha256 != translator.PREVIOUS_SERIES_SHA256 or
-            kits['candidate'].series_sha256 != translator.SERIES_SHA256):
-        parser.error('Provide the previous and candidate source kits in their respective roles')
+    if args.source_fex:
+        kits = {'previous': translator.SourceKit(args.previous_fex), 'candidate': translator.SourceKit(args.source_fex)}
+        if (kits['previous'].series_sha256 != translator.PREVIOUS_SERIES_SHA256 or
+                kits['candidate'].series_sha256 != translator.SERIES_SHA256):
+            parser.error('Provide the previous and candidate source kits in their respective roles')
+    else:
+        kits = {'standard': translator.SourceKit()}
+    versions = ('original', *kits)
     data = {'rounds': args.rounds, 'seed': SEED, 'inputs': {k: v.series_sha256 for k, v in kits.items()},
             'columns': ['cold_cpu_ns', 'repeat_lookup_cpu_ns', 'entries', 'block_map_size', 'jit_bytes', 'section_lookups']}
     with tempfile.TemporaryDirectory(prefix='gladios-compile-') as folder:
         root = Path(folder).resolve()
         data['files'] = prepare(root, args, kits)
-        data['verified'] = verify(root, data['files'])
-        data['samples'] = measure(root, data['files'], args.rounds)
+        data['verified'] = verify(root, data['files'], versions)
+        data['samples'] = measure(root, data['files'], versions, args.rounds)
     if args.results:
         with args.results.open('x') as stream:
             json.dump(data, stream, allow_nan=False)

@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 GeekerwanLab
+# Additional permission under GPL-3.0 section 7. See legal/LICENSE-EXCEPTION.md.
+
+--- a/app/Madeira/ConfigCatalog.generated.swift
++++ b/app/Madeira/ConfigCatalog.generated.swift
+@@ -4,6 +4,30 @@
+ // Do not edit by hand: run the script (tests/host/check-config-catalog.py fails when stale).
+
++import Foundation
++
+ extension ConfigCatalog {
+-    static let generated: [ConfigOption] = [
++    // Only expose settings implemented by the translators in this bundle.
++    // Keep the catalog keys, displayed defaults and reset behavior in sync.
++    static func translationOptions(profile: String?) -> [ConfigOption] {
++        let fallback: String
++        switch profile {
++        case "standard": fallback = "0"
++        case "experimental": fallback = "1"
++        default: return []
++        }
++        return [
++            ConfigOption(key: "env.GLADIOS_FEX_SCALAR", title: "Scalar arithmetic", kind: .bool, defaultValue: fallback, category: "x86 emulation (FEX)", note: "Omit upper-lane merges for proven zeros when AFP is off.", choices: [], sources: ["FEX/Source/Windows/ARM64EC/Module.cpp", "FEX/Source/Windows/WOW64/Module.cpp"]),
++            ConfigOption(key: "env.GLADIOS_FEX_SIMD", title: "SIMD shuffle and mask", kind: .bool, defaultValue: fallback, category: "x86 emulation (FEX)", note: "Simplify vector shuffles and comparison masks.", choices: [], sources: ["FEX/Source/Windows/ARM64EC/Module.cpp", "FEX/Source/Windows/WOW64/Module.cpp"]),
++            ConfigOption(key: "env.GLADIOS_FEX_BITFIELDS", title: "Bitfield operations", kind: .bool, defaultValue: fallback, category: "x86 emulation (FEX)", note: "Fold a shift and mask when the flags are unused.", choices: [], sources: ["FEX/Source/Windows/ARM64EC/Module.cpp", "FEX/Source/Windows/WOW64/Module.cpp"]),
++            ConfigOption(key: "env.GLADIOS_FEX_LEA", title: "32-bit LEA results", kind: .bool, defaultValue: fallback, category: "x86 emulation (FEX)", note: "Only in 64-bit games. Calculate the low 32 bits of eligible address expressions.", choices: [], sources: ["FEX/Source/Windows/ARM64EC/Module.cpp"]),
++            ConfigOption(key: "env.GLADIOS_FEX_BRANCH_MOVES", title: "Conditional register moves", kind: .bool, defaultValue: fallback, category: "x86 emulation (FEX)", note: "Only in 64-bit games. Replace some forward branches over a register copy with a select.", choices: [], sources: ["FEX/Source/Windows/ARM64EC/Module.cpp"]),
++            ConfigOption(key: "env.GLADIOS_FEX_SETCC", title: "Low-byte SETcc", kind: .bool, defaultValue: fallback, category: "x86 emulation (FEX)", note: "Only in 64-bit games. Skip merging into a known zero register.", choices: [], sources: ["FEX/Source/Windows/ARM64EC/Module.cpp"]),
++        ]
++    }
++
++    static let generated = baseline + translationOptions(
++        profile: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String)
++
++    private static var baseline: [ConfigOption] { [
+         ConfigOption(key: "apicensus", title: "", kind: .text, defaultValue: "", category: "App & front end", note: "ml761: top-level API census. bcd.cfg apicensus = 1 counts every call across the PE->unix winemetal boundary and classifies each as producer, consumer, lifetime, query, sync, presentation or bulk-memory. Needed because a packed command ba...", choices: [], sources: ["app/Madeira/ContentView.swift"]),
+         ConfigOption(key: "arena", title: "", kind: .text, defaultValue: "", category: "App & front end", note: "ml757: FEX arena placeholder. bcd.cfg arena = 1 makes Wine reserve FEX's host arena before any PE loads. OFF by default: FEX still selects its own band, and on hardware that band IS the reservation, so enabling it starves FEX and kills x...", choices: [], sources: ["app/Madeira/ContentView.swift"]),
+@@ -1051,4 +1075,4 @@
+         ConfigOption(key: "env.MADEIRA_WINEMONO_BRIDGE", title: "", kind: .text, defaultValue: "", category: "x86 emulation (FEX)", note: "FEX's Mono backpatcher bridge (ml712). On by itself for Wine Mono, 32- and 64-bit (ml1282/ml1286); for the 32-bit runtime in a guest window it also turns SMC detection off once the backpatcher is found (ml1280). 0 keeps it off.", choices: [], sources: ["FEX/Source/Windows/Common/InvalidationTracker.cpp"]),
+         ConfigOption(key: "env.MADEIRA_WOW_SYSCALL_SWEEP", title: "", kind: .text, defaultValue: "", category: "x86 emulation (FEX)", note: "", choices: [], sources: ["FEX/Source/Windows/WOW64/Module.cpp"]),
+-    ]
++    ] }
+ }
+--- a/app/Madeira/WineProcessBridge.m
++++ b/app/Madeira/WineProcessBridge.m
+@@ -4360,4 +4360,11 @@
+     unsetenv("MADEIRA_CPU_COUNT"); unsetenv("DXMT_D9_ANISO_LIMIT");
+     unsetenv("FEX_X87REDUCEDPRECISION");   /* ml1184 */
++    /* A single-game override must not reach the next Wine session. */
++    unsetenv("GLADIOS_FEX_SCALAR");
++    unsetenv("GLADIOS_FEX_SIMD");
++    unsetenv("GLADIOS_FEX_BITFIELDS");
++    unsetenv("GLADIOS_FEX_LEA");
++    unsetenv("GLADIOS_FEX_BRANCH_MOVES");
++    unsetenv("GLADIOS_FEX_SETCC");
+     unsetenv("MADEIRA_DINPUT_PAD");        /* ml1240 */
+     unsetenv("MADEIRA_FEX_AVX"); unsetenv("MADEIRA_FRAMEGEN");   /* ml1184 */

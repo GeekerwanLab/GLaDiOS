@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -63,11 +64,46 @@ class TranslationTests(unittest.TestCase):
         }))
         return manifest, diff, source
 
+    def test_standard_series_is_complete_and_separate_from_experiments(self):
+        kit = fex.SourceKit()
+        self.assertEqual(kit.series_sha256, fex.STANDARD_SHA256)
+        self.assertEqual(kit.profile, 'standard')
+        self.assertNotIn(kit.series_sha256, (fex.SERIES_SHA256, fex.PREVIOUS_SERIES_SHA256))
+        shared = ['IRPasses.patch', 'AddressTables.patch', 'Branches.patch', 'Instructions.patch']
+        for target, module in [('arm64ec', 'ARM64EC.patch'), ('wow64', 'WoW64.patch')]:
+            self.assertEqual(kit.targets[target]['series'], shared + [module, 'ZeroScrub.patch', 'Emission.patch'])
+            self.assertEqual(kit.darwin[target]['series'], ['Darwin.patch'])
+            for step in (kit.targets[target], kit.darwin[target]):
+                self.assertEqual(step['inputs'].keys(), step['outputs'].keys())
+                self.assertTrue(set(step['series']) <= kit.patches.keys())
+        # An explicit checkout is an experimental input, never a way to
+        # inject a second copy of the built-in policy.
+        shutil.copytree(fex.RUNTIME / 'Translation', self.root / 'GLaDiOS/1023')
+        with self.assertRaisesRegex(ValueError, 'SHA-256.*series.json'):
+            fex.SourceKit(self.root)
+
+    def test_standard_kit_is_checked_before_any_tool_runs(self):
+        folder = self.root / 'Translation'
+        shutil.copytree(fex.RUNTIME / 'Translation', folder)
+        target = folder / 'ARM64EC.patch'
+        data = target.read_bytes()
+        with patch.object(fex, 'RUNTIME', self.root), patch.object(subprocess, 'run') as build:
+            target.write_bytes(data + b' ')
+            with self.assertRaisesRegex(ValueError, 'SHA-256.*ARM64EC'):
+                fex.SourceKit()
+            target.unlink()
+            target.symlink_to(self.root / 'other')
+            (self.root / 'other').write_bytes(data)
+            with self.assertRaisesRegex(ValueError, 'regular file'):
+                fex.SourceKit()
+            build.assert_not_called()
+
     def test_previous_series_is_pinned_and_reported(self):
         manifest, diff, source = self.kit()
         digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
         with patch.object(fex, 'PREVIOUS_SERIES_SHA256', digest):
             kit = fex.SourceKit(self.root)
+            self.assertEqual(kit.profile, 'experimental')
             self.assertEqual(kit.series_sha256, digest)
             kit.apply(self.root / 'tree', 'arm64ec')
             self.assertEqual(source.read_bytes(), b'new\n')

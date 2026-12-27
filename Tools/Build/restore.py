@@ -211,6 +211,7 @@ def apply_wine_host(native, env):
         ('FaultState.patch', [signal]),
         ('WineReturnTrace.patch', ['app/Madeira/BCDSettingsLive.swift', signal]),
         ('WineHostChecks.patch', fixtures),
+        ('FEXOptions.patch', ['app/Madeira/ConfigCatalog.generated.swift', 'app/Madeira/WineProcessBridge.m']),
     ):
         patch = rt / 'Launch' / name
         stats = subprocess.check_output(['git', 'apply', '--numstat', '-z', patch], cwd=native, env=env)

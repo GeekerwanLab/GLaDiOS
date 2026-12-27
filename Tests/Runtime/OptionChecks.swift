@@ -23,6 +23,26 @@ private extension DeckOptionGuide {
                          category:spec.category,note:spec.note,choices:spec.choices.map { .init(value:$0.value,label:$0.label) })
         }
         let strict = !CommandLine.arguments.contains("--partial")
+        #if CHECK_FEX_OPTIONS
+        let controls = ["SCALAR","SIMD","BITFIELDS","LEA","BRANCH_MOVES","SETCC"].map { "env.GLADIOS_FEX_" + $0 }
+        precondition(ConfigCatalog.translationOptions(profile:nil).isEmpty)
+        precondition(ConfigCatalog.translationOptions(profile:"unsupported").isEmpty)
+        for (profile, value) in [("standard","0"), ("experimental","1")] {
+            let rows = ConfigCatalog.translationOptions(profile:profile)
+            precondition(rows.map(\.key) == controls)
+            for row in rows {
+                precondition(row.kind == .bool && row.defaultValue == value && row.category == "x86 emulation (FEX)")
+                let item = BCDConfigEntry(key:row.key,title:row.title,kind:.toggle,defaultValue:row.defaultValue,
+                                          category:row.category,note:row.note,choices:[])
+                let display = page.display(item,technical:false)
+                precondition(display.title.contains("实验") && display.note.contains("重启 GLaDiOS"))
+                precondition(display.key == row.key && display.kind == .toggle && display.defaultValue == value)
+                precondition(page.matches(item,term:"gladios_fex") && page.matches(item,term:display.title))
+            }
+        }
+        // The unbundled test executable has no profile, just like a template build.
+        precondition(ConfigCatalog.keys.isDisjoint(with:controls))
+        #endif
         var count = 0
         for entry in all {
             precondition(seen.insert(entry.key).inserted)

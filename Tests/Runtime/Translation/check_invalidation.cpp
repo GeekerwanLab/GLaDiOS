@@ -179,7 +179,13 @@ static void checkDecoder(Thread* thread, Handler& sys) {
     s.Dr[0] = pc + 1;
     s.Dr7 = 1;
     CHECK(decode()->Blocks.front().BlockStatus == Status::BREAKPOINT_0);
+    // The byte at pc + 1 is now an immediate, fetched through ReadData
+    // instead of PeekByte. Keep the same cached range and breakpoint.
+    p[0] = 0xb0; // MOV AL,imm8
+    p[2] = 0xc3; // RET
+    CHECK(decode()->Blocks.front().BlockStatus == Status::BREAKPOINT_0);
     s.Dr7 = 0;
+    CHECK(decode()->TotalInstructionCount == 2);
     p[0] = 0xb8;
     sys.length = start + 3;
     d.ResetExecutableRangeCache();
