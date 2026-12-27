@@ -57,6 +57,24 @@ final class FXProfileFileTests: XCTestCase {
         }
     }
 
+    func testFrameModeSharesProfileWriteLimit() throws {
+        let line = Data("env.MADEIRA_FRAMEGEN = 1\n".utf8)
+        let fits = comment(bytes: limit - line.count, prefix: "#注")
+        try fits.write(to: url)
+        try DeckFXFile.write(url, frameMode: .metal, global: [:])
+        XCTAssertEqual(Data(try DeckFXFile.load(url).utf8), fits + line)
+
+        for size in [limit - line.count + 1, limit] {
+            let original = comment(bytes: size, prefix: "#注")
+            try original.write(to: url)
+            XCTAssertThrowsError(try DeckFXFile.write(url, frameMode: .metal, global: [:])) {
+                XCTAssertEqual($0 as? DeckFXWriteError, .malformed)
+            }
+            XCTAssertEqual(try Data(contentsOf: url), original)
+            XCTAssertEqual(Data(try DeckFXFile.load(url).utf8), original)
+        }
+    }
+
     func testMissingEmptyMalformedAndDirectory() throws {
         XCTAssertEqual(try DeckFXFile.load(url), "")
         try Data().write(to: url)

@@ -69,32 +69,24 @@ enum DeckFrameMode: String, CaseIterable {
     }
 
     func updating(_ source: String, global: [String:String] = [:]) -> String {
-        let newline = source.contains("\r\n") ? "\r\n" : "\n"
-        let keys = [Self.metalKey, Self.videoKey, Self.losslessKey]
-        var output: [String] = []
-        for part in source.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
-            if let eq = part.firstIndex(of: "=") {
-                let key = part[..<eq].trimmingCharacters(in: .whitespaces)
-                if keys.contains(key) { continue }
-                if videoFrames != nil && key == Self.presentKey { continue }
-            }
-            output.append(String(part))
-        }
-        if output.last == "" { output.removeLast() }
+        var keys: Set<String> = [Self.metalKey, Self.videoKey, Self.losslessKey]
+        if videoFrames != nil { keys.insert(Self.presentKey) }
+        let (body, newline, _) = DeckFXFile.removing(keys, from: source)
+        var output = body
         if self == .metal {
-            output.append(Self.metalKey + " = 1")
+            output += Self.metalKey + " = 1" + newline
         } else if global[Self.metalKey] == "1" {
-            output.append(Self.metalKey + " = 0")
+            output += Self.metalKey + " = 0" + newline
         }
         if let count = videoFrames {
-            output.append(Self.videoKey + " = \(count)")
-            output.append(Self.presentKey + " = 1")
+            output += Self.videoKey + " = \(count)" + newline
+            output += Self.presentKey + " = 1" + newline
         }
         if let count = losslessFrames {
-            output.append(Self.losslessKey + " = \(count)")
+            output += Self.losslessKey + " = \(count)" + newline
         } else if let n = Int(global[Self.losslessKey] ?? ""), (1...3).contains(n) {
-            output.append(Self.losslessKey + " = 0")
+            output += Self.losslessKey + " = 0" + newline
         }
-        return output.isEmpty ? "" : output.joined(separator: newline) + newline
+        return output
     }
 }

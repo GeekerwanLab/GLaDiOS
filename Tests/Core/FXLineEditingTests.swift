@@ -28,6 +28,29 @@ final class FXLineEditingTests: XCTestCase {
         XCTAssertEqual(result,"\n\n\nbcd-fx-mode = auto\r\n")
     }
 
+    func testFinalCarriageReturnRemainsDataInBothEditors() throws {
+        for suffix in ["\r", " \r", "\r\r", "\r \r"] {
+            let text = "# A\nbcd-fx-source=xess" + suffix
+            let expected = [FX.source: "xess" + suffix]
+            let off = try DeckFXFile.merged(text, expected:expected, draft:DeckFXDraft(),
+                                           resolution:"968x632", screen:screen)
+            let metal = DeckFrameMode.metal.updating(text)
+            XCTAssertEqual(DeckFrameMode.metal.updating(metal), metal)
+            for result in [off, metal] {
+                XCTAssertTrue(result.utf8.starts(with: (text + "\r\n").utf8))
+                XCTAssertEqual(DeckFXFile.values(result)[FX.source], expected[FX.source])
+            }
+        }
+    }
+
+    func testFrameEditPreservesUnrelatedMixedEndings() {
+        let kept = "# A\nbcd-fx-source=xess\r\n\n# B\n"
+        let source = "vt-interpolation = 1\n" + kept + "lossless-scaling = 0\r\n"
+        let edited = DeckFrameMode.metal.updating(source)
+        XCTAssertEqual(Data(edited.utf8), Data((kept + "env.MADEIRA_FRAMEGEN = 1\r\n").utf8))
+        XCTAssertEqual(DeckFrameMode.metal.updating(edited), edited)
+    }
+
     func testBareCarriageReturnStaysInsideLine() throws {
         let text = "# comment\rbcd-fx-mode=speed\nbcd-fx-source=ngx\rbcd-fx-input=123"
         let expected = [FX.source:"ngx\rbcd-fx-input=123"]

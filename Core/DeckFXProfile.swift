@@ -93,33 +93,40 @@ enum DeckFXFile {
             let end = text[start...].firstIndex { $0 == "\n" || $0 == "\r\n" } ?? text.endIndex
             let next = end == text.endIndex ? end : text.index(after:end)
             if end < text.endIndex, text[end] == "\r\n" { joiner = "\r\n" }
-            if let (key,value) = pair(text[start..<end]) {
-                found[key] = value
-                onSetting(key, start..<next)
+            let row = text[start..<end]
+            if let pos = row.firstIndex(of:"=") {
+                let name = row[..<pos].trimmingCharacters(in:.whitespaces)
+                if FX.settings.contains(name) {
+                    found[name] = row[row.index(after:pos)...].trimmingCharacters(in:.whitespaces)
+                }
+                onSetting(name, start..<next)
             }
             start = next
         }
         return (found, joiner)
     }
-    private static func pair(_ row: Substring) -> (String,String)? {
-        guard let pos = row.firstIndex(of:"=") else { return nil }
-        let name = row[..<pos].trimmingCharacters(in:.whitespaces)
-        guard FX.settings.contains(name) else { return nil }
-        return (name,row[row.index(after:pos)...].trimmingCharacters(in:.whitespaces))
-    }
     static func values(_ text: String) -> [String:String] {
         scan(text).values
+    }
+    // Both editors share the file. Copy untouched ranges verbatim, including mixed line endings.
+    static func removing(_ keys: Set<String>, from text: String) -> (String, String, [String:String]) {
+        var kept = ""
+        var keepFrom = text.startIndex
+        let (found,joiner) = scan(text) { key, range in
+            guard keys.contains(key) else { return }
+            kept.append(contentsOf:text[keepFrom..<range.lowerBound])
+            keepFrom = range.upperBound
+        }
+        kept.append(contentsOf:text[keepFrom...])
+        // An LF by itself would turn a final data byte into part of a CRLF.
+        let newline = kept.last == "\r" ? "\r\n" : joiner
+        if let last = kept.last, last != "\n", last != "\r\n" { kept += newline }
+        return (kept, newline, found)
     }
     static func merged(_ text: String, expected: [String:String], draft: DeckFXDraft,
                        resolution: String, screen: FX.Size) throws -> String {
         let edits = draft.changes
-        var kept = ""
-        var keepFrom = text.startIndex
-        let (found,joiner) = scan(text) { key, range in
-            guard edits[key] != nil else { return }
-            kept.append(contentsOf:text[keepFrom..<range.lowerBound])
-            keepFrom = range.upperBound
-        }
+        let (body,joiner,found) = removing(Set(edits.keys), from:text)
         guard found == expected else { throw DeckFXWriteError.changed }
         guard case .success = draft.plan(resolution:resolution,screen:screen) else { throw DeckFXWriteError.invalid }
         for (key,value) in edits {
@@ -128,8 +135,7 @@ enum DeckFXFile {
                 throw DeckFXWriteError.invalid
             }
         }
-        kept.append(contentsOf:text[keepFrom...])
-        if let last = kept.last, last != "\n", last != "\r\n" { kept += joiner }
+        var kept = body
         for key in edits.keys.sorted() {
             if let value=edits[key], !value.isEmpty { kept += key+" = "+value+joiner }
         }
@@ -160,9 +166,17 @@ enum DeckFXFile {
         let before = try load(url)
         let after = try merged(before,expected:expected,draft:draft,resolution:resolution,screen:screen)
         guard after != before else { return expected }
-        guard after.utf8.count <= maxBytes else { throw DeckFXWriteError.malformed }
-        do { try Data(after.utf8).write(to:url,options:.atomic) }
-        catch { throw DeckFXWriteError.unavailable }
+        try replace(url, with:after)
         return values(after)
+    }
+    static func write(_ url: URL, frameMode: DeckFrameMode, global: [String:String]) throws {
+        let before = try load(url)
+        let after = frameMode.updating(before, global:global)
+        if after != before { try replace(url, with:after) }
+    }
+    private static func replace(_ url: URL, with text: String) throws {
+        guard text.utf8.count <= maxBytes else { throw DeckFXWriteError.malformed }
+        do { try Data(text.utf8).write(to:url,options:.atomic) }
+        catch { throw DeckFXWriteError.unavailable }
     }
 }
