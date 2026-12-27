@@ -147,6 +147,11 @@ enum MadeiraDock {
     assert "content.alert(words?.headline" in alert and "presenting: offers.offer" in alert
     assert "AutoTuneAsk.message(display) : display.message" in alert
     assert "LogUpload.send(log, game: offer.title" in alert
+    # A second identical Duo prompt must register fresh controller actions.
+    menu = (app / "BCDMenu.swift").read_text()
+    assert "cardID: notice.id" in live
+    assert "var cardID: UUID? = nil" in menu
+    assert "BCDMenuCard(content: content, prefix: prefix) { model.pick($0) }.id(content.cardID)" in menu
     exit_text = part(library[library.index("    private func exitReport()"):],
                      "        let kind: String\n        switch status {", "\n    }")
     notices = Path(temp) / "CloudNotice.swift"
@@ -160,16 +165,20 @@ enum DockOffline {
     static var networkDown = false
     static var accountSaved: Bool?
 }
-enum SteamOwnedLibrary {
+extension SteamOwnedLibrary {
 """ + part(owned, "    enum CloudHold:", "    static var cloudPlayCheck:") + """
 }
-enum LibraryModel {
-""" + part(library, "    struct CloudNotice:", "    @Published var cloudNotice:") + """
+@MainActor final class LibraryModel {
+    let entries = [(id: 11, steamAppID: 1), (id: 22, steamAppID: 2)]
+    var showDetail: Int?
+""" + part(library, "    struct CloudNotice:", "    /// The entry whose details page")
+        .replace("@Published ", "") + """
 }
-struct NoticeView {
-""" + part(view, "    private func cloudNotice(", "    /// Syncs the game's saves,")
-        .replace("private func cloudNotice(", "func cloudNotice(") + "}\n")
-    subprocess.run(["xcrun", "swiftc", "-parse-as-library", notices,
+@MainActor struct NoticeView {
+    let library = LibraryModel()
+""" + part(view, "    private func cloudClear(", "    /// A Home Screen shortcut waiting")
+        .replace("private func cloud", "func cloud") + "}\n")
+    subprocess.run(["xcrun", "swiftc", "-O", "-j", "1", "-num-threads", "1", "-parse-as-library", notices,
                     app / "SwiftSteam/Core/SteamError.swift",
                     root / "Tests/Runtime/CloudNotices.swift", "-o", out], check=True)
     subprocess.run([out], check=True)
