@@ -73,17 +73,24 @@ struct DeckMacEvent: Equatable {
 /// Track presses per player. Closing a window or losing focus must release
 /// every button, including a drag that crossed a letterbox edge.
 struct DeckMacInput {
-    private(set) var drag: CGPoint?
+    private var capture: (point: CGPoint, clicks: Int)?
+    var drag: CGPoint? { capture?.point }
     private var held: [UInt16: DeckMacEvent] = [:]
 
     mutating func pointer(_ kind: DeckMacEvent.Kind, point: CGPoint, clicks: Int = 1) -> DeckMacEvent? {
         switch kind {
-        case .leftMouseDown where drag == nil, .leftMouseDragged where drag != nil: drag = point
-        case .leftMouseUp where drag != nil: drag = nil
+        case .leftMouseDown where drag == nil: capture = (point, clicks)
+        case .leftMouseDragged where drag != nil: capture?.point = point
+        case .leftMouseUp where drag != nil: capture = nil
         case .mouseMoved where drag == nil: break
         default: return nil
         }
         return DeckMacEvent(type: kind, locationInWindow: point, clickCount: kind == .mouseMoved ? 0 : clicks)
+    }
+
+    mutating func endDrag() -> DeckMacEvent? {
+        guard let capture else { return nil }
+        return pointer(.leftMouseUp, point: capture.point, clicks: capture.clicks)
     }
 
     mutating func key(_ hid: Int, down: Bool, characters: String, unmodified: String,
@@ -100,12 +107,11 @@ struct DeckMacInput {
 
     mutating func releaseAll() -> [DeckMacEvent] {
         var events = [DeckMacEvent]()
-        if let drag { events.append(DeckMacEvent(type: .leftMouseUp, locationInWindow: drag, clickCount: 1)) }
+        if let event = endDrag() { events.append(event) }
         for event in held.values.sorted(by: { $0.keyCode < $1.keyCode }) {
             events.append(DeckMacEvent(type: .keyUp, keyCode: event.keyCode, characters: event.characters,
                                        charactersIgnoringModifiers: event.charactersIgnoringModifiers))
         }
-        drag = nil
         held.removeAll()
         return events
     }
