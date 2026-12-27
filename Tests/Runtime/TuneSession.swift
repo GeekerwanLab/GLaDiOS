@@ -83,20 +83,23 @@ struct LogStore {
 
     static func session(_ fps: Int, expects: [DeckTuneOption], crash: Bool = false, gpuError: Bool = false, rejected: Bool = false,
                         receipts: Bool = true, record: LibraryEntry = entry, loseLog: Bool = false,
-                        profile: String = own) throws -> DeckTuneSearch {
+                        profile: String = own, fex: DeckTuneFEX.Request? = nil,
+                        module: String = "") throws -> DeckTuneSearch {
         unsetenv("MADEIRA_CFG_GAME")
         let layer = AutoTune.exportLayer(for: record)
         for option in DeckTuneOption.allCases {
             precondition((layer[option.key] == option.value) == expects.contains(option), option.line)
         }
+        if let fex { precondition(layer[fex.option.key] == (fex.applies ? "1" : nil)) }
         let prefix = "[bcd] library launch game.exe\nGame is presenting (#1\n[madeira-d3d12] command queue: type 0\n"
-        let echoes = expects.map { AutoTune.echo($0.line) }.joined(separator: "\n")
+        let applied = expects.map(\.line) + (fex?.lines ?? [])
+        let echoes = applied.map(AutoTune.echo).joined(separator: "\n")
         let lines = expects.map(\.receipt).joined(separator: "\n")
-        let data = prefix + echoes + "\n" + (receipts ? lines : "") + "\n" + (gpuError ? "Device error at frame 6\n" : "")
+        let data = prefix + echoes + "\n" + (receipts ? lines : "") + "\n" + module + "\n" + (gpuError ? "Device error at frame 6\n" : "")
         try Data(data.utf8).write(to: LogStore.shared.logFileURL, options: .atomic)
         AutoTune.sessionBegan(record, remember: true, dockWithoutEntry: false)
         if loseLog { try FileManager.default.removeItem(at: LogStore.shared.logFileURL) }
-        precondition(AutoTune.deckRun?.applied == expects)
+        precondition(AutoTune.deckRun?.applied == applied && AutoTune.deckRun?.fex == fex)
         if !expects.isEmpty {
             precondition(String(cString: getenv("MADEIRA_CFG_GAME")) == AutoTune.launchURL!.path)
             precondition(layer["sched-hints"] == "0")
@@ -129,11 +132,30 @@ struct LogStore {
             let echo = AutoTune.echo(option.line) + "\n"
             var applied = echo + option.receipt + "\n"
             if option == .instructions {
-                let enabled = option.receipt + "true FRINTTS=false RPRES=false\n"
-                let probe = "[WineProc] FEX host feature probe: AFP=0,CSSC=1,MOPS=0\n"
-                precondition(!check(launch + echo + enabled))
-                precondition(!check(launch + echo + probe + option.receipt + "false FRINTTS=false RPRES=false\n"))
-                applied = echo + probe + enabled
+                func probe(_ feature: String) -> String {
+                    "[WineProc] FEX host feature probe: AFP=1,\(feature)=1,MOPS=0\n"
+                }
+                func receipt(_ values: String) -> String {
+                    "FEX: apple-features-v1 madeira-bcd \(values) (MADEIRA_FEX_APPLE_FEATURES=1)\n"
+                }
+                let cssc = receipt("CSSC=1 FRINTTS=0 RPRES=0")
+                let allOff = receipt("CSSC=0 FRINTTS=0 RPRES=0")
+                precondition(!check(launch + echo + cssc))
+                precondition(!check(launch + echo + probe("RPRES") + cssc))
+                precondition(!check(launch + echo + probe("XCSSC") + cssc))
+                precondition(!check(launch + echo + probe("CSSC") + cssc + allOff))
+                for name in ["CSSC", "FRINTTS", "RPRES"] {
+                    let fields = "CSSC=0 FRINTTS=0 RPRES=0"
+                    let enabled = fields.replacingOccurrences(of: name + "=0", with: name + "=1")
+                    let input = launch + echo + probe(name)
+                    precondition(check(input + receipt(enabled)))
+                    precondition(!check(input + allOff))
+                    precondition(!check(input + receipt(enabled.replacingOccurrences(of: "=1", with: "=10"))))
+                    precondition(!check(input + receipt(enabled.replacingOccurrences(of: name, with: "X" + name))))
+                    precondition(!check(input + receipt(enabled.replacingOccurrences(of: "=1", with: "=true"))))
+                    precondition(!check(input.replacingOccurrences(of: "=1,", with: "=10,") + receipt(enabled)))
+                }
+                applied = echo + probe("CSSC") + cssc
             }
             precondition(check(launch + applied))
             precondition(!check(launch + echo))
@@ -184,6 +206,11 @@ struct LogStore {
     static func main() throws {
         defaults.setVolatileDomain([AutoTune.globalKey: true, AutoTuneAsk.key: false], forName: UserDefaults.argumentDomain)
         precondition(AutoTune.enabled)
+        for name in ProcessInfo.processInfo.environment.keys where DeckFEXOptions.keys.contains("env." + name.uppercased()) {
+            unsetenv(name)
+        }
+        if CommandLine.arguments.last == "inherited" { try inheritedFEX(); return }
+        DeckFEXOptions.captureInheritedEnvironment()
         receipts()
         var installer = entry
         installer.windowsPath = #"C:\setup.exe"#
@@ -197,6 +224,7 @@ struct LogStore {
         try Data(own.utf8).write(to: GameProfile(windowsPath: path).url!)
         try preflight()
         try lostLogs()
+        try fexExperiments()
         var state = try session(40, expects: [])
         precondition(state.baseline?.fps == 40 && !state.enabled)
         precondition(state.next == .submission && !state.candidates.contains(.hints))

@@ -8,12 +8,20 @@ import Foundation
 /// rates or sample game profiles in an iOS build.
 @MainActor enum DeckTunePreview {
     static let scenario = UserDefaults.standard.string(forKey: "DeckFactSample")
+    static var bits: Int { scenario == "tuningFEX32" ? 32 : 64 }
+
+    static var fexContext: DeckTuneFEX.Context? {
+        guard scenario == "tuningFEX" || scenario == "tuningFEX32" else { return nil }
+        return DeckTuneFEX.Context(build: "standard", series: DeckTuneFEX.reviewedSeries,
+                                   bits: bits, keys: [])
+    }
+
     static var state: DeckTuneSearch = {
         var search = DeckTuneSearch()
         guard scenario != "tuningEmpty" else { return search }
         search.source = .scene
         search.enabled = true
-        var profile = DeckTuneProfile(fingerprint: "preview", resolution: "1280x720", bits: 64,
+        var profile = DeckTuneProfile(fingerprint: "preview", resolution: "1280x720", bits: bits,
                                       processors: 6, api: "D3D12", keys: ["sched-hints"], cpuOverride: false)
         profile.observedDX12 = true
         for i in 0..<3 {
@@ -34,9 +42,12 @@ import Foundation
 
     static var snapshot: [String]? {
         guard scenario?.hasPrefix("tuning") == true else { return nil }
-        return [state.enabled ? "on" : "off", state.goal.rawValue, state.source.rawValue,
-                state.approved?.rawValue ?? "-", state.hold ? "held" : "search",
-                String(state.kept.count)]
+        let approval = state.fex?.approved == true ? state.fex?.option.rawValue : state.approved?.rawValue
+        let values = [state.enabled ? "on" : "off", state.goal.rawValue, state.source.rawValue,
+                      approval ?? "-", state.hold ? "held" : "search",
+                      String(state.kept.count)]
+        guard fexContext != nil else { return values }
+        return values + [state.fex?.option.rawValue ?? "-", state.fex?.stage.rawValue ?? "-"]
     }
 
     static func change(_ action: DeckTuneSearch.Action) throws {

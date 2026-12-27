@@ -88,7 +88,7 @@ struct DeckTunePanel: View {
                 toggle: state.enabled) { apply(.toggle) }
             if let event = state.latest {
                 DeckTuneCard(event: event)
-                if event.sample == nil || (event.trial != nil && event.result != .skipped) {
+                if event.sample == nil || ((event.trial != nil || event.fex != nil) && event.result != .skipped) {
                     note(event.sample == nil ? event.title + " · " + event.reason : event.reason)
                 }
             }
@@ -100,9 +100,13 @@ struct DeckTunePanel: View {
                     apply(pending)
                 }
             }
-            controls
-            if state.enabled && state.reference != nil { experiments }
-            if !state.history.isEmpty { results }
+            if let plan = state.fex {
+                fexPlan(plan)
+            } else {
+                controls
+                if state.enabled && state.reference != nil { experiments }
+            }
+            if !state.records.isEmpty { results }
             note("重启 GLaDiOS 后再测试，每次只增加一项。未达标会撤回，运行异常会暂停。手动设置和兼容性修复优先。")
         }
         .foregroundStyle(BCDStyle.text)
@@ -170,7 +174,7 @@ struct DeckTunePanel: View {
             }
             row("skip", "跳过此项", symbol: "forward.end") {
                 apply(.skip)
-                if state.next == nil { focus.focused = prefix + "options" }
+                if state.next == nil { focus.focused = prefix + "enable" }
             }
         }
         if let profile = state.profile, profile.observedDX12 {
@@ -178,10 +182,15 @@ struct DeckTunePanel: View {
                 toggle: state.allowTessellation) { apply(.geometry) }
         }
         if let profile = state.profile, state.reference != nil {
-            row("options", "选择下次试验", symbol: "slider.horizontal.3", value: "\(state.candidates.count) 项",
-                detail: showOptions ? "收起试验清单" : "查看可选项、影响与已锁定的设置。") { showOptions.toggle() }
-            if showOptions {
-                ForEach(state.candidates, id: \.self) { option in
+            let choices = state.trialChoices(fex: fexContext)
+            if choices.count > 0 {
+                row("options", "选择下次试验", symbol: "slider.horizontal.3", value: "\(choices.count) 项",
+                    detail: showOptions ? "收起试验清单" : choices.detail) { showOptions.toggle() }
+            } else {
+                note("当前没有可选的试验项。")
+            }
+            if showOptions || choices.count == 0 {
+                ForEach(choices.ordinary, id: \.self) { option in
                     row("option." + option.rawValue, option.title, value: state.next == option ? "下一项" : nil,
                         detail: option.detail + "\n" + option.line) {
                         apply(.select(option))
@@ -194,9 +203,68 @@ struct DeckTunePanel: View {
                     note("已由全局、推荐或游戏配置指定，自动跳过\n" + protected.map(\.key).joined(separator: "\n"))
                 }
                 if !state.tried.isEmpty { note("已处理 · " + state.tried.map(\.title).joined(separator: "、")) }
-                note("仅显示当前图形接口与设备支持的项目。选择后会恢复探索并确认下一次试验。")
+                if !choices.ordinary.isEmpty {
+                    note("选择普通试验后会恢复探索并确认下一次试验。")
+                }
+                if let context = choices.manual { fexChoices(context) }
             }
             row("restart", "重新建立基准", symbol: "arrow.counterclockwise") { request(.restart, clears: true) }
+        }
+    }
+
+    private var fexContext: DeckTuneFEX.Context? {
+        #if IDECK_PREVIEW
+        return DeckTunePreview.fexContext
+        #else
+        guard let game = model.game, let backend = model.backend as? BCDGamePageLive,
+              let entry = backend.entry(for: game) else { return nil }
+        return DeckTuneLive.fexChoices(entry)
+        #endif
+    }
+
+    @ViewBuilder private func fexChoices(_ context: DeckTuneFEX.Context) -> some View {
+        if !context.available.isEmpty {
+            heading("FEX 实验 · 仅手选")
+            note("先用此前配置测一次对照。试用和复测都需单独确认，普通探索会暂停。部分游戏可能变慢。")
+            ForEach(context.available, id: \.self) { option in
+                row("fex." + option.rawValue, option.title, symbol: "cpu",
+                    detail: option.detail + "\n" + option.line) {
+                    apply(.startFEX(option, context))
+                    showOptions = false
+                    focus.focused = prefix + "enable"
+                }
+            }
+        }
+        if context.available.count != DeckTuneFEX.allCases.filter({ $0.supports(context.bits) }).count {
+            note("已跳过启动环境、全局设置、游戏配置、推荐或兼容性修复指定的 FEX 项目。")
+        }
+    }
+
+    @ViewBuilder private func fexPlan(_ plan: DeckTuneFEX.Experiment) -> some View {
+        let available = plan.valid(in: fexContext, search: state)
+        heading(plan.option.title + " · 仅此游戏")
+        if !available {
+            note("当前构建、游戏配置或兼容性状态不支持这项实验。", warning: true)
+        } else if !state.enabled {
+            note("已停止加载此项。")
+        }
+        note(plan.option.detail + " 模块开启不代表游戏实际用到了可优化的指令。")
+        note("\(state.goal.title) · \(state.source.title) · " + state.goal.detail)
+        if !state.kept.isEmpty { note("此前组合 · " + state.kept.map(\.title).joined(separator: "、")) }
+        if let baseline = plan.baseline { note("开启前 · " + baseline.rates) }
+        if let first = plan.first { note("首测 · " + first.rates) }
+        if let winner = plan.winner { note("复测 · " + winner.rates) }
+        if available && state.enabled && plan.stage.isTest && !plan.approved {
+            row("fex.approve", plan.first == nil ? "确认下次试用" : "确认下次复测",
+                symbol: "play.circle", detail: plan.option.line) {
+                apply(.approveFEX(plan.descriptor))
+                focus.focused = prefix + "enable"
+            }
+        }
+        row("fex.cancel", plan.winner == nil ? "取消 FEX 实验" : "撤回 FEX 调整",
+            detail: "保留此前组合和记录。普通探索仍暂停，可手动恢复。") {
+            apply(.cancelFEX)
+            focus.focused = prefix + "enable"
         }
     }
 
@@ -206,15 +274,15 @@ struct DeckTunePanel: View {
             row("measurements", "上次采样详情", detail: last.measurements.joined(separator: "\n"), still: true)
         }
         note("低帧按 1000 ÷ P99 帧时间（毫秒）计算。帧率只统计游戏提交的原生帧，生成帧单独列出。")
-        row("history", "性能记录", symbol: "clock.arrow.circlepath", value: "\(state.history.count) 次",
+        row("history", "性能记录", symbol: "clock.arrow.circlepath", value: "\(state.records.count) 次",
             detail: showHistory ? "收起记录" : "查看最近的试验、对照和判定原因。") { showHistory.toggle() }
         if showHistory {
-            if state.history.count > 1, state.latest?.sample != nil {
+            if state.records.count > 1, state.latest?.sample != nil {
                 note("点选一条历史记录，与最近一次比较。此对照不会改变性能设置或判定。")
             }
-            ForEach(state.history.reversed()) { event in
+            ForEach(state.records.reversed()) { event in
                 let date = event.date.formatted(date: .numeric, time: .shortened)
-                let lines = [date, event.summary] + event.applied.map(\.line)
+                let lines = [date, event.summary] + event.lines
                 let comparison = state.latest?.comparing(to: event)
                 let selected = compare == event.id
                 row(event.id.uuidString, "\(event.api.rawValue) · \(event.resolution)",

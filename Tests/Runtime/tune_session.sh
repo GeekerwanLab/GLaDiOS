@@ -8,7 +8,7 @@ temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 profiles="$temp/Library/Application Support/GameConfigs"
 mkdir -p "$profiles"
-# Only redirect filesystem roots and thermal inputs. Use the device's actual
+# Redirect filesystem roots, build metadata and thermal inputs. Use the device's actual
 # marker, launch export, config parser, compatibility and streaming log code.
 python3 -B - "$app" "$temp" <<'PY'
 from pathlib import Path
@@ -25,6 +25,8 @@ adapt(app / "MadeiraConfig.swift", [
 ])
 adapt(app / "AutoTune.swift", [("import Foundation", "import Foundation\nimport Combine")])
 adapt(Path("App/Integration/DeckTuneLive.swift"), [
+    ('Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String', 'SessionTrial.fexBuild'),
+    ('Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXSeries") as? String', 'SessionTrial.fexSeries'),
     ("if process.isLowPowerModeEnabled", "if false"),
     ("if process.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue", "if false"),
 ])
@@ -38,8 +40,13 @@ xcrun swiftc -parse-as-library -import-objc-header "$app/../../build/madeira_cfg
     Core/DeckTune*.swift Core/{DeckPoolLayout,DeckProductText}.swift \
     "$app"/{AutoTuneCore,AutoTuneRules.generated,AutoTuneAsk}.swift \
     "$temp"/{AutoTune,MadeiraConfig,DeckTuneLive,Partner}.swift \
-    App/Integration/{DeckTuneEvidence,DeckTuneSteam}.swift Tests/Runtime/{TuneSession,TuneLaunch}.swift -o "$temp/trial"
+    App/Integration/{DeckFEXOptions,DeckTuneEvidence,DeckTuneSteam}.swift Tests/Runtime/{TuneSession,TuneLaunch,TuneFEX}.swift -o "$temp/trial"
 HOME="$temp" CFFIXED_USER_HOME="$temp" MADEIRA_DOCS_DIR="$profiles" "$temp/trial" "$profiles"
+# Get an independent startup snapshot for the inherited-settings fixture.
+home="$temp/launcher"
+profiles="$home/Library/Application Support/GameConfigs"
+mkdir -p "$profiles"
+HOME="$home" CFFIXED_USER_HOME="$home" MADEIRA_DOCS_DIR="$profiles" "$temp/trial" "$profiles" inherited
 
 # The same native ring as the HUD, two independent readers. Only the test
 # clock, the menu and system services are substitutes.

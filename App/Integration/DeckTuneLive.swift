@@ -58,7 +58,24 @@ enum DeckTuneLive {
         pending = nil
         let overlay = !launch.plan.run.applied.isEmpty
         let matches = launch.entry.windowsPath == entry.windowsPath
-        if allow, matches, !overlay || stillExported(launch.text) {
+        // A config edit while waiting for the asynchronous Dock handoff
+        // need not change the performance sidecar or the temporary file.
+        func stillCurrent() -> Bool {
+            guard let request = launch.plan.run.fex else { return true }
+            // A fresh library entry can have changed during Dock handoff.
+            // Preserve transient FX choices unless an FEX assignment changed.
+            let changed = Settings(entry.gameConfigText ?? "").values != Settings(launch.entry.gameConfigText ?? "").values
+            let live = changed ? entry : launch.entry
+            guard let checked = prepare(live, state: AutoTune.state(entry.windowsPath),
+                                        blockedKeys: AutoTune.userKeys(live)) else { return false }
+            if checked.run.fex != request {
+                do { try launch.plan.withdrawChangedExperiment(checked) }
+                catch { LogStore.shared.log("[autotune] stale performance revision", level: .error) }
+                return false
+            }
+            return checked.run.profile == launch.plan.run.profile
+        }
+        if allow, matches, !overlay || stillExported(launch.text), stillCurrent() {
             do { return try launch.plan.begin() }
             catch { LogStore.shared.log("[autotune] performance record changed or could not be saved", level: .error) }
         }
@@ -66,7 +83,7 @@ enum DeckTuneLive {
         // experimental settings before the launch worker reads the file.
         if overlay && usingLaunchFile {
             clearPreparation(for: entry)
-            if matches { AutoTune.exportLayer(for: launch.entry, measure: false) }
+            if matches { AutoTune.exportLayer(for: launch.plan.run.fex == nil ? launch.entry : entry, measure: false) }
         }
         return nil
     }
@@ -102,18 +119,113 @@ enum DeckTuneLive {
         state.candidate != nil || !["ok", "found", "baseline"].contains(state.status)
     }
 
-    static func prepare(_ entry: LibraryEntry, state: AutoTuneState, blockedKeys: Set<String>) -> DeckTuneStore.Preparation? {
+    // The settings catalog can also contain switches for research builds.
+    // Only the reviewed manual options participate in a standard trial.
+    private static let manualKeys = Set(DeckTuneFEX.allCases.map(\.key))
+
+    // Mirror WineProcessBridge's newline set and whitespace around the name
+    // after "env.". Case aliases block selection but cannot replace an exact
+    // environment variable when the module calls getenv.
+    private struct Settings {
+        var values: [String: DeckTuneFEX.Setting] = [:]
+        var other: [String] = []
+
+        init(_ text: String) {
+            for raw in MadeiraConfig.profileBody(text).components(separatedBy: .newlines) {
+                let line = raw.trimmingCharacters(in: .whitespaces)
+                guard !line.isEmpty, !line.hasPrefix("#"), let eq = line.firstIndex(of: "=") else { continue }
+                let name = line[..<eq].dropFirst(4).trimmingCharacters(in: .whitespaces)
+                let key = "env." + name.uppercased()
+                guard line.prefix(4).lowercased() == "env.", manualKeys.contains(key) else {
+                    other.append(line)
+                    continue
+                }
+                let exact = line.hasPrefix("env.") && name == name.uppercased()
+                let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+                values[exact ? key : key.lowercased()] = DeckTuneFEX.Setting(value)
+            }
+        }
+    }
+
+    // The global native reader falls back to Latin-1 on individual invalid
+    // lines. In particular, byte 0x85 can be a newline in such a line.
+    private static func globalText(_ data: Data) -> String {
+        if let text = String(data: data, encoding: .utf8) { return text }
+        return data.split(separator: 10, omittingEmptySubsequences: false).map {
+            String(data: $0, encoding: .utf8) ?? String(data: $0, encoding: .isoLatin1) ?? ""
+        }.joined(separator: "\n")
+    }
+
+    private static func snapshot(_ entry: LibraryEntry, _ state: AutoTuneState,
+                                 profile: DeckTuneProfile?) -> DeckTuneFEX.Snapshot? {
         let path = entry.windowsPath
-        guard eligible(entry), let file = store(path), !AutoTune.analysisPending(path) else { return nil }
+        let data: Data
+        if MadeiraConfig.present {
+            guard let url = MadeiraConfig.url, let bytes = try? Data(contentsOf: url) else { return nil }
+            data = bytes
+        } else { data = Data() }
+        let global = Settings(globalText(data))
+        let launch = Settings(entry.gameConfigText ?? "")
+        let game = Settings(GameProfile(windowsPath: path).text)
+        let layer = AutoTuneAsk.layer(state, path)
+        let blocked = layer.isEmpty ? [] : AutoTune.userKeys(entry)
+        let repair = Settings(layer.filter { !blocked.contains(AutoTuneRules.key($0)) }.joined(separator: "\n"))
+
+        var result = DeckTuneFEX.Snapshot()
+        for key in manualKeys {
+            if let value = DeckFEXOptions.inheritedSetting(String(key.dropFirst("env.".count))) {
+                result.settings[key] = DeckTuneFEX.Setting(value)
+            }
+        }
+        // applyGame writes the launch entry before AutoTune's temporary layer,
+        // which in turn puts the game's own file last. Last assignment wins.
+        for source in [global, launch, repair, game] {
+            result.settings.merge(source.values) { _, last in last }
+        }
+        // Keep both fingerprints private to the manual experiment. Neither
+        // changes the ordinary profile format or persists game arguments.
+        let prefs = [String(LibraryPrefs.avx(path)), String(LibraryPrefs.wineVCRT(path)), String(LibraryPrefs.nvidia(path))]
+        let groups = [global.other, launch.other, repair.other, game.other, prefs]
+        let projected = groups.map { digest($0) }.joined(separator: "/")
+        result.background = fingerprint(entry, configuration: projected, kept: [], global: [:])
+        result.original = profile?.fingerprint ?? fingerprint(entry, configuration: AutoTune.fingerprint(entry),
+            kept: state.kept, global: MadeiraConfig.parse(String(decoding: data, as: UTF8.self)))
+        return result
+    }
+
+    private static func translator(_ entry: LibraryEntry, state: AutoTuneState,
+                                   keys: Set<String> = [], profile: DeckTuneProfile? = nil) -> DeckTuneFEX.Context? {
+        #if targetEnvironment(simulator)
+        return nil
+        #else
+        return DeckTuneFEX.Context(build: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String,
+                                   series: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXSeries") as? String,
+                                   bits: entry.bits, keys: keys.union(DeckFEXOptions.inheritedKeys.intersection(manualKeys)),
+                                   snapshot: snapshot(entry, state, profile: profile))
+        #endif
+    }
+
+    static func fexChoices(_ entry: LibraryEntry) -> DeckTuneFEX.Context? {
+        guard eligible(entry) else { return nil }
+        let state = AutoTune.state(entry.windowsPath)
+        guard !waitingForRepair(state) else { return nil }
+        return translator(entry, state: state)
+    }
+
+    private static func digest(_ values: [String]) -> String {
+        String(LibraryPrefs.stableHash(values.map { "\($0.utf8.count)#" + $0 }.joined()), radix: 16)
+    }
+
+    private static func fingerprint(_ entry: LibraryEntry, configuration: String,
+                                    kept: [String], global: [String: String]) -> String {
         let process = ProcessInfo.processInfo
-        let global = MadeiraConfig.all()
         // The launch entry already contains this session's FX and Steam
         // choices. Persist only a digest, never arguments or arbitrary values.
         let context = [
             Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
             Bundle.main.object(forInfoDictionaryKey: "IDeckBuild") as? String ?? "",
             String(process.physicalMemory),
-            process.operatingSystemVersionString, AutoTune.fingerprint(entry),
+            process.operatingSystemVersionString, configuration,
             entry.launchWindowsPath, entry.programArguments, entry.launchMode ?? "",
             entry.steamStart ?? "", entry.steamMetadataInstall ?? "", entry.workingDirectory ?? "",
             String(entry.steamLaunchOption ?? -1), entry.resolution, String(entry.fpsMode),
@@ -121,17 +233,25 @@ enum DeckTuneLive {
             String(describing: entry.fastSync), String(describing: entry.semaphoreFastPath),
             String(describing: entry.reportNVIDIA), String(describing: entry.avx),
             String(describing: entry.frameGeneration), String(entry.reducedX87),
-            state.kept.sorted().joined(separator: "\n"),
+            kept.sorted().joined(separator: "\n"),
             global.keys.sorted().map { $0 + "=" + (global[$0] ?? "") }.joined(separator: "\n")
         ]
-        let digest = LibraryPrefs.stableHash(context.map { "\($0.utf8.count)#" + $0 }.joined())
+        return digest(context)
+    }
+
+    static func prepare(_ entry: LibraryEntry, state: AutoTuneState, blockedKeys: Set<String>) -> DeckTuneStore.Preparation? {
+        let path = entry.windowsPath
+        guard eligible(entry), let file = store(path), !AutoTune.analysisPending(path) else { return nil }
+        let process = ProcessInfo.processInfo
+        let global = MadeiraConfig.all()
+        let identity = fingerprint(entry, configuration: AutoTune.fingerprint(entry), kept: state.kept, global: global)
         // Include the recommended file even when a compatibility rule may
         // raise a listed value. Performance experiments never do so.
         var keys = blockedKeys
         keys.formUnion(global.keys)
         keys.formUnion(MadeiraConfig.parse(GameProfile(windowsPath: path).text).keys)
         keys.formUnion(state.layerLines.map(AutoTuneRules.key))
-        let profile = DeckTuneProfile(fingerprint: String(digest, radix: 16), resolution: entry.resolution,
+        let profile = DeckTuneProfile(fingerprint: identity, resolution: entry.resolution,
                                       bits: entry.bits, processors: process.processorCount, api: entry.graphicsAPI,
                                       keys: keys, cpuOverride: entry.cpuCount != nil)
         let repair = waitingForRepair(state)
@@ -141,7 +261,8 @@ enum DeckTuneLive {
             blocked = "启动时设备温度较高，未加载性能设置。"
         }
         do {
-            return try file.prepare(profile, ask: AutoTuneAsk.on, repair: repair, blocked: blocked)
+            return try file.prepare(profile, ask: AutoTuneAsk.on, repair: repair, blocked: blocked,
+                                    translator: translator(entry, state: state, keys: keys, profile: profile))
         } catch {
             LogStore.shared.log("[autotune] performance record unavailable; no performance settings exported", level: .error)
             return nil
@@ -166,7 +287,7 @@ enum DeckTuneLive {
             let event = try file.finish(run, sample: sample, played: report.played, compatible: compatible,
                                         verified: verified)
             if let event {
-                LogStore.shared.log("[autotune] performance \(event.result.rawValue) trial=\(run.trial?.rawValue ?? "-") verified=\(verified)")
+                LogStore.shared.log("[autotune] performance \(event.result.rawValue) trial=\(run.fex?.option.rawValue ?? run.trial?.rawValue ?? "-") verified=\(verified)")
                 DispatchQueue.main.async { NotificationCenter.default.post(name: changed, object: nil) }
             }
             return event

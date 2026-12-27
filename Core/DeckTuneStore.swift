@@ -28,6 +28,7 @@ struct DeckTuneStore {
         else { throw Failure.invalid }
         var state = try JSONDecoder().decode(DeckTuneSearch.self, from: data)
         guard state.history.count <= DeckTuneSearch.historyLimit,
+              (state.fexHistory?.count ?? 0) <= DeckTuneSearch.historyLimit,
               state.wins.count <= DeckTuneOption.allCases.count,
               state.tried.count <= DeckTuneOption.allCases.count else { throw Failure.invalid }
         // An older build could leave the previous ID on a disabled search.
@@ -50,10 +51,11 @@ struct DeckTuneStore {
         try Self.lock.withLock {
             var state = try read()
             guard state.revision == revision else { throw Failure.changed }
-            if state.inFlight != nil {
+            if state.activeRun != nil {
                 // Always permit opting out, even if analysis was interrupted.
                 guard action == .toggle && state.enabled else { throw Failure.changed }
                 state.inFlight = nil
+                state.fex?.running = nil
                 state.clearPlan()
             }
             state.change(action)
@@ -71,6 +73,23 @@ struct DeckTuneStore {
         fileprivate let revision: UUID?
         fileprivate let proposed: DeckTuneSearch
 
+        // Retire the approval even if the edit is undone before a retry.
+        // A power or thermal hold keeps the plan and must not consume it.
+        func withdrawChangedExperiment(_ current: Preparation) throws {
+            guard proposed.fex != nil, current.proposed.fex == nil,
+                  current.revision == revision, current.store.url == store.url else { return }
+            try DeckTuneStore.lock.withLock {
+                var saved = try store.read()
+                guard saved.revision == revision else { throw Failure.changed }
+                saved.change(.cancelFEX)
+                if current.proposed.wins == saved.wins && current.proposed.baseline == saved.baseline {
+                    saved.profile = current.proposed.profile
+                }
+                saved.revision = UUID()
+                try store.save(saved)
+            }
+        }
+
         func begin() throws -> DeckTuneRun {
             try DeckTuneStore.lock.withLock {
                 guard try store.read().revision == revision else { throw Failure.changed }
@@ -80,10 +99,12 @@ struct DeckTuneStore {
         }
     }
 
-    func prepare(_ profile: DeckTuneProfile, ask: Bool, repair: Bool, blocked: String?) throws -> Preparation {
+    func prepare(_ profile: DeckTuneProfile, ask: Bool, repair: Bool, blocked: String?,
+                 translator: @autoclosure () -> DeckTuneFEX.Context? = nil) throws -> Preparation {
         var state = try load()
         let revision = state.revision
-        let run = state.prepare(profile, ask: ask, repair: repair, blocked: blocked)
+        let run = state.prepare(profile, ask: ask, repair: repair, blocked: blocked,
+                                translator: state.fex == nil ? nil : translator())
         return Preparation(run: run, store: self, revision: revision, proposed: state)
     }
 
@@ -104,9 +125,10 @@ struct DeckTuneStore {
     func cancel(_ id: UUID, lostLog: Bool = false) throws {
         try Self.lock.withLock {
             var state = try read()
-            guard state.revision == id else { return }
-            if lostLog && state.inFlight == id { state.abandonTrial() }
+            guard (state.fex?.running ?? state.revision) == id else { return }
+            if lostLog && state.activeRun == id { state.abandonTrial() }
             state.inFlight = nil
+            state.fex?.running = nil
             state.revision = UUID()
             try save(state)
         }
