@@ -134,7 +134,8 @@ struct DeckLibrary: View {
     }
 
     // Actions may outlive a card or its filter. Conflict notices are outside the grid.
-    private func gameAction(_ id:String,tile:String?=nil) -> () -> Void {
+    // Swift -O can destroy the second weak capture before a direct call if this factory is inlined.
+    @inline(never) private func gameAction(_ id:String,tile:String?=nil) -> () -> Void {
         { [weak hub,weak nav] in
             guard let hub,let item=hub.item(id) else { return }
             if let tile {

@@ -48,7 +48,7 @@ sed '/^struct BCDDownload:/,$d' "$app/BCDStore.swift" > "$tmp/GridModel.swift"
 {
     cat "$tests/LibraryGrid.swift"
     echo 'extension GridCheck {'
-    sed -En '/^    private func (setGrid|restoreGridFocus|gameAction)\(/,/^    }$/p' App/Views/DeckLibrary.swift
+    sed -En '/^    (@inline\(never\) )?private func (setGrid|restoreGridFocus|gameAction)\(/,/^    }$/p' App/Views/DeckLibrary.swift
     echo '}'
 } > "$tmp/GridCheck.swift"
 xcrun swiftc -swift-version 6 -O -parse-as-library Core/{DeckCatalog,DeckCollections}.swift \

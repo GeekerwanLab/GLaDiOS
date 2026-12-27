@@ -192,6 +192,18 @@ enum DeckShellRoute {
         precondition(nav.opened == nil)
         focus.activate?()
         precondition(nav.opened == game)
+
+        // Keep this action local so the optimized test also covers direct calls.
+        let press = gameAction(game.id, tile: key)
+        for i in 0..<8 {
+            hub.load([], differences: [])
+            game.title = "Returned \(i)"
+            hub.load([game], differences: [])
+            nav.opened = nil
+            press()
+            precondition(nav.opened == game)
+        }
+
         hub.load([], differences: [])
         focus.activate?()
         precondition(nav.opened == game)
