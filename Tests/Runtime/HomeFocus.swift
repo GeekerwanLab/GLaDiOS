@@ -35,7 +35,8 @@ struct Collections { var favorites=Set<String>() }
     var favorites=[DeckItem]()
     var ready:[DeckItem] { carousel }
     var results:[DeckItem] { carousel }
-    var collections:Collections { Collections(favorites:Set(favorites.map(\.id))) }
+    var otherFavorites = Set<String>()
+    var collections:Collections { Collections(favorites:otherFavorites.union(favorites.map(\.id))) }
     var query=DeckQuery()
 }
 enum BCDTab: String { case home,library,store,downloads }
@@ -51,7 +52,7 @@ enum BCDTab: String { case home,library,store,downloads }
 }
 @MainActor final class BCDStore: ObservableObject {
     struct Download { let id:String }
-    let downloads=[Download(id:"pending")]
+    @Published var downloads=[Download(id:"pending")]
     let deck=DeckHub()
 }
 @MainActor final class Events {
@@ -229,6 +230,34 @@ typealias BCDGame = Game
             close()
             expect("home-return", f.focused == id && f.hasControl(id), "Moved valid welcome control \(id)")
         }
+        func returning(_ id: String, to expected: String, _ change: () -> Void = {}) {
+            point(id)
+            expect("home-return", f.hasControl(id), "Missing starting control \(id)")
+            open()
+            step(change)
+            close()
+            expect("home-return", f.controllerActive && f.focused == expected && f.hasControl(expected),
+                   "Expected \(expected) after returning from \(id)")
+        }
+        for id in ["home.accounts", "home.import"] {
+            step { hub.carousel = [] }
+            returning(id, to: "home.continue.b") { hub.carousel = [a,b]; nav.spotlight = b.id }
+        }
+        returning("home.downloads", to: "home.downloads")
+        returning("home.downloads", to: "home.library") { store.downloads = [] }
+        step { hub.favorites = [a]; hub.otherFavorites = [b.id] }
+        returning("home.allFavorites", to: "home.allFavorites")
+        returning("home.allFavorites", to: "home.favorites.a") { hub.otherFavorites = [] }
+        step { hub.otherFavorites = [b.id] }
+        returning("home.allFavorites", to: "home.library") { hub.favorites = [] }
+        returning("home.details", to: "home.details") { hub.carousel = [a] }
+        nav.opened = nil
+        press()
+        expect("home-return", nav.opened?.id == a.id, "Details retained the removed game")
+        returning("home.more", to: "home.more") { hub.carousel = [b] }
+        events.menu = nil
+        press()
+        expect("home-return", events.menu == b.id, "Menu retained the removed game")
         if failures > 0 { exit(1) }
         print("Home controller focus checks passed")
     }
