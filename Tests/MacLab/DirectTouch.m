@@ -52,9 +52,29 @@ static TestApp *NSApp;
 #include "DirectTouch.inc"
 @end
 
+// Count the focus checks, including the one that must never reach the delegate.
+@interface QuitProbe : TouchTest
+@property NSUInteger deliveries;
+@end
+
+@implementation QuitProbe
+- (void)deckSendQuit {
+    [super deckSendQuit];
+    self.deliveries++;
+}
+@end
+
+static void waitForQuitCheck(QuitProbe *view, NSUInteger expected) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1];
+    while (view.deliveries < expected && deadline.timeIntervalSinceNow > 0) {
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    }
+    assert(view.deliveries == expected);
+}
+
 int main(void) {
     @autoreleasepool {
-        TouchTest *v = [TouchTest new];
+        QuitProbe *v = [QuitProbe new];
         v.isKeyWindow = YES;
         NSApp = [TestApp new];
         assert(![v deckCanRequestQuit]);
@@ -66,11 +86,12 @@ int main(void) {
         [v deckRequestQuit];
         assert(NSApp.requests == 0);
         v.isKeyWindow = NO;
-        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        waitForQuitCheck(v, 1);
         assert(NSApp.requests == 0);
         v.isKeyWindow = YES;
         [v deckRequestQuit];
-        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        assert(v.deliveries == 1);
+        waitForQuitCheck(v, 2);
         assert(NSApp.requests == 1);
         UITouch *finger = [UITouch new];
         NSSet *t = [NSSet setWithObject:finger];
