@@ -9,17 +9,31 @@ struct Raster {
     let w: Int
     let h: Int
     let bytes: [UInt8]
+    private let clockwise: Bool
 
     init(_ url: URL) throws {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw CocoaError(.fileReadCorruptFile) }
         w = image.width
         h = image.height
+        clockwise = false
         guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 4 * w,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { throw CocoaError(.fileReadTooLarge) }
         context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         bytes = Array(UnsafeBufferPointer(start: context.data!.assumingMemoryBound(to: UInt8.self), count: 4 * w * h))
+    }
+
+    // A clockwise view of the same pixels. Its top left is the raw bottom left.
+    private init(clockwise frame: Raster) {
+        w = frame.h
+        h = frame.w
+        bytes = frame.bytes
+        clockwise = true
+    }
+
+    private func offset(_ x: Int, _ y: Int) -> Int {
+        4 * (clockwise ? (w - 1 - x) * h + y : y * w + x)
     }
 
     // Locate the amber eye. Then independently check the shell, dark field
@@ -28,7 +42,7 @@ struct Raster {
         var sx = 0, sy = 0, count = 0
         for y in 0..<(reference ? h : h / 3) {
             for x in 0..<(reference ? w : w / 2) {
-                let i = (w * y + x) * 4
+                let i = offset(x, y)
                 if bytes[i] > 230 && (69..<220).contains(bytes[i+1]) && bytes[i+2] < 100 {
                     sx += x
                     sy += y
@@ -41,6 +55,12 @@ struct Raster {
     }
 
     func matches(_ mark: Raster) -> Bool {
+        // brand.py requests portrait. simctl can keep the landscapeRight frame
+        // with the UI on its side. Always give an upright mark the first check.
+        matchesUpright(mark) || (w > h && Raster(clockwise: self).matchesUpright(mark))
+    }
+
+    private func matchesUpright(_ mark: Raster) -> Bool {
         guard let a = mark.eye(reference: true), let b = eye(reference: false) else { return false }
         let scale = sqrt(Double(b.pixels) / Double(a.pixels))
         var error = 0, n = 0
@@ -51,7 +71,7 @@ struct Raster {
                 let px = Int((b.x + (Double(x) - a.x) * scale).rounded())
                 let py = Int((b.y + (Double(y) - a.y) * scale).rounded())
                 guard (0..<w).contains(px), (0..<h).contains(py) else { return false }
-                let j = (py * w + px) * 4
+                let j = offset(px, py)
                 for c in 0..<3 {
                     error += abs(Int(mark.bytes[i+c]) - Int(bytes[j+c]))
                     n += 1
