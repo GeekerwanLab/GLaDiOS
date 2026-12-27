@@ -432,7 +432,7 @@
 +        ) { note in
 +            let lvl = (note.userInfo?["level"] as? NSNumber)?.intValue ?? 0
 +            if lvl >= 1 {
-+                BCDArt.shared.purge()
++                MainActor.assumeIsolated { BCDArt.shared.purge() }
 +            }
          }
      }
