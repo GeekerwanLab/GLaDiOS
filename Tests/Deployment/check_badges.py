@@ -29,28 +29,28 @@ enum CoverStore {
 }
 struct GameProfile {
     let windowsPath: String
-    static var directory: URL? { LibraryModel.root }
-""" + part("GameProfiles", "    static func stem(", "    /// The whole file") + """
+    static var directory: URL? {
+        let base = LibraryModel.root
+""" + part("GameProfiles", '        let dir = base.appendingPathComponent("GameConfigs"', "    /// The whole file") + """
 }
-""" + part("GameRecommendationsList", "struct GameRecommendationMatch:", "\n}") + """
-}
-typealias GameRecommendation = Int
-struct GameRecommendationList {
-    struct Rule {
-        let recommendation: Int
-        let match: GameRecommendationMatch?
-    }
-    let rules: [Rule]
-}
-enum GameRecommendations {
-    static let active = GameRecommendationList(rules: [
-        .init(recommendation: 1, match: .init(steamAppIDs: [10])),
-        .init(recommendation: 2, match: .init(steamFolders: ["folder11"])),
-        .init(recommendation: 3, match: .init(programs: [
+""" + part("GameRecommendationsList", "struct GameRecommendationMatch:", "/// The switches")
+        + part("GameRecommendationsList", "struct GameRecommendationList {", "// MARK: - Reading JSON") + """
+enum RecommendationsStore {
+    static func initialList() -> GameRecommendationList {
+        var rules: [GameRecommendationList.Rule] = []
+        func add(_ id: String, _ match: GameRecommendationMatch) {
+            let entry = GameRecommendation(id: id, title: id, version: 1, config: "")
+            rules.append(.init(recommendation: entry, match: match))
+        }
+        add("id", .init(steamAppIDs: [10]))
+        add("folder", .init(steamFolders: ["folder11"]))
+        add("file", .init(programs: [
             .init(name: "play.exe", steam: true, beside: "client.dll", notBeside: "old.dll")]))
-    ])
-""" + part("GameRecommendations", "    static func steamCommonFolder(")
-        + "\nextension GameRecommendations {\n"
+        return GameRecommendationList(version: 1, generated: "", origin: .builtIn, rules: rules)
+    }
+}
+extension GameRecommendations {
+"""
         + part("GameRecommendationsApply", "    static func driveFileExists(", "// MARK: - A heavy game")
         + "\n@MainActor final class LibraryStore {\n"
         + part("BCDStore", "    func applySteamBadges(", "    #endif") + """
@@ -62,6 +62,7 @@ enum GameRecommendations {
 """)
     out = Path(temp) / "badges"
     subprocess.run(["xcrun", "swiftc", "-parse-as-library", types,
+                    app / "GameRecommendations.swift",
                     root / "App/Integration/DeckSteamBadges.swift",
                     root / "Tests/Runtime/SteamBadges.swift", "-o", out], check=True)
     subprocess.run([out], check=True, timeout=15)
