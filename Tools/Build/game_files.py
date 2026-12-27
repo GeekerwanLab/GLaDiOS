@@ -81,6 +81,31 @@ def _integrate_library_batch(replace):
     }
 
 ''' + anchor)
+    # Only a return to 60 in Game details distinguishes it from the default on old entries.
+    anchor = '    /// FPS limit: 1 = 60,'
+    replace('Library', anchor, '''    enum FPS60Choice: String, Codable { case selected, retry }
+    var iDeckFPS60Choice: FPS60Choice?
+''' + anchor)
+    replace('BCDGamePageLive', 'change(game) { $0.fpsMode = mode }', '''change(game) {
+                if $0.fpsMode != mode { $0.iDeckFPS60Choice = mode == 1 ? .selected : nil }
+                $0.fpsMode = mode
+            }''')
+    # Both Reset to Recommended actions also discard any pending choice.
+    for indent in ('        ', '            '):
+        line = '\n' + indent + 'entry.config = nil'
+        replace('GameRecommendationsApply', line, line + '\n' + indent + 'entry.iDeckFPS60Choice = nil')
+    anchor = '''        guard entry.desktop != true else { return false }
+        if let found = due(entry.windowsPath,'''
+    replace('GameRecommendationsApply', anchor, '''        // Only a failed first write carries the choice across saves. A missing rule
+        // may delay an existing retry, but cannot create one.
+        defer {
+            if let choice = entry.iDeckFPS60Choice,
+               choice == .selected || new || entry.desktop == true || entry.fpsMode != 1
+                   || marks[entry.windowsPath.lowercased()] != nil {
+                entry.iDeckFPS60Choice = nil
+            }
+        }
+''' + anchor)
     # A failed first profile write can leave a saved entry editable before the rule takes effect.
     replace('GameRecommendationsApply', '''),
            put(found.rec, to: entry.windowsPath, found.kind, title: entry.title), found.kind == .firstSight {
@@ -89,7 +114,8 @@ def _integrate_library_batch(replace):
             if !new, found.kind == .firstSight, marks[entry.windowsPath.lowercased()] == nil {
                 if entry.fastSync != nil { fields.fastSync = nil }
                 if entry.semaphoreFastPath != nil { fields.semaphoreFastPath = nil }
-                if entry.fpsMode != 1 { fields.fpsMode = nil }
+                if entry.iDeckFPS60Choice == .selected { entry.iDeckFPS60Choice = .retry }
+                if entry.fpsMode != 1 || entry.iDeckFPS60Choice != nil { fields.fpsMode = nil }
                 if entry.iDeckAutomaticResolution != entry.resolution { fields.resolution = nil }
                 if entry.display != nil { fields.display = nil }
             }
