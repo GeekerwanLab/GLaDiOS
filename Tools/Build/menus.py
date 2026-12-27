@@ -29,10 +29,52 @@ def integrate(read, files, replace, section):
                 }
             }''')
 
+    replace("BCDGamePageLive", "        for item in BCDDesktopShortcuts.list() {",
+            "        let shortcuts = BCDDesktopShortcuts.list()\n        for item in shortcuts {")
+    replace("BCDGamePageLive", r"\(BCDDesktopShortcuts.list().count)", r"\(shortcuts.count)")
+
     unit = "BCDGamePage"
 
     def patch(old, new):
         replace(unit, old, new)
+
+    # Closing clears programs but lets the automatic choice finish. Reopening
+    # the same game gives its fresh scan sole ownership of the pending result.
+    live = "BCDGamePageLive"
+    replace(live, '    private var resolving = Set<Int>()',
+            '''    private var resolving = [Int: UUID]()
+    private var programOptions = [Int: Task<[SteamLaunchOption], Never>]()''')
+    # Metadata depends only on the app. Share it while pending, but choose
+    # against the latest folder. Only the task itself clears its slot.
+    replace(live, '            let options = await SteamOwnedLibrary.shared.launchOptions(appID: appID) ?? []',
+            '''            let query = self?.programOptions[appID] ?? Task { [weak self] in
+                defer { self?.programOptions[appID] = nil }
+                return await SteamOwnedLibrary.shared.launchOptions(appID: appID) ?? []
+            }
+            self?.programOptions[appID] = query
+            let options = await query.value''')
+    replace(live, 'if resolving.contains(appID) && entry.steamProgram == nil',
+            'if resolving[appID] != nil && entry.steamProgram == nil')
+    replace(live, '              resolving.insert(appID).inserted else { return }',
+            '''              programs[appID] == nil || resolving[appID] == nil else { return }
+        let request = UUID()
+        resolving[appID] = request
+        if programs[appID] == nil { programs[appID] = [] }''')
+    current = '            guard self?.resolving[appID] == request else { return }\n'
+    for step in ('            let installed = await Task.detached', '            let fromSteam = await Task.detached'):
+        replace(live, step, current + step)
+    replace(live, '            self?.programs[appID] = installed',
+            current + '            if self?.programs[appID] != nil { self?.programs[appID] = installed }')
+    replace(live, '                self?.resolved(appID)', '                self?.resolved(appID, request: request)')
+    replace(live, '            guard let self else { return }\n            defer { self.resolved(appID) }',
+            '''            guard let self, self.resolving[appID] == request else { return }
+            defer { self.resolved(appID, request: request) }''')
+    replace(live, '''    private func resolved(_ appID: Int) {
+        resolving.remove(appID)
+        onChange?()''', '''    private func resolved(_ appID: Int, request: UUID) {
+        guard resolving[appID] == request else { return }
+        resolving.removeValue(forKey: appID)
+        if programs[appID] != nil { onChange?() }''')
 
     patch('                                achievements:{ achievements=$0 },restoreControls:installButtons)',
           '''                                achievements:{ achievements=$0 },restoreControls:installButtons)
@@ -61,6 +103,13 @@ def integrate(read, files, replace, section):
     replace("BCDControllerScreen",'                    .padding(.horizontal, 12).padding(.vertical, 8)',
             '                    .padding(.horizontal, 12).frame(minWidth:44,minHeight:44).contentShape(Rectangle())')
     controller_details(replace,section)
+
+    # picked holds only an earlier manual choice. Picking the original automatic
+    # program again still clears its arguments and working folder.
+    program_guard = ('            guard var now = self.entry(for: game), now.startsSteamGameDirectly, '
+                     'now.steamAppID == appID else { return }')
+    replace("BCDGamePageLive", program_guard, program_guard + '\n'
+            '            if now.steamProgramSource == "choice", now.steamProgram != picked { return }')
 
     # Achievements have their own row on DeckDetails. The confirmed reset is
     # already available inside Recommended settings. Keep the Mods condition.
@@ -102,6 +151,7 @@ def integrate(read, files, replace, section):
           '''BCDGameConfigPage(game: game, model: model, done: {
                 if let back=page.back(model.details,game:game) { show(back.page,back.focus) }
             })''')
+    game_config_draft(patch)
 
     patch('case .main: return "Options"', '''case .main: return "游戏选项"
         case .folder(let folder): return folder.title''')
@@ -153,6 +203,27 @@ def integrate(read, files, replace, section):
     patch('                Text(section.title)\n                    .font(.system(size: 17, weight: .bold).width(.condensed))',
           '                Text(section.title)\n                    .font(.system(size: 17, weight: .bold).width(.condensed)).accessibilityAddTraits(.isHeader)')
     patch('BCDEyebrow(text: section.title).padding(.top, 10)', 'BCDEyebrow(text: section.title).accessibilityAddTraits(.isHeader).padding(.top, 10)')
+
+
+def game_config_draft(patch):
+    # Keep Back and Cancel in sync with the last edit, even before SwiftUI renders it.
+    patch('    @State private var loaded = false', '    @State private var savedConfig: String?')
+    patch('TextEditor(text: $draft)', '''TextEditor(text: Binding(get: { draft }, set: { text in
+                guard let savedConfig else { return }
+                draft = text
+                model.configDraft = text == savedConfig ? nil : text
+            }))''')
+    patch('''
+                .onChange(of: draft) { _, text in
+                    if loaded, text != (model.backend?.configText(for: game) ?? "") { model.configDraft = text }
+                }''', '')
+    patch('guard !loaded else { return }', 'guard savedConfig == nil else { return }')
+    patch('''            draft = model.configDraft ?? model.backend?.configText(for: game) ?? ""
+            loaded = true''',
+          '''            let saved = model.backend?.configText(for: game) ?? ""
+            savedConfig = saved
+            if model.configDraft == saved { model.configDraft = nil }
+            draft = model.configDraft ?? saved''')
 
 
 def controller_details(replace,section):
