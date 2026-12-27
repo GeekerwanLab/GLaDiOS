@@ -77,9 +77,31 @@ def extract(src, out):
                 'ideck_benchmark_boundary',
                 'mad_mtl4_list_eligible_ex',
                 'mad_mtl4_list_eligible',
+                'mad_mtl4_pega_cost_ok',
                 'mad_signal_run',
                 'device_GetDeviceRemovedReason',
             ]
+        ),
+    )
+    emit(
+        'm2_real.inc',
+        ''.join(
+            fn(name)
+            for name in [
+                'mad_mtl4_wmt_op_ok',
+                'mad_mtl4_pso_needs_mtl3',
+                'mad_mtl4_fx_frame_supported',
+                'mad_mtl4_cmd_needs_mtl3_state_d',
+                'exec_rp_late_store_mtl4',
+            ]
+        )
+        + segment('static inline void mad_list_add_m4_score(', 'static struct mad_cmd *mad_list_push('),
+    )
+    emit(
+        'list_push_switch.inc',
+        segment(
+            '    switch (kind) {\n    case MC_DRAW: case MC_DRAW_INDEXED:',
+            '    return c;\n}',
         ),
     )
     emit('run.inc', fn('mad_ecl_run'))
@@ -94,6 +116,9 @@ def extract(src, out):
     assert 'mad_mtl4_release_deferred(' not in s
     assert 'mad_mtl4_replay_to_mtl3(' not in s
     assert s.count('mad_m4_finish(q,') == 5
+    assert s.count('if (type == D3D12_QUERY_TYPE_TIMESTAMP && !mad_mtl4_ts_native_on()) l->flags |= MAD_LIST_HAS_M3_EDGE;') == 2
+    list_push_sw = (out / 'list_push_switch.inc').read_text()
+    assert 'MC_QUERY_END' not in list_push_sw and 'MC_QUERY_RESOLVE' not in list_push_sw
 
 
 def run():

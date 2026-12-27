@@ -20,6 +20,7 @@
 
 typedef int32_t LONG, INT32, HRESULT;
 typedef int64_t LONG64;
+typedef uint16_t UINT16;
 typedef uint32_t DWORD, UINT, UINT32;
 typedef uint64_t UINT64, obj_handle_t;
 typedef uintptr_t ULONG_PTR;
@@ -154,7 +155,9 @@ struct bcd_wmt_props {
         unsigned input_content_width, input_content_height, reset, depth_reversed;
         float jitter_offset_x, jitter_offset_y, motion_vector_scale_x, motion_vector_scale_y, pre_exposure;
     } base;
+    UINT32 cx, cy, dx, dy, mx, my, ox, oy;
     obj_handle_t mask;
+    UINT32 rx, ry;
 };
 struct bcd_fx_cache {
     SRWLOCK lock; int has_frame;
@@ -175,12 +178,14 @@ struct mad_device {
     volatile LONG mtl4_lock_rej_fb_cap, mtl4_lock_rej_m3_open, mtl4_lock_rej_m3_inflight;
     volatile LONG mtl4_m3_replays, mtl4_prepare_ok, mtl4_prepare_fail, mtl4_prepare_cancel, mtl4_wasted_prepare;
     volatile LONG mtl4_op58_retry, mtl4_op58_retry_elided, mtl4_sw_resume_skipped_ready, mtl4_fatal_stops;
+    volatile LONG mtl4_m3_gated_open, mtl4_precheck_rej_pega_cost, mtl4_pega_gpu_signals, mtl4_pega_cpu_signals;
+    volatile LONG mtl4_pega_gate_fails, mtl4_rp_discard_patched, mtl4_fx_v2_segs;
     volatile LONG64 gpu_serial, gpu_serial_committed, gpu_serial_failed, mtl4_sw_wait_ns;
     volatile LONG64 mtl3_last_serial, mtl4_last_serial, mtl4_waited_mtl3, mtl3_waited_mtl4;
     CRITICAL_SECTION fence_lock, heap_lock;
-    int mtl4_ready_only, mtl4_record_guard, nvis_pending, mtl4_active;
+    int mtl4_ready_only, mtl4_record_guard, mtl4_pega_on, mtl4_mesh_on, nvis_pending, mtl4_active;
     int mtl4_fx_last_path, mtl4_fx_has_key;
-    UINT32 mtl4_fx_last_key[10], mtl4_host_features;
+    UINT32 mtl4_pega_min_score, mtl4_fx_last_key[10], mtl4_host_features;
     UINT64 mtl_device, mtl_queue, mtl4_queue, gpu_event, resset;
 };
 struct mad_rp_carry { obj_handle_t renc; };
@@ -188,6 +193,7 @@ struct mad_list {
     int closed, recorded_generation, detached, is_snap, nrings;
     struct { int generation; } *alloc;
     unsigned ncmds;
+    UINT16 m4_work_score;
     UINT64 ring_batch;
     const char *script;
     unsigned refs;
@@ -207,13 +213,15 @@ typedef struct mad_queue {
     int type, f6_npend, nring_parked, wbi_flush;
     CRITICAL_SECTION submit_lock;
     LONG64 open_cb_waited_mtl4;
+    obj_handle_t m4_gate_event;
+    UINT64 m4_gate_seq, open_cb_gate_val, m4_gate_gpu_pending;
 } ID3D12CommandQueue;
 struct madeira_ctl_args { UINT32 op, ret; UINT64 ptr, len; };
 struct mad_eb { struct mad_mtl4_rec mtl4_rec; };
 struct mad_cmd { int kind; struct { struct { int type; } query; } u; };
 
 /* ---- Thread-safe simulated GPU & premature-free detector ----------------- */
-enum { MAX_CB = 65536, RESOURCE = 200000, MAX_REF = 131072, GPU_Q_CAP = 16384, FB_RING = 256, NQUEUES = 4 };
+enum { MAX_CB = 65536, GATE_EV_BASE = 180000, MAX_GATE_EV = 1024, RESOURCE = 200000, MAX_REF = 131072, GPU_Q_CAP = 16384, FB_RING = 256, NQUEUES = 4 };
 static struct mad_device g_dev;
 static struct mad_queue g_qs[NQUEUES];
 static _Thread_local struct mad_eb tl_eb;
@@ -228,7 +236,9 @@ struct sim_cb {
 };
 struct gpu_item {
     int is_m4;
+    int is_gate_sig;
     obj_handle_t cb;
+    obj_handle_t gate_ev;
     UINT64 serial;
     int error_cb;
     unsigned obj_count;
@@ -243,14 +253,20 @@ static struct {
     volatile LONG cb_next;
     volatile LONG ref_next;
     volatile LONG token_next;
+    volatile LONG gate_ev_next;
     volatile LONG64 gpu_completed;
     volatile LONG m4_commits, m3_commits, prepares, cancels, released, unres, premature_frees, double_frees;
+    volatile LONG gate_cpu_overtakes, gate_ev_released_total, gate_ev_retired_total;
     volatile LONG gpu_stop, gpu_pause, inject_m3_error, fail_pages, neg_control, neg_caught;
     volatile LONG split_mode, accept_m4, delay_us;
     struct gpu_item gpu_q[GPU_Q_CAP];
     unsigned gpu_head, gpu_tail;
     struct fb_slot fb_ring[FB_RING];
     unsigned fb_head;
+    volatile LONG64 gate_signaled[MAX_GATE_EV];
+    volatile LONG64 gate_gpu_queued[MAX_GATE_EV];
+    volatile LONG gate_inflight[MAX_GATE_EV];
+    volatile LONG gate_released[MAX_GATE_EV];
     volatile LONG obj_inflight[MAX_REF];
     volatile LONG obj_released[MAX_REF];
     volatile LONG obj_unres[MAX_REF];
@@ -269,7 +285,9 @@ static void sim_gpu_enqueue(int is_m4, obj_handle_t cb, UINT64 serial, int err_c
     assert(g_sim.gpu_tail - g_sim.gpu_head < GPU_Q_CAP);
     struct gpu_item *it = &g_sim.gpu_q[idx];
     it->is_m4 = is_m4;
+    it->is_gate_sig = 0;
     it->cb = cb;
+    it->gate_ev = 0;
     it->serial = serial;
     it->error_cb = err_cb;
     it->obj_count = tl_batch_nobjs;
@@ -278,6 +296,29 @@ static void sim_gpu_enqueue(int is_m4, obj_handle_t cb, UINT64 serial, int err_c
         InterlockedIncrement(&g_sim.obj_inflight[tl_batch_objs[i]]);
     }
     tl_batch_nobjs = 0;
+    g_sim.gpu_tail++;
+    os_unfair_lock_unlock(&g_sim.gpu_lock);
+}
+static void sim_gpu_enqueue_gate(obj_handle_t gate_ev, UINT64 val) {
+    assert(gate_ev >= GATE_EV_BASE && gate_ev < GATE_EV_BASE + MAX_GATE_EV);
+    unsigned gid = (unsigned)(gate_ev - GATE_EV_BASE);
+    os_unfair_lock_lock(&g_sim.gpu_lock);
+    unsigned idx = g_sim.gpu_tail % GPU_Q_CAP;
+    assert(g_sim.gpu_tail - g_sim.gpu_head < GPU_Q_CAP);
+    struct gpu_item *it = &g_sim.gpu_q[idx];
+    memset(it, 0, sizeof *it);
+    it->is_gate_sig = 1;
+    it->gate_ev = gate_ev;
+    it->serial = val;
+    InterlockedIncrement(&g_sim.gate_inflight[gid]);
+    {
+        LONG64 cur;
+        do {
+            cur = __atomic_load_n(&g_sim.gate_gpu_queued[gid], __ATOMIC_ACQUIRE);
+        } while ((LONG64)val > cur &&
+                 !__atomic_compare_exchange_n(&g_sim.gate_gpu_queued[gid], &cur, (LONG64)val,
+                                               0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));
+    }
     g_sim.gpu_tail++;
     os_unfair_lock_unlock(&g_sim.gpu_lock);
 }
@@ -304,6 +345,17 @@ static void *gpu_worker_fn(void *arg) {
         }
         LONG d_us = __atomic_load_n(&g_sim.delay_us, __ATOMIC_ACQUIRE);
         if (d_us > 0) usleep((useconds_t)d_us);
+        if (it.is_gate_sig) {
+            unsigned gid = (unsigned)(it.gate_ev - GATE_EV_BASE);
+            LONG64 cur;
+            do {
+                cur = __atomic_load_n(&g_sim.gate_signaled[gid], __ATOMIC_ACQUIRE);
+            } while ((LONG64)it.serial > cur &&
+                     !__atomic_compare_exchange_n(&g_sim.gate_signaled[gid], &cur, (LONG64)it.serial,
+                                                   0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));
+            InterlockedDecrement(&g_sim.gate_inflight[gid]);
+            continue;
+        }
         /* GPU finishes reading every object of this batch before signaling completion. */
         for (unsigned i = 0; i < it.obj_count; i++)
             InterlockedDecrement(&g_sim.obj_inflight[it.obj_ids[i]]);
@@ -336,7 +388,7 @@ static void NSObject_retain(obj_handle_t o) {
         assert(o > 0);
         InterlockedIncrement(&g_cb[o].refs);
     } else {
-        assert(o >= RESOURCE);
+        assert(o >= GATE_EV_BASE);
     }
 }
 static void NSObject_release(obj_handle_t o) {
@@ -345,6 +397,20 @@ static void NSObject_release(obj_handle_t o) {
         assert(o > 0);
         LONG r = InterlockedDecrement(&g_cb[o].refs);
         assert(r >= 0);
+        return;
+    }
+    if (o >= GATE_EV_BASE && o < GATE_EV_BASE + MAX_GATE_EV) {
+        unsigned gid = (unsigned)(o - GATE_EV_BASE);
+        if (__atomic_load_n(&g_sim.gate_inflight[gid], __ATOMIC_ACQUIRE) > 0) {
+            InterlockedIncrement(&g_sim.premature_frees);
+            assert(0 && "PREMATURE FREE of m4_gate_event while GPU signal in flight!");
+        }
+        LONG prev = __atomic_fetch_add(&g_sim.gate_released[gid], 1, __ATOMIC_SEQ_CST);
+        if (prev != 0) {
+            InterlockedIncrement(&g_sim.double_frees);
+            assert(0 && "DOUBLE FREE of m4_gate_event!");
+        }
+        InterlockedIncrement(&g_sim.gate_ev_released_total);
         return;
     }
     assert(o > RESOURCE && o < RESOURCE + MAX_REF);
@@ -397,8 +463,40 @@ static obj_handle_t MTLCommandQueue_commandBuffer(obj_handle_t queue) {
     g_cb[h].signal = 0;
     return (obj_handle_t)h;
 }
+static obj_handle_t MTLDevice_newSharedEvent(obj_handle_t d) {
+    assert(d == g_dev.mtl_device && !tl_holds_rank(RANK_FENCE));
+    LONG idx = __atomic_fetch_add(&g_sim.gate_ev_next, 1, __ATOMIC_SEQ_CST);
+    assert(idx >= 0 && idx < MAX_GATE_EV);
+    __atomic_store_n(&g_sim.gate_signaled[idx], 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_sim.gate_gpu_queued[idx], 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_sim.gate_inflight[idx], 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_sim.gate_released[idx], 0, __ATOMIC_RELEASE);
+    return (obj_handle_t)(GATE_EV_BASE + idx);
+}
+static UINT64 mt_event_signaled(obj_handle_t ev) {
+    if (ev == g_dev.gpu_event) return (UINT64)__atomic_load_n(&g_sim.gpu_completed, __ATOMIC_ACQUIRE);
+    assert(ev >= GATE_EV_BASE && ev < GATE_EV_BASE + MAX_GATE_EV);
+    return (UINT64)__atomic_load_n(&g_sim.gate_signaled[ev - GATE_EV_BASE], __ATOMIC_ACQUIRE);
+}
+static void MTLSharedEvent_signalValue(obj_handle_t ev, UINT64 val) {
+    assert(ev >= GATE_EV_BASE && ev < GATE_EV_BASE + MAX_GATE_EV);
+    unsigned gid = (unsigned)(ev - GATE_EV_BASE);
+    LONG64 queued = __atomic_load_n(&g_sim.gate_gpu_queued[gid], __ATOMIC_ACQUIRE);
+    LONG64 done = __atomic_load_n(&g_sim.gate_signaled[gid], __ATOMIC_ACQUIRE);
+    if (queued > done) {
+        InterlockedIncrement(&g_sim.gate_cpu_overtakes);
+        assert(0 && "PEGA CPU overtake detected on m4_gate_event!");
+    }
+    LONG64 cur;
+    do {
+        cur = __atomic_load_n(&g_sim.gate_signaled[gid], __ATOMIC_ACQUIRE);
+    } while ((LONG64)val > cur &&
+             !__atomic_compare_exchange_n(&g_sim.gate_signaled[gid], &cur, (LONG64)val,
+                                           0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));
+}
 static void MTLCommandBuffer_encodeWaitForEvent(obj_handle_t h, obj_handle_t ev, UINT64 val) {
-    assert(h && ev == g_dev.gpu_event);
+    assert(h && !tl_holds_rank(RANK_FENCE));
+    assert(ev == g_dev.gpu_event || (ev >= GATE_EV_BASE && ev < GATE_EV_BASE + MAX_GATE_EV));
     (void)val;
 }
 static void MTLCommandBuffer_encodeSignalEvent(obj_handle_t h, obj_handle_t ev, UINT64 val) {
@@ -472,7 +570,12 @@ static void MadeiraCtl(struct madeira_ctl_args *a) {
         }
     } else if (a->op == 62) {
         struct mad_mtl4_commit_prepared_req *r = (void *)(uintptr_t)a->ptr;
-        if (r->flags & MAD_MTL4_COMMIT_FLAG_CANCEL) {
+        if (r->flags & MAD_MTL4_COMMIT_FLAG_SIGNAL_ONLY) {
+            assert(tl_holds_rank(RANK_FENCE));
+            assert(r->queue_handle == g_dev.mtl4_queue && r->signal_value > 0);
+            sim_gpu_enqueue_gate((obj_handle_t)r->signal_event_handle, r->signal_value);
+            a->ret = 1;
+        } else if (r->flags & MAD_MTL4_COMMIT_FLAG_CANCEL) {
             assert(!tl_holds_rank(RANK_FENCE));
             InterlockedIncrement(&g_sim.cancels);
             a->ret = 1;
@@ -486,7 +589,7 @@ static void MadeiraCtl(struct madeira_ctl_args *a) {
 }
 #define mad_mtl4_split_submit_on() (__atomic_load_n(&g_sim.split_mode, __ATOMIC_ACQUIRE))
 #define mad_mtl4_now_ns_pe() 1ull
-#define MTLSharedEvent_signaledValue(e) ((UINT64)__atomic_load_n(&g_sim.gpu_completed, __ATOMIC_ACQUIRE))
+#define MTLSharedEvent_signaledValue(e) mt_event_signaled(e)
 #define mad_m4_trace_push_locked(...) assert(tl_holds_rank(RANK_FENCE))
 #define mad_m4_trace_dump_locked(...) assert(tl_holds_rank(RANK_FENCE))
 #define mad_ring_unpark(...) abort()
@@ -505,7 +608,7 @@ static void MadeiraCtl(struct madeira_ctl_args *a) {
 #define mad_eb_cur() (&tl_eb)
 #define mad_eb_flush_cur(...) ((void)0)
 #define mad_eb_repoint(...) abort()
-#define mad_mtl4_wmt_op_ok(kind, op) ((void)(kind), (void)(op), 1)
+#define mad_mtl4_wmt_op_ok(kind, op, mesh) ((void)(kind), (void)(op), (void)(mesh), 1)
 #define mad_eb_size(...) (sizeof(struct wmtcmd_base))
 static void d3d12_log(const char *fmt, ...) { (void)fmt; }
 static void mad_queue_retire_pending(struct mad_queue *q, int rolling) {
@@ -586,6 +689,7 @@ static struct mad_eb *mad_es_begin(void) { return &tl_eb; }
 #define mad_prebuild_lists(...) ((void)0)
 #define mad_mtl4_list_eligible(q, l) ((l) && (l)->script[0] != '3')
 #define mad_mtl4_list_eligible_ex(q, l, la) ((void)(la), (l) && (l)->script[0] != '3')
+#define mad_mtl4_pega_cost_ok(q, lists, start, count, multi) ((void)(q), (void)(lists), (void)(start), (void)(count), (void)(multi), 1)
 #define mad_rp_close(q) assert(!(q)->rp_carry->renc)
 #define mad_rp_next(...) NULL
 #define mad_strict_cb_wait(...) abort()
@@ -915,6 +1019,147 @@ static void test_b4_oom_and_m3_error_cpu_advance(void) {
            (long)g_sim.m4_commits, (long)g_sim.m3_commits, (long)g_sim.released);
 }
 
+/* ---- B6: Concurrent PEGA + Interleaved M4 + Abandon + Gate Retirement -- */
+struct pega_arg {
+    int idx;
+    int iters;
+    int role; /* 0 = M4 producer, 1 = gated M3 opener/flusher/abandoner + gate-event rotator */
+};
+static volatile LONG g_pega_m3_alive, g_pega_m4_alive;
+static void *pega_worker_fn(void *p) {
+    struct pega_arg *a = (struct pega_arg *)p;
+    struct mad_queue *q = &g_qs[a->idx];
+    tl_batch_nobjs = 0;
+    memset(&tl_eb, 0, sizeof tl_eb);
+    for (int i = 0; i < a->iters; i++) {
+        if (mad_m4_stopped(&g_dev)) break;
+        if (a->role == 0) {
+            if (i >= 60 && __atomic_load_n(&g_pega_m3_alive, __ATOMIC_ACQUIRE) == 0) break;
+            /* M4 producer running concurrently with open gated M3 CBs on queues 2 & 3! */
+            LONG64 m3 = __atomic_load_n(&g_dev.mtl3_last_serial, __ATOMIC_ACQUIRE);
+            DWORD tw0 = mt_tick_ms();
+            while (__atomic_load_n(&g_sim.gpu_completed, __ATOMIC_ACQUIRE) < m3 &&
+                   (DWORD)(mt_tick_ms() - tw0) < 100u && !mad_m4_stopped(&g_dev))
+                sched_yield();
+            struct mad_list l = { .closed = 1, .script = "RCB", .ncmds = 3, .refs = 2, .m4_work_score = 80 };
+            struct mad_list *lp = &l;
+            mad_ecl_run(q, 1, &lp);
+            if (q->open_cb) mad_queue_flush(q);
+            if ((i % 24) == 23) mad_m4_collect(&g_dev, 0);
+            struct mad_m4_life *ml = __atomic_load_n(&g_dev.m4life, __ATOMIC_ACQUIRE);
+            if (ml && __atomic_load_n(&ml->receipts, __ATOMIC_ACQUIRE) >= 96) {
+                mad_m4_collect(&g_dev, 0);
+                sched_yield();
+            }
+        } else {
+            /* Gated M3 queue: hold open_cb across concurrent M4 commits, flush, occasionally
+             * abandon a transient CB without CPU-signaling gv, and rotate/retire m4_gate_event! */
+            if ((i % 13) == 12) {
+                /* Simulate abandoned gated CB during replay retry discard (no commit, no CPU signal). */
+                EnterCriticalSection(&q->submit_lock);
+                if (!q->open_cb) {
+                    obj_handle_t tmp = mad_batch_cb(g_dev.mtl_queue);
+                    if (tmp) {
+                        UINT64 gv = 0;
+                        NSObject_retain(tmp);
+                        (void)mad_mtl4_sync_open_mtl3_gated(q, tmp, &gv);
+                        sched_yield();
+                        NSObject_release(tmp);
+                        mad_mtl4_sync_close_mtl3_q(q, &gv);
+                    }
+                }
+                LeaveCriticalSection(&q->submit_lock);
+            } else {
+                LONG64 m4_before = __atomic_load_n(&g_dev.mtl4_last_serial, __ATOMIC_ACQUIRE);
+                struct mad_list l = { .closed = 1, .script = "3", .ncmds = 1, .refs = 2 };
+                struct mad_list *lp = &l;
+                mad_ecl_run(q, 1, &lp);
+                /* Deterministically hold open_cb on every 4th iter until a concurrent M4 batch
+                 * commits under PEGA (guarantees op 62 SIGNAL_ONLY + overtake-guard contention). */
+                if ((i % 4) == 0) {
+                    DWORD tw0 = mt_tick_ms();
+                    while (__atomic_load_n(&g_dev.mtl4_last_serial, __ATOMIC_ACQUIRE) == m4_before &&
+                           __atomic_load_n(&g_pega_m4_alive, __ATOMIC_ACQUIRE) > 0 &&
+                           (DWORD)(mt_tick_ms() - tw0) < 50u && !mad_m4_stopped(&g_dev))
+                        sched_yield();
+                } else {
+                    sched_yield();
+                }
+                mad_queue_flush(q);
+            }
+            /* Periodically simulate queue_Release retirement of q->m4_gate_event via mad_m4_old! */
+            if ((i % 30) == 29) {
+                EnterCriticalSection(&q->submit_lock);
+                if (!q->open_cb && q->m4_gate_event) {
+                    obj_handle_t old_ev = q->m4_gate_event;
+                    q->m4_gate_event = 0;
+                    q->m4_gate_seq = 0;
+                    q->m4_gate_gpu_pending = 0;
+                    LeaveCriticalSection(&q->submit_lock);
+                    InterlockedIncrement(&g_sim.gate_ev_retired_total);
+                    mad_m4_old(&g_dev, old_ev, 0);
+                } else {
+                    LeaveCriticalSection(&q->submit_lock);
+                }
+            }
+        }
+    }
+    if (a->role == 0) InterlockedDecrement(&g_pega_m4_alive);
+    else InterlockedDecrement(&g_pega_m3_alive);
+    mad_queue_flush(q);
+    EnterCriticalSection(&q->submit_lock);
+    if (q->m4_gate_event) {
+        obj_handle_t old_ev = q->m4_gate_event;
+        q->m4_gate_event = 0;
+        q->m4_gate_seq = 0;
+        q->m4_gate_gpu_pending = 0;
+        LeaveCriticalSection(&q->submit_lock);
+        InterlockedIncrement(&g_sim.gate_ev_retired_total);
+        mad_m4_old(&g_dev, old_ev, 0);
+    } else {
+        LeaveCriticalSection(&q->submit_lock);
+    }
+    tl_batch_nobjs = 0;
+    mad_mtl4_rec_free(&tl_eb.mtl4_rec);
+    return NULL;
+}
+
+static void test_b6_pega_concurrent_race(void) {
+    /* ready_only=1 + record_guard=1 + pega_on=1 + async GPU delay to stress CPU-overtake guard! */
+    mt_setup(1, 1, 1, 15, 0);
+    g_dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
+    g_dev.mtl4_pega_on = 1;
+    g_dev.mtl4_pega_min_score = 64;
+    pthread_t gpu_t, col_t, workers[NQUEUES];
+    struct pega_arg args[NQUEUES];
+    __atomic_store_n(&g_collector_stop, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_pega_m3_alive, 2, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_pega_m4_alive, 2, __ATOMIC_RELEASE);
+    assert(pthread_create(&gpu_t, NULL, gpu_worker_fn, NULL) == 0);
+    assert(pthread_create(&col_t, NULL, collector_fn, NULL) == 0);
+    for (int i = 0; i < NQUEUES; i++) {
+        args[i] = (struct pega_arg){ .idx = i, .iters = (i < 2) ? 2000 : 120, .role = (i < 2) ? 0 : 1 };
+        assert(pthread_create(&workers[i], NULL, pega_worker_fn, &args[i]) == 0);
+    }
+    for (int i = 0; i < NQUEUES; i++) pthread_join(workers[i], NULL);
+    __atomic_store_n(&g_collector_stop, 1, __ATOMIC_RELEASE);
+    pthread_join(col_t, NULL);
+    mt_teardown(1);
+    __atomic_store_n(&g_sim.gpu_stop, 1, __ATOMIC_RELEASE);
+    pthread_join(gpu_t, NULL);
+    assert(__atomic_load_n(&g_dev.mtl4_m3_gated_open, __ATOMIC_ACQUIRE) == 0);
+    assert(__atomic_load_n(&g_dev.mtl4_m3_open, __ATOMIC_ACQUIRE) == 0);
+    assert(__atomic_load_n(&g_sim.gate_cpu_overtakes, __ATOMIC_ACQUIRE) == 0);
+    assert(__atomic_load_n(&g_sim.gate_ev_released_total, __ATOMIC_ACQUIRE) ==
+           __atomic_load_n(&g_sim.gate_ev_retired_total, __ATOMIC_ACQUIRE));
+    assert(g_sim.m4_commits >= 40 && g_sim.m3_commits >= 40);
+    assert(__atomic_load_n(&g_dev.mtl4_pega_gpu_signals, __ATOMIC_ACQUIRE) >= 10);
+    printf("PASS mt_B6_pega_race m4=%ld m3=%ld gpu_sig=%ld cpu_sig=%ld gate_retired=%ld overtakes=0 premature=0\n",
+           (long)g_sim.m4_commits, (long)g_sim.m3_commits,
+           (long)g_dev.mtl4_pega_gpu_signals, (long)g_dev.mtl4_pega_cpu_signals,
+           (long)g_sim.gate_ev_retired_total);
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--neg-control") == 0) {
         test_b1_producers_collector(1);
@@ -927,6 +1172,7 @@ int main(int argc, char **argv) {
     test_b2_stop_storm();
     test_b3_teardown_and_late_callback();
     test_b4_oom_and_m3_error_cpu_advance();
-    puts("PASS mt_stress all=4");
+    test_b6_pega_concurrent_race();
+    puts("PASS mt_stress all=5");
     return 0;
 }

@@ -16,6 +16,7 @@
 
 typedef int32_t LONG, INT32, HRESULT;
 typedef int64_t LONG64;
+typedef uint16_t UINT16;
 typedef uint32_t DWORD, UINT, UINT32;
 typedef uint64_t UINT64, obj_handle_t;
 typedef uintptr_t ULONG_PTR;
@@ -46,11 +47,53 @@ static LONG InterlockedCompareExchange(volatile LONG *p,LONG n,LONG expected) {
 #define BCD_FX_TAG 0xbc170000u
 #define MAD_F6_PEND_MAX 8u
 #define MAD_LIST_HAS_M4_WORK 1u
-#define MAD_LIST_HAS_M3_EDGE 2u
-enum { WMTStoreActionUnknown=99, MC_QUERY_END, MC_QUERY_RESOLVE, MC_BCD_FX, MC_DRAW, MC_DRAW_INDEXED,
-       MC_DRAW_INDIRECT, MC_DRAW_INDEXED_INDIRECT, MC_PSO, MC_TOPO, D3D12_QUERY_TYPE_TIMESTAMP, F6_BLIT };
+#define MAD_LIST_HAS_M3_EDGE 4u
+#define MAD_LIST_HAS_RTS_OR_FX 8u
+enum { WMTStoreActionDontCare=0, WMTStoreActionStore=1, WMTStoreActionUnknown=99,
+       MAD_EB_RENDER=0, MAD_EB_COMPUTE=1, MAD_EB_BLIT=2,
+       MC_QUERY_END=100, MC_QUERY_RESOLVE, MC_BCD_FX, MC_DRAW, MC_DRAW_INDEXED,
+       MC_DRAW_INDIRECT, MC_DRAW_INDEXED_INDIRECT, MC_DISPATCH, MC_DISPATCH_INDIRECT,
+       MC_COPY_BB, MC_COPY_B2T, MC_COPY_T2B, MC_COPY_T2T, MC_FILL_BB, MC_FILL_TEX,
+       MC_WBI, MC_RESOLVE, MC_CLEAR_RT, MC_CLEAR_DS, MC_BARRIER, MC_RTS,
+       MC_PSO, MC_TOPO, D3D12_QUERY_TYPE_OCCLUSION, D3D12_QUERY_TYPE_TIMESTAMP, F6_BLIT };
+enum {
+    WMTRenderCommandNop = 1, WMTRenderCommandUseResource,
+    WMTRenderCommandSetVertexBuffer, WMTRenderCommandSetVertexBufferOffset,
+    WMTRenderCommandSetFragmentBuffer, WMTRenderCommandSetFragmentBufferOffset,
+    WMTRenderCommandSetFragmentBytes, WMTRenderCommandSetFragmentTexture,
+    WMTRenderCommandSetVertexTexture, WMTRenderCommandSetFragmentSamplerState,
+    WMTRenderCommandSetVertexSamplerState, WMTRenderCommandSetRasterizerState,
+    WMTRenderCommandSetViewports, WMTRenderCommandSetScissorRects,
+    WMTRenderCommandSetPSO, WMTRenderCommandSetDSSO,
+    WMTRenderCommandSetBlendFactorAndStencilRef, WMTRenderCommandSetBlendFactor,
+    WMTRenderCommandSetVisibilityMode, WMTRenderCommandDraw,
+    WMTRenderCommandDrawIndexed, WMTRenderCommandDrawIndirect,
+    WMTRenderCommandDrawIndexedIndirect, WMTRenderCommandMemoryBarrier,
+    WMTRenderCommandWaitForFence, WMTRenderCommandUpdateFence,
+    WMTRenderCommandSetViewport, WMTRenderCommandSetScissorRect,
+    WMTRenderCommandSetObjectBuffer, WMTRenderCommandSetObjectBufferOffset,
+    WMTRenderCommandSetMeshBuffer, WMTRenderCommandSetMeshBufferOffset,
+    WMTRenderCommandDrawMeshThreadgroups, WMTRenderCommandDrawMeshThreadgroupsIndirect,
+    WMTRenderCommandDXMTGeometryDraw
+};
+enum {
+    WMTComputeCommandNop = 1, WMTComputeCommandDispatch,
+    WMTComputeCommandDispatchThreads, WMTComputeCommandDispatchIndirect,
+    WMTComputeCommandSetPSO, WMTComputeCommandSetBuffer,
+    WMTComputeCommandSetBufferOffset, WMTComputeCommandUseResource,
+    WMTComputeCommandSetBytes, WMTComputeCommandSetTexture,
+    WMTComputeCommandWaitForFence, WMTComputeCommandUpdateFence
+};
+enum {
+    WMTBlitCommandNop = 1, WMTBlitCommandCopyFromBufferToBuffer,
+    WMTBlitCommandCopyFromBufferToTexture, WMTBlitCommandCopyFromTextureToBuffer,
+    WMTBlitCommandCopyFromTextureToTexture, WMTBlitCommandGenerateMipmaps,
+    WMTBlitCommandWaitForFence, WMTBlitCommandUpdateFence,
+    WMTBlitCommandFillBuffer, WMTBlitCommandOptimizeContentsForGPUAccess
+};
 typedef int D3D_PRIMITIVE_TOPOLOGY;
 #define D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST 4
+#define D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST 33
 enum WMTCommandBufferStatus { WMTCommandBufferStatusCommitted=2, WMTCommandBufferStatusCompleted=4,
                               WMTCommandBufferStatusError=5 };
 struct WMTRenderPassInfo { struct { UINT64 texture; UINT store_action; } colors[8],depth,stencil; };
@@ -72,7 +115,9 @@ struct bcd_wmt_info {
 };
 struct bcd_wmt_props {
     struct WMTFXTemporalScalerProps base;
+    UINT32 cx, cy, dx, dy, mx, my, ox, oy;
     obj_handle_t mask;
+    UINT32 rx, ry;
 };
 struct bcd_fx_cache {
     SRWLOCK lock; int has_frame;
@@ -83,19 +128,22 @@ struct bcd_fx_cache {
 };
 struct mad_resource {
     obj_handle_t bcd_fx_2d;
+    obj_handle_t texture;
     UINT32 tex_pf, width, height;
+    int has_stencil;
 };
+struct mad_rtvp { UINT level, layers; };
 struct bcd_fx_frame {
     struct mad_resource *color, *depth, *motion, *output, *mask, *exposure;
     UINT32 out_w, out_h, flags, history;
-    struct {
-        struct WMTFXTemporalScalerProps base;
-        UINT32 cx, cy, dx, dy, mx, my, ox, oy, rx, ry;
-    } props;
+    struct bcd_wmt_props props;
 };
+struct mad_tess { int is_gs; };
 struct mad_pso {
     const char *vs_name;
     int is_compute;
+    int gs_emu, has_tess;
+    struct mad_tess *tess, *tess_strip;
 };
 struct mad_device {
     struct mad_m4_life *m4life;
@@ -110,12 +158,15 @@ struct mad_device {
     LONG mtl4_lock_rej_fb_cap,mtl4_lock_rej_m3_open,mtl4_lock_rej_m3_inflight;
     LONG mtl4_m3_replays,mtl4_prepare_ok,mtl4_prepare_fail,mtl4_prepare_cancel,mtl4_wasted_prepare;
     LONG mtl4_op58_retry,mtl4_op58_retry_elided,mtl4_sw_resume_skipped_ready,mtl4_fatal_stops;
+    LONG mtl4_m3_gated_open,mtl4_precheck_rej_pega_cost,mtl4_pega_gpu_signals,mtl4_pega_cpu_signals;
+    LONG mtl4_pega_gate_fails,mtl4_rp_discard_patched,mtl4_fx_v2_segs;
     LONG f5_nonrender;
     LONG64 gpu_serial,gpu_serial_committed,gpu_serial_failed,mtl4_sw_wait_ns;
     LONG64 mtl3_last_serial,mtl4_last_serial,mtl4_waited_mtl3,mtl3_waited_mtl4;
-    int mtl4_ready_only,mtl4_record_guard,fence_lock,heap_lock,nvis_pending,mtl4_active;
+    int mtl4_ready_only,mtl4_record_guard,mtl4_pega_on,mtl4_mesh_on;
+    int mtl4_fx_temporal_avail,fence_lock,heap_lock,nvis_pending,mtl4_active;
     int mtl4_fx_last_path,mtl4_fx_has_key;
-    UINT32 mtl4_fx_last_key[10],mtl4_host_features,fx_providers;
+    UINT32 mtl4_pega_min_score,mtl4_fx_last_key[10],mtl4_host_features,fx_providers;
     UINT64 mtl_device,mtl_queue,mtl4_queue,gpu_event,resset,enc_fence;
 };
 typedef struct mad_device ID3D12Device10;
@@ -134,6 +185,7 @@ struct mad_list {
     struct {int generation;} *alloc;
     unsigned ncmds;
     UINT32 flags;
+    UINT16 m4_work_score;
     const struct mad_cmd *cmds;
     UINT64 ring_batch;
     const char *script;
@@ -157,6 +209,8 @@ typedef struct mad_queue {
     unsigned open_lists,npending,f6_npend;
     int type,nring_parked,wbi_flush,submit_lock;
     LONG64 open_cb_waited_mtl4;
+    obj_handle_t m4_gate_event;
+    UINT64 m4_gate_seq,open_cb_gate_val,m4_gate_gpu_pending;
 } ID3D12CommandQueue;
 struct mad_exec {
     struct mad_queue *q;
@@ -165,15 +219,18 @@ struct mad_exec {
     D3D_PRIMITIVE_TOPOLOGY topo;
     int mode,npend,sk,wr_all,fence_needed,f6_sync_needed,f6_list_start,f6_enc_synced;
     int f6_overflow_sync,f6_natt,f7_all,f7_reason,f7_open,f7_mask;
-    int m4_rp_valid,m4_rp_barriers;
-    obj_handle_t cb;
+    int m4_rp_valid,m4_rp_barriers,rp_late;
+    obj_handle_t cb,renc;
+    unsigned enc_nrt;
+    struct mad_resource *enc_rt[8], *enc_depth;
+    struct mad_rtvp enc_rtp[8], enc_dp;
     UINT64 vis_prev;
 };
 struct mad_fence { UINT64 value; UINT64 committed; };
 typedef struct mad_fence ID3D12Fence;
 struct madeira_ctl_args {UINT32 op,ret; UINT64 ptr,len;};
 struct mad_eb { struct mad_mtl4_rec mtl4_rec; };
-enum { MAX_CB=8200, RESOURCE=100000, OLD=90000, NEW=90001, NEW2=90002, MAX_REF=4096, MOCK_FB_RING=256 };
+enum { MAX_CB=8200, GATE_EV_BASE=80000, MAX_GATE_EV=16, RESOURCE=100000, OLD=90000, NEW=90001, NEW2=90002, MAX_REF=4096, MOCK_FB_RING=256 };
 static struct mad_device dev;
 static struct mad_eb g_eb;
 static struct mad_queue qa,qb;
@@ -182,6 +239,8 @@ static struct {
     int refs,committed,status;
     unsigned n;
     UINT64 signal;
+    obj_handle_t gate_ev;
+    UINT64 gate_wait_val;
     char bytes[320];
 } cb[MAX_CB];
 struct mock_fb_entry { UINT64 serial; INT32 err; };
@@ -190,12 +249,19 @@ static struct {
     unsigned m4,tokens,cancel,fin,host_consumed,tries,issued,emergency,op58_calls,op61_calls,op62_calls,op63_calls;
     unsigned rings_parked,draws_ok,bench_draw_bad_cb,fence_signals,fence_async_calls,cb_retired;
     unsigned m3_extra_rel_under_lock,scaler_old_released,scaler_new_released;
+    unsigned gate_ev_next,gate_waits_encoded,gate_sig_only_calls,gate_cpu_sig_calls,gate_cpu_overtakes;
+    UINT64 gate_val[MAX_GATE_EV],gate_gpu_queued[MAX_GATE_EV];
+    unsigned gate_ev_released[MAX_GATE_EV];
     UINT64 completed,lookup_missing,feedback_error;
     int accept,split,force_full,interleave,multi,failures,bad_index,malformed,fail_pages,fail_alloc;
     int no_feedback,no_status,partial,old_released,drop,force_abort,fail_commit;
     int fail_cancel,commit_precommit_reject,fail_publish_m4,fail_publish_m3,signal_async_ok;
     int fb_faulted,use_ring,expect_scaler_width;
+    int fail_new_gate_ev,fail_signal_only,hold_gate_gpu,ts_native_on,fx_on;
     UINT32 prep_fb_reason;
+    UINT32 last_fx_seg_kind;
+    struct mad_mtl4_fx_temporal_seg_v2 last_fx_v2;
+    struct bcd_wmt_props last_replay_props;
     struct mock_fb_entry fb_ring[MOCK_FB_RING];
     unsigned fb_head;
     int fx_reset_log[64];
@@ -207,10 +273,12 @@ static struct {
     char submitted[20000];
     unsigned n;
     DWORD clock_ms;
+    unsigned dead_mask;
 } spy;
 static int g_sd_state,g_desc_guard,g_fence_strict,g_gpu_sync,g_ic_frames,g_upload_guard,g_sd_gpu_syncs;
 static int g_capture_on,g_fault_diag,g_census_on,g_vt_on,g_sk_n,g_mtl4_any_active=1;
 static volatile LONG g_mtl4_fx_inline_n,g_fence_waits,g_fence_updates,g_f6_joins,g_perf_signals;
+static volatile LONG64 g_tr_store,g_tr_nostore;
 static UINT64 g_cap_bytes;
 
 static void fb_ring_push(UINT64 serial, INT32 err) {
@@ -238,10 +306,15 @@ static void fx_log(char path, int reset) {
 }
 static void NSObject_retain(obj_handle_t o) {
     if (o < MAX_CB) { assert(o && o <= spy.made); cb[o].refs++; }
-    else assert(o >= OLD);
+    else assert(o >= GATE_EV_BASE);
 }
 static void NSObject_release(obj_handle_t o) {
     if (dev.fence_lock) spy.m3_extra_rel_under_lock++;
+    if (o >= GATE_EV_BASE && o < GATE_EV_BASE + MAX_GATE_EV) {
+        assert(!dev.fence_lock && !dev.heap_lock);
+        spy.gate_ev_released[o - GATE_EV_BASE]++;
+        return;
+    }
     if (o == OLD) { spy.old_released++; spy.scaler_old_released++; return; }
     if (o == NEW || o == NEW2) { spy.scaler_new_released++; return; }
     if (o < MAX_CB) { assert(o && o <= spy.made && cb[o].refs > 0); cb[o].refs--; return; }
@@ -271,9 +344,35 @@ static obj_handle_t MTLCommandQueue_commandBuffer(obj_handle_t queue) {
     assert(spy.made + 1 < MAX_CB);
     return ++spy.made;
 }
+static obj_handle_t MTLDevice_newSharedEvent(obj_handle_t d) {
+    assert(d == dev.mtl_device && !dev.fence_lock);
+    if (spy.fail_new_gate_ev) return 0;
+    assert(spy.gate_ev_next < MAX_GATE_EV);
+    return (obj_handle_t)(GATE_EV_BASE + spy.gate_ev_next++);
+}
+static UINT64 mock_event_signaled(obj_handle_t ev) {
+    if (ev == dev.gpu_event) return spy.completed;
+    assert(ev >= GATE_EV_BASE && ev < GATE_EV_BASE + MAX_GATE_EV);
+    return spy.gate_val[ev - GATE_EV_BASE];
+}
+static void MTLSharedEvent_signalValue(obj_handle_t ev, UINT64 val) {
+    assert(ev >= GATE_EV_BASE && ev < GATE_EV_BASE + MAX_GATE_EV);
+    unsigned idx = (unsigned)(ev - GATE_EV_BASE);
+    if (spy.gate_gpu_queued[idx] > spy.gate_val[idx]) spy.gate_cpu_overtakes++;
+    if (val > spy.gate_val[idx]) spy.gate_val[idx] = val;
+    spy.gate_cpu_sig_calls++;
+}
 static void MTLCommandBuffer_encodeWaitForEvent(obj_handle_t h, obj_handle_t ev, UINT64 val) {
-    assert(h && ev == dev.gpu_event && val == (UINT64)dev.mtl4_last_serial && dev.mtl4_m3_open > 0);
-    spy.cb_waits++;
+    assert(h && !dev.fence_lock);
+    if (ev == dev.gpu_event) {
+        assert(val == (UINT64)dev.mtl4_last_serial && (dev.mtl4_m3_open > 0 || dev.mtl4_m3_gated_open > 0));
+        spy.cb_waits++;
+        return;
+    }
+    assert(ev >= GATE_EV_BASE && ev < GATE_EV_BASE + MAX_GATE_EV && dev.mtl4_m3_gated_open > 0 && val > 0);
+    cb[h].gate_ev = ev;
+    cb[h].gate_wait_val = val;
+    spy.gate_waits_encoded++;
 }
 static void MTLCommandBuffer_encodeSignalEvent(obj_handle_t h, obj_handle_t ev, UINT64 val) {
     assert(h && ev == dev.gpu_event && val == (UINT64)dev.gpu_serial && dev.fence_lock && !cb[h].signal);
@@ -338,6 +437,7 @@ static void MTLCommandBuffer_encodeTemporalScale(obj_handle_t h, obj_handle_t sc
     assert(a && out && depth && motion && !extra && h && cb[h].refs);
     (void)exposure;
     if (spy.expect_scaler_width == 640 && scaler != NEW) spy.stale++;
+    spy.last_replay_props = *pr;
     fx_log('R', (int)pr->base.reset);
     cb[h].bytes[cb[h].n++] = 'F';
 }
@@ -345,9 +445,17 @@ static void complete_m4(UINT64 serial) {
     assert(dev.fence_lock && serial == (UINT64)dev.gpu_serial);
     spy.m4++;
     for (unsigned i = 0; i < g_eb.mtl4_rec.nseg; i++) {
-        if (g_eb.mtl4_rec.segs[i].kind == MAD_MTL4_SEG_FX_TEMPORAL && g_eb.mtl4_rec.segs[i].head) {
+        UINT32 k = g_eb.mtl4_rec.segs[i].kind;
+        if ((k == MAD_MTL4_SEG_FX_TEMPORAL || k == MAD_MTL4_SEG_FX_TEMPORAL_V2) && g_eb.mtl4_rec.segs[i].head) {
             const struct mad_mtl4_fx_temporal_seg *fxs =
                 (const struct mad_mtl4_fx_temporal_seg *)g_eb.mtl4_rec.segs[i].head;
+            spy.last_fx_seg_kind = k;
+            if (k == MAD_MTL4_SEG_FX_TEMPORAL_V2)
+                spy.last_fx_v2 = *(const struct mad_mtl4_fx_temporal_seg_v2 *)g_eb.mtl4_rec.segs[i].head;
+            else {
+                memset(&spy.last_fx_v2, 0, sizeof spy.last_fx_v2);
+                spy.last_fx_v2.base = *fxs;
+            }
             fx_log('4', (int)(fxs->flags & 1u));
         }
     }
@@ -415,7 +523,23 @@ static void MadeiraCtl(struct madeira_ctl_args *a) {
     } else {
         struct mad_mtl4_commit_prepared_req *r = (void *)(uintptr_t)a->ptr;
         spy.op62_calls++;
-        assert(a->op == 62 && r->prepared_token == spy.tokens);
+        assert(a->op == 62);
+        if (r->flags & MAD_MTL4_COMMIT_FLAG_SIGNAL_ONLY) {
+            assert(dev.fence_lock && r->queue_handle == dev.mtl4_queue);
+            assert(r->signal_event_handle >= GATE_EV_BASE &&
+                   r->signal_event_handle < GATE_EV_BASE + MAX_GATE_EV && r->signal_value > 0);
+            spy.gate_sig_only_calls++;
+            if (spy.fail_signal_only) {
+                a->ret = 0;
+            } else {
+                unsigned idx = (unsigned)(r->signal_event_handle - GATE_EV_BASE);
+                if (r->signal_value > spy.gate_gpu_queued[idx]) spy.gate_gpu_queued[idx] = r->signal_value;
+                if (!spy.hold_gate_gpu && r->signal_value > spy.gate_val[idx]) spy.gate_val[idx] = r->signal_value;
+                a->ret = 1;
+            }
+            return;
+        }
+        assert(r->prepared_token == spy.tokens);
         if (r->flags & MAD_MTL4_COMMIT_FLAG_CANCEL) {
             /* Cancel MUST ALWAYS run outside fence_lock! */
             assert(!dev.fence_lock);
@@ -438,7 +562,7 @@ static void MadeiraCtl(struct madeira_ctl_args *a) {
 }
 #define mad_mtl4_split_submit_on() (spy.split)
 #define mad_mtl4_now_ns_pe() 1ull
-#define MTLSharedEvent_signaledValue(e) (spy.completed)
+#define MTLSharedEvent_signaledValue(e) mock_event_signaled(e)
 #define mad_m4_trace_push_locked(...) assert(dev.fence_lock)
 #define mad_m4_trace_dump_locked(...) assert(dev.fence_lock)
 #define mad_ring_unpark(...) abort()
@@ -457,7 +581,7 @@ static void MadeiraCtl(struct madeira_ctl_args *a) {
 #define mad_eb_cur() (&g_eb)
 #define mad_eb_flush_cur(...) ((void)0)
 #define mad_eb_repoint(...) abort()
-#define mad_mtl4_wmt_op_ok(kind,op) ((void)(kind), !spy.force_abort)
+#define mad_mtl4_wmt_op_ok(kind,op,mesh) ((void)(kind), (void)(op), (void)(mesh), !spy.force_abort)
 #define mad_eb_size(...) (spy.malformed ? 0u : sizeof(struct wmtcmd_base))
 #define mad_tick_ms() spy.clock_ms
 #define Sleep(n) (spy.clock_ms+=(n))
@@ -484,7 +608,16 @@ static void *checked_malloc(size_t n) {
 static void *checked_realloc(void *p, size_t n) { return spy.fail_alloc ? NULL : realloc(p, n); }
 #define mad_mtl4_cmd_needs_mtl3_state_d(d,c,pso,topo) ((void)(d), (void)(pso), (void)(topo), (c)->kind == 'M')
 #define mad_mtl4_cmd_is_gpu_work(c) ((c)->kind != 'M')
-#define mad_mtl4_fx_frame_supported(d,p) ((void)(d), (p) && (p)->color && (p)->depth && (p)->motion && (p)->output)
+static int script_fx_frame_supported(const struct mad_device *d, const struct bcd_fx_frame *p) {
+    UINT32 has_off;
+    if (!d || !p || !p->color || !p->depth || !p->motion || !p->output) return 0;
+    has_off = p->props.cx | p->props.cy | p->props.dx | p->props.dy |
+              p->props.mx | p->props.my | p->props.ox | p->props.oy |
+              p->props.rx | p->props.ry;
+    if (has_off && !(d->mtl4_host_features & MAD_MTL4_FEAT_FX_SUBRECT_OFFSETS)) return 0;
+    return 1;
+}
+#define mad_mtl4_fx_frame_supported(d,p) script_fx_frame_supported((d),(p))
 #define ideck_xess_drop(q) ((void)(q))
 #define mad_enc_fence_obj(d) ((d)->enc_fence)
 #define f6_fence(q,i) ((obj_handle_t)((i)+1))
@@ -618,6 +751,30 @@ static struct mad_eb *mad_es_begin(void) { return &g_eb; }
 #define mad_rp_next(...) NULL
 #include "run.inc"
 
+/* Include REAL M2-PE extracted implementations under clean names to test actual PE logic. */
+#undef mad_mtl4_wmt_op_ok
+#undef mad_mtl4_cmd_needs_mtl3_state_d
+#undef mad_mtl4_fx_frame_supported
+#define mad_mtl4_fx_on() (spy.fx_on)
+#define mad_mtl4_ts_native_on() (spy.ts_native_on)
+#define bcd_fx_color_format(pf) ((pf) == RGBA || (pf) == BGRA)
+static int exec_rp_dead(struct mad_exec *e, struct mad_resource *r, const struct mad_rtvp *v, int aspect) {
+    (void)e; (void)v;
+    if (aspect == 1) return (spy.dead_mask & (1u << 8)) != 0;
+    if (aspect == 2) return (spy.dead_mask & (1u << 9)) != 0;
+    for (unsigned k = 0; k < e->enc_nrt && k < 8; k++)
+        if (e->enc_rt[k] == r) return (spy.dead_mask & (1u << k)) != 0;
+    return 0;
+}
+static LONG64 mad_tr_bytes(struct mad_resource *r, UINT level, UINT layers, int stencil) {
+    (void)r; (void)level; (void)layers;
+    return stencil ? 1024 : 4096;
+}
+#include "m2_real.inc"
+static void m2_test_list_push_switch(struct mad_list *l, int kind) {
+#include "list_push_switch.inc"
+}
+
 static void begin_case(void) {
     memset(&spy, 0, sizeof spy);
     memset(&dev, 0, sizeof dev);
@@ -629,14 +786,18 @@ static void begin_case(void) {
     assert(dev.m4life);
     dev.mtl_device = 1; dev.mtl_queue = 2; dev.mtl4_queue = 3; dev.gpu_event = 4; dev.resset = 5;
     dev.mtl4_record_guard = dev.mtl4_ready_only = dev.mtl4_active = 1;
+    dev.mtl4_fx_temporal_avail = 1;
+    spy.fx_on = 1;
     dev.gpu_serial = dev.gpu_serial_committed = spy.completed = 100;
     spy.expect_scaler_width = 640;
+    g_tr_store = 65536; g_tr_nostore = 0;
     qa.device = qb.device = &dev;
     InitializeSRWLock(&dev.bcd_fx.lock);
 }
 static void end_case(void) {
     assert(!dev.fence_lock && !dev.heap_lock && !qa.submit_lock && !qb.submit_lock);
-    assert(!dev.mtl4_m3_open && !qa.open_cb && !qb.open_cb);
+    assert(!dev.mtl4_m3_open && !dev.mtl4_m3_gated_open && !qa.open_cb && !qb.open_cb);
+    assert(!qa.open_cb_gate_val && !qb.open_cb_gate_val);
     assert(!g_eb.mtl4_rec.batch && !g_eb.mtl4_rec.recording && !g_eb.mtl4_rec.nseg);
     mad_mtl4_rec_free(&g_eb.mtl4_rec);
     mad_queue_retire_pending(&qa, 1); mad_queue_retire_pending(&qb, 1);
@@ -648,7 +809,8 @@ static void end_case(void) {
 /* Cleanup helper for terminal quarantine cases where mad_m4_drain MUST return 0. */
 static void end_quarantined_case(void) {
     assert(!dev.fence_lock && !dev.heap_lock && !qa.submit_lock && !qb.submit_lock);
-    assert(!dev.mtl4_m3_open && !qa.open_cb && !qb.open_cb);
+    assert(!dev.mtl4_m3_open && !dev.mtl4_m3_gated_open && !qa.open_cb && !qb.open_cb);
+    assert(!qa.open_cb_gate_val && !qb.open_cb_gate_val);
     assert(!g_eb.mtl4_rec.batch && !g_eb.mtl4_rec.recording && !g_eb.mtl4_rec.nseg);
     assert(!mad_m4_drain(&dev, 3));
     assert(dev.m4life != NULL);
@@ -1421,6 +1583,395 @@ static void pillar1a_waste_and_telemetry_cases(void) {
     puts("PASS suiteA_pillar1a lookahead_sep=1 precheck_rej=2 op58_elide=1 op58_retry=1");
 }
 
+/* ---- M1-C: PEGA NC-1..NC-8 & Cost-Model Gate --------------------------- */
+static void pega_nc_cases(void) {
+    /* NC-1: Gated open encodes wait outside fence_lock; interleaved M4 triggers op 62 SIGNAL_ONLY. */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
+    dev.mtl4_pega_on = 1;
+    dev.mtl4_pega_min_score = 0;
+    spy.accept = 1; spy.split = 1;
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    assert(dev.mtl4_m3_gated_open == 1 && dev.mtl4_m3_open == 0 && qa.open_cb_gate_val == 1);
+    assert(qa.m4_gate_event >= GATE_EV_BASE && spy.gate_waits_encoded == 1);
+    /* Interleaved M4 on qb succeeds while qa holds gated M3 CB open! */
+    issue(&qb, "RB", 1);
+    assert(spy.m4 == 1 && dev.mtl4_last_serial == 101);
+    mad_queue_flush(&qa);
+    assert(spy.gate_sig_only_calls == 1 && dev.mtl4_pega_gpu_signals == 1 && dev.mtl4_pega_cpu_signals == 0);
+    assert(dev.mtl4_m3_gated_open == 0 && qa.open_cb_gate_val == 0 && spy.gate_cpu_overtakes == 0);
+    assert(dev.mtl3_waited_mtl4 == 101);
+    end_case();
+
+    /* NC-2: m4_gate_gpu_pending CPU-overtake guard + negative control! */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
+    dev.mtl4_pega_on = 1;
+    spy.accept = 1; spy.hold_gate_gpu = 1;
+    /* CB1: interleaved M4 -> GPU SIGNAL_ONLY(ev, 1), held pending on GPU (gate_val==0, gpu_queued==1). */
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    issue(&qb, "R", 0);
+    mad_queue_flush(&qa);
+    assert(qa.m4_gate_gpu_pending == 1 && spy.gate_val[0] == 0 && spy.gate_gpu_queued[0] == 1);
+    assert(dev.mtl4_pega_gpu_signals == 1 && spy.gate_cpu_overtakes == 0);
+    /* CB2: ZERO new M4 batches! Guard MUST still force GPU SIGNAL_ONLY(ev, 2) to prevent CPU overtake! */
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    mad_queue_flush(&qa);
+    assert(qa.m4_gate_gpu_pending == 2 && dev.mtl4_pega_gpu_signals == 2 && dev.mtl4_pega_cpu_signals == 0);
+    assert(spy.gate_cpu_overtakes == 0);
+    /* GPU completes both gate signals -> CB3 with 0 new M4 now safely takes CPU fast path! */
+    spy.gate_val[0] = 2;
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    mad_queue_flush(&qa);
+    assert(dev.mtl4_pega_cpu_signals == 1 && spy.gate_val[0] == 3 && spy.gate_cpu_overtakes == 0);
+    /* Negative control: disabling m4_gate_gpu_pending while GPU signal is pending triggers CPU overtake! */
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    issue(&qb, "R", 0);
+    mad_queue_flush(&qa);
+    assert(qa.m4_gate_gpu_pending == 4 && spy.gate_gpu_queued[0] == 4 && spy.gate_val[0] == 3);
+    qa.m4_gate_gpu_pending = 0; /* deliberately break guard */
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    mad_queue_flush(&qa);
+    assert(spy.gate_cpu_overtakes == 1); /* negative control PROVEN! */
+    end_case();
+
+    /* NC-3: Unprotected CB (Present/LSFG -> mtl4_m3_open > 0) still blocks M4 even with PEGA ON. */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
+    dev.mtl4_pega_on = 1;
+    spy.accept = 1; spy.split = 1;
+    obj_handle_t pres_cb = MTLCommandQueue_commandBuffer(dev.mtl_queue);
+    NSObject_retain(pres_cb);
+    (void)mad_mtl4_sync_open_mtl3(&dev, pres_cb);
+    assert(dev.mtl4_m3_open == 1 && dev.mtl4_m3_gated_open == 0);
+    issue(&qb, "RB", 0);
+    assert(spy.m4 == 0 && dev.mtl4_precheck_rej_m3_open >= 1 && spy.op61_calls == 0);
+    mad_queue_flush(&qb);
+    mad_mtl4_sync_close_mtl3(&dev);
+    NSObject_release(pres_cb);
+    issue(&qb, "RB", 0);
+    assert(spy.m4 == 1);
+    end_case();
+
+    /* NC-4: Zero-M4 gated open + flush takes CPU fast path (0 op 62 calls). */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
+    dev.mtl4_pega_on = 1;
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    mad_queue_flush(&qa);
+    assert(spy.gate_sig_only_calls == 0 && dev.mtl4_pega_gpu_signals == 0 && dev.mtl4_pega_cpu_signals == 1);
+    assert(spy.gate_val[0] == 1 && dev.mtl4_m3_gated_open == 0);
+    end_case();
+
+    /* NC-5: Empirically grounded cost-model gate under mtl4_m3_gated_open > 0. */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
+    dev.mtl4_pega_on = 1;
+    dev.mtl4_pega_min_score = 64;
+    spy.accept = 1; spy.split = 1;
+    /* Without open gated M3 CB, tiny score=1 list is admitted (no PEGA cost to pay). */
+    {
+        struct mad_list tiny = script("R", 0);
+        tiny.m4_work_score = 1;
+        struct mad_list *lp = &tiny;
+        mad_ecl_run(&qb, 1, &lp);
+        assert(spy.m4 == 1 && dev.mtl4_precheck_rej_pega_cost == 0);
+    }
+    /* Open gated M3 CB on qa -> now cost gate is active! */
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    assert(dev.mtl4_m3_gated_open == 1);
+    /* Small list (score=16 < 64) rejected to M3 with 0 op 61/62 waste! */
+    {
+        unsigned prev61 = spy.op61_calls;
+        struct mad_list small = script("R", 0);
+        small.m4_work_score = 16;
+        struct mad_list *lp = &small;
+        mad_ecl_run(&qb, 1, &lp);
+        assert(spy.m4 == 1 && dev.mtl4_precheck_rej_pega_cost == 1 && spy.op61_calls == prev61);
+        mad_queue_flush(&qb);
+    }
+    /* Large list (score=64 >= 64) admitted to M4! */
+    {
+        struct mad_list big = script("R", 0);
+        big.m4_work_score = 64;
+        struct mad_list *lp = &big;
+        mad_ecl_run(&qb, 1, &lp);
+        assert(spy.m4 == 2 && dev.mtl4_precheck_rej_pega_cost == 1);
+    }
+    /* Multi-list coalesced run (4 x score 16 = 64) admitted when multi=1! */
+    {
+        spy.multi = 1;
+        struct mad_list m[4];
+        struct mad_list *lps[4];
+        for (int k = 0; k < 4; k++) { m[k] = script("R", 0); m[k].m4_work_score = 16; lps[k] = &m[k]; }
+        mad_ecl_run(&qb, 4, lps);
+        assert(spy.m4 == 3 && dev.mtl4_precheck_rej_pega_cost == 1);
+        spy.multi = 0;
+    }
+    /* Sweep mode (min_score == 0) admits tiny list even while gated M3 CB is open. */
+    {
+        dev.mtl4_pega_min_score = 0;
+        struct mad_list tiny2 = script("R", 0);
+        tiny2.m4_work_score = 1;
+        struct mad_list *lp = &tiny2;
+        mad_ecl_run(&qb, 1, &lp);
+        assert(spy.m4 == 4);
+    }
+    mad_queue_flush(&qa);
+    end_case();
+
+    /* NC-6: Two gated queues qa & qb interleaved out-of-order with M4 batches. */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
+    dev.mtl4_pega_on = 1;
+    spy.accept = 1;
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    assert(mad_mtl4_open_mtl3_cb(&qb));
+    assert(qa.m4_gate_event != qb.m4_gate_event && dev.mtl4_m3_gated_open == 2);
+    /* Interleave an M4 batch directly via rec on a third virtual submit path (advance mtl4_last_serial). */
+    dev.mtl4_last_serial = (LONG64)(++dev.gpu_serial);
+    mad_queue_flush(&qb); /* flush B before A (out-of-order!) */
+    assert(dev.mtl4_m3_gated_open == 1 && dev.mtl4_pega_gpu_signals == 1);
+    dev.mtl4_last_serial = (LONG64)(++dev.gpu_serial);
+    mad_queue_flush(&qa);
+    assert(dev.mtl4_m3_gated_open == 0 && dev.mtl4_pega_gpu_signals == 2 && spy.gate_cpu_overtakes == 0);
+    end_case();
+
+    /* NC-7a: Faulted q4 / op 62 SIGNAL_ONLY failure with UNCOMPLETED M4 -> fail-closed stop, CB NOT committed! */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
+    dev.mtl4_pega_on = 1;
+    spy.accept = 1; spy.no_feedback = 1; spy.fail_signal_only = 1;
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    issue(&qb, "R", 0); /* commits M4 serial 101, spy.completed remains 100 (< 101)! */
+    assert(dev.mtl4_last_serial == 101 && spy.completed == 100);
+    mad_queue_flush(&qa);
+    assert(mad_m4_stopped(&dev) && dev.device_lost == 1 && dev.mtl4_pega_gate_fails == 1);
+    assert(spy.committed == 0 && qa.open_cb == 0 && dev.mtl4_m3_gated_open == 0 && spy.gate_val[0] == 0);
+    spy.no_feedback = 0;
+    end_case();
+
+    /* NC-7b: op 62 SIGNAL_ONLY fails, but M4 IS provably completed & no pending GPU gate -> safe CPU fallback! */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
+    dev.mtl4_pega_on = 1;
+    spy.accept = 1; spy.fail_signal_only = 1;
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    issue(&qb, "R", 0); /* commits M4 serial 101 AND spy.completed advances to 101 */
+    assert(dev.mtl4_last_serial == 101 && spy.completed == 101);
+    mad_queue_flush(&qa);
+    assert(!mad_m4_stopped(&dev) && !dev.device_lost && spy.committed == 1);
+    assert(dev.mtl4_pega_cpu_signals == 1 && dev.mtl4_pega_gate_fails == 0 && dev.mtl4_m3_gated_open == 0);
+    end_case();
+
+    /* NC-8: Abandoned gated CB never CPU-signals gv; queue_Release retires m4_gate_event via mad_m4_old grace! */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
+    dev.mtl4_pega_on = 1;
+    spy.accept = 0; spy.failures = 1; spy.bad_index = 0; /* retry 0 opens gated CB gv=1 & abandons; retry 1 gv=2 ok */
+    issue(&qa, "RB", 0);
+    assert(qa.open_cb && qa.open_cb_gate_val == 2 && spy.gate_val[0] == 0); /* abandon NEVER CPU-signaled gv=1! */
+    assert(dev.mtl4_m3_gated_open == 1);
+    mad_queue_flush(&qa);
+    assert(dev.mtl4_m3_gated_open == 0 && spy.gate_val[0] == 2);
+    /* Stop-before-flush abandon also never CPU-signals gv=3. */
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    assert(qa.open_cb_gate_val == 3 && dev.mtl4_m3_gated_open == 1);
+    mad_m4_stop(&dev, "nc8 abandon");
+    mad_queue_flush(&qa);
+    assert(dev.mtl4_m3_gated_open == 0 && qa.open_cb_gate_val == 0 && spy.gate_val[0] == 2);
+    end_case();
+
+    /* NC-8b: queue_Release retires q->m4_gate_event via mad_m4_old (2-batch grace, NOT immediate free!). */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
+    dev.mtl4_pega_on = 1;
+    assert(mad_mtl4_open_mtl3_cb(&qa));
+    obj_handle_t gev = qa.m4_gate_event;
+    assert(gev == GATE_EV_BASE);
+    mad_queue_flush(&qa);
+    /* Simulate queue_Release retirement path (after qa flushed). */
+    qa.m4_gate_event = 0;
+    mad_m4_old(&dev, gev, 0);
+    assert(spy.gate_ev_released[0] == 0);
+    ordinary(&qb); /* moves from l->old into l->grace (grace = done + 2) */
+    assert(spy.gate_ev_released[0] == 0);
+    ordinary(&qb); /* +1 batch: still in grace */
+    assert(spy.gate_ev_released[0] == 0);
+    ordinary(&qb); /* +2 batches: retired safely */
+    assert(spy.gate_ev_released[0] == 1);
+    end_case();
+    puts("PASS m1c_pega nc1=1 nc2_guard_and_neg=1 nc3_unprot=1 nc4_zero_m4=1 nc5_cost=1 nc6_2q=1 nc7_failclosed=2 nc8_abandon_retire=2");
+}
+
+/* ---- M2-PE: rp-discard, M3_EDGE pruning, Object/Mesh, FX V2 Subrect ---- */
+static void m2_compat_perf_cases(void) {
+    /* M2-1: In-place rp-discard (Store -> DontCare) in eb->mtl4_rec.rps[rp_idx] + safe replay/abort. */
+    begin_case();
+    struct mad_resource rt0 = { .texture = 11 }, rt1 = { .texture = 12 }, ds = { .texture = 13, .has_stencil = 1 };
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    struct WMTRenderPassInfo rp = {0};
+    rp.colors[0].texture = rt0.texture; rp.colors[0].store_action = WMTStoreActionStore;
+    rp.colors[1].texture = rt1.texture; rp.colors[1].store_action = WMTStoreActionStore;
+    rp.depth.texture = ds.texture;      rp.depth.store_action = WMTStoreActionStore;
+    rp.stencil.texture = ds.texture;    rp.stencil.store_action = WMTStoreActionStore;
+    obj_handle_t venc = mad_mtl4_rec_open(&g_eb.mtl4_rec, 0, 0, &rp);
+    assert(venc && !g_eb.mtl4_rec.aborted);
+    struct wmtcmd_base draw_cmd = { .type = 'R' };
+    mad_mtl4_rec_push(&g_eb.mtl4_rec, venc, MAD_EB_RENDER, &draw_cmd);
+    /* Mark color0 (bit 0) and depth (bit 8) dead; color1 (bit 1) and stencil (bit 9) live. */
+    spy.dead_mask = (1u << 0) | (1u << 8);
+    struct mad_exec ex = {0};
+    ex.q = &qa; ex.cb = MAD_MTL4_VCB_HANDLE; ex.renc = venc; ex.rp_late = 2;
+    ex.enc_nrt = 2; ex.enc_rt[0] = &rt0; ex.enc_rt[1] = &rt1; ex.enc_depth = &ds;
+    exec_rp_late_store_mtl4(&ex);
+    assert(ex.rp_late == 0);
+    assert(g_eb.mtl4_rec.rps[0].colors[0].store_action == WMTStoreActionDontCare);
+    assert(g_eb.mtl4_rec.rps[0].colors[1].store_action == WMTStoreActionStore);
+    assert(g_eb.mtl4_rec.rps[0].depth.store_action == WMTStoreActionDontCare);
+    assert(g_eb.mtl4_rec.rps[0].stencil.store_action == WMTStoreActionStore);
+    assert(dev.mtl4_rp_discard_patched == 1 && g_tr_nostore == 8192);
+    /* M3 fallback replay of patched render pass succeeds cleanly! */
+    spy.accept = 0;
+    assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_REPLAY);
+    mad_queue_flush(&qa);
+    assert(!strcmp(spy.submitted, "R") && !dev.device_lost);
+    /* Abnormal mid-pass abort without calling exec_rp_late_store_mtl4 keeps safe Store action! */
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    venc = mad_mtl4_rec_open(&g_eb.mtl4_rec, 0, 0, &rp);
+    assert(venc && !g_eb.mtl4_rec.aborted);
+    assert(g_eb.mtl4_rec.rps[0].colors[0].store_action == WMTStoreActionStore);
+    mad_mtl4_rec_push(&g_eb.mtl4_rec, venc, MAD_EB_RENDER, &draw_cmd);
+    assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_REPLAY);
+    mad_queue_flush(&qa);
+    end_case();
+
+    /* M2-2: MAD_LIST_HAS_M3_EDGE pruning + O(1) m4_work_score accounting (REAL list_push_switch.inc!). */
+    begin_case();
+    struct mad_list l = {0};
+    m2_test_list_push_switch(&l, MC_QUERY_END);
+    m2_test_list_push_switch(&l, MC_QUERY_RESOLVE);
+    assert((l.flags & MAD_LIST_HAS_M3_EDGE) == 0 && l.m4_work_score == 0);
+    m2_test_list_push_switch(&l, MC_DRAW);
+    m2_test_list_push_switch(&l, MC_DISPATCH);
+    m2_test_list_push_switch(&l, MC_BARRIER);
+    m2_test_list_push_switch(&l, MC_COPY_BB);
+    assert((l.flags & MAD_LIST_HAS_M4_WORK) != 0 && (l.flags & MAD_LIST_HAS_M3_EDGE) == 0);
+    assert(l.m4_work_score == 1u + 2u + 1u + 1u);
+    m2_test_list_push_switch(&l, MC_BCD_FX);
+    assert((l.flags & (MAD_LIST_HAS_M3_EDGE | MAD_LIST_HAS_RTS_OR_FX)) == (MAD_LIST_HAS_M3_EDGE | MAD_LIST_HAS_RTS_OR_FX));
+    mad_list_add_m4_score(&l, 70000u);
+    assert(l.m4_work_score == 0xffffu); /* saturates cleanly without wraparound */
+    end_case();
+
+    /* M2-3: Object/Mesh (gs_emu 1 & 2, tess !is_gs) REAL wmt_op_ok + pso_needs_mtl3 + cmd_needs_mtl3! */
+    begin_case();
+    const UINT16 mesh_ops[6] = {
+        WMTRenderCommandSetObjectBuffer, WMTRenderCommandSetObjectBufferOffset,
+        WMTRenderCommandSetMeshBuffer, WMTRenderCommandSetMeshBufferOffset,
+        WMTRenderCommandDrawMeshThreadgroups, WMTRenderCommandDrawMeshThreadgroupsIndirect
+    };
+    for (int i = 0; i < 6; i++) {
+        assert(mad_mtl4_wmt_op_ok(MAD_EB_RENDER, mesh_ops[i], 0) == 0);
+        assert(mad_mtl4_wmt_op_ok(MAD_EB_RENDER, mesh_ops[i], 1) == 1);
+    }
+    assert(mad_mtl4_wmt_op_ok(MAD_EB_RENDER, WMTRenderCommandDXMTGeometryDraw, 1) == 0);
+    struct mad_tess tess_hd = { .is_gs = 0 }, tess_gs = { .is_gs = 1 };
+    struct mad_pso p_plain = {0};
+    struct mad_pso p_gs1   = { .gs_emu = 1 };
+    struct mad_pso p_gs2   = { .gs_emu = 2, .has_tess = 1 };
+    struct mad_pso p_hd    = { .has_tess = 1, .tess = &tess_hd };
+    struct mad_pso p_dxgs  = { .tess = &tess_gs };
+    struct mad_pso p_strip = { .tess_strip = &tess_gs };
+    struct mad_pso p_place = { .has_tess = 1 };
+    struct mad_cmd c_draw  = { .kind = MC_DRAW };
+    /* mesh_on == 0: all GS/tess/patchlist stay on M3. */
+    dev.mtl4_mesh_on = 0;
+    assert(mad_mtl4_pso_needs_mtl3(&dev, &p_plain) == 0);
+    assert(mad_mtl4_pso_needs_mtl3(&dev, &p_gs1) == 1);
+    assert(mad_mtl4_pso_needs_mtl3(&dev, &p_gs2) == 1);
+    assert(mad_mtl4_pso_needs_mtl3(&dev, &p_hd) == 1);
+    assert(mad_mtl4_cmd_needs_mtl3_state_d(&dev, &c_draw, &p_gs2, D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST) == 1);
+    /* mesh_on == 1: gs_emu 1/2 and tess !is_gs admitted (incl. patchlist), DXBC GS & strip & placeholder stay on M3! */
+    dev.mtl4_mesh_on = 1;
+    assert(mad_mtl4_pso_needs_mtl3(&dev, &p_gs1) == 0);
+    assert(mad_mtl4_pso_needs_mtl3(&dev, &p_gs2) == 0);
+    assert(mad_mtl4_pso_needs_mtl3(&dev, &p_hd) == 0);
+    assert(mad_mtl4_pso_needs_mtl3(&dev, &p_dxgs) == 1);
+    assert(mad_mtl4_pso_needs_mtl3(&dev, &p_strip) == 1);
+    assert(mad_mtl4_pso_needs_mtl3(&dev, &p_place) == 1);
+    assert(mad_mtl4_cmd_needs_mtl3_state_d(&dev, &c_draw, &p_gs1, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) == 0);
+    assert(mad_mtl4_cmd_needs_mtl3_state_d(&dev, &c_draw, &p_gs2, D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST) == 0);
+    assert(mad_mtl4_cmd_needs_mtl3_state_d(&dev, &c_draw, &p_hd, D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST) == 0);
+    assert(mad_mtl4_cmd_needs_mtl3_state_d(&dev, &c_draw, &p_plain, D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST) == 1);
+    assert(mad_mtl4_cmd_needs_mtl3_state_d(&dev, &c_draw, &p_dxgs, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) == 1);
+    assert(mad_mtl4_cmd_needs_mtl3_state_d(&dev, &c_draw, &p_strip, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) == 1);
+    /* Native vs non-native timestamp query routing in real cmd_needs_mtl3_state_d. */
+    struct mad_cmd c_qocc = { .kind = MC_QUERY_END, .u.query.type = D3D12_QUERY_TYPE_OCCLUSION };
+    struct mad_cmd c_qts  = { .kind = MC_QUERY_END, .u.query.type = D3D12_QUERY_TYPE_TIMESTAMP };
+    spy.ts_native_on = 0;
+    assert(mad_mtl4_cmd_needs_mtl3_state_d(&dev, &c_qocc, NULL, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) == 0);
+    assert(mad_mtl4_cmd_needs_mtl3_state_d(&dev, &c_qts, NULL, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) == 1);
+    spy.ts_native_on = 1;
+    assert(mad_mtl4_cmd_needs_mtl3_state_d(&dev, &c_qts, NULL, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) == 0);
+    end_case();
+
+    /* M2-4: FX V2 Subrect Offsets (160B seg, bit 16 gate, V1 zero-offset, M3 fallback replay, ready_only isolation). */
+    begin_case();
+    spy.expect_scaler_width = 0;
+    struct mad_resource col = { .bcd_fx_2d = OLD, .tex_pf = RGBA, .width = 320, .height = 180 };
+    struct mad_resource dep = { .bcd_fx_2d = OLD, .tex_pf = RGBA, .width = 320, .height = 180 };
+    struct mad_resource mot = { .bcd_fx_2d = OLD, .tex_pf = RGBA, .width = 320, .height = 180 };
+    struct mad_resource out = { .bcd_fx_2d = OLD, .tex_pf = RGBA, .width = 640, .height = 360 };
+    struct mad_resource msk = { .bcd_fx_2d = OLD, .tex_pf = RGBA, .width = 320, .height = 180 };
+    struct bcd_fx_frame f_zero = {
+        .color = &col, .depth = &dep, .motion = &mot, .output = &out, .mask = &msk,
+        .out_w = 640, .out_h = 360, .history = 7u,
+    };
+    struct bcd_fx_frame f_off = f_zero;
+    f_off.props.cx = 10; f_off.props.cy = 20;
+    f_off.props.dx = 30; f_off.props.dy = 40;
+    f_off.props.mx = 50; f_off.props.my = 60;
+    f_off.props.rx = 70; f_off.props.ry = 80;
+    f_off.props.ox = 90; f_off.props.oy = 100;
+    /* Without bit 16: zero offsets supported, non-zero offsets rejected! */
+    dev.mtl4_host_features = 0;
+    assert(mad_mtl4_fx_frame_supported(&dev, &f_zero) == 1);
+    assert(mad_mtl4_fx_frame_supported(&dev, &f_off) == 0);
+    /* With bit 16: non-zero offsets supported! */
+    dev.mtl4_host_features = MAD_MTL4_FEAT_FX_SUBRECT_OFFSETS;
+    assert(mad_mtl4_fx_frame_supported(&dev, &f_off) == 1);
+    /* ready_only isolates temporal history (mtl4_fx_temporal_avail == 0) -> rejected even with bit 16! */
+    dev.mtl4_fx_temporal_avail = 0;
+    assert(mad_mtl4_fx_frame_supported(&dev, &f_off) == 0);
+    dev.mtl4_fx_temporal_avail = 1;
+    /* End-to-end zero-offset emit -> V1 (4u), mtl4_fx_v2_segs == 0. */
+    spy.accept = 1; spy.active_fx_frame = &f_zero;
+    issue(&qa, "X", 0);
+    assert(spy.last_fx_seg_kind == MAD_MTL4_SEG_FX_TEMPORAL && dev.mtl4_fx_v2_segs == 0);
+    /* End-to-end non-zero offset emit -> V2 (5u, 160B), all 10 offsets exact, mtl4_fx_v2_segs == 1! */
+    spy.active_fx_frame = &f_off;
+    issue(&qa, "X", 0);
+    assert(spy.last_fx_seg_kind == MAD_MTL4_SEG_FX_TEMPORAL_V2 && dev.mtl4_fx_v2_segs == 1);
+    assert(spy.last_fx_v2.color_off_x == 10 && spy.last_fx_v2.color_off_y == 20);
+    assert(spy.last_fx_v2.depth_off_x == 30 && spy.last_fx_v2.depth_off_y == 40);
+    assert(spy.last_fx_v2.motion_off_x == 50 && spy.last_fx_v2.motion_off_y == 60);
+    assert(spy.last_fx_v2.mask_off_x == 70 && spy.last_fx_v2.mask_off_y == 80);
+    assert(spy.last_fx_v2.output_off_x == 90 && spy.last_fx_v2.output_off_y == 100);
+    /* M3 fallback replay of V2 segment preserves all 10 offsets on bcd_wmt_props! */
+    spy.accept = 0;
+    memset(&spy.last_replay_props, 0, sizeof spy.last_replay_props);
+    issue(&qa, "X", 0);
+    mad_queue_flush(&qa);
+    assert(spy.last_replay_props.cx == 10 && spy.last_replay_props.cy == 20);
+    assert(spy.last_replay_props.dx == 30 && spy.last_replay_props.dy == 40);
+    assert(spy.last_replay_props.mx == 50 && spy.last_replay_props.my == 60);
+    assert(spy.last_replay_props.rx == 70 && spy.last_replay_props.ry == 80);
+    assert(spy.last_replay_props.ox == 90 && spy.last_replay_props.oy == 100);
+    end_case();
+    puts("PASS m2_compat_perf rp_discard=2 m3_edge_score=1 object_mesh=1 fx_v2_subrect=1");
+}
+
 int main(void) {
     replay_cases();
     lifetime_cases();
@@ -1433,5 +1984,7 @@ int main(void) {
     temporal_scaler_transition_cases();
     benchmark_split_error_cases();
     pillar1a_waste_and_telemetry_cases();
+    pega_nc_cases();
+    m2_compat_perf_cases();
     return 0;
 }
