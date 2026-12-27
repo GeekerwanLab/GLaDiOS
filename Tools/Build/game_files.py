@@ -81,6 +81,29 @@ def _integrate_library_batch(replace):
     }
 
 ''' + anchor)
+    # A failed first profile write can leave a saved entry editable before the rule takes effect.
+    replace('GameRecommendationsApply', '''),
+           put(found.rec, to: entry.windowsPath, found.kind, title: entry.title), found.kind == .firstSight {
+            takeEntryFields(found.rec, &entry)''', ''') {
+            var fields = found.rec
+            if !new, found.kind == .firstSight, marks[entry.windowsPath.lowercased()] == nil {
+                if entry.fastSync != nil { fields.fastSync = nil }
+                if entry.semaphoreFastPath != nil { fields.semaphoreFastPath = nil }
+                if entry.fpsMode != 1 { fields.fpsMode = nil }
+                if entry.iDeckAutomaticResolution != entry.resolution { fields.resolution = nil }
+                if entry.display != nil { fields.display = nil }
+            }
+            guard put(found.rec, to: entry.windowsPath, found.kind, title: entry.title),
+                  found.kind == .firstSight || (new && marks[entry.windowsPath.lowercased()] == stamp(found.rec)) else { return false }
+            takeEntryFields(fields, &entry)''')
+    # A matching stamp still needs the original bytes. Defer the read in due until a rule changes.
+    replace('GameRecommendationsApply', 'let text = GameProfile(windowsPath: windowsPath).text',
+            'var text: String { GameProfile(windowsPath: windowsPath).text }')
+    replace('GameRecommendationsApply', 'mark.hasPrefix(rec.id + "#") else { return false }',
+            '''mark == stamp(rec),
+              GameProfile(windowsPath: entry.windowsPath).text.utf8.elementsEqual(rec.fileText.utf8) else { return false }''')
+    replace('GameRecommendationsApply', 'guard file.text == rec.fileText else {',
+            'guard file.text.utf8.elementsEqual(rec.fileText.utf8) else {')
     # The first write records which new games may still need their entry fields.
     replace('Library', '    private struct Document: Codable { var version: Int; var entries: [LibraryEntry] }',
             '    private struct Document: Codable { var version: Int; var entries: [LibraryEntry]; var pendingScanIDs: [UUID]? }')
