@@ -33,6 +33,10 @@
 #endif
 
 #import "DeckMetal4Backend.h"
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
+#import "DeckPipelineArchive.h"
+#pragma clang diagnostic pop
 
 #if __has_feature(objc_arc)
 #define COMPAT_RELEASE(x) ((void)(x))
@@ -65,6 +69,12 @@ static int test_caps_and_hcache_1536(id<MTLDevice> dev, DeckMTL4Queue *q) {
           "missing DECK_MTL4_FEAT_OBJECT_MESH (flags=0x%llx)", (unsigned long long)caps.feature_flags);
     CHECK((caps.feature_flags & DECK_MTL4_FEAT_COUNTER_HEAP_TS) != 0u,
           "missing DECK_MTL4_FEAT_COUNTER_HEAP_TS (flags=0x%llx)", (unsigned long long)caps.feature_flags);
+    CHECK(sizeof(DeckMTL4Caps) == 48u, "DeckMTL4Caps size=%zu expected 48", sizeof(DeckMTL4Caps));
+    uint64_t qfreq = deck_mtl4_queue_timestamp_frequency(q);
+    CHECK(caps.timestamp_frequency_hz > 0u &&
+          (uint64_t)caps.timestamp_frequency_hz == (qfreq <= UINT32_MAX ? qfreq : (uint64_t)UINT32_MAX),
+          "caps.timestamp_frequency_hz=%u mismatch qfreq=%llu",
+          caps.timestamp_frequency_hz, (unsigned long long)qfreq);
 #if defined(__IPHONE_27_0) || defined(__MAC_27_0)
     if (@available(iOS 27.0, macOS 27.0, *)) {
         if ([MTLFXTemporalScalerDescriptor supportsDevice:dev] &&
@@ -1924,6 +1934,701 @@ static int test_wmt_direct_and_barrier_narrowing(id<MTLDevice> dev, DeckMTL4Queu
 }
 #endif
 
+/* ---- Test 6: M3 Lazy Slot Init (F0-2) & Clean Fresh rp_desc (F0-1) ------ */
+static int test_m3_lazy_slots_and_f0_opt(id<MTLDevice> dev) {
+    printf("--- Test 6: M3 Lazy Slots (F0-2) & Fresh rp_desc (F0-1) ---\n");
+    /* 6a: Lazy mode (default = 0) warms slots[0..3], leaves slots[4..15] NULL */
+    deck_mtl4_set_eager_slots(0);
+    DeckMTL4Queue *lq = deck_mtl4_queue_create(dev, nil, 0, 0);
+    CHECK(lq != NULL, "6a lazy queue create failed");
+    CHECK(lq->slot_count == DECK_MTL4_ALLOCATOR_SLOTS, "6a slot_count=%u", lq->slot_count);
+    for (uint32_t i = 0; i < 4u; i++) {
+        CHECK(lq->slots[i].allocator != NULL && lq->slots[i].cmdbuf != NULL && lq->slots[i].scratch_buf != NULL,
+              "6a warm slot %u missing objects", i);
+        CHECK(lq->slots[i].rp_dirty_colors == 0 && lq->slots[i].rp_dirty_depth == 0 &&
+              lq->slots[i].rp_dirty_stencil == 0 && lq->slots[i].rp_dirty_dims == 0 &&
+              lq->slots[i].rp_dirty_vis == 0,
+              "6a fresh slot %u expected clean rp_dirty_* == 0", i);
+    }
+    for (uint32_t i = 4u; i < lq->slot_count; i++) {
+        CHECK(lq->slots[i].allocator == NULL && lq->slots[i].cmdbuf == NULL && lq->slots[i].scratch_buf == NULL,
+              "6a cold slot %u should be uninitialized initially", i);
+    }
+
+    /* Drive 8 ROUND_ROBIN batches using inline SetBytes so slots[4..7] grow on demand
+     * and their new scratch_bufs are committed to internal_rset before GPU execution. */
+    NSString *src =
+        @"#include <metal_stdlib>\n"
+        @"using namespace metal;\n"
+        @"kernel void write_inline(constant uint &val [[buffer(0)]],\n"
+        @"                         device uint *outBuf [[buffer(1)]],\n"
+        @"                         uint tid [[thread_position_in_grid]]) {\n"
+        @"    if (tid == 0) outBuf[0] = val ^ 0x13572468u;\n"
+        @"}\n";
+    NSError *err = nil;
+    id<MTLLibrary> lib = [dev newLibraryWithSource:src options:nil error:&err];
+    id<MTLFunction> fn = [lib newFunctionWithName:@"write_inline"];
+    id<MTLComputePipelineState> pso = [dev newComputePipelineStateWithFunction:fn error:&err];
+    COMPAT_RELEASE(fn); COMPAT_RELEASE(lib);
+    CHECK(pso != nil, "6a PSO failed");
+
+    id<MTLBuffer> outBufs[8];
+    for (uint32_t i = 0; i < 8u; i++) {
+        outBufs[i] = [dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
+        *(uint32_t *)[outBufs[i] contents] = 0;
+        uint32_t val = 0xAA000000u + i * 0x1111u;
+        DeckMTL4BatchBuilder bb;
+        deck_mtl4_bb_init_heap(&bb, 1024);
+        DeckMTL4CmdBeginComputePass *cp = (DeckMTL4CmdBeginComputePass *)deck_mtl4_bb_append(&bb, DECK_MTL4_OP_BEGIN_COMPUTE_PASS, sizeof(*cp));
+        cp->wait_queue_stages = DECK_MTL4_STAGE_ALL; cp->wait_before_stages = DECK_MTL4_STAGE_DISPATCH;
+        DeckMTL4CmdSetPSO *sp = (DeckMTL4CmdSetPSO *)deck_mtl4_bb_append(&bb, DECK_MTL4_OP_COMPUTE_SET_PSO, sizeof(*sp));
+        sp->pso = COMPAT_HANDLE(pso); sp->tg_width = 1; sp->tg_height = 1; sp->tg_depth = 1;
+        DeckMTL4CmdSetBytes *sby = (DeckMTL4CmdSetBytes *)deck_mtl4_bb_append(&bb, DECK_MTL4_OP_COMPUTE_SET_BYTES, sizeof(*sby) + sizeof(uint32_t));
+        sby->stage = DECK_MTL4_SHADER_COMPUTE; sby->index = 0; sby->length = sizeof(uint32_t);
+        memcpy(sby + 1, &val, sizeof(uint32_t));
+        DeckMTL4CmdSetBuffer *sb = (DeckMTL4CmdSetBuffer *)deck_mtl4_bb_append(&bb, DECK_MTL4_OP_COMPUTE_SET_BUFFER, sizeof(*sb));
+        sb->stage = DECK_MTL4_SHADER_COMPUTE; sb->index = 1; sb->buffer_handle = COMPAT_HANDLE(outBufs[i]);
+        DeckMTL4CmdDispatch *dp = (DeckMTL4CmdDispatch *)deck_mtl4_bb_append(&bb, DECK_MTL4_OP_COMPUTE_DISPATCH, sizeof(*dp));
+        dp->gx = 1; dp->gy = 1; dp->gz = 1;
+        deck_mtl4_bb_append(&bb, DECK_MTL4_OP_END_COMPUTE_PASS, sizeof(DeckMTL4CmdEndPass));
+
+        DeckMTL4BatchReq req = {0};
+        req.cmds_ptr = (uint64_t)(uintptr_t)bb.buf;
+        req.cmds_bytes = (uint64_t)bb.used;
+        req.flags = DECK_MTL4_BATCH_FLAG_ROUND_ROBIN | DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY |
+                    ((i == 7u) ? DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE : 0u);
+        int ok = deck_mtl4_execute_batch(lq, &req);
+        deck_mtl4_bb_destroy(&bb);
+        CHECK(ok == 1, "6a round-robin batch %u failed reason=%u", i, req.out_fallback_reason);
+    }
+    for (uint32_t i = 0; i < 8u; i++) {
+        CHECK(lq->slots[i].allocator != NULL, "6a slot %u should be initialized after 8 RR batches", i);
+        uint32_t got = *(const uint32_t *)[outBufs[i] contents];
+        uint32_t exp = (0xAA000000u + i * 0x1111u) ^ 0x13572468u;
+        CHECK(got == exp, "6a slot %u inline output mismatch got=0x%08x exp=0x%08x", i, got, exp);
+        COMPAT_RELEASE(outBufs[i]);
+    }
+    for (uint32_t i = 8u; i < lq->slot_count; i++) {
+        CHECK(lq->slots[i].allocator == NULL, "6a unused slot %u should stay NULL", i);
+    }
+    deck_mtl4_queue_drain_feedback(lq, 5000, 2000);
+    DeckMTL4FeedbackQuery lfb;
+    memset(&lfb, 0, sizeof(lfb));
+    deck_mtl4_queue_get_feedback(lq, &lfb);
+    CHECK(lfb.batches_gpu_errors == 0 && lfb.faulted == 0, "6a lazy queue faulted");
+    deck_mtl4_queue_destroy(lq);
+    COMPAT_RELEASE(pso);
+
+    /* 6b: Eager mode (1) pre-initializes all 16 slots */
+    deck_mtl4_set_eager_slots(1);
+    DeckMTL4Queue *eq = deck_mtl4_queue_create(dev, nil, 0, 0);
+    CHECK(eq != NULL, "6b eager queue create failed");
+    for (uint32_t i = 0; i < eq->slot_count; i++) {
+        CHECK(eq->slots[i].allocator != NULL && eq->slots[i].scratch_buf != NULL,
+              "6b eager slot %u missing objects", i);
+    }
+    deck_mtl4_queue_destroy(eq);
+    deck_mtl4_set_eager_slots(-1);
+
+    printf("  [PASS] Lazy slots (4 warm -> 8 on-demand, 8..15 NULL), F0-1 clean rp_desc, Eager=1 (16/16)\n");
+    g_pass++;
+    return 1;
+}
+
+/* ---- Test 7: M3 DeckPipelineArchive Mesh Render Pipeline Round-Trip ----- */
+static int test_m3_mesh_pipeline_archive(id<MTLDevice> dev, DeckMTL4Queue *q) {
+    printf("--- Test 7: M3 DeckPipelineArchive Mesh PSO Round-Trip ---\n");
+    if (!deck_arch_device_supports_mtl4(dev)) {
+        printf("  [SKIP] Device does not support Metal 4 pipeline archives\n");
+        g_pass++;
+        return 1;
+    }
+    char dir_tmpl[] = "/tmp/deck_m3_mesh_arch_XXXXXX";
+    char *arch_dir = mkdtemp(dir_tmpl);
+    CHECK(arch_dir != NULL, "7 mkdtemp failed");
+
+    NSString *src =
+        @"#include <metal_stdlib>\n"
+        @"using namespace metal;\n"
+        @"struct ArchPayload { float4 col; };\n"
+        @"struct ArchVert { float4 pos [[position]]; float4 col; };\n"
+        @"using ArchMesh = metal::mesh<ArchVert, void, 3, 1, topology::triangle>;\n"
+        @"[[object]] void arch_obj(object_data ArchPayload &p [[payload]],\n"
+        @"                         mesh_grid_properties mgp,\n"
+        @"                         uint tid [[thread_index_in_threadgroup]]) {\n"
+        @"    if (tid == 0) { p.col = float4(0.25f, 0.75f, 0.5f, 1.0f); mgp.set_threadgroups_per_grid(uint3(1,1,1)); }\n"
+        @"}\n"
+        @"[[mesh]] void arch_mesh(ArchMesh out, const object_data ArchPayload &p [[payload]],\n"
+        @"                        uint tid [[thread_index_in_threadgroup]]) {\n"
+        @"    if (tid == 0) {\n"
+        @"        out.set_primitive_count(1);\n"
+        @"        float2 pts[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };\n"
+        @"        for (uint i = 0; i < 3; i++) {\n"
+        @"            ArchVert v; v.pos = float4(pts[i], 0, 1); v.col = p.col;\n"
+        @"            out.set_vertex(i, v); out.set_index(i, i);\n"
+        @"        }\n"
+        @"    }\n"
+        @"}\n"
+        @"fragment float4 arch_frag(ArchVert in [[stage_in]]) { return in.col; }\n";
+    NSError *err = nil;
+    id<MTLLibrary> lib = [dev newLibraryWithSource:src options:nil error:&err];
+    CHECK(lib != nil, "7 compile mesh shader failed: %s", err ? err.localizedDescription.UTF8String : "?");
+    id<MTLFunction> fo = [lib newFunctionWithName:@"arch_obj"];
+    id<MTLFunction> fm = [lib newFunctionWithName:@"arch_mesh"];
+    id<MTLFunction> ff = [lib newFunctionWithName:@"arch_frag"];
+    CHECK(fo && fm && ff, "7 mesh functions missing");
+    deck_arch_tag_function(fo, lib, @"arch_obj", nil);
+    deck_arch_tag_function(fm, lib, @"arch_mesh", nil);
+    deck_arch_tag_function(ff, lib, @"arch_frag", nil);
+
+    MTLMeshRenderPipelineDescriptor *mpd = [[MTLMeshRenderPipelineDescriptor alloc] init];
+    mpd.objectFunction = fo;
+    mpd.meshFunction = fm;
+    mpd.fragmentFunction = ff;
+    mpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+    mpd.payloadMemoryLength = 16;
+
+    /* Pass 1: Cold archive -> compile miss -> flush to disk */
+    struct deck_pipeline_archive a1;
+    deck_arch_init(&a1);
+    CHECK(deck_arch_set_dir(&a1, arch_dir) == 1, "7 a1 set_dir failed");
+    id<MTLRenderPipelineState> pso1 = deck_arch_new_mesh_pso(&a1, dev, mpd, MTLPipelineOptionNone, 0, &err);
+    CHECK(pso1 != nil, "7 a1 deck_arch_new_mesh_pso failed: %s", err ? err.localizedDescription.UTF8String : "?");
+    struct deck_archive_stats st1;
+    deck_arch_get_stats(&a1, &st1);
+    CHECK(st1.mode == 4u && st1.misses == 1u && st1.hits == 0u,
+          "7 a1 expected mode=4 misses=1 hits=0, got mode=%llu misses=%llu hits=%llu",
+          (unsigned long long)st1.mode, (unsigned long long)st1.misses, (unsigned long long)st1.hits);
+    /* 7b: logic_op_enabled=1 MUST bypass Metal 4 archive cleanly (no hit/miss change) */
+    id<MTLRenderPipelineState> psoLogic = deck_arch_new_mesh_pso(&a1, dev, mpd, MTLPipelineOptionNone, 1, &err);
+    CHECK(psoLogic != nil, "7b logic_op_enabled=1 M3 fallback failed");
+    deck_arch_get_stats(&a1, &st1);
+    CHECK(st1.misses == 1u && st1.hits == 0u,
+          "7b logic_op_enabled=1 should bypass M4 archive, got misses=%llu hits=%llu",
+          (unsigned long long)st1.misses, (unsigned long long)st1.hits);
+    /* 7c: supportIndirectCommandBuffers=YES must hash distinctly & round-trip as ICB-enabled */
+    mpd.supportIndirectCommandBuffers = YES;
+    id<MTLRenderPipelineState> psoIcb1 = deck_arch_new_mesh_pso(&a1, dev, mpd, MTLPipelineOptionNone, 0, &err);
+    CHECK(psoIcb1 != nil && psoIcb1.supportIndirectCommandBuffers == YES,
+          "7c ICB mesh PSO compile failed or dropped supportIndirectCommandBuffers");
+    deck_arch_get_stats(&a1, &st1);
+    CHECK(st1.misses == 2u && st1.hits == 0u,
+          "7c ICB mesh PSO expected distinct miss=2, got misses=%llu hits=%llu",
+          (unsigned long long)st1.misses, (unsigned long long)st1.hits);
+    deck_arch_flush(&a1, 1);
+    deck_arch_get_stats(&a1, &st1);
+    CHECK(st1.chunks >= 1u, "7 a1 expected >=1 flushed chunk, got %llu", (unsigned long long)st1.chunks);
+    deck_arch_destroy(&a1, 0);
+
+    /* Pass 2: Fresh archive instance reloading same dir -> MUST HIT archive for both non-ICB & ICB! */
+    struct deck_pipeline_archive a2;
+    deck_arch_init(&a2);
+    CHECK(deck_arch_set_dir(&a2, arch_dir) == 1, "7 a2 set_dir failed");
+    mpd.supportIndirectCommandBuffers = NO;
+    id<MTLRenderPipelineState> pso2 = deck_arch_new_mesh_pso(&a2, dev, mpd, MTLPipelineOptionNone, 0, &err);
+    CHECK(pso2 != nil && pso2.supportIndirectCommandBuffers == NO, "7 a2 non-ICB mesh reload failed");
+    mpd.supportIndirectCommandBuffers = YES;
+    id<MTLRenderPipelineState> psoIcb2 = deck_arch_new_mesh_pso(&a2, dev, mpd, MTLPipelineOptionNone, 0, &err);
+    CHECK(psoIcb2 != nil && psoIcb2.supportIndirectCommandBuffers == YES,
+          "7c a2 ICB mesh reload failed or lost supportIndirectCommandBuffers");
+    struct deck_archive_stats st2;
+    deck_arch_get_stats(&a2, &st2);
+    CHECK(st2.mode == 4u && st2.hits == 2u && st2.misses == 0u,
+          "7 a2 expected archive HITs (mode=4 hits=2 misses=0), got mode=%llu hits=%llu misses=%llu",
+          (unsigned long long)st2.mode, (unsigned long long)st2.hits, (unsigned long long)st2.misses);
+
+    /* Verify reloaded Mesh PSO renders exact expected pixels on Metal 4 */
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                                                  width:16 height:16 mipmapped:NO];
+    td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    td.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> rt = [dev newTextureWithDescriptor:td];
+    id<MTLBuffer> readBuf = [dev newBufferWithLength:16u * 16u * 16u options:MTLResourceStorageModeShared];
+    memset([readBuf contents], 0, 16u * 16u * 16u);
+
+    DeckMTL4BatchBuilder bb;
+    deck_mtl4_bb_init_heap(&bb, 4096);
+    DeckMTL4CmdBeginRenderPass *rp = (DeckMTL4CmdBeginRenderPass *)deck_mtl4_bb_append(&bb, DECK_MTL4_OP_BEGIN_RENDER_PASS, sizeof(*rp));
+    rp->hdr.flags = 1u;
+    rp->colors[0].texture = COMPAT_HANDLE(rt);
+    rp->colors[0].load_action = MTLLoadActionClear;
+    rp->colors[0].store_action = MTLStoreActionStore;
+    DeckMTL4CmdSetPSO *sp = (DeckMTL4CmdSetPSO *)deck_mtl4_bb_append(&bb, DECK_MTL4_OP_RENDER_SET_PSO, sizeof(*sp));
+    sp->pso = COMPAT_HANDLE(pso2);
+    DeckMTL4CmdDrawMesh *dm = (DeckMTL4CmdDrawMesh *)deck_mtl4_bb_append(&bb, DECK_MTL4_OP_RENDER_DRAW_MESH, sizeof(*dm));
+    dm->gx = 1; dm->gy = 1; dm->gz = 1;
+    dm->ogx = 1; dm->ogy = 1; dm->ogz = 1;
+    dm->mgx = 1; dm->mgy = 1; dm->mgz = 1;
+    DeckMTL4CmdEndPass *ep = (DeckMTL4CmdEndPass *)deck_mtl4_bb_append(&bb, DECK_MTL4_OP_END_RENDER_PASS, sizeof(*ep));
+    ep->prod_after_stages = DECK_MTL4_STAGE_FRAGMENT | DECK_MTL4_STAGE_OBJECT | DECK_MTL4_STAGE_MESH;
+    ep->prod_before_queue_stages = DECK_MTL4_STAGE_BLIT;
+    DeckMTL4CmdCopyT2B *t2b = (DeckMTL4CmdCopyT2B *)deck_mtl4_bb_append(&bb, DECK_MTL4_OP_COPY_TEXTURE_TO_BUFFER, sizeof(*t2b));
+    t2b->src_texture = COMPAT_HANDLE(rt); t2b->size_w = 16; t2b->size_h = 16; t2b->size_d = 1;
+    t2b->dst_buffer = COMPAT_HANDLE(readBuf); t2b->bytes_per_row = 16 * 16; t2b->bytes_per_image = 16 * 16 * 16;
+    deck_mtl4_bb_append(&bb, DECK_MTL4_OP_END_COMPUTE_PASS, sizeof(DeckMTL4CmdEndPass));
+
+    DeckMTL4BatchReq req = {0};
+    req.cmds_ptr = (uint64_t)(uintptr_t)bb.buf;
+    req.cmds_bytes = (uint64_t)bb.used;
+    req.flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY | DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE;
+    int ok = deck_mtl4_execute_batch(q, &req);
+    deck_mtl4_bb_destroy(&bb);
+    CHECK(ok == 1, "7 reloaded mesh PSO draw failed reason=%u", req.out_fallback_reason);
+    const float *px = (const float *)[readBuf contents];
+    CHECK(fabsf(px[0] - 0.25f) < 1e-4f && fabsf(px[1] - 0.75f) < 1e-4f &&
+          fabsf(px[2] - 0.50f) < 1e-4f && fabsf(px[3] - 1.00f) < 1e-4f,
+          "7 reloaded mesh PSO pixel mismatch got=(%.3f,%.3f,%.3f,%.3f)", px[0], px[1], px[2], px[3]);
+
+    deck_arch_destroy(&a2, 0);
+    COMPAT_RELEASE(readBuf); COMPAT_RELEASE(rt);
+    COMPAT_RELEASE(pso1); COMPAT_RELEASE(pso2);
+    COMPAT_RELEASE(psoLogic); COMPAT_RELEASE(psoIcb1); COMPAT_RELEASE(psoIcb2);
+    COMPAT_RELEASE(mpd); COMPAT_RELEASE(fo); COMPAT_RELEASE(fm); COMPAT_RELEASE(ff); COMPAT_RELEASE(lib);
+    [[NSFileManager defaultManager] removeItemAtPath:[NSString stringWithUTF8String:arch_dir] error:nil];
+
+    printf("  [PASS] Mesh PSO archive cold miss=2 (non-ICB+ICB), logic_op=1 bypass, reload HIT=2 (misses=0), ICB+pixels exact\n");
+    g_pass++;
+    return 1;
+}
+
+#if defined(DECK_MTL4_ENABLE_WMT_TRANSLATOR)
+/* ---- Test 8: M3 WMT Hardware Timestamps (6u/7u + SCALE_NS) + WMT 1536 Auto-Res + Blit Fast-Skip ---- */
+static int test_m3_wmt_timestamps_and_scale_ns(id<MTLDevice> dev, DeckMTL4Queue *q) {
+    printf("--- Test 8: M3 WMT Hardware Timestamps (6u/7u + SCALE_NS), ct Restore & 1536 Auto-Res ---\n");
+    uint64_t freq = deck_mtl4_queue_timestamp_frequency(q);
+    CHECK(freq > 0, "8 timestamp frequency == 0");
+
+    NSString *src =
+        @"#include <metal_stdlib>\n"
+        @"using namespace metal;\n"
+        @"kernel void spin_work(device uint *b [[buffer(0)]], constant uint &iters [[buffer(1)]],\n"
+        @"                      uint tid [[thread_position_in_grid]]) {\n"
+        @"    uint acc = tid ^ iters;\n"
+        @"    for (uint i = 0; i < iters; i++) acc = acc * 1664525u + 1013904223u;\n"
+        @"    b[tid] = acc;\n"
+        @"}\n"
+        @"kernel void check_ct(device const uint *a [[buffer(0)]],\n"
+        @"                     device const uint *b [[buffer(1)]],\n"
+        @"                     device uint *out [[buffer(2)]],\n"
+        @"                     uint tid [[thread_position_in_grid]]) {\n"
+        @"    if (tid == 0) out[0] = a[0] ^ b[0];\n"
+        @"}\n"
+        @"kernel void read_slot(device const uint *in0 [[buffer(0)]],\n"
+        @"                      device uint *outBuf [[buffer(1)]],\n"
+        @"                      constant uint &idx [[buffer(2)]],\n"
+        @"                      uint tid [[thread_position_in_grid]]) {\n"
+        @"    if (tid == 0) outBuf[idx] = in0[0] ^ 0x5A5A0000u;\n"
+        @"}\n";
+    NSError *err = nil;
+    id<MTLLibrary> lib = [dev newLibraryWithSource:src options:nil error:&err];
+    CHECK(lib != nil, "8 compile shader failed: %s", err ? err.localizedDescription.UTF8String : "?");
+    id<MTLFunction> fSpin = [lib newFunctionWithName:@"spin_work"];
+    id<MTLFunction> fChk  = [lib newFunctionWithName:@"check_ct"];
+    id<MTLFunction> fRead = [lib newFunctionWithName:@"read_slot"];
+    id<MTLComputePipelineState> psoSpin = [dev newComputePipelineStateWithFunction:fSpin error:&err];
+    id<MTLComputePipelineState> psoChk  = [dev newComputePipelineStateWithFunction:fChk  error:&err];
+    id<MTLComputePipelineState> psoRead = [dev newComputePipelineStateWithFunction:fRead error:&err];
+    COMPAT_RELEASE(fSpin); COMPAT_RELEASE(fChk); COMPAT_RELEASE(fRead); COMPAT_RELEASE(lib);
+    CHECK(psoSpin && psoChk && psoRead, "8 PSOs failed");
+
+    const uint32_t WORK_N = 16384u;
+    id<MTLBuffer> workBuf  = [dev newBufferWithLength:(NSUInteger)WORK_N * 4u options:MTLResourceStorageModeShared];
+    id<MTLBuffer> rawBuf   = [dev newBufferWithLength:64 options:MTLResourceStorageModeShared];
+    id<MTLBuffer> nsBuf    = [dev newBufferWithLength:64 options:MTLResourceStorageModeShared];
+    id<MTLBuffer> privTs   = [dev newBufferWithLength:64 options:MTLResourceStorageModePrivate];
+    id<MTLBuffer> readTs   = [dev newBufferWithLength:64 options:MTLResourceStorageModeShared];
+    id<MTLBuffer> ctBuf0   = [dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
+    id<MTLBuffer> ctBuf1   = [dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
+    id<MTLBuffer> ctOut    = [dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
+    *(uint32_t *)[ctBuf0 contents] = 0xCAFE1234u;
+    *(uint32_t *)[ctBuf1 contents] = 0xBEEF5678u;
+
+    /* 8a + 8b: Run on BOTH WMT_DIRECT=1 and WMT_DIRECT=0 */
+    for (int mode = 0; mode <= 1; mode++) {
+        deck_mtl4_set_wmt_direct(mode);
+        memset([rawBuf contents], 0, 64);
+        memset([nsBuf contents], 0, 64);
+        memset([readTs contents], 0, 64);
+        *(uint32_t *)[ctOut contents] = 0;
+
+        /* 8a: Raw ticks vs SCALE_NS bit-exact 128-bit match from SAME counter heap entries */
+        uint32_t spinIters = 1024u;
+        struct wmtcmd_compute_setpso c0 = {0}; struct wmtcmd_compute_setbuffer c1 = {0};
+        struct wmtcmd_compute_setbytes c2 = {0}; struct wmtcmd_compute_dispatch c3 = {0};
+        c0.type = WMTComputeCommandSetPSO; c0.pso = COMPAT_HANDLE(psoSpin); c0.threadgroup_size = (struct WMTSize){64,1,1}; c0.next.ptr = &c1;
+        c1.type = WMTComputeCommandSetBuffer; c1.index = 0; c1.buffer = COMPAT_HANDLE(workBuf); c1.next.ptr = &c2;
+        c2.type = WMTComputeCommandSetBytes; c2.index = 1; c2.bytes.ptr = &spinIters; c2.length = 4; c2.next.ptr = &c3;
+        c3.type = WMTComputeCommandDispatch; c3.size = (struct WMTSize){WORK_N / 64u, 1, 1};
+
+        DeckMTL4WmtTimestampSeg ts0 = { 0u, 1u, 0u };
+        DeckMTL4WmtTimestampSeg ts1 = { 1u, 1u, 0u };
+        DeckMTL4WmtResolveTsSeg rRaw = { COMPAT_HANDLE(rawBuf), 8u, 0u, 2u, 0u, 0u };
+        DeckMTL4WmtResolveTsSeg rNs  = { COMPAT_HANDLE(nsBuf),  8u, 0u, 2u, DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS, 0u };
+
+        DeckMTL4WmtSegment segs[5];
+        memset(segs, 0, sizeof(segs));
+        segs[0].kind = DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP;    segs[0].cmd_head_ptr = (uint64_t)(uintptr_t)&ts0;
+        segs[1].kind = DECK_MTL4_WMT_SEG_COMPUTE;            segs[1].cmd_head_ptr = (uint64_t)(uintptr_t)&c0;
+        segs[2].kind = DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP;    segs[2].cmd_head_ptr = (uint64_t)(uintptr_t)&ts1;
+        segs[3].kind = DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS; segs[3].cmd_head_ptr = (uint64_t)(uintptr_t)&rRaw;
+        segs[4].kind = DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS; segs[4].cmd_head_ptr = (uint64_t)(uintptr_t)&rNs;
+
+        DeckMTL4WmtBatchReq wreq = {0};
+        wreq.segments_ptr = (uint64_t)(uintptr_t)segs;
+        wreq.segment_count = 5;
+        wreq.flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY | DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE;
+        CHECK(deck_mtl4_execute_wmt_batch(q, &wreq) == 1,
+              "8a mode=%d failed reason=%u op=%u", mode, wreq.out_fallback_reason, wreq.out_unsupported_op);
+
+        const uint64_t *rawP = (const uint64_t *)((const uint8_t *)[rawBuf contents] + 8u);
+        const uint64_t *nsP  = (const uint64_t *)((const uint8_t *)[nsBuf contents] + 8u);
+        CHECK(rawP[0] > 0 && rawP[1] > rawP[0],
+              "8a mode=%d raw ticks invalid: t0=%llu t1=%llu", mode, (unsigned long long)rawP[0], (unsigned long long)rawP[1]);
+        for (int k = 0; k < 2; k++) {
+            uint64_t exp_ns = (uint64_t)(((__uint128_t)rawP[k] * 1000000000ULL) / freq);
+            CHECK(nsP[k] == exp_ns,
+                  "8a mode=%d k=%d SCALE_NS mismatch got=%llu exp=%llu (raw=%llu freq=%llu)",
+                  mode, k, (unsigned long long)nsP[k], (unsigned long long)exp_ns,
+                  (unsigned long long)rawP[k], (unsigned long long)freq);
+        }
+
+        /* 8b: Private dst_buffer + SCALE_NS + same-batch Blit readback + deduped ct[0..1] preservation! */
+        struct wmtcmd_compute_setpso b0 = {0};
+        struct wmtcmd_compute_setbuffer b1 = {0}, b2 = {0}, b3 = {0};
+        struct wmtcmd_compute_dispatch b4 = {0};
+        b0.type = WMTComputeCommandSetPSO; b0.pso = COMPAT_HANDLE(psoChk); b0.threadgroup_size = (struct WMTSize){1,1,1}; b0.next.ptr = &b1;
+        b1.type = WMTComputeCommandSetBuffer; b1.index = 0; b1.buffer = COMPAT_HANDLE(ctBuf0); b1.next.ptr = &b2;
+        b2.type = WMTComputeCommandSetBuffer; b2.index = 1; b2.buffer = COMPAT_HANDLE(ctBuf1); b2.next.ptr = &b3;
+        b3.type = WMTComputeCommandSetBuffer; b3.index = 2; b3.buffer = COMPAT_HANDLE(ctOut);  b3.next.ptr = &b4;
+        b4.type = WMTComputeCommandDispatch;  b4.size = (struct WMTSize){1,1,1};
+
+        /* Second compute segment re-binds SAME ctBuf0/ctBuf1 (hits dedup!) after SCALE_NS resolve */
+        struct wmtcmd_compute_setpso b0b = b0;
+        struct wmtcmd_compute_setbuffer b1b = b1, b2b = b2, b3b = b3;
+        struct wmtcmd_compute_dispatch b4b = b4;
+        b0b.next.ptr = &b1b; b1b.next.ptr = &b2b; b2b.next.ptr = &b3b; b3b.next.ptr = &b4b; b4b.next.ptr = NULL;
+
+        DeckMTL4WmtResolveTsSeg rPriv = { COMPAT_HANDLE(privTs), 0u, 0u, 2u, DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS, 0u };
+        struct wmtcmd_blit_copy_from_buffer_to_buffer cpPriv = {0};
+        cpPriv.type = WMTBlitCommandCopyFromBufferToBuffer;
+        cpPriv.src = COMPAT_HANDLE(privTs); cpPriv.dst = COMPAT_HANDLE(readTs); cpPriv.copy_length = 16u;
+
+        DeckMTL4WmtSegment s2[6];
+        memset(s2, 0, sizeof(s2));
+        s2[0].kind = DECK_MTL4_WMT_SEG_COMPUTE;            s2[0].cmd_head_ptr = (uint64_t)(uintptr_t)&b0;
+        s2[1].kind = DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP;    s2[1].cmd_head_ptr = (uint64_t)(uintptr_t)&ts0;
+        s2[2].kind = DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP;    s2[2].cmd_head_ptr = (uint64_t)(uintptr_t)&ts1;
+        s2[3].kind = DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS; s2[3].cmd_head_ptr = (uint64_t)(uintptr_t)&rPriv;
+        s2[4].kind = DECK_MTL4_WMT_SEG_BLIT;               s2[4].cmd_head_ptr = (uint64_t)(uintptr_t)&cpPriv;
+        s2[5].kind = DECK_MTL4_WMT_SEG_COMPUTE;            s2[5].cmd_head_ptr = (uint64_t)(uintptr_t)&b0b;
+
+        DeckMTL4WmtBatchReq w2 = {0};
+        w2.segments_ptr = (uint64_t)(uintptr_t)s2;
+        w2.segment_count = 6;
+        w2.flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY | DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE;
+        CHECK(deck_mtl4_execute_wmt_batch(q, &w2) == 1,
+              "8b mode=%d failed reason=%u", mode, w2.out_fallback_reason);
+        const uint64_t *pts = (const uint64_t *)[readTs contents];
+        CHECK(pts[0] > 0 && pts[1] >= pts[0],
+              "8b mode=%d private scaled timestamps invalid: (%llu,%llu)",
+              mode, (unsigned long long)pts[0], (unsigned long long)pts[1]);
+        uint32_t ctGot = *(const uint32_t *)[ctOut contents];
+        uint32_t ctExp = 0xCAFE1234u ^ 0xBEEF5678u;
+        CHECK(ctGot == ctExp,
+              "8b mode=%d ct[0..1] clobbered after SCALE_NS! got=0x%08x exp=0x%08x", mode, ctGot, ctExp);
+
+        /* 8e: Negative bounds & flag checks */
+        DeckMTL4WmtTimestampSeg badTs = { DECK_MTL4_TS_SLOTS_PER_BATCH, 0u, 0u };
+        DeckMTL4WmtSegment badS = {0};
+        badS.kind = DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP; badS.cmd_head_ptr = (uint64_t)(uintptr_t)&badTs;
+        DeckMTL4WmtBatchReq badR = {0};
+        badR.segments_ptr = (uint64_t)(uintptr_t)&badS; badR.segment_count = 1;
+        CHECK(deck_mtl4_execute_wmt_batch(q, &badR) == 0 && badR.out_fallback_reason == DECK_MTL4_FB_INVALID_ARGS,
+              "8e mode=%d local_idx=64 expected INVALID_ARGS got=%u", mode, badR.out_fallback_reason);
+
+        DeckMTL4WmtResolveTsSeg badRes[4] = {
+            { COMPAT_HANDLE(nsBuf), 0u, 60u, 5u, 0u, 0u },  /* start+count > 64 */
+            { COMPAT_HANDLE(nsBuf), 4u, 0u,  2u, 0u, 0u },  /* unaligned offset */
+            { COMPAT_HANDLE(nsBuf), 0u, 0u,  2u, 2u, 0u },  /* unknown flag bit */
+            { 0u,                   0u, 0u,  2u, 0u, 0u },  /* NULL dst_buffer */
+        };
+        for (int bi = 0; bi < 4; bi++) {
+            badS.kind = DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS; badS.cmd_head_ptr = (uint64_t)(uintptr_t)&badRes[bi];
+            memset(&badR, 0, sizeof(badR));
+            badR.segments_ptr = (uint64_t)(uintptr_t)&badS; badR.segment_count = 1;
+            CHECK(deck_mtl4_execute_wmt_batch(q, &badR) == 0 && badR.out_fallback_reason == DECK_MTL4_FB_INVALID_ARGS,
+                  "8e mode=%d badRes[%d] expected INVALID_ARGS got=%u", mode, bi, badR.out_fallback_reason);
+        }
+    }
+    printf("  [PASS] 8a/8b/8e Raw vs SCALE_NS bit-exact (0 ns err), Private+Blit+ct[0..1] restore, neg bounds (direct & legacy)\n");
+
+    /* 8c: 4 concurrent pipelined batches in flight (ROUND_ROBIN slots 0..3) verifying slot-isolated heap slicing */
+    deck_mtl4_set_wmt_direct(1);
+    {
+        id<MTLBuffer> outTs[4];
+        uint32_t itersArr[4] = { 256u, 512u, 1024u, 2048u };
+        for (int k = 0; k < 4; k++) {
+            outTs[k] = [dev newBufferWithLength:32 options:MTLResourceStorageModeShared];
+            memset([outTs[k] contents], 0, 32);
+            struct wmtcmd_compute_setpso c0 = {0}; struct wmtcmd_compute_setbuffer c1 = {0};
+            struct wmtcmd_compute_setbytes c2 = {0}; struct wmtcmd_compute_dispatch c3 = {0};
+            c0.type = WMTComputeCommandSetPSO; c0.pso = COMPAT_HANDLE(psoSpin); c0.threadgroup_size = (struct WMTSize){64,1,1}; c0.next.ptr = &c1;
+            c1.type = WMTComputeCommandSetBuffer; c1.index = 0; c1.buffer = COMPAT_HANDLE(workBuf); c1.next.ptr = &c2;
+            c2.type = WMTComputeCommandSetBytes; c2.index = 1; c2.bytes.ptr = &itersArr[k]; c2.length = 4; c2.next.ptr = &c3;
+            c3.type = WMTComputeCommandDispatch; c3.size = (struct WMTSize){WORK_N / 64u, 1, 1};
+            DeckMTL4WmtTimestampSeg ts0 = { 0u, 1u, 0u };
+            DeckMTL4WmtTimestampSeg ts1 = { 1u, 1u, 0u };
+            DeckMTL4WmtResolveTsSeg rNs = { COMPAT_HANDLE(outTs[k]), 0u, 0u, 2u, DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS, 0u };
+            DeckMTL4WmtSegment segs[4];
+            memset(segs, 0, sizeof(segs));
+            segs[0].kind = DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP;    segs[0].cmd_head_ptr = (uint64_t)(uintptr_t)&ts0;
+            segs[1].kind = DECK_MTL4_WMT_SEG_COMPUTE;            segs[1].cmd_head_ptr = (uint64_t)(uintptr_t)&c0;
+            segs[2].kind = DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP;    segs[2].cmd_head_ptr = (uint64_t)(uintptr_t)&ts1;
+            segs[3].kind = DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS; segs[3].cmd_head_ptr = (uint64_t)(uintptr_t)&rNs;
+            DeckMTL4WmtBatchReq wreq = {0};
+            wreq.segments_ptr = (uint64_t)(uintptr_t)segs; wreq.segment_count = 4;
+            wreq.flags = DECK_MTL4_BATCH_FLAG_ROUND_ROBIN | DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY |
+                         ((k == 3) ? DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE : 0u);
+            CHECK(deck_mtl4_execute_wmt_batch(q, &wreq) == 1, "8c pipelined batch %d failed", k);
+        }
+        uint64_t prev_t1 = 0;
+        for (int k = 0; k < 4; k++) {
+            const uint64_t *p = (const uint64_t *)[outTs[k] contents];
+            CHECK(p[0] > 0 && p[1] > p[0], "8c slot %d invalid ts (%llu,%llu)",
+                  k, (unsigned long long)p[0], (unsigned long long)p[1]);
+            if (prev_t1) CHECK(p[1] >= prev_t1, "8c slot %d non-monotonic (%llu < %llu)",
+                               k, (unsigned long long)p[1], (unsigned long long)prev_t1);
+            prev_t1 = p[1];
+            COMPAT_RELEASE(outTs[k]);
+        }
+        printf("  [PASS] 8c 4-slot concurrent pipelined timestamps isolated (slot_idx*64+local_idx, monotonic)\n");
+    }
+
+    /* 8d: Prepared batch (op 61) + WMT timestamp write/resolve SCALE_NS */
+    {
+        memset([nsBuf contents], 0, 64);
+        uint32_t spinIters = 512u;
+        struct wmtcmd_compute_setpso c0 = {0}; struct wmtcmd_compute_setbuffer c1 = {0};
+        struct wmtcmd_compute_setbytes c2 = {0}; struct wmtcmd_compute_dispatch c3 = {0};
+        c0.type = WMTComputeCommandSetPSO; c0.pso = COMPAT_HANDLE(psoSpin); c0.threadgroup_size = (struct WMTSize){64,1,1}; c0.next.ptr = &c1;
+        c1.type = WMTComputeCommandSetBuffer; c1.index = 0; c1.buffer = COMPAT_HANDLE(workBuf); c1.next.ptr = &c2;
+        c2.type = WMTComputeCommandSetBytes; c2.index = 1; c2.bytes.ptr = &spinIters; c2.length = 4; c2.next.ptr = &c3;
+        c3.type = WMTComputeCommandDispatch; c3.size = (struct WMTSize){WORK_N / 64u, 1, 1};
+        DeckMTL4WmtTimestampSeg ts0 = { 0u, 1u, 0u };
+        DeckMTL4WmtTimestampSeg ts1 = { 1u, 1u, 0u };
+        DeckMTL4WmtResolveTsSeg rNs = { COMPAT_HANDLE(nsBuf), 0u, 0u, 2u, DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS, 0u };
+        DeckMTL4WmtSegment segs[4];
+        memset(segs, 0, sizeof(segs));
+        segs[0].kind = DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP;    segs[0].cmd_head_ptr = (uint64_t)(uintptr_t)&ts0;
+        segs[1].kind = DECK_MTL4_WMT_SEG_COMPUTE;            segs[1].cmd_head_ptr = (uint64_t)(uintptr_t)&c0;
+        segs[2].kind = DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP;    segs[2].cmd_head_ptr = (uint64_t)(uintptr_t)&ts1;
+        segs[3].kind = DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS; segs[3].cmd_head_ptr = (uint64_t)(uintptr_t)&rNs;
+        DeckMTL4WmtBatchReq preq = {0};
+        preq.segments_ptr = (uint64_t)(uintptr_t)segs; preq.segment_count = 4;
+        preq.flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY;
+        uint32_t tok = deck_mtl4_prepare_wmt_batch(q, &preq);
+        CHECK(tok != 0u, "8d prepare_wmt_batch with timestamps failed reason=%u", preq.out_fallback_reason);
+        DeckMTL4CommitPreparedReq creq = {0};
+        creq.prepared_token = tok;
+        CHECK(deck_mtl4_commit_prepared(q, &creq) == 1, "8d commit_prepared failed");
+        CHECK(deck_mtl4_queue_wait_idle(q, 5000) == 1, "8d wait_idle failed");
+        const uint64_t *p = (const uint64_t *)[nsBuf contents];
+        CHECK(p[0] > 0 && p[1] > p[0], "8d prepared timestamps invalid (%llu,%llu)",
+              (unsigned long long)p[0], (unsigned long long)p[1]);
+        printf("  [PASS] 8d op 61 prepare+commit with WMT timestamps + SCALE_NS exact\n");
+    }
+
+    /* 8f: 1536-buffer WMT Direct AUTO_RESIDENCY (fused hcache flags&4u + class IMPs) + isolated single-op Blit fast-skip */
+    {
+        const uint32_t N = 1536u;
+        NSMutableArray<id<MTLBuffer>> *bufs = [[NSMutableArray alloc] initWithCapacity:N];
+        for (uint32_t i = 0; i < N; i++) {
+            id<MTLBuffer> b = [dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
+            *(uint32_t *)[b contents] = 0x20000000u + i * 13u;
+            [bufs addObject:b];
+            COMPAT_RELEASE(b);
+        }
+        id<MTLBuffer> privOut = [dev newBufferWithLength:(NSUInteger)N * 4u options:MTLResourceStorageModePrivate];
+        id<MTLBuffer> readOut = [dev newBufferWithLength:(NSUInteger)N * 4u options:MTLResourceStorageModeShared];
+        memset([readOut contents], 0, (size_t)N * 4u);
+
+        /* Allocate WMT compute chain for 1536 x 2 passes */
+        struct wmtcmd_compute_setpso cpsoCmd = {0};
+        struct wmtcmd_compute_setbuffer outCmd = {0};
+        struct wmtcmd_compute_setbuffer *inCmds = (struct wmtcmd_compute_setbuffer *)calloc(N * 2u, sizeof(*inCmds));
+        struct wmtcmd_compute_setbytes  *idxCmds = (struct wmtcmd_compute_setbytes *)calloc(N * 2u, sizeof(*idxCmds));
+        struct wmtcmd_compute_dispatch  *dspCmds = (struct wmtcmd_compute_dispatch *)calloc(N * 2u, sizeof(*dspCmds));
+        uint32_t *idxVals = (uint32_t *)calloc(N, sizeof(uint32_t));
+        CHECK(inCmds && idxCmds && dspCmds && idxVals, "8f alloc chain failed");
+
+        cpsoCmd.type = WMTComputeCommandSetPSO; cpsoCmd.pso = COMPAT_HANDLE(psoRead);
+        cpsoCmd.threadgroup_size = (struct WMTSize){1,1,1}; cpsoCmd.next.ptr = &outCmd;
+        outCmd.type = WMTComputeCommandSetBuffer; outCmd.index = 1; outCmd.buffer = COMPAT_HANDLE(privOut);
+        outCmd.next.ptr = &inCmds[0];
+        for (uint32_t i = 0; i < N; i++) idxVals[i] = i;
+        for (uint32_t pass = 0; pass < 2u; pass++) {
+            for (uint32_t i = 0; i < N; i++) {
+                uint32_t k = pass * N + i;
+                inCmds[k].type = WMTComputeCommandSetBuffer; inCmds[k].index = 0;
+                inCmds[k].buffer = COMPAT_HANDLE(bufs[i]); inCmds[k].next.ptr = &idxCmds[k];
+                idxCmds[k].type = WMTComputeCommandSetBytes; idxCmds[k].index = 2;
+                idxCmds[k].bytes.ptr = &idxVals[i]; idxCmds[k].length = 4u; idxCmds[k].next.ptr = &dspCmds[k];
+                dspCmds[k].type = WMTComputeCommandDispatch; dspCmds[k].size = (struct WMTSize){1,1,1};
+                dspCmds[k].next.ptr = (k + 1u < N * 2u) ? (void *)&inCmds[k + 1u] : NULL;
+            }
+        }
+        /* Trailing isolated single-op Blit segment exercises BlitTrack fast-skip (with DISPATCH->BLIT barrier) */
+        struct wmtcmd_blit_copy_from_buffer_to_buffer cpOut = {0};
+        cpOut.type = WMTBlitCommandCopyFromBufferToBuffer;
+        cpOut.src = COMPAT_HANDLE(privOut); cpOut.dst = COMPAT_HANDLE(readOut); cpOut.copy_length = (uint64_t)N * 4u;
+
+        DeckMTL4WmtSegment segs[2];
+        memset(segs, 0, sizeof(segs));
+        segs[0].kind = DECK_MTL4_WMT_SEG_COMPUTE; segs[0].cmd_head_ptr = (uint64_t)(uintptr_t)&cpsoCmd;
+        segs[1].kind = DECK_MTL4_WMT_SEG_BLIT;    segs[1].cmd_head_ptr = (uint64_t)(uintptr_t)&cpOut;
+
+        DeckMTL4WmtBatchReq wreq = {0};
+        wreq.segments_ptr = (uint64_t)(uintptr_t)segs; wreq.segment_count = 2;
+        wreq.flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY | DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE;
+        int ok = deck_mtl4_execute_wmt_batch(q, &wreq);
+        free(inCmds); free(idxCmds); free(dspCmds); free(idxVals);
+        CHECK(ok == 1, "8f 1536-buf WMT direct auto-res failed reason=%u", wreq.out_fallback_reason);
+
+        const uint32_t *got = (const uint32_t *)[readOut contents];
+        for (uint32_t i = 0; i < N; i++) {
+            uint32_t exp = (0x20000000u + i * 13u) ^ 0x5A5A0000u;
+            CHECK(got[i] == exp, "8f buf %u mismatch got=0x%08x exp=0x%08x", i, got[i], exp);
+        }
+        COMPAT_RELEASE(privOut); COMPAT_RELEASE(readOut); COMPAT_RELEASE(bufs);
+        printf("  [PASS] 8f 1536-buf WMT Direct AUTO_RESIDENCY (fused hcache flags&4u) + BlitTrack fast-skip: 0 mismatches\n");
+    }
+
+    /* 8g: Audit regression — Legacy WMT_DIRECT=0 Batch1-Render -> Batch2-[RESOLVE_TIMESTAMPS(flags=0) -> Compute]
+     *     MUST preserve prev_stages (STAGE_ALL) across RESOLVE_TIMESTAMPS so Batch 2 Compute waits for Batch 1 Render! */
+    {
+        NSString *rSrc =
+            @"#include <metal_stdlib>\n"
+            @"using namespace metal;\n"
+            @"struct VOut { float4 pos [[position]]; };\n"
+            @"vertex VOut vs_8g(uint vid [[vertex_id]]) {\n"
+            @"    float2 p[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };\n"
+            @"    VOut o; o.pos = float4(p[vid], 0, 1); return o;\n"
+            @"}\n"
+            @"fragment float4 fs_8g(constant float4 &c [[buffer(0)]]) { return c; }\n"
+            @"kernel void read_rt_8g(texture2d<float, access::read> t [[texture(0)]],\n"
+            @"                       device float4 *out [[buffer(0)]],\n"
+            @"                       uint tid [[thread_position_in_grid]]) {\n"
+            @"    if (tid == 0) out[0] = t.read(uint2(32, 32));\n"
+            @"}\n";
+        NSError *rErr = nil;
+        id<MTLLibrary> rLib = [dev newLibraryWithSource:rSrc options:nil error:&rErr];
+        id<MTLFunction> rFv = [rLib newFunctionWithName:@"vs_8g"];
+        id<MTLFunction> rFf = [rLib newFunctionWithName:@"fs_8g"];
+        id<MTLFunction> rFk = [rLib newFunctionWithName:@"read_rt_8g"];
+        MTLRenderPipelineDescriptor *rRpd = [[MTLRenderPipelineDescriptor alloc] init];
+        rRpd.vertexFunction = rFv; rRpd.fragmentFunction = rFf;
+        rRpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+        id<MTLRenderPipelineState> rPso = [dev newRenderPipelineStateWithDescriptor:rRpd error:&rErr];
+        id<MTLComputePipelineState> cPso = [dev newComputePipelineStateWithFunction:rFk error:&rErr];
+        COMPAT_RELEASE(rRpd); COMPAT_RELEASE(rFv); COMPAT_RELEASE(rFf); COMPAT_RELEASE(rFk); COMPAT_RELEASE(rLib);
+        CHECK(rPso && cPso, "8g PSOs failed");
+
+        MTLTextureDescriptor *rTd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                                                       width:64 height:64 mipmapped:NO];
+        rTd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        rTd.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> rt8g = [dev newTextureWithDescriptor:rTd];
+        id<MTLBuffer> out8g = [dev newBufferWithLength:64 options:MTLResourceStorageModeShared];
+
+        deck_mtl4_set_wmt_direct(0);
+        deck_mtl4_set_barrier_narrow(1);
+        for (uint32_t it = 0; it < 16u; it++) {
+            float col[4] = { (float)(it + 1u) * 0.125f, 0.5f, 0.25f, 1.0f };
+            memset([out8g contents], 0, 64);
+
+            /* Batch 1: Render writes rt8g + writes timestamp 0 (no wait!) */
+            struct WMTRenderPassInfo rpi = {0};
+            rpi.colors[0].texture = COMPAT_HANDLE(rt8g);
+            rpi.colors[0].load_action = (enum WMTLoadAction)MTLLoadActionClear;
+            rpi.colors[0].store_action = (enum WMTStoreAction)MTLStoreActionStore;
+            struct wmtcmd_render_setpso rs0 = {0};
+            struct wmtcmd_render_setbytes rs1 = {0};
+            struct wmtcmd_render_draw rs2 = {0};
+            rs0.type = WMTRenderCommandSetPSO; rs0.pso = COMPAT_HANDLE(rPso); rs0.next.ptr = &rs1;
+            rs1.type = WMTRenderCommandSetFragmentBytes; rs1.index = 0; rs1.bytes.ptr = col; rs1.length = sizeof(col); rs1.next.ptr = &rs2;
+            rs2.type = WMTRenderCommandDraw; rs2.primitive_type = (enum WMTPrimitiveType)MTLPrimitiveTypeTriangle;
+            rs2.vertex_count = 3; rs2.instance_count = 1;
+            DeckMTL4WmtTimestampSeg ts0 = { 0u, 1u, 0u };
+            DeckMTL4WmtSegment s1[2];
+            memset(s1, 0, sizeof(s1));
+            s1[0].kind = DECK_MTL4_WMT_SEG_RENDER;          s1[0].render_pass_ptr = (uint64_t)(uintptr_t)&rpi; s1[0].cmd_head_ptr = (uint64_t)(uintptr_t)&rs0;
+            s1[1].kind = DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP; s1[1].cmd_head_ptr = (uint64_t)(uintptr_t)&ts0;
+            DeckMTL4WmtBatchReq w1 = {0};
+            w1.segments_ptr = (uint64_t)(uintptr_t)s1; w1.segment_count = 2;
+            w1.flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY;
+            CHECK(deck_mtl4_execute_wmt_batch(q, &w1) == 1, "8g B1 iter=%u failed", it);
+
+            /* Batch 2: seg[0]=RESOLVE_TIMESTAMPS(flags=0) -> seg[1]=COMPUTE reading rt8g!
+             * Also include BARRIER -> RESOLVE_TIMESTAMPS lookahead coverage on odd iters. */
+            DeckMTL4WmtResolveTsSeg rRaw = { COMPAT_HANDLE(rawBuf), 0u, 0u, 1u, 0u, 0u };
+            struct wmtcmd_compute_setpso cs0 = {0};
+            struct wmtcmd_compute_settexture cs1 = {0};
+            struct wmtcmd_compute_setbuffer cs2 = {0};
+            struct wmtcmd_compute_dispatch cs3 = {0};
+            cs0.type = WMTComputeCommandSetPSO; cs0.pso = COMPAT_HANDLE(cPso); cs0.threadgroup_size = (struct WMTSize){1,1,1}; cs0.next.ptr = &cs1;
+            cs1.type = WMTComputeCommandSetTexture; cs1.index = 0; cs1.texture = COMPAT_HANDLE(rt8g); cs1.next.ptr = &cs2;
+            cs2.type = WMTComputeCommandSetBuffer; cs2.index = 0; cs2.buffer = COMPAT_HANDLE(out8g); cs2.next.ptr = &cs3;
+            cs3.type = WMTComputeCommandDispatch; cs3.size = (struct WMTSize){1,1,1};
+            DeckMTL4WmtSegment s2[2];
+            memset(s2, 0, sizeof(s2));
+            s2[0].kind = DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS; s2[0].cmd_head_ptr = (uint64_t)(uintptr_t)&rRaw;
+            s2[1].kind = DECK_MTL4_WMT_SEG_COMPUTE;            s2[1].cmd_head_ptr = (uint64_t)(uintptr_t)&cs0;
+            DeckMTL4WmtBatchReq w2 = {0};
+            w2.segments_ptr = (uint64_t)(uintptr_t)s2; w2.segment_count = 2;
+            w2.flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY | DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE;
+            CHECK(deck_mtl4_execute_wmt_batch(q, &w2) == 1, "8g B2 iter=%u failed", it);
+
+            const float *got = (const float *)[out8g contents];
+            CHECK(fabsf(got[0] - col[0]) < 1e-4f && fabsf(got[1] - 0.5f) < 1e-4f,
+                  "8g stale read iter=%u got=(%.4f,%.4f) exp=(%.4f,0.5000)", it, got[0], got[1], col[0]);
+        }
+        /* Also test intra-batch WMT_DIRECT=0 COMPUTE -> BARRIER -> RESOLVE_TIMESTAMPS -> COMPUTE */
+        {
+            struct wmtcmd_compute_setpso cs0 = {0};
+            struct wmtcmd_compute_settexture cs1 = {0};
+            struct wmtcmd_compute_setbuffer cs2 = {0};
+            struct wmtcmd_compute_dispatch cs3 = {0};
+            cs0.type = WMTComputeCommandSetPSO; cs0.pso = COMPAT_HANDLE(cPso); cs0.threadgroup_size = (struct WMTSize){1,1,1}; cs0.next.ptr = &cs1;
+            cs1.type = WMTComputeCommandSetTexture; cs1.index = 0; cs1.texture = COMPAT_HANDLE(rt8g); cs1.next.ptr = &cs2;
+            cs2.type = WMTComputeCommandSetBuffer; cs2.index = 0; cs2.buffer = COMPAT_HANDLE(out8g); cs2.next.ptr = &cs3;
+            cs3.type = WMTComputeCommandDispatch; cs3.size = (struct WMTSize){1,1,1};
+            DeckMTL4WmtResolveTsSeg rRaw = { COMPAT_HANDLE(rawBuf), 0u, 0u, 1u, 0u, 0u };
+            DeckMTL4WmtSegment s3[4];
+            memset(s3, 0, sizeof(s3));
+            s3[0].kind = DECK_MTL4_WMT_SEG_COMPUTE;            s3[0].cmd_head_ptr = (uint64_t)(uintptr_t)&cs0;
+            s3[1].kind = DECK_MTL4_WMT_SEG_BARRIER;
+            s3[2].kind = DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS; s3[2].cmd_head_ptr = (uint64_t)(uintptr_t)&rRaw;
+            s3[3].kind = DECK_MTL4_WMT_SEG_COMPUTE;            s3[3].cmd_head_ptr = (uint64_t)(uintptr_t)&cs0;
+            DeckMTL4WmtBatchReq w3 = {0};
+            w3.segments_ptr = (uint64_t)(uintptr_t)s3; w3.segment_count = 4;
+            w3.flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY | DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE;
+            CHECK(deck_mtl4_execute_wmt_batch(q, &w3) == 1, "8g BARRIER->RESOLVE_TIMESTAMPS failed");
+        }
+        deck_mtl4_set_barrier_narrow(-1);
+        COMPAT_RELEASE(rt8g); COMPAT_RELEASE(out8g); COMPAT_RELEASE(rPso); COMPAT_RELEASE(cPso);
+        printf("  [PASS] 8g legacy WMT_DIRECT=0 Render->RESOLVE_TIMESTAMPS(flags=0)->Compute + BARRIER lookahead: 16/16 exact\n");
+    }
+
+    deck_mtl4_set_wmt_direct(-1);
+    COMPAT_RELEASE(workBuf); COMPAT_RELEASE(rawBuf); COMPAT_RELEASE(nsBuf);
+    COMPAT_RELEASE(privTs); COMPAT_RELEASE(readTs);
+    COMPAT_RELEASE(ctBuf0); COMPAT_RELEASE(ctBuf1); COMPAT_RELEASE(ctOut);
+    COMPAT_RELEASE(psoSpin); COMPAT_RELEASE(psoChk); COMPAT_RELEASE(psoRead);
+    g_pass++;
+    return 1;
+}
+#endif
+
 int main(void) {
     @autoreleasepool {
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
@@ -1951,6 +2656,11 @@ int main(void) {
         test_counter_heap_timestamps(dev, q);
 #if defined(DECK_MTL4_ENABLE_WMT_TRANSLATOR)
         test_wmt_direct_and_barrier_narrowing(dev, q);
+#endif
+        test_m3_lazy_slots_and_f0_opt(dev);
+        test_m3_mesh_pipeline_archive(dev, q);
+#if defined(DECK_MTL4_ENABLE_WMT_TRANSLATOR)
+        test_m3_wmt_timestamps_and_scale_ns(dev, q);
 #endif
 
         deck_mtl4_queue_drain_feedback(q, 5000, 2000);

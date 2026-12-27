@@ -298,7 +298,7 @@ typedef struct DeckMTL4Caps {
     uint32_t max_arg_samplers;
     uint32_t feature_flags;
     uint32_t scratch_bytes_per_slot;
-    uint32_t reserved;
+    uint32_t timestamp_frequency_hz; /* [dev queryTimestampFrequency] when FEAT_COUNTER_HEAP_TS set */
 } DeckMTL4Caps;
 
 typedef struct DeckMTL4Stats {
@@ -405,15 +405,41 @@ typedef struct DeckMTL4FeedbackQuery {
 
 /* WineMetal segment batch descriptor (for MadeiraCtl op 58) */
 enum DeckMTL4WmtSegKind {
-    DECK_MTL4_WMT_SEG_RENDER         = 0u,
-    DECK_MTL4_WMT_SEG_COMPUTE        = 1u,
-    DECK_MTL4_WMT_SEG_BLIT           = 2u,
-    DECK_MTL4_WMT_SEG_BARRIER        = 3u,
-    DECK_MTL4_WMT_SEG_FX_TEMPORAL    = 4u,
-    DECK_MTL4_WMT_SEG_FX_TEMPORAL_V2 = 5u,
+    DECK_MTL4_WMT_SEG_RENDER             = 0u,
+    DECK_MTL4_WMT_SEG_COMPUTE            = 1u,
+    DECK_MTL4_WMT_SEG_BLIT               = 2u,
+    DECK_MTL4_WMT_SEG_BARRIER            = 3u,
+    DECK_MTL4_WMT_SEG_FX_TEMPORAL        = 4u,
+    DECK_MTL4_WMT_SEG_FX_TEMPORAL_V2     = 5u,
+    DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP    = 6u,
+    DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS = 7u,
 };
-#define DECK_MTL4_SEG_FX_TEMPORAL    DECK_MTL4_WMT_SEG_FX_TEMPORAL
-#define DECK_MTL4_SEG_FX_TEMPORAL_V2 DECK_MTL4_WMT_SEG_FX_TEMPORAL_V2
+#define DECK_MTL4_SEG_FX_TEMPORAL        DECK_MTL4_WMT_SEG_FX_TEMPORAL
+#define DECK_MTL4_SEG_FX_TEMPORAL_V2     DECK_MTL4_WMT_SEG_FX_TEMPORAL_V2
+#define DECK_MTL4_SEG_WRITE_TIMESTAMP    DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP
+#define DECK_MTL4_SEG_RESOLVE_TIMESTAMPS DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS
+
+/* Per-slot partitioned MTL4CounterHeap timestamp segments (16 slots x 64 = 1024 entries). */
+#define DECK_MTL4_TS_SLOTS_PER_BATCH       64u
+#define DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS 1u
+#define DECK_MTL4_TS_HDR_FLAG_SLOT_REL     2u
+
+typedef struct DeckMTL4WmtTimestampSeg {
+    uint32_t local_idx;   /* 0..63, mapped to slot_idx * 64 + local_idx */
+    uint32_t granularity; /* 0 = Relaxed, 1 = Precise */
+    uint64_t reserved;
+} DeckMTL4WmtTimestampSeg;
+_Static_assert(sizeof(DeckMTL4WmtTimestampSeg) == 16u, "DeckMTL4WmtTimestampSeg ABI size mismatch");
+
+typedef struct DeckMTL4WmtResolveTsSeg {
+    uint64_t dst_buffer;  /* id<MTLBuffer> handle */
+    uint64_t dst_offset;  /* byte offset (8-byte aligned) */
+    uint32_t start_local; /* 0..63 */
+    uint32_t count;       /* 1..64, start_local + count <= 64 */
+    uint32_t flags;       /* bit0: DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS */
+    uint32_t reserved;
+} DeckMTL4WmtResolveTsSeg;
+_Static_assert(sizeof(DeckMTL4WmtResolveTsSeg) == 32u, "DeckMTL4WmtResolveTsSeg ABI size mismatch");
 
 /* Native MTL4FXTemporalScaler embedded segment payload (exact 120B ABI shared with D3D12) */
 typedef struct DeckMTL4FXTemporalSeg {
@@ -950,12 +976,48 @@ typedef void (*DeckMTL4CencSetPsoIMP)(id, SEL, id);
 typedef void (*DeckMTL4CencDispIMP)(id, SEL, MTLSize, MTLSize);
 typedef void (*DeckMTL4CencDispIndIMP)(id, SEL, MTLGPUAddress, MTLSize);
 
+/* Class-keyed resource IMP cache (zero pointer-reuse ABA risk; TSan release/acquire). */
+#define DECK_MTL4_RES_IMP_SLOTS 4u
+typedef uint64_t (*DeckMTL4BufAddrIMP)(id, SEL);
+typedef NSUInteger (*DeckMTL4BufLenIMP)(id, SEL);
+typedef id (*DeckMTL4ResObjIMP)(id, SEL);
+typedef MTLResourceID (*DeckMTL4ResIdIMP)(id, SEL);
+typedef IOSurfaceRef (*DeckMTL4TexIOSurfIMP)(id, SEL);
+
+typedef struct DeckMTL4BufClassIMP {
+    _Atomic uintptr_t  cls;
+    DeckMTL4BufAddrIMP fn_addr;
+    DeckMTL4BufLenIMP  fn_len;
+    DeckMTL4ResObjIMP  fn_heap;
+} DeckMTL4BufClassIMP;
+
+typedef struct DeckMTL4TexClassIMP {
+    _Atomic uintptr_t    cls;
+    DeckMTL4ResIdIMP     fn_rid;
+    DeckMTL4ResObjIMP    fn_heap;
+    DeckMTL4ResObjIMP    fn_parent;
+    DeckMTL4ResObjIMP    fn_buf;
+    DeckMTL4TexIOSurfIMP fn_iosurf;
+} DeckMTL4TexClassIMP;
+
+typedef struct DeckMTL4SmpClassIMP {
+    _Atomic uintptr_t cls;
+    DeckMTL4ResIdIMP  fn_rid;
+} DeckMTL4SmpClassIMP;
+
 typedef struct DeckMTL4IMPCache {
     Class arg_cls;
     SEL sel_arg_addr, sel_arg_tex, sel_arg_smp;
     DeckMTL4ArgSetAddrIMP fn_arg_addr;
     DeckMTL4ArgSetResIMP  fn_arg_tex;
     DeckMTL4ArgSetResIMP  fn_arg_smp;
+
+    SEL sel_buf_addr, sel_buf_len, sel_res_heap;
+    SEL sel_tex_rid, sel_tex_parent, sel_tex_buf, sel_tex_iosurf;
+    SEL sel_smp_rid;
+    DeckMTL4BufClassIMP buf_cls[DECK_MTL4_RES_IMP_SLOTS];
+    DeckMTL4TexClassIMP tex_cls[DECK_MTL4_RES_IMP_SLOTS];
+    DeckMTL4SmpClassIMP smp_cls[DECK_MTL4_RES_IMP_SLOTS];
 
     Class renc_cls;
     SEL sel_renc_pso, sel_renc_dr1, sel_renc_drw, sel_renc_idx;
@@ -998,7 +1060,7 @@ typedef struct DeckMTL4HCacheEntry {
     uint64_t value;   /* gpuAddress for buffer, gpuResourceID._impl for tex/smp */
     uint64_t length;  /* buffer length (0 if not yet queried) */
     uint32_t gen;
-    uint32_t flags;   /* bit0: aliasing checked, bit1: provably unaliased (no heap/parent/buffer) */
+    uint32_t flags;   /* bit0: aliasing checked, bit1: unaliased, bit2: auto_res tracked this batch */
 } DeckMTL4HCacheEntry;
 _Static_assert(sizeof(DeckMTL4HCacheEntry) == 32u, "DeckMTL4HCacheEntry must be 32 bytes for 2-way cache-line alignment");
 
@@ -1161,17 +1223,19 @@ typedef struct DeckMTL4Queue {
     DeckMTL4FXCacheEntry fx_cache[DECK_MTL4_FX_CACHE_SLOTS];
     uint64_t        fx_lru_clock;
     void           *ts_heap;         /* lazy id<MTL4CounterHeap> (MTL4CounterHeapTypeTimestamp) */
+    void           *ts_scale_pso;    /* lazy id<MTLComputePipelineState> (128-bit ticks -> 1 GHz ns) */
     uint32_t        ts_heap_count;
     uint32_t        ts_entry_size;
     uint64_t        ts_frequency;
     uint32_t        last_batch_end_stages; /* protected by q->lock; reset to STAGE_ALL on FX/callback/wait */
-    uint32_t        last_batch_pad;
+    uint32_t        scratch_default_bytes;
     void           *ext_rsets[DECK_MTL4_MAX_EXT_RESSETS];
     uint32_t        ext_rset_count;
     uint32_t        auto_res_dirty;  /* shared set, protected by q->lock even across prepare/cancel */
     uint32_t        slot_count;
     uint32_t        next_slot;
     uint32_t        next_prep_gen;
+    uint32_t        f0_trace_emitted;
     uint64_t        next_serial;
     DeckMTL4BBPoolSlot    bb_pool[DECK_MTL4_BB_POOL_SIZE];
     DeckMTL4PreparedEntry prepared[DECK_MTL4_MAX_PREPARED];
@@ -1258,6 +1322,143 @@ static DECK_MTL4_UNUSED inline int deck_mtl4_barrier_narrow_enabled(void) {
     return v;
 }
 
+static _Atomic int g_deck_mtl4_f0_trace = -1; /* -1 = read env; default 0 */
+
+static DECK_MTL4_UNUSED inline void deck_mtl4_set_f0_trace(int mode) {
+    if (mode < -1) mode = -1;
+    else if (mode > 1) mode = 1;
+    atomic_store_explicit(&g_deck_mtl4_f0_trace, mode, memory_order_release);
+}
+
+static DECK_MTL4_UNUSED inline int deck_mtl4_f0_trace_enabled(void) {
+    int v = atomic_load_explicit(&g_deck_mtl4_f0_trace, memory_order_relaxed);
+    if (__builtin_expect(v < 0, 0)) {
+        const char *env = getenv("DECK_MTL4_F0_TRACE");
+        v = (env && env[0] && strcmp(env, "0") != 0 && strcasecmp(env, "off") != 0 && strcasecmp(env, "false") != 0) ? 1 : 0;
+        atomic_store_explicit(&g_deck_mtl4_f0_trace, v, memory_order_relaxed);
+    }
+    return v;
+}
+
+static _Atomic int g_deck_mtl4_eager_slots = -1; /* -1 = read env; default 0 (lazy slots 4..15) */
+
+static DECK_MTL4_UNUSED inline void deck_mtl4_set_eager_slots(int mode) {
+    if (mode < -1) mode = -1;
+    else if (mode > 1) mode = 1;
+    atomic_store_explicit(&g_deck_mtl4_eager_slots, mode, memory_order_release);
+}
+
+static DECK_MTL4_UNUSED inline int deck_mtl4_eager_slots_enabled(void) {
+    int v = atomic_load_explicit(&g_deck_mtl4_eager_slots, memory_order_relaxed);
+    if (__builtin_expect(v < 0, 0)) {
+        const char *env = getenv("DECK_MTL4_EAGER_SLOTS");
+        v = (env && env[0] && strcmp(env, "0") != 0 && strcasecmp(env, "off") != 0 && strcasecmp(env, "false") != 0) ? 1 : 0;
+        atomic_store_explicit(&g_deck_mtl4_eager_slots, v, memory_order_relaxed);
+    }
+    return v;
+}
+
+#if defined(__IPHONE_26_0) || defined(__MAC_26_0)
+static __attribute__((noinline))
+const DeckMTL4BufClassIMP *deck_mtl4_res_buf_imp_slow(DeckMTL4Queue *q, id obj, Class cls) {
+    pthread_mutex_lock(&q->imp_lock);
+    for (uint32_t i = 0; i < DECK_MTL4_RES_IMP_SLOTS; i++) {
+        uintptr_t cur = atomic_load_explicit(&q->imp.buf_cls[i].cls, memory_order_relaxed);
+        if (cur == (uintptr_t)cls) {
+            pthread_mutex_unlock(&q->imp_lock);
+            return &q->imp.buf_cls[i];
+        }
+        if (cur == 0u) {
+            DeckMTL4BufClassIMP *e = &q->imp.buf_cls[i];
+            e->fn_addr = (DeckMTL4BufAddrIMP)[(NSObject *)obj methodForSelector:q->imp.sel_buf_addr];
+            e->fn_len  = (DeckMTL4BufLenIMP)[(NSObject *)obj methodForSelector:q->imp.sel_buf_len];
+            e->fn_heap = (DeckMTL4ResObjIMP)[(NSObject *)obj methodForSelector:q->imp.sel_res_heap];
+            atomic_store_explicit(&e->cls, (uintptr_t)cls, memory_order_release);
+            pthread_mutex_unlock(&q->imp_lock);
+            return e;
+        }
+    }
+    pthread_mutex_unlock(&q->imp_lock);
+    return NULL;
+}
+
+static inline const DeckMTL4BufClassIMP *deck_mtl4_res_buf_imp(DeckMTL4Queue *q, id obj) {
+    Class cls = object_getClass(obj);
+    for (uint32_t i = 0; i < DECK_MTL4_RES_IMP_SLOTS; i++) {
+        uintptr_t cur = atomic_load_explicit(&q->imp.buf_cls[i].cls, memory_order_acquire);
+        if (__builtin_expect(cur == (uintptr_t)cls, 1)) return &q->imp.buf_cls[i];
+        if (cur == 0u) break;
+    }
+    return deck_mtl4_res_buf_imp_slow(q, obj, cls);
+}
+
+static __attribute__((noinline))
+const DeckMTL4TexClassIMP *deck_mtl4_res_tex_imp_slow(DeckMTL4Queue *q, id obj, Class cls) {
+    pthread_mutex_lock(&q->imp_lock);
+    for (uint32_t i = 0; i < DECK_MTL4_RES_IMP_SLOTS; i++) {
+        uintptr_t cur = atomic_load_explicit(&q->imp.tex_cls[i].cls, memory_order_relaxed);
+        if (cur == (uintptr_t)cls) {
+            pthread_mutex_unlock(&q->imp_lock);
+            return &q->imp.tex_cls[i];
+        }
+        if (cur == 0u) {
+            DeckMTL4TexClassIMP *e = &q->imp.tex_cls[i];
+            e->fn_rid    = (DeckMTL4ResIdIMP)[(NSObject *)obj methodForSelector:q->imp.sel_tex_rid];
+            e->fn_heap   = (DeckMTL4ResObjIMP)[(NSObject *)obj methodForSelector:q->imp.sel_res_heap];
+            e->fn_parent = (DeckMTL4ResObjIMP)[(NSObject *)obj methodForSelector:q->imp.sel_tex_parent];
+            e->fn_buf    = (DeckMTL4ResObjIMP)[(NSObject *)obj methodForSelector:q->imp.sel_tex_buf];
+            e->fn_iosurf = (DeckMTL4TexIOSurfIMP)[(NSObject *)obj methodForSelector:q->imp.sel_tex_iosurf];
+            atomic_store_explicit(&e->cls, (uintptr_t)cls, memory_order_release);
+            pthread_mutex_unlock(&q->imp_lock);
+            return e;
+        }
+    }
+    pthread_mutex_unlock(&q->imp_lock);
+    return NULL;
+}
+
+static inline const DeckMTL4TexClassIMP *deck_mtl4_res_tex_imp(DeckMTL4Queue *q, id obj) {
+    Class cls = object_getClass(obj);
+    for (uint32_t i = 0; i < DECK_MTL4_RES_IMP_SLOTS; i++) {
+        uintptr_t cur = atomic_load_explicit(&q->imp.tex_cls[i].cls, memory_order_acquire);
+        if (__builtin_expect(cur == (uintptr_t)cls, 1)) return &q->imp.tex_cls[i];
+        if (cur == 0u) break;
+    }
+    return deck_mtl4_res_tex_imp_slow(q, obj, cls);
+}
+
+static __attribute__((noinline))
+const DeckMTL4SmpClassIMP *deck_mtl4_res_smp_imp_slow(DeckMTL4Queue *q, id obj, Class cls) {
+    pthread_mutex_lock(&q->imp_lock);
+    for (uint32_t i = 0; i < DECK_MTL4_RES_IMP_SLOTS; i++) {
+        uintptr_t cur = atomic_load_explicit(&q->imp.smp_cls[i].cls, memory_order_relaxed);
+        if (cur == (uintptr_t)cls) {
+            pthread_mutex_unlock(&q->imp_lock);
+            return &q->imp.smp_cls[i];
+        }
+        if (cur == 0u) {
+            DeckMTL4SmpClassIMP *e = &q->imp.smp_cls[i];
+            e->fn_rid = (DeckMTL4ResIdIMP)[(NSObject *)obj methodForSelector:q->imp.sel_smp_rid];
+            atomic_store_explicit(&e->cls, (uintptr_t)cls, memory_order_release);
+            pthread_mutex_unlock(&q->imp_lock);
+            return e;
+        }
+    }
+    pthread_mutex_unlock(&q->imp_lock);
+    return NULL;
+}
+
+static inline const DeckMTL4SmpClassIMP *deck_mtl4_res_smp_imp(DeckMTL4Queue *q, id obj) {
+    Class cls = object_getClass(obj);
+    for (uint32_t i = 0; i < DECK_MTL4_RES_IMP_SLOTS; i++) {
+        uintptr_t cur = atomic_load_explicit(&q->imp.smp_cls[i].cls, memory_order_acquire);
+        if (__builtin_expect(cur == (uintptr_t)cls, 1)) return &q->imp.smp_cls[i];
+        if (cur == 0u) break;
+    }
+    return deck_mtl4_res_smp_imp_slow(q, obj, cls);
+}
+#endif
+
 /* 2-way set-associative cache-line-aligned handle cache (1024 sets x 2 ways = 2048 entries, 64B/set). */
 static inline uint32_t deck_mtl4_hcache_set_base(uint64_t handle) {
     uint64_t x = handle >> 4;
@@ -1292,6 +1493,24 @@ static inline void deck_mtl4_slot_res_reset(DeckMTL4Slot *slot) {
 }
 
 static inline int deck_mtl4_slot_res_check_and_mark(DeckMTL4Slot *slot, uint64_t key) {
+    /* First consult the 2048-slot 2-way hcache (flags bit 2 = auto_res tracked this batch)
+     * so high working sets (>256 buffers/textures) avoid 256-entry res_seen thrashing. */
+    uint32_t hgen = slot->hcache_gen;
+    uint32_t base = deck_mtl4_hcache_set_base(key);
+    DeckMTL4HCacheEntry *e0 = &slot->hcache[base];
+    if (__builtin_expect(e0->gen == hgen && e0->handle == key, 1)) {
+        if (__builtin_expect((e0->flags & 4u) != 0u, 1)) return 1;
+        e0->flags |= 4u;
+        return 0;
+    }
+    DeckMTL4HCacheEntry *e1 = &slot->hcache[base + 1u];
+    if (e1->gen == hgen && e1->handle == key) {
+        if ((e1->flags & 4u) != 0u) return 1;
+        e1->flags |= 4u;
+        return 0;
+    }
+    /* Non-hcache resource (e.g. RT attachment, blit-only resource, FX texture):
+     * fallback to dedicated 256-entry res_seen table. */
     uint32_t g = slot->res_seen_gen;
     uint32_t idx = (uint32_t)(((key >> 4) ^ (key >> 17)) * 2654435761u) & DECK_MTL4_SLOT_RES_MASK;
     if (__builtin_expect(slot->res_seen_tag[idx] == g && slot->res_seen_key[idx] == key, 1))
@@ -1305,27 +1524,59 @@ static inline int deck_mtl4_slot_res_check_and_mark(DeckMTL4Slot *slot, uint64_t
     return 0;
 }
 
-static inline uint64_t deck_mtl4_hcache_buf_addr(DeckMTL4Slot *slot, uint64_t handle) {
+static inline uint64_t deck_mtl4_hcache_buf_addr_ex(DeckMTL4Queue *q, DeckMTL4Slot *slot,
+                                                    uint64_t handle, int auto_res, int *out_need_res) {
     uint32_t gen = slot->hcache_gen;
     uint32_t base = deck_mtl4_hcache_set_base(handle);
     DeckMTL4HCacheEntry *e0 = &slot->hcache[base];
-    if (__builtin_expect(e0->gen == gen && e0->handle == handle, 1))
-        return e0->value;
-    DeckMTL4HCacheEntry *e1 = &slot->hcache[base + 1u];
-    if (e1->gen == gen && e1->handle == handle)
-        return e1->value;
+    DeckMTL4HCacheEntry *hit = NULL;
+    if (__builtin_expect(e0->gen == gen && e0->handle == handle, 1)) {
+        hit = e0;
+    } else {
+        DeckMTL4HCacheEntry *e1 = &slot->hcache[base + 1u];
+        if (e1->gen == gen && e1->handle == handle) hit = e1;
+    }
+    if (hit) {
+        if (__builtin_expect(auto_res, 0)) {
+            if ((hit->flags & 4u) == 0u) {
+                hit->flags |= 4u;
+                *out_need_res = 1;
+            }
+        }
+        return hit->value;
+    }
     DECK_MTL4_UNRETAINED id<MTLBuffer> buf = DECK_MTL4_HANDLE_OBJ(handle);
-    uint64_t addr = (uint64_t)[buf gpuAddress];
+    uint64_t addr;
+#if defined(__IPHONE_26_0) || defined(__MAC_26_0)
+    const DeckMTL4BufClassIMP *bimp = deck_mtl4_res_buf_imp(q, buf);
+    addr = (__builtin_expect(bimp && bimp->fn_addr, 1))
+        ? bimp->fn_addr(buf, q->imp.sel_buf_addr)
+        : (uint64_t)[buf gpuAddress];
+#else
+    (void)q;
+    addr = (uint64_t)[buf gpuAddress];
+#endif
     DeckMTL4HCacheEntry *dst = deck_mtl4_hcache_pick_victim(slot, base, gen);
     dst->handle = handle;
     dst->value = addr;
     dst->length = 0;
     dst->gen = gen;
-    dst->flags = 0;
+    if (__builtin_expect(auto_res, 0)) {
+        dst->flags = 4u;
+        *out_need_res = 1;
+    } else {
+        dst->flags = 0;
+    }
     return addr;
 }
 
-static inline uint64_t deck_mtl4_hcache_buf_addr_len(DeckMTL4Slot *slot, uint64_t handle, uint64_t *out_len) {
+static inline uint64_t deck_mtl4_hcache_buf_addr(DeckMTL4Queue *q, DeckMTL4Slot *slot, uint64_t handle) {
+    int unused = 0;
+    return deck_mtl4_hcache_buf_addr_ex(q, slot, handle, 0, &unused);
+}
+
+static inline uint64_t deck_mtl4_hcache_buf_addr_len(DeckMTL4Queue *q, DeckMTL4Slot *slot,
+                                                     uint64_t handle, uint64_t *out_len) {
     uint32_t gen = slot->hcache_gen;
     uint32_t base = deck_mtl4_hcache_set_base(handle);
     DeckMTL4HCacheEntry *e0 = &slot->hcache[base];
@@ -1339,14 +1590,34 @@ static inline uint64_t deck_mtl4_hcache_buf_addr_len(DeckMTL4Slot *slot, uint64_
     if (hit) {
         if (__builtin_expect(hit->length == 0, 0)) {
             DECK_MTL4_UNRETAINED id<MTLBuffer> buf = DECK_MTL4_HANDLE_OBJ(handle);
+#if defined(__IPHONE_26_0) || defined(__MAC_26_0)
+            const DeckMTL4BufClassIMP *bimp = deck_mtl4_res_buf_imp(q, buf);
+            hit->length = (__builtin_expect(bimp && bimp->fn_len, 1))
+                ? (uint64_t)bimp->fn_len(buf, q->imp.sel_buf_len)
+                : (uint64_t)[buf length];
+#else
+            (void)q;
             hit->length = (uint64_t)[buf length];
+#endif
         }
         if (out_len) *out_len = hit->length;
         return hit->value;
     }
     DECK_MTL4_UNRETAINED id<MTLBuffer> buf = DECK_MTL4_HANDLE_OBJ(handle);
-    uint64_t addr = (uint64_t)[buf gpuAddress];
-    uint64_t len = (uint64_t)[buf length];
+    uint64_t addr, len;
+#if defined(__IPHONE_26_0) || defined(__MAC_26_0)
+    const DeckMTL4BufClassIMP *bimp = deck_mtl4_res_buf_imp(q, buf);
+    addr = (__builtin_expect(bimp && bimp->fn_addr, 1))
+        ? bimp->fn_addr(buf, q->imp.sel_buf_addr)
+        : (uint64_t)[buf gpuAddress];
+    len = (__builtin_expect(bimp && bimp->fn_len, 1))
+        ? (uint64_t)bimp->fn_len(buf, q->imp.sel_buf_len)
+        : (uint64_t)[buf length];
+#else
+    (void)q;
+    addr = (uint64_t)[buf gpuAddress];
+    len = (uint64_t)[buf length];
+#endif
     DeckMTL4HCacheEntry *dst = deck_mtl4_hcache_pick_victim(slot, base, gen);
     dst->handle = handle;
     dst->value = addr;
@@ -1357,27 +1628,58 @@ static inline uint64_t deck_mtl4_hcache_buf_addr_len(DeckMTL4Slot *slot, uint64_
     return addr;
 }
 
-static inline uint64_t deck_mtl4_hcache_tex_rid(DeckMTL4Slot *slot, uint64_t handle) {
+static inline uint64_t deck_mtl4_hcache_tex_rid_ex(DeckMTL4Queue *q, DeckMTL4Slot *slot,
+                                                   uint64_t handle, int auto_res, int *out_need_res) {
     uint32_t gen = slot->hcache_gen;
     uint32_t base = deck_mtl4_hcache_set_base(handle);
     DeckMTL4HCacheEntry *e0 = &slot->hcache[base];
-    if (__builtin_expect(e0->gen == gen && e0->handle == handle, 1))
-        return e0->value;
-    DeckMTL4HCacheEntry *e1 = &slot->hcache[base + 1u];
-    if (e1->gen == gen && e1->handle == handle)
-        return e1->value;
+    DeckMTL4HCacheEntry *hit = NULL;
+    if (__builtin_expect(e0->gen == gen && e0->handle == handle, 1)) {
+        hit = e0;
+    } else {
+        DeckMTL4HCacheEntry *e1 = &slot->hcache[base + 1u];
+        if (e1->gen == gen && e1->handle == handle) hit = e1;
+    }
+    if (hit) {
+        if (__builtin_expect(auto_res, 0)) {
+            if ((hit->flags & 4u) == 0u) {
+                hit->flags |= 4u;
+                *out_need_res = 1;
+            }
+        }
+        return hit->value;
+    }
     DECK_MTL4_UNRETAINED id<MTLTexture> tex = DECK_MTL4_HANDLE_OBJ(handle);
-    uint64_t rid = (uint64_t)[tex gpuResourceID]._impl;
+    uint64_t rid;
+#if defined(__IPHONE_26_0) || defined(__MAC_26_0)
+    const DeckMTL4TexClassIMP *timp = deck_mtl4_res_tex_imp(q, tex);
+    rid = (__builtin_expect(timp && timp->fn_rid, 1))
+        ? (uint64_t)timp->fn_rid(tex, q->imp.sel_tex_rid)._impl
+        : (uint64_t)[tex gpuResourceID]._impl;
+#else
+    (void)q;
+    rid = (uint64_t)[tex gpuResourceID]._impl;
+#endif
     DeckMTL4HCacheEntry *dst = deck_mtl4_hcache_pick_victim(slot, base, gen);
     dst->handle = handle;
     dst->value = rid;
     dst->length = 0;
     dst->gen = gen;
-    dst->flags = 0;
+    if (__builtin_expect(auto_res, 0)) {
+        dst->flags = 4u;
+        *out_need_res = 1;
+    } else {
+        dst->flags = 0;
+    }
     return rid;
 }
 
-static inline uint64_t deck_mtl4_hcache_smp_rid(DeckMTL4Slot *slot, uint64_t handle) {
+static inline uint64_t deck_mtl4_hcache_tex_rid(DeckMTL4Queue *q, DeckMTL4Slot *slot, uint64_t handle) {
+    int unused = 0;
+    return deck_mtl4_hcache_tex_rid_ex(q, slot, handle, 0, &unused);
+}
+
+static inline uint64_t deck_mtl4_hcache_smp_rid(DeckMTL4Queue *q, DeckMTL4Slot *slot, uint64_t handle) {
     uint32_t gen = slot->hcache_gen;
     uint32_t base = deck_mtl4_hcache_set_base(handle);
     DeckMTL4HCacheEntry *e0 = &slot->hcache[base];
@@ -1387,7 +1689,16 @@ static inline uint64_t deck_mtl4_hcache_smp_rid(DeckMTL4Slot *slot, uint64_t han
     if (e1->gen == gen && e1->handle == handle)
         return e1->value;
     DECK_MTL4_UNRETAINED id<MTLSamplerState> smp = DECK_MTL4_HANDLE_OBJ(handle);
-    uint64_t rid = (uint64_t)[smp gpuResourceID]._impl;
+    uint64_t rid;
+#if defined(__IPHONE_26_0) || defined(__MAC_26_0)
+    const DeckMTL4SmpClassIMP *simp = deck_mtl4_res_smp_imp(q, smp);
+    rid = (__builtin_expect(simp && simp->fn_rid, 1))
+        ? (uint64_t)simp->fn_rid(smp, q->imp.sel_smp_rid)._impl
+        : (uint64_t)[smp gpuResourceID]._impl;
+#else
+    (void)q;
+    rid = (uint64_t)[smp gpuResourceID]._impl;
+#endif
     DeckMTL4HCacheEntry *dst = deck_mtl4_hcache_pick_victim(slot, base, gen);
     dst->handle = handle;
     dst->value = rid;
@@ -1401,7 +1712,7 @@ static inline uint64_t deck_mtl4_hcache_smp_rid(DeckMTL4Slot *slot, uint64_t han
  * views (parentTexture != nil), buffer-backed textures (buffer != nil), and
  * IOSurface-backed textures (iosurface != NULL) can alias another handle and
  * MUST always take conservative barriers. */
-static DECK_MTL4_UNUSED inline int deck_mtl4_hcache_buf_unaliased(DeckMTL4Slot *slot, uint64_t handle) {
+static DECK_MTL4_UNUSED inline int deck_mtl4_hcache_buf_unaliased(DeckMTL4Queue *q, DeckMTL4Slot *slot, uint64_t handle) {
     if (!handle) return 1;
     uint32_t gen = slot->hcache_gen;
     uint32_t base = deck_mtl4_hcache_set_base(handle);
@@ -1414,12 +1725,24 @@ static DECK_MTL4_UNUSED inline int deck_mtl4_hcache_buf_unaliased(DeckMTL4Slot *
     if (hit && (hit->flags & 1u))
         return (hit->flags & 2u) != 0;
     DECK_MTL4_UNRETAINED id<MTLBuffer> buf = DECK_MTL4_HANDLE_OBJ(handle);
-    int unaliased = (buf && [buf heap] == nil);
-    if (hit) hit->flags = 1u | (unaliased ? 2u : 0u);
+    int unaliased = 0;
+    if (buf) {
+#if defined(__IPHONE_26_0) || defined(__MAC_26_0)
+        const DeckMTL4BufClassIMP *bimp = deck_mtl4_res_buf_imp(q, buf);
+        id hp = (__builtin_expect(bimp && bimp->fn_heap, 1))
+            ? bimp->fn_heap(buf, q->imp.sel_res_heap)
+            : [buf heap];
+        unaliased = (hp == nil);
+#else
+        (void)q;
+        unaliased = ([buf heap] == nil);
+#endif
+    }
+    if (hit) hit->flags = (hit->flags & ~3u) | 1u | (unaliased ? 2u : 0u);
     return unaliased;
 }
 
-static DECK_MTL4_UNUSED inline int deck_mtl4_hcache_tex_unaliased(DeckMTL4Slot *slot, uint64_t handle) {
+static DECK_MTL4_UNUSED inline int deck_mtl4_hcache_tex_unaliased(DeckMTL4Queue *q, DeckMTL4Slot *slot, uint64_t handle) {
     if (!handle) return 1;
     uint32_t gen = slot->hcache_gen;
     uint32_t base = deck_mtl4_hcache_set_base(handle);
@@ -1432,9 +1755,26 @@ static DECK_MTL4_UNUSED inline int deck_mtl4_hcache_tex_unaliased(DeckMTL4Slot *
     if (hit && (hit->flags & 1u))
         return (hit->flags & 2u) != 0;
     DECK_MTL4_UNRETAINED id<MTLTexture> tex = DECK_MTL4_HANDLE_OBJ(handle);
-    int unaliased = (tex && [tex heap] == nil && [tex parentTexture] == nil &&
+    int unaliased = 0;
+    if (tex) {
+#if defined(__IPHONE_26_0) || defined(__MAC_26_0)
+        const DeckMTL4TexClassIMP *timp = deck_mtl4_res_tex_imp(q, tex);
+        if (__builtin_expect(timp && timp->fn_heap && timp->fn_parent && timp->fn_buf && timp->fn_iosurf, 1)) {
+            unaliased = (timp->fn_heap(tex, q->imp.sel_res_heap) == nil &&
+                         timp->fn_parent(tex, q->imp.sel_tex_parent) == nil &&
+                         timp->fn_buf(tex, q->imp.sel_tex_buf) == nil &&
+                         timp->fn_iosurf(tex, q->imp.sel_tex_iosurf) == NULL);
+        } else {
+            unaliased = ([tex heap] == nil && [tex parentTexture] == nil &&
+                         [tex buffer] == nil && [tex iosurface] == NULL);
+        }
+#else
+        (void)q;
+        unaliased = ([tex heap] == nil && [tex parentTexture] == nil &&
                      [tex buffer] == nil && [tex iosurface] == NULL);
-    if (hit) hit->flags = 1u | (unaliased ? 2u : 0u);
+#endif
+    }
+    if (hit) hit->flags = (hit->flags & ~3u) | 1u | (unaliased ? 2u : 0u);
     return unaliased;
 }
 
@@ -1696,9 +2036,12 @@ static DECK_MTL4_UNUSED void deck_mtl4_query_caps(id<MTLDevice> device, int cfg_
         if (@available(iOS 26.0, macOS 26.0, *)) {
             if (device &&
                 [device respondsToSelector:@selector(newCounterHeapWithDescriptor:error:)] &&
-                [device respondsToSelector:@selector(queryTimestampFrequency)] &&
-                [device queryTimestampFrequency] > 0) {
-                out->feature_flags |= DECK_MTL4_FEAT_COUNTER_HEAP_TS;
+                [device respondsToSelector:@selector(queryTimestampFrequency)]) {
+                uint64_t ts_freq = [device queryTimestampFrequency];
+                if (ts_freq > 0) {
+                    out->feature_flags |= DECK_MTL4_FEAT_COUNTER_HEAP_TS;
+                    out->timestamp_frequency_hz = (ts_freq <= UINT32_MAX) ? (uint32_t)ts_freq : UINT32_MAX;
+                }
             }
         }
 #endif
@@ -2008,6 +2351,13 @@ int deck_mtl4_slot_ensure_obj_mesh_tables(DeckMTL4Queue *q, DeckMTL4Slot *slot) 
     return 1;
 }
 
+typedef struct DeckMTL4TsScaleParams {
+    uint64_t freq;
+    uint32_t count;
+    uint32_t pad;
+} DeckMTL4TsScaleParams;
+_Static_assert(sizeof(DeckMTL4TsScaleParams) == 16u, "DeckMTL4TsScaleParams 16B");
+
 static API_AVAILABLE(ios(26.0), macos(26.0))
 id<MTL4CounterHeap> deck_mtl4_ensure_ts_heap_locked(DeckMTL4Queue *q) {
     if (!q) return nil;
@@ -2034,6 +2384,146 @@ id<MTL4CounterHeap> deck_mtl4_ensure_ts_heap_locked(DeckMTL4Queue *q) {
     return DECK_MTL4_BORROW(q->ts_heap);
 }
 
+/* Lazy 128-bit overflow-safe compute kernel converting raw GPU ticks to 1 GHz ns in-place. */
+static API_AVAILABLE(ios(26.0), macos(26.0))
+id<MTLComputePipelineState> deck_mtl4_ensure_ts_scale_pso_locked(DeckMTL4Queue *q) {
+    if (!q) return nil;
+    if (q->ts_scale_pso) return DECK_MTL4_BORROW(q->ts_scale_pso);
+    id<MTLDevice> dev = DECK_MTL4_BORROW(q->device);
+    if (!dev) return nil;
+    NSString *src =
+        @"#include <metal_stdlib>\n"
+        @"using namespace metal;\n"
+        @"struct DeckMTL4TsScaleParams { uint64_t freq; uint32_t count; uint32_t pad; };\n"
+        @"kernel void deck_mtl4_ts_scale_ns(device uint64_t *ts [[buffer(0)]],\n"
+        @"                                  constant DeckMTL4TsScaleParams &p [[buffer(1)]],\n"
+        @"                                  uint gid [[thread_position_in_grid]]) {\n"
+        @"    if (gid >= p.count) return;\n"
+        @"    uint64_t freq = p.freq;\n"
+        @"    if (freq == 0ul || freq == 1000000000ul) return;\n"
+        @"    uint64_t t = ts[gid];\n"
+        @"    if (t == 0ul) return;\n"
+        @"    const uint64_t NS = 1000000000ul;\n"
+        @"    uint64_t q = t / freq;\n"
+        @"    uint64_t r = t % freq;\n"
+        @"    if (freq <= 0x44B82FA09ul) {\n"
+        @"        ts[gid] = q * NS + (r * NS) / freq;\n"
+        @"    } else {\n"
+        @"        uint64_t hi = mulhi(r, NS);\n"
+        @"        uint64_t lo = r * NS;\n"
+        @"        uint64_t rem = hi;\n"
+        @"        uint64_t rq = 0ul;\n"
+        @"        for (int i = 63; i >= 0; --i) {\n"
+        @"            uint64_t bit = (lo >> i) & 1ul;\n"
+        @"            uint64_t carry = rem >> 63;\n"
+        @"            rem = (rem << 1) | bit;\n"
+        @"            if (carry || rem >= freq) {\n"
+        @"                rem -= freq;\n"
+        @"                rq |= (1ul << i);\n"
+        @"            }\n"
+        @"        }\n"
+        @"        ts[gid] = q * NS + rq;\n"
+        @"    }\n"
+        @"}\n";
+    NSError *err = nil;
+    id<MTLLibrary> lib = [dev newLibraryWithSource:src options:nil error:&err];
+    if (!lib) return nil;
+    id<MTLFunction> fn = [lib newFunctionWithName:@"deck_mtl4_ts_scale_ns"];
+    DECK_MTL4_LOCAL_RELEASE(lib);
+    if (!fn) return nil;
+    id<MTLComputePipelineState> pso = [dev newComputePipelineStateWithFunction:fn error:&err];
+    DECK_MTL4_LOCAL_RELEASE(fn);
+    if (!pso) return nil;
+    q->ts_scale_pso = DECK_MTL4_STORE_RETAIN(pso);
+    DECK_MTL4_LOCAL_RELEASE(pso);
+    return DECK_MTL4_BORROW(q->ts_scale_pso);
+}
+
+static API_AVAILABLE(ios(26.0), macos(26.0))
+int deck_mtl4_cleanup_slot_locked(DeckMTL4Slot *s) {
+    DECK_MTL4_RELEASE_PTR(s->scratch_buf);
+    s->scratch_cpu = NULL;
+    s->scratch_gpu = 0;
+    s->scratch_cap = 0;
+    DECK_MTL4_RELEASE_PTR(s->rp_desc);
+    DECK_MTL4_RELEASE_PTR(s->cs_arg_table);
+    DECK_MTL4_RELEASE_PTR(s->fs_arg_table);
+    DECK_MTL4_RELEASE_PTR(s->vs_arg_table);
+    DECK_MTL4_RELEASE_PTR(s->cmdbuf);
+    DECK_MTL4_RELEASE_PTR(s->allocator);
+    return 0;
+}
+
+static API_AVAILABLE(ios(26.0), macos(26.0))
+int deck_mtl4_init_slot_locked(DeckMTL4Queue *q, uint32_t i, id<MTLResidencySet> irset) {
+    id<MTLDevice> device = DECK_MTL4_BORROW(q->device);
+    uint32_t scratch_bytes = q->scratch_default_bytes ? q->scratch_default_bytes : DECK_MTL4_SCRATCH_DEFAULT;
+    DeckMTL4Slot *s = &q->slots[i];
+    NSError *err = nil;
+
+    MTL4CommandAllocatorDescriptor *ad = [[MTL4CommandAllocatorDescriptor alloc] init];
+    ad.label = [NSString stringWithFormat:@"GLaDiOS.MTL4Alloc.%u", i];
+    id<MTL4CommandAllocator> alloc = [device newCommandAllocatorWithDescriptor:ad error:&err];
+    DECK_MTL4_LOCAL_RELEASE(ad);
+    if (!alloc) return deck_mtl4_cleanup_slot_locked(s);
+    s->allocator = DECK_MTL4_STORE_RETAIN(alloc);
+    DECK_MTL4_LOCAL_RELEASE(alloc);
+
+    id<MTL4CommandBuffer> cb = [device newCommandBuffer];
+    if (!cb) return deck_mtl4_cleanup_slot_locked(s);
+    s->cmdbuf = DECK_MTL4_STORE_RETAIN(cb);
+    DECK_MTL4_LOCAL_RELEASE(cb);
+
+    MTL4ArgumentTableDescriptor *atd = [[MTL4ArgumentTableDescriptor alloc] init];
+    atd.maxBufferBindCount = DECK_MTL4_MAX_ARG_BUFFERS;
+    atd.maxTextureBindCount = DECK_MTL4_MAX_ARG_TEXTURES;
+    atd.maxSamplerStateBindCount = DECK_MTL4_MAX_ARG_SAMPLERS;
+    atd.initializeBindings = NO;
+    atd.supportAttributeStrides = NO;
+
+    atd.label = [NSString stringWithFormat:@"GLaDiOS.MTL4ArgVS.%u", i];
+    id<MTL4ArgumentTable> vt = [device newArgumentTableWithDescriptor:atd error:&err];
+    atd.label = [NSString stringWithFormat:@"GLaDiOS.MTL4ArgFS.%u", i];
+    id<MTL4ArgumentTable> ft = [device newArgumentTableWithDescriptor:atd error:&err];
+    atd.label = [NSString stringWithFormat:@"GLaDiOS.MTL4ArgCS.%u", i];
+    id<MTL4ArgumentTable> ct = [device newArgumentTableWithDescriptor:atd error:&err];
+    DECK_MTL4_LOCAL_RELEASE(atd);
+    if (!vt || !ft || !ct) {
+        if (vt) DECK_MTL4_LOCAL_RELEASE(vt);
+        if (ft) DECK_MTL4_LOCAL_RELEASE(ft);
+        if (ct) DECK_MTL4_LOCAL_RELEASE(ct);
+        return deck_mtl4_cleanup_slot_locked(s);
+    }
+    s->vs_arg_table = DECK_MTL4_STORE_RETAIN(vt);
+    s->fs_arg_table = DECK_MTL4_STORE_RETAIN(ft);
+    s->cs_arg_table = DECK_MTL4_STORE_RETAIN(ct);
+    DECK_MTL4_LOCAL_RELEASE(vt);
+    DECK_MTL4_LOCAL_RELEASE(ft);
+    DECK_MTL4_LOCAL_RELEASE(ct);
+
+    MTL4RenderPassDescriptor *rpd = [[MTL4RenderPassDescriptor alloc] init];
+    if (!rpd) return deck_mtl4_cleanup_slot_locked(s);
+    s->rp_desc = DECK_MTL4_STORE_RETAIN(rpd);
+    /* Fresh MTL4RenderPassDescriptor starts with nil textures, dims=0, vis=nil;
+     * every populate site writes loadAction/storeAction whenever texture!=nil. */
+    s->rp_dirty_colors = 0;
+    s->rp_dirty_depth = 0;
+    s->rp_dirty_stencil = 0;
+    s->rp_dirty_dims = 0;
+    s->rp_dirty_vis = 0;
+    DECK_MTL4_LOCAL_RELEASE(rpd);
+
+    id<MTLBuffer> sb = [device newBufferWithLength:scratch_bytes options:MTLResourceStorageModeShared];
+    if (!sb) return deck_mtl4_cleanup_slot_locked(s);
+    s->scratch_buf = DECK_MTL4_STORE_RETAIN(sb);
+    s->scratch_cpu = (uint8_t *)[sb contents];
+    s->scratch_gpu = [sb gpuAddress];
+    s->scratch_cap = scratch_bytes;
+    if (irset) [irset addAllocation:sb];
+    DECK_MTL4_LOCAL_RELEASE(sb);
+    return 1;
+}
+
 static inline API_AVAILABLE(ios(26.0), macos(26.0))
 DeckMTL4Slot *deck_mtl4_acquire_slot_locked(DeckMTL4Queue *q, uint32_t flags, uint32_t *out_err) {
     id<MTLSharedEvent> iev = DECK_MTL4_BORROW(q->internal_event);
@@ -2048,7 +2538,8 @@ DeckMTL4Slot *deck_mtl4_acquire_slot_locked(DeckMTL4Queue *q, uint32_t flags, ui
             }
         }
     } else {
-        int fresh = -1;
+        int fresh_warm = -1;
+        int fresh_cold = -1;
         int oldest_idx = -1;
         uint64_t oldest_serial = UINT64_MAX;
         for (uint32_t i = 0; i < q->slot_count; i++) {
@@ -2057,11 +2548,13 @@ DeckMTL4Slot *deck_mtl4_acquire_slot_locked(DeckMTL4Queue *q, uint32_t flags, ui
             if (s > 0) {
                 if (s <= done_serial) { pick = (int)i; break; }
                 if (s < oldest_serial) { oldest_serial = s; oldest_idx = (int)i; }
-            } else if (fresh < 0) {
-                fresh = (int)i;
+            } else if (q->slots[i].allocator != NULL) {
+                if (fresh_warm < 0) fresh_warm = (int)i;
+            } else if (fresh_cold < 0) {
+                fresh_cold = (int)i;
             }
         }
-        if (pick < 0) pick = (fresh >= 0) ? fresh : oldest_idx;
+        if (pick < 0) pick = (fresh_warm >= 0) ? fresh_warm : ((fresh_cold >= 0) ? fresh_cold : oldest_idx);
     }
     if (pick < 0) {
         *out_err = DECK_MTL4_FB_ALLOCATOR_TIMEOUT;
@@ -2113,6 +2606,15 @@ DeckMTL4Slot *deck_mtl4_acquire_slot_locked(DeckMTL4Queue *q, uint32_t flags, ui
         q->stats.allocator_resets++;
         slot->reuse_count++;
         slot->in_flight_serial = 0;
+    } else if (__builtin_expect(!slot->allocator, 0)) {
+        @autoreleasepool {
+            id<MTLResidencySet> irset = DECK_MTL4_BORROW(q->internal_rset);
+            if (!deck_mtl4_init_slot_locked(q, (uint32_t)pick, irset)) {
+                *out_err = DECK_MTL4_FB_ENCODER_FAILED;
+                return NULL;
+            }
+            q->auto_res_dirty = 1u;
+        }
     }
     slot->scratch_used = 0;
     return slot;
@@ -3352,8 +3854,23 @@ static DeckMTL4Queue *deck_mtl4_queue_create(id<MTLDevice> device,
         pthread_mutex_init(&q->bb_lock, NULL);
         q->device = DECK_MTL4_STORE_RETAIN(device);
         q->slot_count = allocator_count;
+        q->scratch_default_bytes = scratch_bytes;
         q->next_prep_gen = 1u;
         q->last_batch_end_stages = DECK_MTL4_STAGE_ALL;
+        q->imp.sel_buf_addr   = @selector(gpuAddress);
+        q->imp.sel_buf_len    = @selector(length);
+        q->imp.sel_res_heap   = @selector(heap);
+        q->imp.sel_tex_rid    = @selector(gpuResourceID);
+        q->imp.sel_tex_parent = @selector(parentTexture);
+        q->imp.sel_tex_buf    = @selector(buffer);
+        q->imp.sel_tex_iosurf = @selector(iosurface);
+        q->imp.sel_smp_rid    = @selector(gpuResourceID);
+        (void)deck_mtl4_now_ns();
+        (void)deck_mtl4_serial_dispatch();
+        (void)deck_mtl4_wmt_direct_enabled();
+        (void)deck_mtl4_barrier_narrow_enabled();
+        (void)deck_mtl4_f0_trace_enabled();
+        int eager_slots = deck_mtl4_eager_slots_enabled();
         q->fb = deck_mtl4_fb_create();
         if (!q->fb) {
             DECK_MTL4_RELEASE_PTR(q->device);
@@ -3391,69 +3908,11 @@ static DeckMTL4Queue *deck_mtl4_queue_create(id<MTLDevice> device,
             q->internal_rset = DECK_MTL4_STORE_RETAIN(rset);
             DECK_MTL4_LOCAL_RELEASE(rset);
 
-            MTL4ArgumentTableDescriptor *atd = [[MTL4ArgumentTableDescriptor alloc] init];
-            atd.maxBufferBindCount = DECK_MTL4_MAX_ARG_BUFFERS;
-            atd.maxTextureBindCount = DECK_MTL4_MAX_ARG_TEXTURES;
-            atd.maxSamplerStateBindCount = DECK_MTL4_MAX_ARG_SAMPLERS;
-            atd.initializeBindings = NO;
-            atd.supportAttributeStrides = NO;
-
             id<MTLResidencySet> irset = DECK_MTL4_BORROW(q->internal_rset);
-            for (uint32_t i = 0; i < allocator_count; i++) {
-                DeckMTL4Slot *s = &q->slots[i];
-                MTL4CommandAllocatorDescriptor *ad = [[MTL4CommandAllocatorDescriptor alloc] init];
-                ad.label = [NSString stringWithFormat:@"GLaDiOS.MTL4Alloc.%u", i];
-                id<MTL4CommandAllocator> alloc = [device newCommandAllocatorWithDescriptor:ad error:&err];
-                DECK_MTL4_LOCAL_RELEASE(ad);
-                if (!alloc) { DECK_MTL4_LOCAL_RELEASE(atd); goto fail; }
-                s->allocator = DECK_MTL4_STORE_RETAIN(alloc);
-                DECK_MTL4_LOCAL_RELEASE(alloc);
-
-                id<MTL4CommandBuffer> cb = [device newCommandBuffer];
-                if (!cb) { DECK_MTL4_LOCAL_RELEASE(atd); goto fail; }
-                s->cmdbuf = DECK_MTL4_STORE_RETAIN(cb);
-                DECK_MTL4_LOCAL_RELEASE(cb);
-
-                atd.label = [NSString stringWithFormat:@"GLaDiOS.MTL4ArgVS.%u", i];
-                id<MTL4ArgumentTable> vt = [device newArgumentTableWithDescriptor:atd error:&err];
-                atd.label = [NSString stringWithFormat:@"GLaDiOS.MTL4ArgFS.%u", i];
-                id<MTL4ArgumentTable> ft = [device newArgumentTableWithDescriptor:atd error:&err];
-                atd.label = [NSString stringWithFormat:@"GLaDiOS.MTL4ArgCS.%u", i];
-                id<MTL4ArgumentTable> ct = [device newArgumentTableWithDescriptor:atd error:&err];
-                if (!vt || !ft || !ct) {
-                    if (vt) DECK_MTL4_LOCAL_RELEASE(vt);
-                    if (ft) DECK_MTL4_LOCAL_RELEASE(ft);
-                    if (ct) DECK_MTL4_LOCAL_RELEASE(ct);
-                    DECK_MTL4_LOCAL_RELEASE(atd);
-                    goto fail;
-                }
-                s->vs_arg_table = DECK_MTL4_STORE_RETAIN(vt);
-                s->fs_arg_table = DECK_MTL4_STORE_RETAIN(ft);
-                s->cs_arg_table = DECK_MTL4_STORE_RETAIN(ct);
-                DECK_MTL4_LOCAL_RELEASE(vt);
-                DECK_MTL4_LOCAL_RELEASE(ft);
-                DECK_MTL4_LOCAL_RELEASE(ct);
-
-                MTL4RenderPassDescriptor *rpd = [[MTL4RenderPassDescriptor alloc] init];
-                if (!rpd) { DECK_MTL4_LOCAL_RELEASE(atd); goto fail; }
-                s->rp_desc = DECK_MTL4_STORE_RETAIN(rpd);
-                s->rp_dirty_colors = 0xFFu;
-                s->rp_dirty_depth = 1u;
-                s->rp_dirty_stencil = 1u;
-                s->rp_dirty_dims = 1u;
-                s->rp_dirty_vis = 1u;
-                DECK_MTL4_LOCAL_RELEASE(rpd);
-
-                id<MTLBuffer> sb = [device newBufferWithLength:scratch_bytes options:MTLResourceStorageModeShared];
-                if (!sb) { DECK_MTL4_LOCAL_RELEASE(atd); goto fail; }
-                s->scratch_buf = DECK_MTL4_STORE_RETAIN(sb);
-                s->scratch_cpu = (uint8_t *)[sb contents];
-                s->scratch_gpu = [sb gpuAddress];
-                s->scratch_cap = scratch_bytes;
-                [irset addAllocation:sb];
-                DECK_MTL4_LOCAL_RELEASE(sb);
+            uint32_t warm_slots = eager_slots ? allocator_count : (allocator_count < 4u ? allocator_count : 4u);
+            for (uint32_t i = 0; i < warm_slots; i++) {
+                if (!deck_mtl4_init_slot_locked(q, i, irset)) goto fail;
             }
-            DECK_MTL4_LOCAL_RELEASE(atd);
             deck_mtl4_cache_arg_imps(q, DECK_MTL4_BORROW(q->slots[0].vs_arg_table));
 
             [irset commit];
@@ -3652,6 +4111,7 @@ static DECK_MTL4_UNUSED void deck_mtl4_queue_destroy_ex(DeckMTL4Queue *q, int sk
                 memset(&q->fx_cache[i], 0, sizeof(q->fx_cache[i]));
             }
             DECK_MTL4_RELEASE_PTR(q->fx_compiler);
+            DECK_MTL4_RELEASE_PTR(q->ts_scale_pso);
             DECK_MTL4_RELEASE_PTR(q->ts_heap);
             for (uint32_t i = 0; i < q->slot_count; i++) {
                 DECK_MTL4_RELEASE_PTR(q->slots[i].scratch_buf);
@@ -3978,16 +4438,35 @@ uint32_t deck_mtl4_validate_batch(const uint8_t *cmds,
         case DECK_MTL4_OP_WRITE_TIMESTAMP: {
             if (h->size < sizeof(DeckMTL4CmdWriteTimestamp)) return DECK_MTL4_FB_INVALID_ARGS;
             const DeckMTL4CmdWriteTimestamp *c = (const DeckMTL4CmdWriteTimestamp *)h;
-            if (c->index >= DECK_MTL4_TS_HEAP_SLOTS) { *out_bad_op = h->op; return DECK_MTL4_FB_INVALID_ARGS; }
+            uint32_t max_slots = (h->flags & DECK_MTL4_TS_HDR_FLAG_SLOT_REL)
+                ? DECK_MTL4_TS_SLOTS_PER_BATCH : DECK_MTL4_TS_HEAP_SLOTS;
+            if ((h->flags & ~DECK_MTL4_TS_HDR_FLAG_SLOT_REL) != 0 || c->index >= max_slots) {
+                *out_bad_op = h->op;
+                return DECK_MTL4_FB_INVALID_ARGS;
+            }
             break;
         }
         case DECK_MTL4_OP_RESOLVE_TIMESTAMPS: {
             if (h->size < sizeof(DeckMTL4CmdResolveTimestamps)) return DECK_MTL4_FB_INVALID_ARGS;
             const DeckMTL4CmdResolveTimestamps *c = (const DeckMTL4CmdResolveTimestamps *)h;
-            if (!c->dst_buffer || !c->count || c->start_index >= DECK_MTL4_TS_HEAP_SLOTS ||
-                c->count > DECK_MTL4_TS_HEAP_SLOTS - c->start_index) {
+            if ((h->flags & ~(DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS | DECK_MTL4_TS_HDR_FLAG_SLOT_REL)) != 0 ||
+                (c->dst_offset & 7u) != 0) {
                 *out_bad_op = h->op;
                 return DECK_MTL4_FB_INVALID_ARGS;
+            }
+            uint32_t max_slots = (h->flags & DECK_MTL4_TS_HDR_FLAG_SLOT_REL)
+                ? DECK_MTL4_TS_SLOTS_PER_BATCH : DECK_MTL4_TS_HEAP_SLOTS;
+            if (!c->dst_buffer || !c->count || c->start_index >= max_slots ||
+                c->count > max_slots - c->start_index) {
+                *out_bad_op = h->op;
+                return DECK_MTL4_FB_INVALID_ARGS;
+            }
+            if (h->flags & DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS) {
+                if (scratch_need > DECK_MTL4_SCRATCH_MAX - (uint32_t)sizeof(DeckMTL4TsScaleParams)) {
+                    *out_bad_op = h->op;
+                    return DECK_MTL4_FB_SCRATCH_OVERFLOW;
+                }
+                scratch_need += (uint32_t)sizeof(DeckMTL4TsScaleParams);
             }
             break;
         }
@@ -4410,6 +4889,8 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
         }
         DeckMTL4Stats stats_snap = q->stats;
         uint32_t slot_idx = (uint32_t)(slot - q->slots);
+        const int f0_trace = (!is_prepare && __builtin_expect(deck_mtl4_f0_trace_enabled(), 0) && q->f0_trace_emitted < 2u);
+        uint64_t t_acq = __builtin_expect(f0_trace, 0) ? deck_mtl4_now_ns() : 0;
         if (is_prepare) {
             slot->in_flight_serial = UINT64_MAX; /* reserve exclusively until commit/cancel */
             q->prepared[prep_idx].slot_idx = slot_idx;
@@ -4477,9 +4958,13 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
         uint64_t loc_render_enc = 0, loc_compute_enc = 0, loc_cs_coalesced = 0;
         uint64_t loc_intra_barriers = 0, loc_queue_barriers = 0;
 
+        uint64_t t_begin_cb = 0, t_pre_fenc = 0, t_first_enc = 0, t_first_imp = 0;
+        uint64_t t_end_enc = 0, t_end_cb = 0, t_res_commit = 0, t_commit = 0;
+
         @autoreleasepool {
             [cb beginCommandBufferWithAllocator:alloc];
             cb_open = 1;
+            if (__builtin_expect(f0_trace, 0)) t_begin_cb = deck_mtl4_now_ns();
 
             id<MTL4RenderCommandEncoder> renc = nil;
             id<MTL4ComputeCommandEncoder> cenc = nil;
@@ -4489,14 +4974,19 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
             const uint8_t *p = cmds;
             const uint8_t *const end = cmds + cmds_bytes;
 
+#define DECK_MTL4_AUTO_RES_DO(obj) do { \
+    DECK_MTL4_UNRETAINED id<MTLAllocation> _res_do_obj = (obj); \
+    if (is_prepare) pthread_mutex_lock(&q->lock); \
+    q->auto_res_dirty |= (uint32_t)deck_mtl4_auto_res_track(q, _res_do_obj); \
+    if (is_prepare) pthread_mutex_unlock(&q->lock); \
+} while (0)
+
 #define DECK_MTL4_AUTO_RES_TRACK(obj) do { \
     if (__builtin_expect(auto_res, 0)) { \
         DECK_MTL4_UNRETAINED id<MTLAllocation> _res_obj = (obj); \
         uint64_t _res_key = DECK_MTL4_OBJ_HANDLE(_res_obj); \
         if (_res_key && !deck_mtl4_slot_res_check_and_mark(slot, _res_key)) { \
-            if (is_prepare) pthread_mutex_lock(&q->lock); \
-            q->auto_res_dirty |= (uint32_t)deck_mtl4_auto_res_track(q, _res_obj); \
-            if (is_prepare) pthread_mutex_unlock(&q->lock); \
+            DECK_MTL4_AUTO_RES_DO(_res_obj); \
         } \
     } \
 } while (0)
@@ -4517,9 +5007,13 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
 #define DECK_MTL4_ENSURE_CENC() do { \
     if (!cenc) { \
         if (renc) { [renc endEncoding]; renc = nil; } \
+        int _trace_first = __builtin_expect(f0_trace && !t_first_enc, 0); \
+        if (_trace_first) t_pre_fenc = deck_mtl4_now_ns(); \
         cenc = [cb computeCommandEncoder]; \
         if (!cenc) { failed = DECK_MTL4_FB_ENCODER_FAILED; break; } \
+        if (_trace_first) t_first_enc = deck_mtl4_now_ns(); \
         deck_mtl4_cache_cenc_imps(q, cenc); \
+        if (_trace_first) t_first_imp = deck_mtl4_now_ns(); \
         loc_compute_enc++; \
         cenc_disps_before = loc_disps; \
         cenc_copies_before = loc_copies; \
@@ -4689,9 +5183,13 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                     }
                     if (has_resolve) loc_resolves++;
 
+                    int _trace_first_r = __builtin_expect(f0_trace && !t_first_enc, 0);
+                    if (_trace_first_r) t_pre_fenc = deck_mtl4_now_ns();
                     renc = [cb renderCommandEncoderWithDescriptor:rpd];
                     if (__builtin_expect(!renc, 0)) { failed = DECK_MTL4_FB_ENCODER_FAILED; break; }
+                    if (_trace_first_r) t_first_enc = deck_mtl4_now_ns();
                     deck_mtl4_cache_renc_imps(q, renc);
+                    if (_trace_first_r) t_first_imp = deck_mtl4_now_ns();
                     loc_render_enc++;
                     [renc setArgumentTable:vt atStages:MTLRenderStageVertex];
                     [renc setArgumentTable:ft atStages:MTLRenderStageFragment];
@@ -4875,8 +5373,13 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                             }
                             uint64_t base = rc->gpu_address;
                             if (rc->buffer_handle) {
-                                if (!base) base = deck_mtl4_hcache_buf_addr(slot, rc->buffer_handle);
-                                DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(rc->buffer_handle));
+                                if (!base) {
+                                    int need_res = 0;
+                                    base = deck_mtl4_hcache_buf_addr_ex(q, slot, rc->buffer_handle, auto_res, &need_res);
+                                    if (__builtin_expect(need_res, 0)) DECK_MTL4_AUTO_RES_DO(DECK_MTL4_HANDLE_OBJ(rc->buffer_handle));
+                                } else {
+                                    DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(rc->buffer_handle));
+                                }
                             }
                             uint32_t bit = 1u << idx;
                             arg_bases[stg][idx] = base;
@@ -4900,8 +5403,13 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                             uint32_t stg = (rc->stage == 1u) ? 1u : 0u;
                             MTLResourceID rid = { rc->resource_id };
                             if (rc->texture_handle) {
-                                if (!rid._impl) rid._impl = deck_mtl4_hcache_tex_rid(slot, rc->texture_handle);
-                                DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(rc->texture_handle));
+                                if (!rid._impl) {
+                                    int need_res = 0;
+                                    rid._impl = deck_mtl4_hcache_tex_rid_ex(q, slot, rc->texture_handle, auto_res, &need_res);
+                                    if (__builtin_expect(need_res, 0)) DECK_MTL4_AUTO_RES_DO(DECK_MTL4_HANDLE_OBJ(rc->texture_handle));
+                                } else {
+                                    DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(rc->texture_handle));
+                                }
                             }
                             uint64_t tbit = 1ull << (idx & 63u);
                             uint32_t tw = idx >> 6;
@@ -4923,7 +5431,7 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                             uint32_t stg = (rc->stage == 1u) ? 1u : 0u;
                             MTLResourceID rid = { rc->resource_id };
                             if (!rid._impl && rc->sampler_handle) {
-                                rid._impl = deck_mtl4_hcache_smp_rid(slot, rc->sampler_handle);
+                                rid._impl = deck_mtl4_hcache_smp_rid(q, slot, rc->sampler_handle);
                                 if (__builtin_expect(!prevalidated && rid._impl == 0, 0)) {
                                     failed = DECK_MTL4_FB_INVALID_RESOURCE; bad_op = rh->op; in_render = 0; break;
                                 }
@@ -4995,7 +5503,7 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                                         cached_len = last_ib_len;
                                     } else {
                                         cached_len = 0;
-                                        cached_addr = deck_mtl4_hcache_buf_addr_len(slot, rc->index_buffer_handle, &cached_len);
+                                        cached_addr = deck_mtl4_hcache_buf_addr_len(q, slot, rc->index_buffer_handle, &cached_len);
                                         last_ib_h = rc->index_buffer_handle;
                                         last_ib_addr = cached_addr;
                                         last_ib_len = cached_len;
@@ -5035,7 +5543,7 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                                     if (rc->indirect_buffer_handle == last_ind_h && last_ind_addr) {
                                         base_addr = last_ind_addr;
                                     } else {
-                                        base_addr = deck_mtl4_hcache_buf_addr(slot, rc->indirect_buffer_handle);
+                                        base_addr = deck_mtl4_hcache_buf_addr(q, slot, rc->indirect_buffer_handle);
                                         last_ind_h = rc->indirect_buffer_handle;
                                         last_ind_addr = base_addr;
                                         DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(rc->indirect_buffer_handle));
@@ -5074,7 +5582,7 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                                         cached_len = last_ib_len;
                                     } else {
                                         cached_len = 0;
-                                        cached_addr = deck_mtl4_hcache_buf_addr_len(slot, rc->index_buffer_handle, &cached_len);
+                                        cached_addr = deck_mtl4_hcache_buf_addr_len(q, slot, rc->index_buffer_handle, &cached_len);
                                         last_ib_h = rc->index_buffer_handle;
                                         last_ib_addr = cached_addr;
                                         last_ib_len = cached_len;
@@ -5099,7 +5607,7 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                                     if (rc->indirect_buffer_handle == last_ind_h && last_ind_addr) {
                                         base_addr = last_ind_addr;
                                     } else {
-                                        base_addr = deck_mtl4_hcache_buf_addr(slot, rc->indirect_buffer_handle);
+                                        base_addr = deck_mtl4_hcache_buf_addr(q, slot, rc->indirect_buffer_handle);
                                         last_ind_h = rc->indirect_buffer_handle;
                                         last_ind_addr = base_addr;
                                         DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(rc->indirect_buffer_handle));
@@ -5321,7 +5829,7 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                                     if (rc->indirect_buffer_handle == last_ind_h && last_ind_addr) {
                                         base_addr = last_ind_addr;
                                     } else {
-                                        base_addr = deck_mtl4_hcache_buf_addr(slot, rc->indirect_buffer_handle);
+                                        base_addr = deck_mtl4_hcache_buf_addr(q, slot, rc->indirect_buffer_handle);
                                         last_ind_h = rc->indirect_buffer_handle;
                                         last_ind_addr = base_addr;
                                         DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(rc->indirect_buffer_handle));
@@ -5352,7 +5860,13 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                         case DECK_MTL4_OP_WRITE_TIMESTAMP: {
                             if (__builtin_expect(rsz < sizeof(DeckMTL4CmdWriteTimestamp), 0)) { failed = DECK_MTL4_FB_INVALID_ARGS; in_render = 0; break; }
                             const DeckMTL4CmdWriteTimestamp *rc = (const DeckMTL4CmdWriteTimestamp *)rh;
-                            if (__builtin_expect(rc->index >= DECK_MTL4_TS_HEAP_SLOTS, 0)) { failed = DECK_MTL4_FB_INVALID_ARGS; bad_op = rh->op; in_render = 0; break; }
+                            uint32_t max_slots = (rh->flags & DECK_MTL4_TS_HDR_FLAG_SLOT_REL)
+                                ? DECK_MTL4_TS_SLOTS_PER_BATCH : DECK_MTL4_TS_HEAP_SLOTS;
+                            if (__builtin_expect((rh->flags & ~DECK_MTL4_TS_HDR_FLAG_SLOT_REL) != 0 || rc->index >= max_slots, 0)) {
+                                failed = DECK_MTL4_FB_INVALID_ARGS; bad_op = rh->op; in_render = 0; break;
+                            }
+                            uint32_t heap_idx = (rh->flags & DECK_MTL4_TS_HDR_FLAG_SLOT_REL)
+                                ? (slot_idx * DECK_MTL4_TS_SLOTS_PER_BATCH + rc->index) : rc->index;
                             if (is_prepare) pthread_mutex_lock(&q->lock);
                             id<MTL4CounterHeap> heap = deck_mtl4_ensure_ts_heap_locked(q);
                             if (is_prepare) pthread_mutex_unlock(&q->lock);
@@ -5365,7 +5879,7 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                             if (rc->after_stage & DECK_MTL4_STAGE_OBJECT)   rstg |= MTLRenderStageObject;
                             if (rc->after_stage & DECK_MTL4_STAGE_MESH)     rstg |= MTLRenderStageMesh;
                             if (!rstg) rstg = MTLRenderStageFragment;
-                            [renc_u writeTimestampWithGranularity:gran afterStage:rstg intoHeap:heap atIndex:(NSUInteger)rc->index];
+                            [renc_u writeTimestampWithGranularity:gran afterStage:rstg intoHeap:heap atIndex:(NSUInteger)heap_idx];
                             p += rsz;
                             break;
                         }
@@ -5373,7 +5887,10 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                             if (__builtin_expect(rsz < sizeof(DeckMTL4CmdEndPass), 0)) { failed = DECK_MTL4_FB_INVALID_ARGS; in_render = 0; break; }
                             const DeckMTL4CmdEndPass *rc = (const DeckMTL4CmdEndPass *)rh;
                             const DeckMTL4CmdHeader *nh = deck_mtl4_peek_next_exec_op(p + rsz, end);
-                            const int next_is_fx = (nh && (nh->op == DECK_MTL4_OP_FX_TEMPORAL || nh->op == DECK_MTL4_OP_FX_TEMPORAL_V2));
+                            const DeckMTL4CmdHeader *nh_after_ts = (nh && nh->op == DECK_MTL4_OP_WRITE_TIMESTAMP)
+                                ? deck_mtl4_peek_next_exec_op((const uint8_t *)nh + nh->size, end) : NULL;
+                            const int next_is_fx = (nh && (nh->op == DECK_MTL4_OP_FX_TEMPORAL || nh->op == DECK_MTL4_OP_FX_TEMPORAL_V2)) ||
+                                                   (nh_after_ts && (nh_after_ts->op == DECK_MTL4_OP_FX_TEMPORAL || nh_after_ts->op == DECK_MTL4_OP_FX_TEMPORAL_V2));
                             const int next_is_ts = (nh && (nh->op == DECK_MTL4_OP_RESOLVE_TIMESTAMPS || nh->op == DECK_MTL4_OP_WRITE_TIMESTAMP));
                             uint32_t rp_stages = DECK_MTL4_STAGE_FRAGMENT | (pass_used_mesh ? (DECK_MTL4_STAGE_OBJECT | DECK_MTL4_STAGE_MESH) : 0u);
                             if (rc->prod_after_stages || next_is_fx || next_is_ts) {
@@ -5510,8 +6027,13 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                     }
                     uint64_t base = c->gpu_address;
                     if (c->buffer_handle) {
-                        if (!base) base = deck_mtl4_hcache_buf_addr(slot, c->buffer_handle);
-                        DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(c->buffer_handle));
+                        if (!base) {
+                            int need_res = 0;
+                            base = deck_mtl4_hcache_buf_addr_ex(q, slot, c->buffer_handle, auto_res, &need_res);
+                            if (__builtin_expect(need_res, 0)) DECK_MTL4_AUTO_RES_DO(DECK_MTL4_HANDLE_OBJ(c->buffer_handle));
+                        } else {
+                            DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(c->buffer_handle));
+                        }
                     }
                     uint32_t bit = 1u << idx;
                     arg_bases[stg][idx] = base;
@@ -5602,8 +6124,13 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                     uint32_t stg = (h->op == DECK_MTL4_OP_COMPUTE_SET_TEXTURE) ? 2u : (c->stage < 3u ? c->stage : 0u);
                     MTLResourceID rid = { c->resource_id };
                     if (c->texture_handle) {
-                        if (!rid._impl) rid._impl = deck_mtl4_hcache_tex_rid(slot, c->texture_handle);
-                        DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(c->texture_handle));
+                        if (!rid._impl) {
+                            int need_res = 0;
+                            rid._impl = deck_mtl4_hcache_tex_rid_ex(q, slot, c->texture_handle, auto_res, &need_res);
+                            if (__builtin_expect(need_res, 0)) DECK_MTL4_AUTO_RES_DO(DECK_MTL4_HANDLE_OBJ(c->texture_handle));
+                        } else {
+                            DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(c->texture_handle));
+                        }
                     }
                     uint64_t tbit = 1ull << (idx & 63u);
                     uint32_t tw = idx >> 6;
@@ -5629,7 +6156,7 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                     uint32_t stg = (h->op == DECK_MTL4_OP_COMPUTE_SET_SAMPLER) ? 2u : (c->stage < 3u ? c->stage : 0u);
                     MTLResourceID rid = { c->resource_id };
                     if (!rid._impl && c->sampler_handle) {
-                        rid._impl = deck_mtl4_hcache_smp_rid(slot, c->sampler_handle);
+                        rid._impl = deck_mtl4_hcache_smp_rid(q, slot, c->sampler_handle);
                         if (__builtin_expect(!prevalidated && rid._impl == 0, 0)) {
                             failed = DECK_MTL4_FB_INVALID_RESOURCE; bad_op = h->op; break;
                         }
@@ -5667,9 +6194,13 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                         break;
                     }
                     if (cenc) { DECK_MTL4_RECORD_CENC_COVERAGE(); [cenc endEncoding]; cenc = nil; cur_cpso = 0; }
+                    int _trace_first_c = __builtin_expect(f0_trace && !t_first_enc, 0);
+                    if (_trace_first_c) t_pre_fenc = deck_mtl4_now_ns();
                     cenc = [cb computeCommandEncoder];
                     if (!cenc) { failed = DECK_MTL4_FB_ENCODER_FAILED; break; }
+                    if (_trace_first_c) t_first_enc = deck_mtl4_now_ns();
                     deck_mtl4_cache_cenc_imps(q, cenc);
+                    if (_trace_first_c) t_first_imp = deck_mtl4_now_ns();
                     loc_compute_enc++;
                     cenc_disps_before = loc_disps;
                     cenc_copies_before = loc_copies;
@@ -5758,7 +6289,7 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                     MTLGPUAddress addr = c->indirect_gpu_address + c->indirect_offset;
                     if (c->indirect_buffer_handle) {
                         if (!c->indirect_gpu_address)
-                            addr = deck_mtl4_hcache_buf_addr(slot, c->indirect_buffer_handle) + c->indirect_offset;
+                            addr = deck_mtl4_hcache_buf_addr(q, slot, c->indirect_buffer_handle) + c->indirect_offset;
                         DECK_MTL4_AUTO_RES_TRACK(DECK_MTL4_HANDLE_OBJ(c->indirect_buffer_handle));
                     }
                     if (__builtin_expect(!addr || (addr & 3u) != 0, 0)) {
@@ -6123,20 +6654,32 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                         failed = DECK_MTL4_FB_INVALID_ARGS; bad_op = h->op; break;
                     }
                     const DeckMTL4CmdWriteTimestamp *c = (const DeckMTL4CmdWriteTimestamp *)h;
-                    if (__builtin_expect(c->index >= DECK_MTL4_TS_HEAP_SLOTS, 0)) {
+                    uint32_t max_slots = (h->flags & DECK_MTL4_TS_HDR_FLAG_SLOT_REL)
+                        ? DECK_MTL4_TS_SLOTS_PER_BATCH : DECK_MTL4_TS_HEAP_SLOTS;
+                    if (__builtin_expect((h->flags & ~DECK_MTL4_TS_HDR_FLAG_SLOT_REL) != 0 || c->index >= max_slots, 0)) {
                         failed = DECK_MTL4_FB_INVALID_ARGS; bad_op = h->op; break;
                     }
+                    uint32_t heap_idx = (h->flags & DECK_MTL4_TS_HDR_FLAG_SLOT_REL)
+                        ? (slot_idx * DECK_MTL4_TS_SLOTS_PER_BATCH + c->index) : c->index;
                     if (is_prepare) pthread_mutex_lock(&q->lock);
                     id<MTL4CounterHeap> heap = deck_mtl4_ensure_ts_heap_locked(q);
                     if (is_prepare) pthread_mutex_unlock(&q->lock);
                     if (!heap) { failed = DECK_MTL4_FB_UNSUPPORTED_OP; bad_op = h->op; break; }
+                    /* Always close open compute/blit encoder and record at command-buffer level:
+                     * Apple's MTL4ComputeCommandEncoder silently drops back-to-back
+                     * writeTimestampWithGranularity: calls with no intervening kick, leaving
+                     * stale timestamps from earlier batches in the counter heap. */
+                    if (renc) { [renc endEncoding]; renc = nil; }
                     if (cenc) {
-                        MTL4TimestampGranularity gran = c->granularity ? MTL4TimestampGranularityPrecise : MTL4TimestampGranularityRelaxed;
-                        [cenc writeTimestampWithGranularity:gran intoHeap:heap atIndex:(NSUInteger)c->index];
-                    } else {
-                        if (renc) { [renc endEncoding]; renc = nil; }
-                        [cb writeTimestampIntoHeap:heap atIndex:(NSUInteger)c->index];
+                        deck_mtl4_queue_barrier(cenc, 1, DECK_MTL4_STAGE_DISPATCH | DECK_MTL4_STAGE_BLIT,
+                                                DECK_MTL4_STAGE_BLIT, DECK_MTL4_VIS_DEVICE);
+                        loc_queue_barriers++;
+                        DECK_MTL4_RECORD_CENC_COVERAGE();
+                        [cenc endEncoding];
+                        cenc = nil;
+                        cur_cpso = 0;
                     }
+                    [cb writeTimestampIntoHeap:heap atIndex:(NSUInteger)heap_idx];
                     p += sz;
                     break;
                 }
@@ -6146,23 +6689,45 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                         failed = DECK_MTL4_FB_INVALID_ARGS; bad_op = h->op; break;
                     }
                     const DeckMTL4CmdResolveTimestamps *c = (const DeckMTL4CmdResolveTimestamps *)h;
-                    if (__builtin_expect(!c->dst_buffer || !c->count ||
-                                         c->start_index >= DECK_MTL4_TS_HEAP_SLOTS ||
-                                         c->count > DECK_MTL4_TS_HEAP_SLOTS - c->start_index ||
+                    const int slot_rel = (h->flags & DECK_MTL4_TS_HDR_FLAG_SLOT_REL) != 0;
+                    const int scale_ns = (h->flags & DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS) != 0;
+                    uint32_t max_slots = slot_rel ? DECK_MTL4_TS_SLOTS_PER_BATCH : DECK_MTL4_TS_HEAP_SLOTS;
+                    if (__builtin_expect((h->flags & ~(DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS | DECK_MTL4_TS_HDR_FLAG_SLOT_REL)) != 0 ||
+                                         !c->dst_buffer || !c->count ||
+                                         c->start_index >= max_slots ||
+                                         c->count > max_slots - c->start_index ||
                                          (c->dst_offset & 7u) != 0, 0)) {
                         failed = DECK_MTL4_FB_INVALID_ARGS; bad_op = h->op; break;
                     }
+                    uint32_t heap_start = slot_rel ? (slot_idx * DECK_MTL4_TS_SLOTS_PER_BATCH + c->start_index) : c->start_index;
                     if (is_prepare) pthread_mutex_lock(&q->lock);
                     id<MTL4CounterHeap> heap = deck_mtl4_ensure_ts_heap_locked(q);
                     uint32_t entry_sz = q->ts_entry_size;
+                    uint64_t ts_freq = q->ts_frequency;
+                    id<MTLComputePipelineState> scale_pso = (heap && scale_ns && ts_freq != 1000000000ull)
+                        ? deck_mtl4_ensure_ts_scale_pso_locked(q) : nil;
                     if (is_prepare) pthread_mutex_unlock(&q->lock);
                     if (!heap) { failed = DECK_MTL4_FB_UNSUPPORTED_OP; bad_op = h->op; break; }
                     if (!entry_sz) entry_sz = (uint32_t)sizeof(uint64_t);
+                    if (scale_ns && (entry_sz != (uint32_t)sizeof(uint64_t) || (ts_freq != 1000000000ull && !scale_pso))) {
+                        failed = DECK_MTL4_FB_UNSUPPORTED_OP; bad_op = h->op; break;
+                    }
                     uint64_t need_bytes = (uint64_t)c->count * (uint64_t)entry_sz;
                     uint64_t buf_len = 0;
-                    uint64_t buf_gpu = deck_mtl4_hcache_buf_addr_len(slot, c->dst_buffer, &buf_len);
+                    uint64_t buf_gpu = deck_mtl4_hcache_buf_addr_len(q, slot, c->dst_buffer, &buf_len);
                     if (__builtin_expect(!buf_gpu || c->dst_offset > buf_len || need_bytes > buf_len - c->dst_offset, 0)) {
                         failed = DECK_MTL4_FB_INVALID_ARGS; bad_op = h->op; break;
+                    }
+                    uint64_t params_gpu = 0;
+                    const int do_scale = (scale_ns && ts_freq != 1000000000ull);
+                    if (do_scale) {
+                        DeckMTL4TsScaleParams sp = { ts_freq, c->count, 0u };
+                        if (__builtin_expect(!deck_mtl4_slot_alloc_inline(slot, &sp, (uint32_t)sizeof(sp), &params_gpu), 0)) {
+                            if (!did_segment_commit && !retried_scratch && slot->scratch_cap < DECK_MTL4_SCRATCH_MAX)
+                                need_scratch_grow = 1;
+                            else { failed = DECK_MTL4_FB_SCRATCH_OVERFLOW; bad_op = h->op; }
+                            break;
+                        }
                     }
                     /* resolveCounterHeap: runs in MTLStageBlit; ensure open encoders publish before Blit. */
                     if (renc) {
@@ -6186,12 +6751,39 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                     deck_mtl4_flush_residency_locked(q);
                     if (is_prepare) pthread_mutex_unlock(&q->lock);
                     [cb resolveCounterHeap:heap
-                                 withRange:NSMakeRange((NSUInteger)c->start_index, (NSUInteger)c->count)
+                                 withRange:NSMakeRange((NSUInteger)heap_start, (NSUInteger)c->count)
                                 intoBuffer:MTL4BufferRangeMake((MTLGPUAddress)(buf_gpu + c->dst_offset), need_bytes)
                                  waitFence:nil
                                updateFence:nil];
-                    post_queue_barrier_stages |= DECK_MTL4_STAGE_BLIT;
-                    batch_stages |= DECK_MTL4_STAGE_BLIT;
+                    if (do_scale) {
+                        id<MTL4ComputeCommandEncoder> scenc = [cb computeCommandEncoder];
+                        if (__builtin_expect(!scenc, 0)) { failed = DECK_MTL4_FB_ENCODER_FAILED; bad_op = h->op; break; }
+                        deck_mtl4_cache_cenc_imps(q, scenc);
+                        loc_compute_enc++;
+                        deck_mtl4_queue_barrier(scenc, 0, DECK_MTL4_STAGE_BLIT, DECK_MTL4_STAGE_DISPATCH, DECK_MTL4_VIS_DEVICE);
+                        loc_queue_barriers++;
+                        fnArgAddr(ct, selArgAddr, (MTLGPUAddress)(buf_gpu + c->dst_offset), 0u);
+                        fnArgAddr(ct, selArgAddr, (MTLGPUAddress)params_gpu, 1u);
+                        [scenc setArgumentTable:ct];
+                        q->imp.fn_cenc_pso(scenc, q->imp.sel_cenc_pso, scale_pso);
+                        NSUInteger tgw = (NSUInteger)(c->count < 64u ? c->count : 64u);
+                        NSUInteger max_tg = [scale_pso maxTotalThreadsPerThreadgroup];
+                        if (tgw > max_tg) tgw = max_tg;
+                        if (!tgw) tgw = 1u;
+                        [scenc dispatchThreads:MTLSizeMake((NSUInteger)c->count, 1, 1)
+                         threadsPerThreadgroup:MTLSizeMake(tgw, 1, 1)];
+                        [scenc endEncoding];
+                        if (buf_addr_v[DECK_MTL4_SHADER_COMPUTE] & 1u)
+                            fnArgAddr(ct, selArgAddr, (MTLGPUAddress)arg_addrs[DECK_MTL4_SHADER_COMPUTE][0], 0u);
+                        if (buf_addr_v[DECK_MTL4_SHADER_COMPUTE] & 2u)
+                            fnArgAddr(ct, selArgAddr, (MTLGPUAddress)arg_addrs[DECK_MTL4_SHADER_COMPUTE][1], 1u);
+                        loc_disps++;
+                        post_queue_barrier_stages |= DECK_MTL4_STAGE_BLIT | DECK_MTL4_STAGE_DISPATCH;
+                        batch_stages |= DECK_MTL4_STAGE_BLIT | DECK_MTL4_STAGE_DISPATCH;
+                    } else {
+                        post_queue_barrier_stages |= DECK_MTL4_STAGE_BLIT;
+                        batch_stages |= DECK_MTL4_STAGE_BLIT;
+                    }
                     p += sz;
                     break;
                 }
@@ -6212,11 +6804,14 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
 #undef DECK_MTL4_ENSURE_OBJ_MESH_TBL
 #undef DECK_MTL4_ENSURE_CENC
 #undef DECK_MTL4_AUTO_RES_TRACK
+#undef DECK_MTL4_AUTO_RES_DO
 
             if (renc) { [renc endEncoding]; renc = nil; }
             if (cenc) { DECK_MTL4_RECORD_CENC_COVERAGE(); [cenc endEncoding]; cenc = nil; }
 #undef DECK_MTL4_RECORD_CENC_COVERAGE
+            if (__builtin_expect(f0_trace, 0)) t_end_enc = deck_mtl4_now_ns();
             if (cb_open) { [cb endCommandBuffer]; cb_open = 0; }
+            if (__builtin_expect(f0_trace, 0)) t_end_cb = deck_mtl4_now_ns();
 
             if (need_scratch_grow) {
                 [alloc reset];
@@ -6278,6 +6873,10 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                 q->stats.intra_encoder_barriers     += loc_intra_barriers;
                 q->stats.queue_barriers             += loc_queue_barriers;
 
+                if (__builtin_expect(f0_trace, 0)) {
+                    deck_mtl4_flush_residency_locked(q);
+                    t_res_commit = deck_mtl4_now_ns();
+                }
                 if (pending_event && pending_wait)
                     [m4q waitForEvent:DECK_MTL4_HANDLE_OBJ(pending_event) value:pending_wait];
                 if (p == end && did_segment_commit && slot->in_flight_serial != 0) {
@@ -6302,9 +6901,31 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
                 if (req->signal_event_handle && req->signal_value) {
                     [m4q signalEvent:DECK_MTL4_HANDLE_OBJ(req->signal_event_handle) value:req->signal_value];
                 }
+                if (__builtin_expect(f0_trace, 0)) {
+                    t_commit = deck_mtl4_now_ns();
+                    uint32_t bnum = q->f0_trace_emitted++;
+                    double acq_us  = (double)(t_acq - t_cpu0) / 1e3;
+                    double beg_us  = (double)(t_begin_cb - t_acq) / 1e3;
+                    double fenc_us = (t_first_enc && t_pre_fenc) ? (double)(t_first_enc - t_pre_fenc) / 1e3 : 0.0;
+                    double imp_us  = (t_first_enc && t_first_imp) ? (double)(t_first_imp - t_first_enc) / 1e3 : 0.0;
+                    double enc_us  = (double)(t_end_enc - t_begin_cb) / 1e3 - fenc_us - imp_us;
+                    double ecb_us  = (double)(t_end_cb - t_end_enc) / 1e3;
+                    double rcom_us = (double)(t_res_commit - t_end_cb) / 1e3;
+                    double com_us  = (double)(t_commit - t_res_commit) / 1e3;
+                    double tot_us  = (double)(t_commit - t_cpu0) / 1e3;
+                    fprintf(stderr,
+                            "[mtl4-f0-trace] path=batch batch=%u slot=%u reuse=%llu acq=%.1fus begin_cb=%.1fus "
+                            "first_enc=%.1fus cache_imps=%.1fus encode=%.1fus end_cb=%.1fus res_commit=%.1fus "
+                            "commit=%.1fus total=%.1fus alloc_kb=%llu draws=%llu disps=%llu copies=%llu binds=%llu\n",
+                            bnum, slot_idx, (unsigned long long)slot->reuse_count,
+                            acq_us, beg_us, fenc_us, imp_us, enc_us, ecb_us, rcom_us, com_us, tot_us,
+                            (unsigned long long)((uint64_t)[alloc allocatedSize] >> 10),
+                            (unsigned long long)loc_draws, (unsigned long long)loc_disps,
+                            (unsigned long long)loc_copies, (unsigned long long)loc_binds);
+                }
                 q->stats.batches_submitted++;
                 {
-                    int has_real_work = (loc_draws > 0 || loc_disps > 0 || loc_copies > 0) &&
+                    int has_real_work = (loc_draws > 0 || loc_disps > 0 || loc_copies > 0 || batch_stages != DECK_MTL4_STAGE_NONE) &&
                                         !(did_segment_commit && p == end);
                     uint32_t end_st = (did_segment_commit && p == end) ? DECK_MTL4_STAGE_ALL : batch_stages;
                     deck_mtl4_update_last_end_stages_locked(q, covered_prior_q, end_st, has_real_work);
@@ -6502,7 +7123,8 @@ static DECK_MTL4_UNUSED int deck_mtl4_commit_prepared_ex(DeckMTL4Queue *q, DeckM
         q->stats.total_cpu_encode_ns        += entry.cpu_encode_ns;
         q->stats.batches_submitted++;
         {
-            int has_real_work = (entry.loc_draws > 0 || entry.loc_disps > 0 || entry.loc_copies > 0);
+            int has_real_work = (entry.loc_draws > 0 || entry.loc_disps > 0 || entry.loc_copies > 0 ||
+                                 entry.end_stages != DECK_MTL4_STAGE_NONE);
             deck_mtl4_update_last_end_stages_locked(q, entry.waited_stages, entry.end_stages, has_real_work);
         }
         pthread_mutex_unlock(&q->lock);
@@ -7323,9 +7945,35 @@ static int deck_mtl4_wmt_chain_has_wait_fence(uint32_t kind, const struct wmtcmd
 
 static inline int deck_mtl4_wmt_next_is_fx(const DeckMTL4WmtSegment *segs, uint32_t next_idx, uint32_t count) {
     for (uint32_t j = next_idx; j < count; j++) {
-        if (segs[j].kind == DECK_MTL4_WMT_SEG_BARRIER) continue;
+        if (segs[j].kind == DECK_MTL4_WMT_SEG_BARRIER ||
+            segs[j].kind == DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP) continue;
         return segs[j].kind == DECK_MTL4_WMT_SEG_FX_TEMPORAL ||
                segs[j].kind == DECK_MTL4_WMT_SEG_FX_TEMPORAL_V2;
+    }
+    return 0;
+}
+
+static inline int deck_mtl4_wmt_next_is_ts(const DeckMTL4WmtSegment *segs, uint32_t next_idx, uint32_t count) {
+    for (uint32_t j = next_idx; j < count; j++) {
+        if (segs[j].kind == DECK_MTL4_WMT_SEG_BARRIER) continue;
+        return segs[j].kind == DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP ||
+               segs[j].kind == DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS;
+    }
+    return 0;
+}
+
+static inline int deck_mtl4_wmt_next_may_coalesce_blit(const DeckMTL4WmtSegment *segs,
+                                                       uint32_t next_idx, uint32_t count) {
+    for (uint32_t j = next_idx; j < count; j++) {
+        uint32_t k = segs[j].kind;
+        if (k == DECK_MTL4_WMT_SEG_BLIT || k == DECK_MTL4_WMT_SEG_BARRIER)
+            return 1;
+        if (k == DECK_MTL4_WMT_SEG_COMPUTE) {
+            if (deck_mtl4_wmt_chain_has_work(k, (const struct wmtcmd_base *)(uintptr_t)segs[j].cmd_head_ptr))
+                return 0;
+            continue;
+        }
+        return 0;
     }
     return 0;
 }
@@ -7360,6 +8008,13 @@ static uint32_t deck_mtl4_wmt_calc_scratch_need(const DeckMTL4WmtSegment *segs, 
                         return 0;
                     need += aligned;
                 }
+            }
+        } else if (segs[i].kind == DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS) {
+            const DeckMTL4WmtResolveTsSeg *rt = (const DeckMTL4WmtResolveTsSeg *)(uintptr_t)segs[i].cmd_head_ptr;
+            if (rt && (rt->flags & DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS)) {
+                if (need > DECK_MTL4_SCRATCH_MAX - (uint32_t)sizeof(DeckMTL4TsScaleParams))
+                    return 0;
+                need += (uint32_t)sizeof(DeckMTL4TsScaleParams);
             }
         }
     }
@@ -7476,6 +8131,22 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                 pre_fail = DECK_MTL4_FB_UNSUPPORTED_OP;
                 pre_bad_op = seg->kind;
 #endif
+            } else if (seg->kind == DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP) {
+                const DeckMTL4WmtTimestampSeg *ts = (const DeckMTL4WmtTimestampSeg *)(uintptr_t)seg->cmd_head_ptr;
+                if (seg->render_pass_ptr != 0 || !ts || ts->local_idx >= DECK_MTL4_TS_SLOTS_PER_BATCH) {
+                    pre_fail = DECK_MTL4_FB_INVALID_ARGS;
+                    pre_bad_op = DECK_MTL4_OP_WRITE_TIMESTAMP;
+                }
+            } else if (seg->kind == DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS) {
+                const DeckMTL4WmtResolveTsSeg *rt = (const DeckMTL4WmtResolveTsSeg *)(uintptr_t)seg->cmd_head_ptr;
+                if (seg->render_pass_ptr != 0 || !rt || !rt->dst_buffer || !rt->count ||
+                    rt->start_local >= DECK_MTL4_TS_SLOTS_PER_BATCH ||
+                    rt->count > DECK_MTL4_TS_SLOTS_PER_BATCH - rt->start_local ||
+                    (rt->dst_offset & 7u) != 0 ||
+                    (rt->flags & ~DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS) != 0) {
+                    pre_fail = DECK_MTL4_FB_INVALID_ARGS;
+                    pre_bad_op = DECK_MTL4_OP_RESOLVE_TIMESTAMPS;
+                }
             } else {
                 pre_fail = DECK_MTL4_FB_UNSUPPORTED_OP;
                 pre_bad_op = seg->kind;
@@ -7575,6 +8246,8 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
         }
         DeckMTL4Stats stats_snap = q->stats;
         uint32_t slot_idx = (uint32_t)(slot - q->slots);
+        const int f0_trace = (!is_prepare && __builtin_expect(deck_mtl4_f0_trace_enabled(), 0) && q->f0_trace_emitted < 2u);
+        uint64_t t_acq = __builtin_expect(f0_trace, 0) ? deck_mtl4_now_ns() : 0;
         /* Inter-batch stage narrowing is only sound for immediate commits with no external wait;
          * prepared batches may commit after arbitrary other M3/M4 work and must wait on ALL. */
         uint32_t initial_prev_stages = (barrier_narrow && !is_prepare &&
@@ -7651,23 +8324,32 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
         DeckMTL4BlitTrack bt;
         deck_mtl4_bt_reset(&bt);
 
+        uint64_t t_begin_cb = 0, t_pre_fenc = 0, t_first_enc = 0, t_first_imp = 0;
+        uint64_t t_end_enc = 0, t_end_cb = 0, t_res_commit = 0, t_commit = 0;
+
         @autoreleasepool {
             [cb beginCommandBufferWithAllocator:alloc];
             cb_open = 1;
+            if (__builtin_expect(f0_trace, 0)) t_begin_cb = deck_mtl4_now_ns();
 
             id<MTL4RenderCommandEncoder> renc = nil;
             id<MTL4ComputeCommandEncoder> cenc = nil;
             uint64_t cur_cpso = 0;
             MTLSize cur_tg = MTLSizeMake(1, 1, 1);
 
+#define DECK_MTL4_WMT_AUTO_RES_DO(obj) do { \
+    DECK_MTL4_UNRETAINED id<MTLAllocation> _res_do_obj = (obj); \
+    if (is_prepare) pthread_mutex_lock(&q->lock); \
+    q->auto_res_dirty |= (uint32_t)deck_mtl4_auto_res_track(q, _res_do_obj); \
+    if (is_prepare) pthread_mutex_unlock(&q->lock); \
+} while (0)
+
 #define DECK_MTL4_WMT_AUTO_RES(obj) do { \
     if (__builtin_expect(auto_res, 0)) { \
         DECK_MTL4_UNRETAINED id<MTLAllocation> _res_obj = (obj); \
         uint64_t _res_key = DECK_MTL4_OBJ_HANDLE(_res_obj); \
         if (_res_key && !deck_mtl4_slot_res_check_and_mark(slot, _res_key)) { \
-            if (is_prepare) pthread_mutex_lock(&q->lock); \
-            q->auto_res_dirty |= (uint32_t)deck_mtl4_auto_res_track(q, _res_obj); \
-            if (is_prepare) pthread_mutex_unlock(&q->lock); \
+            DECK_MTL4_WMT_AUTO_RES_DO(_res_obj); \
         } \
     } \
 } while (0)
@@ -7713,7 +8395,8 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                         uint32_t before = DECK_MTL4_STAGE_NONE;
                         for (uint32_t j = si + 1u; j < seg_count; j++) {
                             if (segs[j].kind == DECK_MTL4_WMT_SEG_COMPUTE) { before = DECK_MTL4_STAGE_DISPATCH; break; }
-                            if (segs[j].kind == DECK_MTL4_WMT_SEG_BLIT)    { before = DECK_MTL4_STAGE_BLIT; break; }
+                            if (segs[j].kind == DECK_MTL4_WMT_SEG_BLIT ||
+                                segs[j].kind == DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS) { before = DECK_MTL4_STAGE_BLIT; break; }
                             if (segs[j].kind == DECK_MTL4_WMT_SEG_RENDER)  { before = DECK_MTL4_STAGE_DISPATCH | DECK_MTL4_STAGE_BLIT; break; }
                         }
                         if (!before || deferred_explicit_barrier)
@@ -7818,9 +8501,13 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                     }
                     if (has_resolve) loc_resolves++;
 
+                    int _trace_first_r = __builtin_expect(f0_trace && !t_first_enc, 0);
+                    if (_trace_first_r) t_pre_fenc = deck_mtl4_now_ns();
                     renc = [cb renderCommandEncoderWithDescriptor:rpd];
                     if (__builtin_expect(!renc, 0)) { failed = DECK_MTL4_FB_ENCODER_FAILED; break; }
+                    if (_trace_first_r) t_first_enc = deck_mtl4_now_ns();
                     deck_mtl4_cache_renc_imps(q, renc);
+                    if (_trace_first_r) t_first_imp = deck_mtl4_now_ns();
                     loc_render_enc++;
                     DECK_MTL4_UNRETAINED id<MTL4RenderCommandEncoder> renc_u = renc;
                     [renc_u setArgumentTable:vt atStages:MTLRenderStageVertex];
@@ -7949,8 +8636,9 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                             uint64_t bh = (uint64_t)s->buffer;
                             uint64_t base = 0;
                             if (bh) {
-                                base = deck_mtl4_hcache_buf_addr(slot, bh);
-                                DECK_MTL4_WMT_AUTO_RES(DECK_MTL4_HANDLE_OBJ(bh));
+                                int need_res = 0;
+                                base = deck_mtl4_hcache_buf_addr_ex(q, slot, bh, auto_res, &need_res);
+                                if (__builtin_expect(need_res, 0)) DECK_MTL4_WMT_AUTO_RES_DO(DECK_MTL4_HANDLE_OBJ(bh));
                             }
                             uint32_t bit = 1u << idx;
                             arg_bases[stg][idx] = base;
@@ -8032,8 +8720,9 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                             uint32_t stg = (c->type == WMTRenderCommandSetVertexTexture) ? DECK_MTL4_SHADER_VERTEX : DECK_MTL4_SHADER_FRAGMENT;
                             MTLResourceID rid = { 0 };
                             if (s->texture) {
-                                rid._impl = deck_mtl4_hcache_tex_rid(slot, (uint64_t)s->texture);
-                                DECK_MTL4_WMT_AUTO_RES(DECK_MTL4_HANDLE_OBJ(s->texture));
+                                int need_res = 0;
+                                rid._impl = deck_mtl4_hcache_tex_rid_ex(q, slot, (uint64_t)s->texture, auto_res, &need_res);
+                                if (__builtin_expect(need_res, 0)) DECK_MTL4_WMT_AUTO_RES_DO(DECK_MTL4_HANDLE_OBJ(s->texture));
                             }
                             uint64_t tbit = 1ull << (idx & 63u);
                             uint32_t tw = idx >> 6;
@@ -8054,7 +8743,7 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                             uint32_t stg = (c->type == WMTRenderCommandSetVertexSamplerState) ? DECK_MTL4_SHADER_VERTEX : DECK_MTL4_SHADER_FRAGMENT;
                             MTLResourceID rid = { 0 };
                             if (s->sampler) {
-                                rid._impl = deck_mtl4_hcache_smp_rid(slot, (uint64_t)s->sampler);
+                                rid._impl = deck_mtl4_hcache_smp_rid(q, slot, (uint64_t)s->sampler);
                                 if (__builtin_expect(rid._impl == 0, 0)) {
                                     failed = DECK_MTL4_FB_INVALID_RESOURCE; bad_op = DECK_MTL4_OP_RENDER_SET_SAMPLER; break;
                                 }
@@ -8212,7 +8901,7 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                 cached_addr = last_ib_addr; cached_len = last_ib_len;
                             } else {
                                 cached_len = 0;
-                                cached_addr = deck_mtl4_hcache_buf_addr_len(slot, ibh, &cached_len);
+                                cached_addr = deck_mtl4_hcache_buf_addr_len(q, slot, ibh, &cached_len);
                                 last_ib_h = ibh; last_ib_addr = cached_addr; last_ib_len = cached_len;
                                 DECK_MTL4_WMT_AUTO_RES(DECK_MTL4_HANDLE_OBJ(ibh));
                             }
@@ -8237,7 +8926,7 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                             if (ih == last_ind_h && last_ind_addr) {
                                 base_addr = last_ind_addr;
                             } else {
-                                base_addr = deck_mtl4_hcache_buf_addr(slot, ih);
+                                base_addr = deck_mtl4_hcache_buf_addr(q, slot, ih);
                                 last_ind_h = ih; last_ind_addr = base_addr;
                                 DECK_MTL4_WMT_AUTO_RES(DECK_MTL4_HANDLE_OBJ(ih));
                             }
@@ -8258,7 +8947,7 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                 cached_addr = last_ib_addr; cached_len = last_ib_len;
                             } else {
                                 cached_len = 0;
-                                cached_addr = deck_mtl4_hcache_buf_addr_len(slot, ibh, &cached_len);
+                                cached_addr = deck_mtl4_hcache_buf_addr_len(q, slot, ibh, &cached_len);
                                 last_ib_h = ibh; last_ib_addr = cached_addr; last_ib_len = cached_len;
                                 DECK_MTL4_WMT_AUTO_RES(DECK_MTL4_HANDLE_OBJ(ibh));
                             }
@@ -8271,7 +8960,7 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                             if (ih == last_ind_h && last_ind_addr) {
                                 base_ind = last_ind_addr;
                             } else {
-                                base_ind = deck_mtl4_hcache_buf_addr(slot, ih);
+                                base_ind = deck_mtl4_hcache_buf_addr(q, slot, ih);
                                 last_ind_h = ih; last_ind_addr = base_ind;
                                 DECK_MTL4_WMT_AUTO_RES(DECK_MTL4_HANDLE_OBJ(ih));
                             }
@@ -8308,7 +8997,7 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                             if (ih == last_ind_h && last_ind_addr) {
                                 base_ind = last_ind_addr;
                             } else {
-                                base_ind = deck_mtl4_hcache_buf_addr(slot, ih);
+                                base_ind = deck_mtl4_hcache_buf_addr(q, slot, ih);
                                 last_ind_h = ih; last_ind_addr = base_ind;
                                 DECK_MTL4_WMT_AUTO_RES(DECK_MTL4_HANDLE_OBJ(ih));
                             }
@@ -8343,10 +9032,15 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                     }
 
                     uint32_t rp_stages = DECK_MTL4_STAGE_FRAGMENT | (pass_used_mesh ? (DECK_MTL4_STAGE_OBJECT | DECK_MTL4_STAGE_MESH) : 0u);
-                    if (!failed && !need_scratch_grow && deck_mtl4_wmt_next_is_fx(segs, si + 1u, seg_count)) {
-                        deck_mtl4_queue_barrier(renc_u, 1, DECK_MTL4_STAGE_VERTEX | rp_stages,
-                                                DECK_MTL4_STAGE_ALL, DECK_MTL4_VIS_DEVICE);
-                        loc_queue_barriers++;
+                    if (!failed && !need_scratch_grow) {
+                        int next_fx = deck_mtl4_wmt_next_is_fx(segs, si + 1u, seg_count);
+                        int next_ts = !next_fx && deck_mtl4_wmt_next_is_ts(segs, si + 1u, seg_count);
+                        if (next_fx || next_ts) {
+                            deck_mtl4_queue_barrier(renc_u, 1, DECK_MTL4_STAGE_VERTEX | rp_stages,
+                                                    next_fx ? DECK_MTL4_STAGE_ALL : DECK_MTL4_STAGE_BLIT,
+                                                    DECK_MTL4_VIS_DEVICE);
+                            loc_queue_barriers++;
+                        }
                     }
                     [renc endEncoding];
                     renc = nil;
@@ -8367,9 +9061,13 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                     int seg_has_work = deck_mtl4_wmt_chain_has_work(seg->kind, head);
 
                     if (!cenc) {
+                        int _trace_first_wc = __builtin_expect(f0_trace && !t_first_enc, 0);
+                        if (_trace_first_wc) t_pre_fenc = deck_mtl4_now_ns();
                         cenc = [cb computeCommandEncoder];
                         if (__builtin_expect(!cenc, 0)) { failed = DECK_MTL4_FB_ENCODER_FAILED; break; }
+                        if (_trace_first_wc) t_first_enc = deck_mtl4_now_ns();
                         deck_mtl4_cache_cenc_imps(q, cenc);
+                        if (_trace_first_wc) t_first_imp = deck_mtl4_now_ns();
                         loc_compute_enc++;
                         cenc_disps_before = loc_disps;
                         cenc_copies_before = loc_copies;
@@ -8480,8 +9178,9 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                 uint64_t bh = (uint64_t)s->buffer;
                                 uint64_t base = 0;
                                 if (bh) {
-                                    base = deck_mtl4_hcache_buf_addr(slot, bh);
-                                    DECK_MTL4_WMT_AUTO_RES(DECK_MTL4_HANDLE_OBJ(bh));
+                                    int need_res = 0;
+                                    base = deck_mtl4_hcache_buf_addr_ex(q, slot, bh, auto_res, &need_res);
+                                    if (__builtin_expect(need_res, 0)) DECK_MTL4_WMT_AUTO_RES_DO(DECK_MTL4_HANDLE_OBJ(bh));
                                 }
                                 uint32_t bit = 1u << idx;
                                 arg_bases[DECK_MTL4_SHADER_COMPUTE][idx] = base;
@@ -8542,8 +9241,9 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                 if (__builtin_expect(idx >= DECK_MTL4_MAX_ARG_TEXTURES, 0)) { failed = DECK_MTL4_FB_BIND_OUT_OF_RANGE; bad_op = DECK_MTL4_OP_COMPUTE_SET_TEXTURE; break; }
                                 MTLResourceID rid = { 0 };
                                 if (s->texture) {
-                                    rid._impl = deck_mtl4_hcache_tex_rid(slot, (uint64_t)s->texture);
-                                    DECK_MTL4_WMT_AUTO_RES(DECK_MTL4_HANDLE_OBJ(s->texture));
+                                    int need_res = 0;
+                                    rid._impl = deck_mtl4_hcache_tex_rid_ex(q, slot, (uint64_t)s->texture, auto_res, &need_res);
+                                    if (__builtin_expect(need_res, 0)) DECK_MTL4_WMT_AUTO_RES_DO(DECK_MTL4_HANDLE_OBJ(s->texture));
                                 }
                                 uint64_t tbit = 1ull << (idx & 63u);
                                 uint32_t tw = idx >> 6;
@@ -8580,7 +9280,7 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                     deck_mtl4_encoder_barrier(cenc, 1, DECK_MTL4_STAGE_DISPATCH, DECK_MTL4_STAGE_DISPATCH, DECK_MTL4_VIS_DEVICE);
                                     loc_intra_barriers++;
                                 }
-                                MTLGPUAddress addr = deck_mtl4_hcache_buf_addr(slot, ih) + s->indirect_args_offset;
+                                MTLGPUAddress addr = deck_mtl4_hcache_buf_addr(q, slot, ih) + s->indirect_args_offset;
                                 DECK_MTL4_WMT_AUTO_RES(DECK_MTL4_HANDLE_OBJ(ih));
                                 if (__builtin_expect(!addr || (addr & 3u) != 0, 0)) { failed = DECK_MTL4_FB_INVALID_ARGS; bad_op = DECK_MTL4_OP_COMPUTE_DISPATCH_INDIRECT; break; }
                                 fnCencDspInd(cenc, selCencDspInd, addr, cur_tg);
@@ -8610,8 +9310,11 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                             }
                         }
                     } else {
-                        /* Blit chain direct encoding with per-resource BlitTrack + anti-aliasing guard. */
+                        /* Blit chain direct encoding with per-resource BlitTrack + anti-aliasing guard.
+                         * Fast-skip aliasing queries & bt recording for isolated single-op blit segments. */
+                        const int seg_may_coalesce = deck_mtl4_wmt_next_may_coalesce_blit(segs, si + 1u, seg_count);
                         for (const struct wmtcmd_base *c = head; c && !failed; c = (const struct wmtcmd_base *)c->next.ptr) {
+                            const int blit_fast_skip = (!bt.nw && !bt.nr && !bt.has_aliased && c->next.ptr == NULL && !seg_may_coalesce);
                             switch ((enum WMTBlitCommandType)c->type) {
                             case WMTBlitCommandNop:
                                 break;
@@ -8619,9 +9322,19 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                 const struct wmtcmd_blit_copy_from_buffer_to_buffer *s = (const struct wmtcmd_blit_copy_from_buffer_to_buffer *)c;
                                 uint64_t sh = (uint64_t)s->src, dh = (uint64_t)s->dst;
                                 if (__builtin_expect(!sh || !dh, 0)) { failed = DECK_MTL4_FB_INVALID_RESOURCE; bad_op = DECK_MTL4_OP_COPY_BUFFER_TO_BUFFER; break; }
-                                int su = barrier_narrow ? deck_mtl4_hcache_buf_unaliased(slot, sh) : 0;
-                                int du = barrier_narrow ? deck_mtl4_hcache_buf_unaliased(slot, dh) : 0;
-                                DECK_MTL4_WMT_BLIT_PREP(sh, su, dh, du);
+                                int su = 0, du = 0;
+                                if (blit_fast_skip) {
+                                    if (pending_for_blit & DECK_MTL4_STAGE_DISPATCH) {
+                                        deck_mtl4_encoder_barrier(cenc, 1, DECK_MTL4_STAGE_DISPATCH | DECK_MTL4_STAGE_BLIT,
+                                                                  DECK_MTL4_STAGE_BLIT, DECK_MTL4_VIS_DEVICE);
+                                        loc_intra_barriers++;
+                                        pending_for_blit = DECK_MTL4_STAGE_NONE;
+                                    }
+                                } else {
+                                    su = barrier_narrow ? deck_mtl4_hcache_buf_unaliased(q, slot, sh) : 0;
+                                    du = barrier_narrow ? deck_mtl4_hcache_buf_unaliased(q, slot, dh) : 0;
+                                    DECK_MTL4_WMT_BLIT_PREP(sh, su, dh, du);
+                                }
                                 DECK_MTL4_UNRETAINED id<MTLBuffer> sb = DECK_MTL4_HANDLE_OBJ(sh);
                                 DECK_MTL4_UNRETAINED id<MTLBuffer> db = DECK_MTL4_HANDLE_OBJ(dh);
                                 DECK_MTL4_WMT_AUTO_RES(sb);
@@ -8629,7 +9342,7 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                 [cenc copyFromBuffer:sb sourceOffset:(NSUInteger)s->src_offset
                                             toBuffer:db destinationOffset:(NSUInteger)s->dst_offset
                                                 size:(NSUInteger)s->copy_length];
-                                deck_mtl4_bt_record(&bt, sh, su, dh, du);
+                                if (!blit_fast_skip) deck_mtl4_bt_record(&bt, sh, su, dh, du);
                                 loc_copies++;
                                 break;
                             }
@@ -8637,9 +9350,19 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                 const struct wmtcmd_blit_copy_from_buffer_to_texture *s = (const struct wmtcmd_blit_copy_from_buffer_to_texture *)c;
                                 uint64_t sh = (uint64_t)s->src, dh = (uint64_t)s->dst;
                                 if (__builtin_expect(!sh || !dh, 0)) { failed = DECK_MTL4_FB_INVALID_RESOURCE; bad_op = DECK_MTL4_OP_COPY_BUFFER_TO_TEXTURE; break; }
-                                int su = barrier_narrow ? deck_mtl4_hcache_buf_unaliased(slot, sh) : 0;
-                                int du = barrier_narrow ? deck_mtl4_hcache_tex_unaliased(slot, dh) : 0;
-                                DECK_MTL4_WMT_BLIT_PREP(sh, su, dh, du);
+                                int su = 0, du = 0;
+                                if (blit_fast_skip) {
+                                    if (pending_for_blit & DECK_MTL4_STAGE_DISPATCH) {
+                                        deck_mtl4_encoder_barrier(cenc, 1, DECK_MTL4_STAGE_DISPATCH | DECK_MTL4_STAGE_BLIT,
+                                                                  DECK_MTL4_STAGE_BLIT, DECK_MTL4_VIS_DEVICE);
+                                        loc_intra_barriers++;
+                                        pending_for_blit = DECK_MTL4_STAGE_NONE;
+                                    }
+                                } else {
+                                    su = barrier_narrow ? deck_mtl4_hcache_buf_unaliased(q, slot, sh) : 0;
+                                    du = barrier_narrow ? deck_mtl4_hcache_tex_unaliased(q, slot, dh) : 0;
+                                    DECK_MTL4_WMT_BLIT_PREP(sh, su, dh, du);
+                                }
                                 DECK_MTL4_UNRETAINED id<MTLBuffer> sb = DECK_MTL4_HANDLE_OBJ(sh);
                                 DECK_MTL4_UNRETAINED id<MTLTexture> dt = DECK_MTL4_HANDLE_OBJ(dh);
                                 DECK_MTL4_WMT_AUTO_RES(sb);
@@ -8665,7 +9388,7 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                     destinationLevel:(NSUInteger)s->level
                                    destinationOrigin:MTLOriginMake((NSUInteger)s->origin.x, (NSUInteger)s->origin.y, (NSUInteger)s->origin.z)
                                              options:opts];
-                                deck_mtl4_bt_record(&bt, sh, su, dh, du);
+                                if (!blit_fast_skip) deck_mtl4_bt_record(&bt, sh, su, dh, du);
                                 loc_copies++;
                                 break;
                             }
@@ -8673,9 +9396,19 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                 const struct wmtcmd_blit_copy_from_texture_to_buffer *s = (const struct wmtcmd_blit_copy_from_texture_to_buffer *)c;
                                 uint64_t sh = (uint64_t)s->src, dh = (uint64_t)s->dst;
                                 if (__builtin_expect(!sh || !dh, 0)) { failed = DECK_MTL4_FB_INVALID_RESOURCE; bad_op = DECK_MTL4_OP_COPY_TEXTURE_TO_BUFFER; break; }
-                                int su = barrier_narrow ? deck_mtl4_hcache_tex_unaliased(slot, sh) : 0;
-                                int du = barrier_narrow ? deck_mtl4_hcache_buf_unaliased(slot, dh) : 0;
-                                DECK_MTL4_WMT_BLIT_PREP(sh, su, dh, du);
+                                int su = 0, du = 0;
+                                if (blit_fast_skip) {
+                                    if (pending_for_blit & DECK_MTL4_STAGE_DISPATCH) {
+                                        deck_mtl4_encoder_barrier(cenc, 1, DECK_MTL4_STAGE_DISPATCH | DECK_MTL4_STAGE_BLIT,
+                                                                  DECK_MTL4_STAGE_BLIT, DECK_MTL4_VIS_DEVICE);
+                                        loc_intra_barriers++;
+                                        pending_for_blit = DECK_MTL4_STAGE_NONE;
+                                    }
+                                } else {
+                                    su = barrier_narrow ? deck_mtl4_hcache_tex_unaliased(q, slot, sh) : 0;
+                                    du = barrier_narrow ? deck_mtl4_hcache_buf_unaliased(q, slot, dh) : 0;
+                                    DECK_MTL4_WMT_BLIT_PREP(sh, su, dh, du);
+                                }
                                 DECK_MTL4_UNRETAINED id<MTLTexture> st = DECK_MTL4_HANDLE_OBJ(sh);
                                 DECK_MTL4_UNRETAINED id<MTLBuffer> db = DECK_MTL4_HANDLE_OBJ(dh);
                                 DECK_MTL4_WMT_AUTO_RES(st);
@@ -8690,7 +9423,7 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                destinationBytesPerRow:(NSUInteger)s->bytes_per_row
                              destinationBytesPerImage:(NSUInteger)s->bytes_per_image
                                               options:(MTLBlitOption)s->options];
-                                deck_mtl4_bt_record(&bt, sh, su, dh, du);
+                                if (!blit_fast_skip) deck_mtl4_bt_record(&bt, sh, su, dh, du);
                                 loc_copies++;
                                 break;
                             }
@@ -8698,9 +9431,19 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                 const struct wmtcmd_blit_copy_from_texture_to_texture *s = (const struct wmtcmd_blit_copy_from_texture_to_texture *)c;
                                 uint64_t sh = (uint64_t)s->src, dh = (uint64_t)s->dst;
                                 if (__builtin_expect(!sh || !dh, 0)) { failed = DECK_MTL4_FB_INVALID_RESOURCE; bad_op = DECK_MTL4_OP_COPY_TEXTURE_TO_TEXTURE; break; }
-                                int su = barrier_narrow ? deck_mtl4_hcache_tex_unaliased(slot, sh) : 0;
-                                int du = barrier_narrow ? deck_mtl4_hcache_tex_unaliased(slot, dh) : 0;
-                                DECK_MTL4_WMT_BLIT_PREP(sh, su, dh, du);
+                                int su = 0, du = 0;
+                                if (blit_fast_skip) {
+                                    if (pending_for_blit & DECK_MTL4_STAGE_DISPATCH) {
+                                        deck_mtl4_encoder_barrier(cenc, 1, DECK_MTL4_STAGE_DISPATCH | DECK_MTL4_STAGE_BLIT,
+                                                                  DECK_MTL4_STAGE_BLIT, DECK_MTL4_VIS_DEVICE);
+                                        loc_intra_barriers++;
+                                        pending_for_blit = DECK_MTL4_STAGE_NONE;
+                                    }
+                                } else {
+                                    su = barrier_narrow ? deck_mtl4_hcache_tex_unaliased(q, slot, sh) : 0;
+                                    du = barrier_narrow ? deck_mtl4_hcache_tex_unaliased(q, slot, dh) : 0;
+                                    DECK_MTL4_WMT_BLIT_PREP(sh, su, dh, du);
+                                }
                                 DECK_MTL4_UNRETAINED id<MTLTexture> st = DECK_MTL4_HANDLE_OBJ(sh);
                                 DECK_MTL4_UNRETAINED id<MTLTexture> dt = DECK_MTL4_HANDLE_OBJ(dh);
                                 DECK_MTL4_WMT_AUTO_RES(st);
@@ -8714,7 +9457,7 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                      destinationSlice:(NSUInteger)s->dst_slice
                                      destinationLevel:(NSUInteger)s->dst_level
                                     destinationOrigin:MTLOriginMake((NSUInteger)s->dst_origin.x, (NSUInteger)s->dst_origin.y, (NSUInteger)s->dst_origin.z)];
-                                deck_mtl4_bt_record(&bt, sh, su, dh, du);
+                                if (!blit_fast_skip) deck_mtl4_bt_record(&bt, sh, su, dh, du);
                                 loc_copies++;
                                 break;
                             }
@@ -8722,12 +9465,22 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                 const struct wmtcmd_blit_generate_mipmaps *s = (const struct wmtcmd_blit_generate_mipmaps *)c;
                                 uint64_t th = (uint64_t)s->texture;
                                 if (__builtin_expect(!th, 0)) { failed = DECK_MTL4_FB_INVALID_RESOURCE; bad_op = DECK_MTL4_OP_GENERATE_MIPMAPS; break; }
-                                int tu = barrier_narrow ? deck_mtl4_hcache_tex_unaliased(slot, th) : 0;
-                                DECK_MTL4_WMT_BLIT_PREP(th, tu, th, tu);
+                                int tu = 0;
+                                if (blit_fast_skip) {
+                                    if (pending_for_blit & DECK_MTL4_STAGE_DISPATCH) {
+                                        deck_mtl4_encoder_barrier(cenc, 1, DECK_MTL4_STAGE_DISPATCH | DECK_MTL4_STAGE_BLIT,
+                                                                  DECK_MTL4_STAGE_BLIT, DECK_MTL4_VIS_DEVICE);
+                                        loc_intra_barriers++;
+                                        pending_for_blit = DECK_MTL4_STAGE_NONE;
+                                    }
+                                } else {
+                                    tu = barrier_narrow ? deck_mtl4_hcache_tex_unaliased(q, slot, th) : 0;
+                                    DECK_MTL4_WMT_BLIT_PREP(th, tu, th, tu);
+                                }
                                 DECK_MTL4_UNRETAINED id<MTLTexture> tx = DECK_MTL4_HANDLE_OBJ(th);
                                 DECK_MTL4_WMT_AUTO_RES(tx);
                                 [cenc generateMipmapsForTexture:tx];
-                                deck_mtl4_bt_record(&bt, th, tu, th, tu);
+                                if (!blit_fast_skip) deck_mtl4_bt_record(&bt, th, tu, th, tu);
                                 loc_copies++;
                                 break;
                             }
@@ -8735,12 +9488,22 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                 const struct wmtcmd_blit_fillbuffer *s = (const struct wmtcmd_blit_fillbuffer *)c;
                                 uint64_t bh = (uint64_t)s->buffer;
                                 if (__builtin_expect(!bh || !s->length, 0)) { failed = DECK_MTL4_FB_INVALID_RESOURCE; bad_op = DECK_MTL4_OP_FILL_BUFFER; break; }
-                                int bu = barrier_narrow ? deck_mtl4_hcache_buf_unaliased(slot, bh) : 0;
-                                DECK_MTL4_WMT_BLIT_PREP(0, 1, bh, bu);
+                                int bu = 0;
+                                if (blit_fast_skip) {
+                                    if (pending_for_blit & DECK_MTL4_STAGE_DISPATCH) {
+                                        deck_mtl4_encoder_barrier(cenc, 1, DECK_MTL4_STAGE_DISPATCH | DECK_MTL4_STAGE_BLIT,
+                                                                  DECK_MTL4_STAGE_BLIT, DECK_MTL4_VIS_DEVICE);
+                                        loc_intra_barriers++;
+                                        pending_for_blit = DECK_MTL4_STAGE_NONE;
+                                    }
+                                } else {
+                                    bu = barrier_narrow ? deck_mtl4_hcache_buf_unaliased(q, slot, bh) : 0;
+                                    DECK_MTL4_WMT_BLIT_PREP(0, 1, bh, bu);
+                                }
                                 DECK_MTL4_UNRETAINED id<MTLBuffer> b = DECK_MTL4_HANDLE_OBJ(bh);
                                 DECK_MTL4_WMT_AUTO_RES(b);
                                 [cenc fillBuffer:b range:NSMakeRange((NSUInteger)s->offset, (NSUInteger)s->length) value:(uint8_t)s->value];
-                                deck_mtl4_bt_record(&bt, 0, 1, bh, bu);
+                                if (!blit_fast_skip) deck_mtl4_bt_record(&bt, 0, 1, bh, bu);
                                 loc_copies++;
                                 break;
                             }
@@ -8748,12 +9511,22 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                                 const struct wmtcmd_blit_optimize_contents *s = (const struct wmtcmd_blit_optimize_contents *)c;
                                 uint64_t th = (uint64_t)s->texture;
                                 if (__builtin_expect(!th, 0)) { failed = DECK_MTL4_FB_INVALID_RESOURCE; bad_op = DECK_MTL4_OP_OPTIMIZE_TEXTURE; break; }
-                                int tu = barrier_narrow ? deck_mtl4_hcache_tex_unaliased(slot, th) : 0;
-                                DECK_MTL4_WMT_BLIT_PREP(th, tu, th, tu);
+                                int tu = 0;
+                                if (blit_fast_skip) {
+                                    if (pending_for_blit & DECK_MTL4_STAGE_DISPATCH) {
+                                        deck_mtl4_encoder_barrier(cenc, 1, DECK_MTL4_STAGE_DISPATCH | DECK_MTL4_STAGE_BLIT,
+                                                                  DECK_MTL4_STAGE_BLIT, DECK_MTL4_VIS_DEVICE);
+                                        loc_intra_barriers++;
+                                        pending_for_blit = DECK_MTL4_STAGE_NONE;
+                                    }
+                                } else {
+                                    tu = barrier_narrow ? deck_mtl4_hcache_tex_unaliased(q, slot, th) : 0;
+                                    DECK_MTL4_WMT_BLIT_PREP(th, tu, th, tu);
+                                }
                                 DECK_MTL4_UNRETAINED id<MTLTexture> tx = DECK_MTL4_HANDLE_OBJ(th);
                                 DECK_MTL4_WMT_AUTO_RES(tx);
                                 [cenc optimizeContentsForGPUAccess:tx slice:s->slice level:s->level];
-                                deck_mtl4_bt_record(&bt, th, tu, th, tu);
+                                if (!blit_fast_skip) deck_mtl4_bt_record(&bt, th, tu, th, tu);
                                 loc_copies++;
                                 break;
                             }
@@ -8828,21 +9601,142 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                     post_queue_barrier_stages = DECK_MTL4_STAGE_ALL;
                     prev_stages = DECK_MTL4_STAGE_ALL;
                     batch_stages = DECK_MTL4_STAGE_ALL;
+                    continue;
 #else
                     failed = DECK_MTL4_FB_UNSUPPORTED_OP;
                     bad_op = seg->kind;
                     break;
 #endif
                 }
+
+                if (seg->kind == DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP) {
+                    const DeckMTL4WmtTimestampSeg *ts = (const DeckMTL4WmtTimestampSeg *)(uintptr_t)seg->cmd_head_ptr;
+                    if (is_prepare) pthread_mutex_lock(&q->lock);
+                    id<MTL4CounterHeap> heap = deck_mtl4_ensure_ts_heap_locked(q);
+                    if (is_prepare) pthread_mutex_unlock(&q->lock);
+                    if (!heap) { failed = DECK_MTL4_FB_UNSUPPORTED_OP; bad_op = DECK_MTL4_OP_WRITE_TIMESTAMP; break; }
+                    /* Close open cenc and write at command-buffer level so back-to-back
+                     * EndQuery(TIMESTAMP) calls are never dropped by MTL4ComputeCommandEncoder. */
+                    if (cenc) {
+                        deck_mtl4_queue_barrier(cenc, 1, DECK_MTL4_STAGE_DISPATCH | DECK_MTL4_STAGE_BLIT,
+                                                DECK_MTL4_STAGE_BLIT, DECK_MTL4_VIS_DEVICE);
+                        loc_queue_barriers++;
+                        DECK_MTL4_WMT_RECORD_CENC_COVERAGE();
+                        [cenc endEncoding];
+                        cenc = nil;
+                        cur_cpso = 0;
+                        pending_for_dispatch = DECK_MTL4_STAGE_NONE;
+                        pending_for_blit = DECK_MTL4_STAGE_NONE;
+                        deferred_explicit_barrier = 0;
+                        cs_had_dispatch = 0;
+                        deck_mtl4_bt_reset(&bt);
+                    }
+                    uint32_t heap_idx = slot_idx * DECK_MTL4_TS_SLOTS_PER_BATCH + ts->local_idx;
+                    [cb writeTimestampIntoHeap:heap atIndex:(NSUInteger)heap_idx];
+                    continue;
+                }
+
+                if (seg->kind == DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS) {
+                    const DeckMTL4WmtResolveTsSeg *rt = (const DeckMTL4WmtResolveTsSeg *)(uintptr_t)seg->cmd_head_ptr;
+                    const int scale_ns = (rt->flags & DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS) != 0;
+                    if (is_prepare) pthread_mutex_lock(&q->lock);
+                    id<MTL4CounterHeap> heap = deck_mtl4_ensure_ts_heap_locked(q);
+                    uint32_t entry_sz = q->ts_entry_size;
+                    uint64_t ts_freq = q->ts_frequency;
+                    id<MTLComputePipelineState> scale_pso = (heap && scale_ns && ts_freq != 1000000000ull)
+                        ? deck_mtl4_ensure_ts_scale_pso_locked(q) : nil;
+                    if (is_prepare) pthread_mutex_unlock(&q->lock);
+                    if (!heap) { failed = DECK_MTL4_FB_UNSUPPORTED_OP; bad_op = DECK_MTL4_OP_RESOLVE_TIMESTAMPS; break; }
+                    if (!entry_sz) entry_sz = (uint32_t)sizeof(uint64_t);
+                    if (scale_ns && (entry_sz != (uint32_t)sizeof(uint64_t) || (ts_freq != 1000000000ull && !scale_pso))) {
+                        failed = DECK_MTL4_FB_UNSUPPORTED_OP; bad_op = DECK_MTL4_OP_RESOLVE_TIMESTAMPS; break;
+                    }
+                    uint64_t need_bytes = (uint64_t)rt->count * (uint64_t)entry_sz;
+                    uint64_t buf_len = 0;
+                    uint64_t buf_gpu = deck_mtl4_hcache_buf_addr_len(q, slot, rt->dst_buffer, &buf_len);
+                    if (__builtin_expect(!buf_gpu || rt->dst_offset > buf_len || need_bytes > buf_len - rt->dst_offset, 0)) {
+                        failed = DECK_MTL4_FB_INVALID_ARGS; bad_op = DECK_MTL4_OP_RESOLVE_TIMESTAMPS; break;
+                    }
+                    uint64_t params_gpu = 0;
+                    const int do_scale = (scale_ns && ts_freq != 1000000000ull);
+                    if (do_scale) {
+                        DeckMTL4TsScaleParams sp = { ts_freq, rt->count, 0u };
+                        if (__builtin_expect(!deck_mtl4_slot_alloc_inline(slot, &sp, (uint32_t)sizeof(sp), &params_gpu), 0)) {
+                            if (!retried_scratch && slot->scratch_cap < DECK_MTL4_SCRATCH_MAX)
+                                need_scratch_grow = 1;
+                            else { failed = DECK_MTL4_FB_SCRATCH_OVERFLOW; bad_op = DECK_MTL4_OP_RESOLVE_TIMESTAMPS; }
+                            break;
+                        }
+                    }
+                    if (cenc) {
+                        deck_mtl4_queue_barrier(cenc, 1, DECK_MTL4_STAGE_DISPATCH | DECK_MTL4_STAGE_BLIT,
+                                                DECK_MTL4_STAGE_BLIT, DECK_MTL4_VIS_DEVICE);
+                        loc_queue_barriers++;
+                        DECK_MTL4_WMT_RECORD_CENC_COVERAGE();
+                        [cenc endEncoding];
+                        cenc = nil;
+                        cur_cpso = 0;
+                        pending_for_dispatch = DECK_MTL4_STAGE_NONE;
+                        pending_for_blit = DECK_MTL4_STAGE_NONE;
+                        deferred_explicit_barrier = 0;
+                        cs_had_dispatch = 0;
+                        deck_mtl4_bt_reset(&bt);
+                    }
+                    DECK_MTL4_WMT_AUTO_RES(DECK_MTL4_HANDLE_OBJ(rt->dst_buffer));
+                    if (is_prepare) pthread_mutex_lock(&q->lock);
+                    deck_mtl4_flush_residency_locked(q);
+                    if (is_prepare) pthread_mutex_unlock(&q->lock);
+                    uint32_t heap_start = slot_idx * DECK_MTL4_TS_SLOTS_PER_BATCH + rt->start_local;
+                    [cb resolveCounterHeap:heap
+                                 withRange:NSMakeRange((NSUInteger)heap_start, (NSUInteger)rt->count)
+                                intoBuffer:MTL4BufferRangeMake((MTLGPUAddress)(buf_gpu + rt->dst_offset), need_bytes)
+                                 waitFence:nil
+                               updateFence:nil];
+                    if (do_scale) {
+                        id<MTL4ComputeCommandEncoder> scenc = [cb computeCommandEncoder];
+                        if (__builtin_expect(!scenc, 0)) { failed = DECK_MTL4_FB_ENCODER_FAILED; bad_op = DECK_MTL4_OP_RESOLVE_TIMESTAMPS; break; }
+                        deck_mtl4_cache_cenc_imps(q, scenc);
+                        loc_compute_enc++;
+                        deck_mtl4_queue_barrier(scenc, 0, DECK_MTL4_STAGE_BLIT, DECK_MTL4_STAGE_DISPATCH, DECK_MTL4_VIS_DEVICE);
+                        loc_queue_barriers++;
+                        fnArgAddr(ct, selArgAddr, (MTLGPUAddress)(buf_gpu + rt->dst_offset), 0u);
+                        fnArgAddr(ct, selArgAddr, (MTLGPUAddress)params_gpu, 1u);
+                        [scenc setArgumentTable:ct];
+                        q->imp.fn_cenc_pso(scenc, q->imp.sel_cenc_pso, scale_pso);
+                        NSUInteger tgw = (NSUInteger)(rt->count < 64u ? rt->count : 64u);
+                        NSUInteger max_tg = [scale_pso maxTotalThreadsPerThreadgroup];
+                        if (tgw > max_tg) tgw = max_tg;
+                        if (!tgw) tgw = 1u;
+                        [scenc dispatchThreads:MTLSizeMake((NSUInteger)rt->count, 1, 1)
+                         threadsPerThreadgroup:MTLSizeMake(tgw, 1, 1)];
+                        [scenc endEncoding];
+                        if (buf_addr_v[DECK_MTL4_SHADER_COMPUTE] & 1u)
+                            fnArgAddr(ct, selArgAddr, (MTLGPUAddress)arg_addrs[DECK_MTL4_SHADER_COMPUTE][0], 0u);
+                        if (buf_addr_v[DECK_MTL4_SHADER_COMPUTE] & 2u)
+                            fnArgAddr(ct, selArgAddr, (MTLGPUAddress)arg_addrs[DECK_MTL4_SHADER_COMPUTE][1], 1u);
+                        loc_disps++;
+                        post_queue_barrier_stages |= DECK_MTL4_STAGE_BLIT | DECK_MTL4_STAGE_DISPATCH;
+                        prev_stages |= DECK_MTL4_STAGE_BLIT | DECK_MTL4_STAGE_DISPATCH;
+                        batch_stages |= DECK_MTL4_STAGE_BLIT | DECK_MTL4_STAGE_DISPATCH;
+                    } else {
+                        post_queue_barrier_stages |= DECK_MTL4_STAGE_BLIT;
+                        prev_stages |= DECK_MTL4_STAGE_BLIT;
+                        batch_stages |= DECK_MTL4_STAGE_BLIT;
+                    }
+                    continue;
+                }
             }
 #undef DECK_MTL4_WMT_BLIT_PREP
 #undef DECK_MTL4_WMT_ENSURE_OBJ_MESH
 #undef DECK_MTL4_WMT_AUTO_RES
+#undef DECK_MTL4_WMT_AUTO_RES_DO
 
             if (renc) { [renc endEncoding]; renc = nil; }
             if (cenc) { DECK_MTL4_WMT_RECORD_CENC_COVERAGE(); [cenc endEncoding]; cenc = nil; }
 #undef DECK_MTL4_WMT_RECORD_CENC_COVERAGE
+            if (__builtin_expect(f0_trace, 0)) t_end_enc = deck_mtl4_now_ns();
             if (cb_open) { [cb endCommandBuffer]; cb_open = 0; }
+            if (__builtin_expect(f0_trace, 0)) t_end_cb = deck_mtl4_now_ns();
 
             if (need_scratch_grow) {
                 [alloc reset];
@@ -8904,6 +9798,10 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                 q->stats.intra_encoder_barriers     += loc_intra_barriers;
                 q->stats.queue_barriers             += loc_queue_barriers;
 
+                if (__builtin_expect(f0_trace, 0)) {
+                    deck_mtl4_flush_residency_locked(q);
+                    t_res_commit = deck_mtl4_now_ns();
+                }
                 if (req->wait_event_handle && req->wait_value)
                     [m4q waitForEvent:DECK_MTL4_HANDLE_OBJ(req->wait_event_handle) value:req->wait_value];
                 id<MTL4CommandBuffer> cb_arr[1] = { cb };
@@ -8919,9 +9817,31 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
                 q->next_slot++;
                 if (req->signal_event_handle && req->signal_value)
                     [m4q signalEvent:DECK_MTL4_HANDLE_OBJ(req->signal_event_handle) value:req->signal_value];
+                if (__builtin_expect(f0_trace, 0)) {
+                    t_commit = deck_mtl4_now_ns();
+                    uint32_t bnum = q->f0_trace_emitted++;
+                    double acq_us  = (double)(t_acq - t_cpu0) / 1e3;
+                    double beg_us  = (double)(t_begin_cb - t_acq) / 1e3;
+                    double fenc_us = (t_first_enc && t_pre_fenc) ? (double)(t_first_enc - t_pre_fenc) / 1e3 : 0.0;
+                    double imp_us  = (t_first_enc && t_first_imp) ? (double)(t_first_imp - t_first_enc) / 1e3 : 0.0;
+                    double enc_us  = (double)(t_end_enc - t_begin_cb) / 1e3 - fenc_us - imp_us;
+                    double ecb_us  = (double)(t_end_cb - t_end_enc) / 1e3;
+                    double rcom_us = (double)(t_res_commit - t_end_cb) / 1e3;
+                    double com_us  = (double)(t_commit - t_res_commit) / 1e3;
+                    double tot_us  = (double)(t_commit - t_cpu0) / 1e3;
+                    fprintf(stderr,
+                            "[mtl4-f0-trace] path=wmt-direct batch=%u slot=%u reuse=%llu acq=%.1fus begin_cb=%.1fus "
+                            "first_enc=%.1fus cache_imps=%.1fus encode=%.1fus end_cb=%.1fus res_commit=%.1fus "
+                            "commit=%.1fus total=%.1fus alloc_kb=%llu draws=%llu disps=%llu copies=%llu binds=%llu\n",
+                            bnum, slot_idx, (unsigned long long)slot->reuse_count,
+                            acq_us, beg_us, fenc_us, imp_us, enc_us, ecb_us, rcom_us, com_us, tot_us,
+                            (unsigned long long)((uint64_t)[alloc allocatedSize] >> 10),
+                            (unsigned long long)loc_draws, (unsigned long long)loc_disps,
+                            (unsigned long long)loc_copies, (unsigned long long)loc_binds);
+                }
                 q->stats.batches_submitted++;
                 {
-                    int has_real_work = (loc_draws > 0 || loc_disps > 0 || loc_copies > 0);
+                    int has_real_work = (loc_draws > 0 || loc_disps > 0 || loc_copies > 0 || batch_stages != DECK_MTL4_STAGE_NONE);
                     deck_mtl4_update_last_end_stages_locked(q, covered_prior_q, batch_stages, has_real_work);
                 }
             } else {
@@ -9049,7 +9969,8 @@ static int deck_mtl4_execute_wmt_batch_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchRe
                 uint32_t before = DECK_MTL4_STAGE_NONE;
                 for (uint32_t j = i + 1u; j < req->segment_count; j++) {
                     if (segs[j].kind == DECK_MTL4_WMT_SEG_COMPUTE) { before = DECK_MTL4_STAGE_DISPATCH; break; }
-                    if (segs[j].kind == DECK_MTL4_WMT_SEG_BLIT)    { before = DECK_MTL4_STAGE_BLIT; break; }
+                    if (segs[j].kind == DECK_MTL4_WMT_SEG_BLIT ||
+                        segs[j].kind == DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS) { before = DECK_MTL4_STAGE_BLIT; break; }
                     if (segs[j].kind == DECK_MTL4_WMT_SEG_RENDER)  { before = DECK_MTL4_STAGE_DISPATCH | DECK_MTL4_STAGE_BLIT; break; }
                 }
                 if (!before || deferred_explicit_barrier)
@@ -9274,6 +10195,56 @@ static int deck_mtl4_execute_wmt_batch_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchRe
             fail_reason = DECK_MTL4_FB_UNSUPPORTED_OP;
             break;
 #endif
+        } else if (seg->kind == DECK_MTL4_WMT_SEG_WRITE_TIMESTAMP) {
+            const DeckMTL4WmtTimestampSeg *ts = (const DeckMTL4WmtTimestampSeg *)(uintptr_t)seg->cmd_head_ptr;
+            if (seg->render_pass_ptr != 0 || !ts || ts->local_idx >= DECK_MTL4_TS_SLOTS_PER_BATCH) {
+                bad_op = DECK_MTL4_OP_WRITE_TIMESTAMP;
+                fail_reason = DECK_MTL4_FB_INVALID_ARGS;
+                break;
+            }
+            if (cs_open) {
+                deck_mtl4_bb_append(&bb, DECK_MTL4_OP_END_COMPUTE_PASS, sizeof(DeckMTL4CmdEndPass));
+                cs_open = 0;
+                cs_had_work = 0;
+                pending_for_dispatch = DECK_MTL4_STAGE_NONE;
+                pending_for_blit = DECK_MTL4_STAGE_NONE;
+                deferred_explicit_barrier = 0;
+                deck_mtl4_bt_reset(&bt);
+            }
+            DeckMTL4CmdWriteTimestamp *d = (DeckMTL4CmdWriteTimestamp *)deck_mtl4_bb_append(&bb, DECK_MTL4_OP_WRITE_TIMESTAMP, sizeof(*d));
+            if (!d) { fail_reason = DECK_MTL4_FB_SCRATCH_OVERFLOW; break; }
+            d->hdr.flags = DECK_MTL4_TS_HDR_FLAG_SLOT_REL;
+            d->index = ts->local_idx;
+            d->granularity = ts->granularity;
+            d->after_stage = 0;
+        } else if (seg->kind == DECK_MTL4_WMT_SEG_RESOLVE_TIMESTAMPS) {
+            const DeckMTL4WmtResolveTsSeg *rt = (const DeckMTL4WmtResolveTsSeg *)(uintptr_t)seg->cmd_head_ptr;
+            if (seg->render_pass_ptr != 0 || !rt || !rt->dst_buffer || !rt->count ||
+                rt->start_local >= DECK_MTL4_TS_SLOTS_PER_BATCH ||
+                rt->count > DECK_MTL4_TS_SLOTS_PER_BATCH - rt->start_local ||
+                (rt->dst_offset & 7u) != 0 ||
+                (rt->flags & ~DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS) != 0) {
+                bad_op = DECK_MTL4_OP_RESOLVE_TIMESTAMPS;
+                fail_reason = DECK_MTL4_FB_INVALID_ARGS;
+                break;
+            }
+            if (cs_open) {
+                deck_mtl4_bb_append(&bb, DECK_MTL4_OP_END_COMPUTE_PASS, sizeof(DeckMTL4CmdEndPass));
+                cs_open = 0;
+                cs_had_work = 0;
+                pending_for_dispatch = DECK_MTL4_STAGE_NONE;
+                pending_for_blit = DECK_MTL4_STAGE_NONE;
+                deferred_explicit_barrier = 0;
+                deck_mtl4_bt_reset(&bt);
+            }
+            DeckMTL4CmdResolveTimestamps *d = (DeckMTL4CmdResolveTimestamps *)deck_mtl4_bb_append(&bb, DECK_MTL4_OP_RESOLVE_TIMESTAMPS, sizeof(*d));
+            if (!d) { fail_reason = DECK_MTL4_FB_SCRATCH_OVERFLOW; break; }
+            d->hdr.flags = (uint16_t)(DECK_MTL4_TS_HDR_FLAG_SLOT_REL | (rt->flags & DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS));
+            d->dst_buffer = rt->dst_buffer;
+            d->dst_offset = rt->dst_offset;
+            d->start_index = rt->start_local;
+            d->count = rt->count;
+            prev_stages |= DECK_MTL4_STAGE_BLIT | ((rt->flags & DECK_MTL4_TS_RESOLVE_FLAG_SCALE_NS) ? DECK_MTL4_STAGE_DISPATCH : 0u);
         } else {
             bad_op = seg->kind;
             fail_reason = DECK_MTL4_FB_UNSUPPORTED_OP;
