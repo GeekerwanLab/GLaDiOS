@@ -183,22 +183,42 @@ enum DeckWineFonts {
         try prepareTextFields(prefix)
     }
 
+    private static let fontExtensions = ["ttf", "otf", "ttc"]
+
+    static func installedFont(in names: [String], key: String, ext: String) -> (brand: String, filename: String)? {
+        let old = "ideck-\(key)."
+        let current = "gladios-\(key)."
+        let candidates = Set(fontExtensions.flatMap { [old + $0, current + $0] })
+        var matches = [String: String]()
+        for name in names {
+            let lower = name.lowercased()
+            guard candidates.contains(lower) else { continue }
+            matches[lower] = min(matches[lower] ?? name, name)
+        }
+        // Prefer the requested extension, then use a fixed order. iDeck wins ties.
+        let order = [ext] + fontExtensions.filter { $0 != ext }
+        for suffix in order {
+            if let name = matches[old + suffix] { return ("iDeck", name) }
+            if let name = matches[current + suffix] { return ("GLaDiOS", name) }
+        }
+        return nil
+    }
+
     /// Never install into the system, and never copy the file under a name
     /// supplied by the picker. Re-import of identical bytes is idempotent.
     static func add(prefix: URL, from source: URL) throws -> Face {
         let ext = source.pathExtension.lowercased()
-        guard source.isFileURL, ["ttf","ttc","otf"].contains(ext) else { throw invalid }
+        guard source.isFileURL, fontExtensions.contains(ext) else { throw invalid }
         let body = try data(source, limit: maxFile)
         let face = try inspect(body)
         let key = SHA256.hash(data: body).prefix(16).map { String(format: "%02x", $0) }.joined()
         let fonts = try folder(prefix)
         let names = try FileManager.default.contentsOfDirectory(atPath: fonts.path)
-        let suffix = "-" + key + "." + ext
-        let old = names.contains { $0.caseInsensitiveCompare("iDeck" + suffix) == .orderedSame }
-        let brand = old ? "iDeck" : "GLaDiOS"
-        let filename = brand + suffix
+        let installed = installedFont(in: names, key: key, ext: ext)
+        let brand = installed?.brand ?? "GLaDiOS"
+        let filename = installed?.filename ?? "\(brand)-\(key).\(ext)"
         let url = fonts.appendingPathComponent(filename)
-        let exists = names.contains { $0.caseInsensitiveCompare(filename) == .orderedSame }
+        let exists = installed != nil
         if exists {
             guard try data(url, limit: maxFile) == body else { throw damaged }
         } else {

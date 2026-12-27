@@ -115,6 +115,26 @@ enum BCDFormat {
         precondition(Win.link(linked, filename: "cjk.otf") == nil)
         precondition(Win.link("hex(7):de,ad", filename: "cjk.otf") == nil)
         if (try? Win.inspect(Data("not an OTF file".utf8))) != nil { fatalError("accepted a bad font") }
+
+        let key = String(repeating: "ab", count: 16)
+        let current = "GLaDiOS-\(key).ttf"
+        let previous = "iDeck-\(key).ttf"
+        for brand in ["GLaDiOS", "iDeck"] {
+            for suffix in ["ttf", "otf", "TTC"] {
+                let name = "\(brand)-\(key).\(suffix)"
+                let match = Win.installedFont(in: [name], key: key, ext: "otf")
+                precondition(match?.brand == brand && match?.filename == name)
+            }
+        }
+        let other = "iDeck-\(key).otf"
+        for names in [[other, current], [current, other]] {
+            precondition(Win.installedFont(in: names, key: key, ext: "ttf")?.filename == current)
+            precondition(Win.installedFont(in: names + [previous], key: key, ext: "ttf")?.filename == previous)
+            precondition(Win.installedFont(in: names, key: key, ext: "ttc")?.filename == current)
+        }
+        let ignored = [current + ".bak", "iDeck-\(key).woff", "GLaDiOS-\(String(repeating: "cd", count: 16)).ttf"]
+        precondition(Win.installedFont(in: ignored, key: key, ext: "ttf") == nil)
+
         guard CommandLine.arguments.count >= 2 else { return }
         let template = URL(fileURLWithPath: CommandLine.arguments[1])
         let system = try Data(contentsOf: template.appendingPathComponent("system.reg"))
