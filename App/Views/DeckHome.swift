@@ -12,6 +12,12 @@ struct DeckHome: View {
         hub.carousel.first { $0.id == nav.spotlight } ?? hub.carousel.first
     }
     var body: some View {
+        content.onChange(of:focus.layerOpen,initial:true) { _,open in
+            if !open { restoreCardFocus() }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         if let current = pick {
             ScrollViewReader { page in
                 ScrollView(.vertical) {
@@ -52,6 +58,24 @@ struct DeckHome: View {
             }
         } else {
             DeckWelcome().padding(.top,m.headerHeight)
+        }
+    }
+
+    // A dismissed layer restores the old ID. Offscreen cards can still belong
+    // to a lazy rail even when they have no registered action yet.
+    private func restoreCardFocus() {
+        guard focus.controllerActive, focus.ownsRoot("home."), let id=focus.focused else { return }
+        let favorite="home.favorites.", recent="home.recent.", primary="home.continue."
+        guard id.hasPrefix(favorite) || id.hasPrefix(recent) || id.hasPrefix(primary) else { return }
+        guard let current=pick else { focus.focused="home.accounts"; return }
+        if id.hasPrefix(favorite) {
+            guard !hub.favorites.contains(where: { favorite+$0.id == id }) else { return }
+            focus.focused=hub.favorites.first.map { favorite+$0.id } ?? "home.library"
+        } else if id.hasPrefix(recent) {
+            guard !hub.carousel.contains(where: { recent+$0.id == id }) else { return }
+            focus.focused=recent+current.id
+        } else if id != primary+current.id {
+            focus.focused=primary+current.id
         }
     }
 
@@ -139,6 +163,7 @@ private struct DeckHero: View {
                         menu?.showCard(game.id)
                     }.deckControlGroup().bcdFocusable("home.more",cornerRadius:22) { menu?.showCard(game.id) }
                 }
+                .id(item.id)
             }
             .padding(.top,m.compact ? 4 : 9)
             if let id = game.deckSteamID, DeckLaunchProfile.supported(id) {
@@ -265,7 +290,7 @@ private struct DeckRail: View {
             switch direction {
             case .left,.right:
                 let index=max(0,min(keys.count-1,current + (direction == .left ? -1 : 1)))
-                focus.focused=keys[index]
+                if index != current { focus.focused=keys[index] }
                 return true
             default: return false
             }
