@@ -79,9 +79,12 @@ final class DeckMacStream: @unchecked Sendable {
     }
 
     private final class Pending {
-        let done = DispatchGroup()
-        var error: Int32 = 0
-        init() { done.enter() }
+        // readLock protects membership, ownership and the final result.
+        var readers = 0
+        var owner: DispatchGroup?
+        var result: Int32?
+        // Only the owner touches the transfer until the last reader leaves.
+        var transfer: (reply: Reply, task: Task<Void, Never>)?
     }
 
     func prepare(report: @Sendable (Progress) async -> Void) async throws {
@@ -157,19 +160,24 @@ final class DeckMacStream: @unchecked Sendable {
         var bytes: Data?
     }
 
-    /// The guest is synchronous. CDN work never hops to the main actor.
-    /// Only this caller may write the archive, even on a late completion.
-    private func receive(_ chunk: DepotManifest.ChunkEntry, seed: Int, deadline: DispatchTime) throws -> Data {
-        guard DispatchTime.now() < deadline else { throw POSIXError(.ETIMEDOUT) }
-        let reply = Reply()
-        let task = Task.detached(priority: .userInitiated) { [download] in
-            reply.bytes = try? await download(chunk, seed)
-            reply.done.signal()
+    /// CDN work never hops to the main actor. Only the synchronous reader
+    /// may write the archive, even on a late completion.
+    private func receive(_ chunk: DepotManifest.ChunkEntry, seed: Int,
+                         ticket: Pending, deadline: DispatchTime) throws -> Data? {
+        guard DispatchTime.now() < deadline else { return nil }
+        let reply: Reply
+        if let transfer = ticket.transfer {
+            reply = transfer.reply
+        } else {
+            reply = Reply()
+            let task = Task.detached(priority: .userInitiated) { [download] in
+                reply.bytes = try? await download(chunk, seed)
+                reply.done.signal()
+            }
+            ticket.transfer = (reply, task)
         }
-        guard reply.done.wait(timeout: deadline) == .success else {
-            task.cancel()
-            throw POSIXError(.ETIMEDOUT)
-        }
+        guard reply.done.wait(timeout: deadline) == .success else { return nil }
+        ticket.transfer = nil
         guard let data = reply.bytes else { throw POSIXError(.EIO) }
         return data
     }
@@ -197,31 +205,57 @@ final class DeckMacStream: @unchecked Sendable {
             readLock.unlock()
             return 0
         }
+        let ticket: Pending
         if let previous = pending[key] {
-            readLock.unlock()
-            return previous.done.wait(timeout: deadline) == .success ? previous.error : ETIMEDOUT
+            ticket = previous
+        } else {
+            ticket = Pending()
+            pending[key] = ticket
         }
-        let ticket = Pending()
-        pending[key] = ticket
+        ticket.readers += 1
+        var report: Int32?
+        defer {
+            ticket.readers -= 1
+            let abandoned = ticket.readers == 0 && ticket.result == nil
+            if abandoned { pending[key] = nil }
+            readLock.unlock()
+            if abandoned, let transfer = ticket.transfer {
+                transfer.task.cancel()
+                permits.signal()
+            }
+            if let report { SteamLog.event("[ideck-packs] errno=\(report)") }
+        }
+
+        // A timeout belongs to the caller. One remaining reader takes over
+        // the same transfer and permit, using its original absolute deadline.
+        while let owner = ticket.owner {
+            readLock.unlock()
+            let waited = owner.wait(timeout: deadline)
+            readLock.lock()
+            guard waited == .success else { return ETIMEDOUT }
+            if let result = ticket.result { return result }
+            guard DispatchTime.now() < deadline else { return ETIMEDOUT }
+        }
+        let owner = DispatchGroup()
+        owner.enter()
+        ticket.owner = owner
         readLock.unlock()
 
-        let error: Int32
-        if permits.wait(timeout: deadline) == .success {
-            error = autoreleasepool { fill(archive.fd, chunk: archive.chunks[part], seed: part, deadline: deadline) }
-            permits.signal()
-        } else {
-            error = ETIMEDOUT
+        let result = autoreleasepool {
+            fill(archive.fd, chunk: archive.chunks[part], seed: part, ticket: ticket, deadline: deadline)
         }
 
         readLock.lock()
-        let report = error != 0 && error != lastError
+        let error = result ?? ETIMEDOUT
+        if error != 0 && error != lastError { report = error }
         lastError = error
-        if error == 0 { archive.verified[part] = true }
-        ticket.error = error
-        pending[key] = nil
-        readLock.unlock()
-        ticket.done.leave()
-        if report { SteamLog.event("[ideck-packs] errno=\(error)") }
+        if let result {
+            if result == 0 { archive.verified[part] = true }
+            ticket.result = result
+            pending[key] = nil
+        }
+        ticket.owner = nil
+        owner.leave()
         return error
     }
 
@@ -248,11 +282,17 @@ final class DeckMacStream: @unchecked Sendable {
                                   availableBlocks: UInt64(clamping: fs.f_bavail))
     }
 
-    private func fill(_ fd: Int32, chunk: DepotManifest.ChunkEntry, seed: Int, deadline: DispatchTime) -> Int32 {
+    // nil means only this reader ran out of time. I/O errors are shared.
+    private func fill(_ fd: Int32, chunk: DepotManifest.ChunkEntry, seed: Int,
+                      ticket: Pending, deadline: DispatchTime) -> Int32? {
+        guard ticket.transfer != nil || permits.wait(timeout: deadline) == .success else { return nil }
+        defer { if ticket.transfer == nil { permits.signal() } }
         do {
-            if try Self.cached(fd, chunk) { return 0 }
-            guard Self.space(fd, chunk) else { return ENOSPC }
-            let data = try receive(chunk, seed: seed, deadline: deadline)
+            if ticket.transfer == nil {
+                if try Self.cached(fd, chunk) { return 0 }
+                guard Self.space(fd, chunk) else { return ENOSPC }
+            }
+            guard let data = try receive(chunk, seed: seed, ticket: ticket, deadline: deadline) else { return nil }
             return store(data, in: fd, chunk: chunk)
         } catch let error as POSIXError {
             return error.code.rawValue
