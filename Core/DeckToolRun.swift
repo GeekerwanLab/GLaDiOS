@@ -135,11 +135,13 @@ struct DeckToolResult: Equatable, Sendable {
 
     var finished: Bool { [.exited, .failed, .untracked].contains(state) }
 
-    var message: String {
+    var message: String { message(sessionEnded: false) }
+
+    func message(sessionEnded: Bool) -> String {
         let number = code > 65535 ? String(format: "0x%08X", code) : String(code)
         switch state {
         case .running: return "临时程序正在运行"
-        case .children: return "主程序已退出（\(number)），仍在等待子进程。"
+        case .children where !sessionEnded: return "主程序已退出（\(number)），仍在等待子进程。"
         case .failed:
             let reason: String
             switch code {
@@ -152,7 +154,7 @@ struct DeckToolResult: Equatable, Sendable {
             default: reason = "请检查程序依赖和工作目录。"
             }
             return "临时程序启动失败（\(number)）。" + reason
-        case .exited, .untracked:
+        case .children, .exited, .untracked:
             let suffix: String
             switch code {
             case 0: suffix = "请核对安装器的结果。"
@@ -162,7 +164,7 @@ struct DeckToolResult: Equatable, Sendable {
             case 0xc0000135, 0xc000007b: suffix = "请检查运行库、程序位数和安装包是否完整。"
             default: suffix = "请核对安装器要求和运行库。"
             }
-            return "主程序退出码 \(number)。" + suffix + (state == .untracked ? "未能跟踪全部子进程。" : "")
+            return "主程序退出码 \(number)。" + suffix + (state == .exited ? "" : "未能跟踪全部子进程。")
         }
     }
 }

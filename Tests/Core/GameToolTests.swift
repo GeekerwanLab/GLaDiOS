@@ -79,6 +79,77 @@ final class GameToolTests: XCTestCase {
         XCTAssertEqual(try root.stamp(tool.path),tool.stamp)
     }
 
+    private func writeStatus(_ state: DeckToolResult.State, code: UInt8 = 0, to status: URL) throws {
+        let data = Data("IDT1".utf8) + [UInt8(state.rawValue),0,0,0,code,0,0,0]
+        try data.write(to: status, options: .atomic)
+    }
+
+    private func runningStage() throws -> (stage: DeckToolStage, status: URL, close: URL) {
+        let tool = try image("tool.exe")
+        let run = try DeckToolRun(gameID: "game", root: root, program: tool)
+        let stage = try DeckToolStage(request: run, drive: drive, binary: root.localURL(tool.path))
+        let folder = drive.appendingPathComponent(stage.directory)
+        let status = folder.appendingPathComponent("status")
+        try writeStatus(.running, to: status)
+        return (stage, status, folder.appendingPathComponent("close"))
+    }
+
+    func testCloseLeavesStatusChangeForNextPoll() throws {
+        for state: DeckToolResult.State in [.children, .exited, .failed, .untracked] {
+            let (stage, status, close) = try runningStage()
+            let running = try XCTUnwrap(stage.result())
+            XCTAssertEqual(running.state, .running)
+            try writeStatus(state, code: 5, to: status)
+            XCTAssertFalse(stage.requestClose())
+            XCTAssertFalse(fm.fileExists(atPath: close.path))
+            XCTAssertEqual(stage.last, running, "Close consumed \(state) before the poll")
+            let next = try XCTUnwrap(stage.result())
+            XCTAssertEqual(next.state, state)
+            XCTAssertEqual(next.code, 5)
+            XCTAssertEqual(stage.last, next)
+            XCTAssertEqual(stage.result(), next)
+        }
+    }
+
+    func testCloseKeepsNewestStatusIfFileDisappearsBeforePoll() throws {
+        for state: DeckToolResult.State in [.children, .exited, .failed, .untracked] {
+            let (stage, status, close) = try runningStage()
+            XCTAssertEqual(stage.result()?.state, .running)
+            try writeStatus(state, code: 5, to: status)
+            XCTAssertFalse(stage.requestClose())
+            try fm.removeItem(at: status)
+            XCTAssertFalse(stage.requestClose())
+            XCTAssertFalse(fm.fileExists(atPath: close.path))
+            XCTAssertEqual(stage.last?.state, .running)
+            let next = try XCTUnwrap(stage.result())
+            XCTAssertEqual(next.state, state)
+            XCTAssertEqual(next.code, 5)
+        }
+    }
+
+    func testCloseBeforeFirstPollKeepsClosePromptAndRunningFallback() throws {
+        let (stage, status, close) = try runningStage()
+        XCTAssertNil(stage.last)
+        XCTAssertTrue(stage.requestClose())
+        let running = try XCTUnwrap(stage.last)
+        XCTAssertEqual(running.state, .running)
+        XCTAssertEqual(stage.result(), running)
+        XCTAssertFalse(stage.requestClose())
+        try fm.removeItem(at: close)
+        try fm.removeItem(at: status)
+        XCTAssertTrue(stage.requestClose())
+        XCTAssertEqual(stage.result(), running)
+    }
+
+    func testPollReadsExitIfChildrenFinishAfterCloseTap() throws {
+        let (stage, status, _) = try runningStage()
+        XCTAssertEqual(stage.result()?.state, .running)
+        try writeStatus(.children, to: status)
+        XCTAssertFalse(stage.requestClose())
+        try writeStatus(.exited, to: status)
+        XCTAssertEqual(stage.result()?.state, .exited)
+    }
+
     func testBrokenProgramsAndGuestStatus() throws {
         let item = try image("short.exe")
         let url = try root.localURL(item.path)
