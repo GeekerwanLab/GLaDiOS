@@ -138,6 +138,39 @@ def write_if_changed(src, dest):
         raise
 
 
+def stage_catalog():
+    # Only the main executable compiles the derived input. The canonical table
+    # remains the source for localization, storefront checks and previews.
+    name = 'ConfigCatalog.generated.swift'
+    entries = [key for key in phase['files'] if obj[obj[key]['fileRef']].get('path') == name]
+    if not entries:
+        return
+    entry, = entries
+    ref = obj[entry]['fileRef']
+    parent, = [k for k, v in obj.items() if v['isa'] == 'PBXGroup' and ref in v['children']]
+    if (parent not in group or obj[parent].get('path') != 'Madeira'
+            or any(obj[k].get('sourceTree') != '<group>' for k in (parent, ref))
+            or sum(v.get('fileRef') == ref for v in obj.values()) != 1
+            or sum(entry in v.get('files', ()) for v in obj.values()) != 1):
+        raise ValueError('Unexpected configuration catalog reference')
+
+    original = native / 'app/Madeira' / name
+    if original.resolve() != original:
+        raise ValueError('Unexpected configuration catalog path')
+    text = original.read_bytes().decode('utf-8')
+    batch = runpy.run_path(str(ROOT / 'Tools/Build/option_catalog.py'))['batched_catalog']
+    staged = batch(text)
+    if staged == text:
+        return
+    relative = Path('GLaDiOSGenerated') / name
+    dest = original.parent / relative
+    if dest.resolve() != dest:
+        raise ValueError('Unexpected generated catalog path')
+    write_if_changed(io.BytesIO(staged.encode('utf-8')), dest)
+    obj[ref]['path'] = relative.as_posix()
+
+
+stage_catalog()
 target=native/path
 out=plistlib.dumps(project,fmt=plistlib.FMT_XML)
 for f in inputs:
