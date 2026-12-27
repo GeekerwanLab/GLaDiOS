@@ -106,10 +106,18 @@ final class DeckToolStage {
     }
 
     func summary(quit: Bool) -> String {
+        let status = result()
+        let requested = "已要求结束临时程序。请检查安装是否完成。"
         let prefix: String
-        if let status = result(), status.finished { prefix = status.message }
-        else if quit { prefix = "已要求结束临时程序。请检查安装是否完成。" }
-        else { prefix = "临时程序未返回退出码。请检查安装文件、运行库和剩余空间。" }
+        if let status, status.finished {
+            prefix = status.message
+        } else if let status, status.state == .children {
+            prefix = (quit ? requested + "\n" : "") + status.message(sessionEnded: true)
+        } else if quit {
+            prefix = requested
+        } else {
+            prefix = "临时程序未返回退出码。请检查安装文件、运行库和剩余空间。"
+        }
         return prefix + "\n游戏入口已保留。请完全退出并重新打开 GLaDiOS，再启动游戏。"
     }
 }
