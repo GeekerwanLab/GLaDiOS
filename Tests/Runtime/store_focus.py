@@ -34,6 +34,8 @@ support = Path(__file__).with_name("HomeFocus.swift").read_text().split("struct 
 view = (base / "App/Views/DeckStore.swift").read_text()
 view = view.replace(".textInputAutocapitalization(.never)", "")
 view = view.replace("DeckShopClient.shared.load", "Replies.load")
+view = view.replace(".scrollDismissesKeyboard(.interactively)",
+                    ".background(PullProbe().equatable()).scrollDismissesKeyboard(.interactively)")
 assert "DeckShopClient" not in view
 view = view.replace(span(view, "        .bcdGamePage(", "        #if IDECK_PREVIEW"),
                     "        .onAppear { Self.live = self }\n")
