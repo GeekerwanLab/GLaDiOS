@@ -22,11 +22,15 @@ struct DeckStore: View {
     @State private var issue:DeckShopError?
     private var failure:Bool { issue != nil }
     @State private var web:DeckSteamLink?
-    @State private var focusBefore:Bool?
+    @State private var focusBefore:(enabled:Bool,id:String?)?
     @State private var revision=0
     @State private var fetchEpoch=0
     @State private var owner=UUID()
+    private var canRepairFocus:Bool {
+        focus.controllerActive && focus.enabled && focus.ownsRoot("store.") && web==nil
+    }
     private var filtering: Bool { !submitted.isEmpty }
+    private var canClear: Bool { typing || !term.isEmpty || filtering }
     private var games:[DeckOffer] { filtering ? matches : feed[selected] }
     private var landscape: Bool { m.width > m.height }
     private var split: Bool { !landscape && !filtering && games.count>4 && !m.accessibility && width > 790 && !m.compact }
@@ -53,14 +57,28 @@ struct DeckStore: View {
                 typing=true
                 if focus.controllerActive { focus.focused="store.search" }
             }
-            .onChange(of:focus.focused) { _,target in
-                guard focus.controllerActive,let target,target.hasPrefix("store.") else {return}
+            .onChange(of:focus.focused) { old,target in
+                repairFocus(previous:old)
+                guard focus.controllerActive,let target,target==focus.focused,target.hasPrefix("store.") else {return}
                 let top = ["store.cart","store.search","store.clear","store.web"].contains(target) || target.hasPrefix("store.category.")
                 withAnimation(reduce ? nil : DeckInk.quick) {
                     reader.scrollTo(top ? "store.top" : target,anchor:top ? .top : .center)
                 }
             }
-            .onChange(of:paths,initial:true) { _,next in register(next) }
+            .onChange(of:paths,initial:true) { old,next in
+                register(next)
+                repairFocus()
+                guard canRepairFocus,let id=focus.focused,id.hasPrefix("store.game."),
+                      let row=old.firstIndex(where:{$0.contains(id)}),
+                      let moved=next.firstIndex(where:{$0.contains(id)}),moved != row else {return}
+                reader.scrollTo(id,anchor:.center)
+                // The old lazy row can unregister after this update and clear the ring.
+                Task { @MainActor [revision] in
+                    guard canRepairFocus,focus.focused==nil,self.revision==revision,
+                          games.contains(where:{key($0)==id}) else {return}
+                    focus.focused=id
+                }
+            }
             .onDisappear { focus.removeNavigator("store.",owner:owner) }
         }
         .task(id:revision) { await fetch(revision,revision > 0 && failure) }
@@ -99,7 +117,7 @@ struct DeckStore: View {
                     .focused($typing).onSubmit(submit)
                     .frame(minHeight:44).accessibilityLabel("搜索 Steam 商店")
                     .accessibilityIdentifier("store.query")
-                if typing || !term.isEmpty || filtering {
+                if canClear {
                     Button(action:reset) {
                         Image(systemName:"xmark.circle.fill").symbolRenderingMode(.hierarchical)
                             .font(.system(size:21))
@@ -200,13 +218,16 @@ struct DeckStore: View {
             }
             let rowMode=landscape && !m.accessibility
             let shelves=games.dropFirst(split ? 4 : 0)
+            // A scrolled lazy grid can leave all remaining cards unmounted after
+            // a large shrink. Include the row count in its layout identity.
+            let rows=(shelves.count+columns-1)/columns
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:m.gap),count:columns),spacing:m.gap) {
                 ForEach(shelves,id:\.focusKey) { offer in
                     if rowMode {
                         card(offer,.compact).frame(height:max(84,min(161,(width-m.gap)/9)))
                     } else { card(offer,.standard) }
                 }
-            }.scrollTargetLayout().id("store.layout.\(rowMode).\(columns)")
+            }.scrollTargetLayout().id("store.layout.\(rowMode).\(columns).\(rows)")
         }
     }
     private func card(_ item:DeckOffer,_ format:DeckShopRow.Format) -> some View {
@@ -255,10 +276,14 @@ struct DeckStore: View {
         if filtering { submit() }
     }
     @MainActor private func fetch(_ token:Int,_ force:Bool) async {
+        guard !Task.isCancelled,token==revision else {return}
         let q=submitted
         fetchEpoch &+= 1
         let epoch=fetchEpoch
+        var current:Bool { token==revision && q==submitted && epoch==fetchEpoch }
         loading=true
+        // Cancellation must reveal the previous page without ending a newer request.
+        defer { if current { loading=false } }
         do {
             #if IDECK_PREVIEW
             let next:DeckShowcase
@@ -267,24 +292,46 @@ struct DeckStore: View {
             #else
             let next=try await DeckShopClient.shared.load(term:q,refresh:force)
             #endif
-            guard !Task.isCancelled,token==revision,q==submitted,epoch==fetchEpoch else {return}
+            guard !Task.isCancelled,current else {return}
             if q.isEmpty { feed=next } else { matches=next[.hot] }
             issue=nil
         } catch {
-            guard !Task.isCancelled,token==revision,q==submitted,epoch==fetchEpoch else {return}
+            guard !Task.isCancelled,current else {return}
             issue=DeckShopError.classify(error)
         }
-        loading=false
     }
     private func present(_ link:DeckSteamLink) {
         guard web == nil else { return }
         typing=false
-        focusBefore=focus.enabled
+        focusBefore=(focus.enabled,focus.controllerActive ? focus.focused : nil)
         focus.enabled=false
         web=link
     }
     private func restore() {
-        if let enabled=focusBefore { focus.enabled=enabled;focusBefore=nil }
+        guard let before=focusBefore else {return}
+        focusBefore=nil
+        focus.enabled=before.enabled
+        repairFocus(previous:before.id,returning:true)
+    }
+    // A lazy card can lose its frame while still in the results. Only replace
+    // selections that are no longer part of the current page.
+    private func repairFocus(previous:String?=nil,returning:Bool=false) {
+        guard canRepairFocus,let id=focus.focused ?? previous,id.hasPrefix("store.") else {return}
+        let valid:Bool
+        switch id {
+        case "store.clear":valid=canClear
+        case "store.retry":valid=games.isEmpty && !loading && failure
+        case "store.browser":valid=games.isEmpty && !loading
+        case "store.all":valid = !games.isEmpty
+        case _ where id.hasPrefix("store.category."):valid = !filtering
+        case _ where id.hasPrefix("store.game."):valid=games.contains { key($0)==id }
+        default:valid=true
+        }
+        if !valid {
+            focus.focused=games.first.map(key) ?? (filtering ? "store.search" : "store.category."+selected.rawValue)
+        } else if returning && focus.focused==nil {
+            focus.focused=id
+        }
     }
     private var paths:[[String]] {
         let all=games.map(key)
