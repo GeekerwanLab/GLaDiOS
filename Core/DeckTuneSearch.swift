@@ -82,6 +82,9 @@ struct DeckTuneSearch: Codable, Equatable {
     var revision: UUID?
     var inFlight: UUID?
     var fex: DeckTuneFEX.Experiment?
+    // Keep this optional so games that never ran manual trials encode as before.
+    // Only explicitly resuming or selecting an ordinary trial releases the queue.
+    private var pausedByFEX: Bool?
     var fexHistory: [DeckTuneEvent]?
 
     var activeRun: UUID? { inFlight ?? fex?.running }
@@ -129,12 +132,13 @@ struct DeckTuneSearch: Codable, Equatable {
     /// Keep reports, but never carry wins or approvals into a new baseline.
     mutating func resetSearch() {
         clearPlan()
+        if fex != nil { pausedByFEX = true }
         fex = nil
         profile = nil
         baseline = nil
         wins = []
         tried = []
-        hold = false
+        hold = pausedByFEX == true
     }
 
     /// An unscored overlay must never be silently applied on another launch.
@@ -167,6 +171,7 @@ struct DeckTuneSearch: Codable, Equatable {
         case .startFEX(let option, let context):
             guard canSelectFEX, context.bits == profile?.bits, context.available.contains(option) else { return }
             hold = true
+            pausedByFEX = true
             fex = DeckTuneFEX.Experiment(option: option, series: context.series)
         case .approveFEX(let request):
             guard enabled, activeRun == nil, request.stage.isTest, fex?.descriptor == request else { return }
@@ -181,6 +186,7 @@ struct DeckTuneSearch: Codable, Equatable {
             clearPlan()
         case .hold:
             hold.toggle()
+            pausedByFEX = nil
             approved = nil
             misses = 0
         case .goal(let value):
@@ -222,6 +228,7 @@ struct DeckTuneSearch: Codable, Equatable {
             choice = option
             approved = option
             hold = false
+            pausedByFEX = nil
         }
     }
 

@@ -39,7 +39,7 @@ extension SessionTrial {
         _ = try file.change(.startFEX(.scalar, context), expecting: before.revision)
         let off = "GLaDiOS: scalar fold=false bitfields=false simd=false lea=false"
         let on = "GLaDiOS: scalar fold=true bitfields=false simd=false lea=false"
-        let probe = "FEX: ml1231 iOS ARM64EC host features: LRCPC2=true AFP=false (probe AFP=1,FLAGM=1)"
+        let probe = "FEX: ml1231 iOS ARM64EC host features: LRCPC2=1 AFP=0 (probe AFP=1,FLAGM=1)"
         func play(_ stage: DeckTuneFEX.Stage, _ fps: Int, _ receipt: String) throws -> DeckTuneSearch {
             try session(fps, expects: [.submission],
                         fex: .init(option: .scalar, stage: stage, series: series), module: receipt)
@@ -63,6 +63,7 @@ extension SessionTrial {
         precondition(reverted.hold && reverted.wins == before.wins && reverted.reference == before.reference)
         precondition(reverted.tried == before.tried && !reverted.report(ask: false).contains(series))
         try receiptBoundaries()
+        checkAppleFeaturesStack()
         try editedDuringHandoff(context, state: reverted, receipt: off + "\n" + probe)
         print("PASS: standard-only manual FEX, fresh control, explicit retry, kept wins and receipt conflict")
     }
@@ -87,7 +88,44 @@ extension SessionTrial {
         precondition(original == Data(fallback.utf8) && latest == approved)
         AutoTune.sessionEnded(AutoTuneSessionEnd(quitRequested: true, presents: 2400, seconds: 90))
         waitForAnalysis()
+        // A real saved edit invalidates the old fingerprint. Relearning the
+        // renderer on this same launch must not resume the automatic queue.
+        let changed = try session(46, expects: [], profile: fallback)
+        precondition(changed.fex == nil && changed.hold && changed.baseline?.fps == 46)
+        let next = try session(47, expects: [], profile: fallback)
+        precondition(next.hold && next.latest?.result == .recorded)
         try Data(own.utf8).write(to: config, options: .atomic)
+    }
+
+    // The existing Apple-features option may already be a retained win.
+    // Its receipt and the AFP diagnostic are numeric, the fold receipt boolean.
+    static func checkAppleFeaturesStack() {
+        let profile = DeckTuneProfile(fingerprint: "test", resolution: "1280x720", bits: 64,
+                                      processors: 8, api: nil, keys: [], cpuOverride: false)
+        let launch = "[bcd] library launch game.exe\n"
+        let features = "AFP=1,FLAGM=1,LRCPC2=1,FRINTTS=0,RPRES=1,CSSC=1,MOPS=0"
+        let probe = "[WineProc] FEX host feature probe: \(features)\n"
+        let old = AutoTune.echo(DeckTuneOption.instructions.line) + "\n"
+            + "FEX: apple-features-v1 madeira-bcd CSSC=1 FRINTTS=0 RPRES=1 (MADEIRA_FEX_APPLE_FEATURES=1)\n"
+        let ec = "FEX: ml1231 iOS ARM64EC host features: LRCPC2=1 AFP=0 (probe \(features))\n"
+        let prefix = launch + probe + old + ec
+        let echo = AutoTune.echo(DeckTuneFEX.scalar.line) + "\n"
+        let on = "GLaDiOS: scalar fold=true bitfields=false simd=true lea=false\n"
+        let off = on.replacingOccurrences(of: "fold=true", with: "fold=false")
+        func check(_ text: String, _ stage: DeckTuneFEX.Stage) -> Bool {
+            var ticket = DeckTuneRun(id: UUID(), profile: profile, kept: [.instructions], trial: nil, source: .session,
+                                     testing: true, repair: false, blocked: nil,
+                                     fex: .init(option: .scalar, stage: stage, series: String(repeating: "b", count: 64)))
+            let scanner = AutoTuneLogScanner(signals: ticket.signals)
+            scanner.feed(Data(text.utf8))
+            scanner.finish()
+            return ticket.check(scanner.counts[...])
+        }
+        precondition(check(prefix + off, .baseline))
+        precondition(check(prefix + echo + on, .trial))
+        precondition(!check(prefix + echo + off, .trial))
+        precondition(!check(launch + probe + ec + echo + on, .trial))
+        precondition(!check(prefix + echo + on.replacingOccurrences(of: "fold=true", with: "fold=1"), .trial))
     }
 
     static func receiptBoundaries() throws {
@@ -119,10 +157,26 @@ extension SessionTrial {
                     continue
                 }
                 let noAFP = bits == 32 ? "[WineProc] FEX host feature probe: AFP=0,FLAGM=1\n"
-                    : "FEX: ml1231 iOS ARM64EC host features: LRCPC2=true AFP=false (probe AFP=1,FLAGM=1)\n"
+                    : "FEX: ml1231 iOS ARM64EC host features: LRCPC2=1 AFP=0 (probe AFP=1,FLAGM=1)\n"
                 precondition(verify(launch + off + noAFP, baseline: true))
                 precondition(!verify(launch + correct + noAFP, baseline: true))
-                if scalar { precondition(!verify(launch + off, baseline: true)) }
+                if scalar {
+                    precondition(!verify(launch + off, baseline: true))
+                    let wrong = bits == 32 ? "[WineProc] FEX host feature probe: AFP=1,FLAGM=1,AFP=0,\n"
+                        : "FEX: ml1231 iOS ARM64EC host features: LRCPC2=1 AFP=1 (probe AFP=0,FLAGM=1)\n"
+                    precondition(!verify(launch + off + wrong, baseline: true))
+                    precondition(!verify(launch + off + noAFP + wrong, baseline: true))
+                    precondition(!verify(launch + echo + correct + wrong))
+                    if bits == 64 {
+                        let prefix = "FEX: ml1231 iOS ARM64EC host features: "
+                        precondition(verify(launch + off + prefix + "LRCPC2=0 AFP=0 (probe none)\n", baseline: true))
+                        for bad in ["LRCPC2=0 AFP=10", "LRCPC2=1 AFP=00", "LRCPC2=1 XAFP=0",
+                                    "LRCPC2=1 AFP=false", "LRCPC2=0", "AFP=0"] {
+                            precondition(!verify(launch + off + prefix + bad + " (probe AFP=0,FLAGM=1)\n", baseline: true))
+                        }
+                        precondition(!verify(launch + off + "[WineProc] FEX host feature probe: AFP=0,FLAGM=1\n", baseline: true))
+                    }
+                }
                 precondition(verify(launch + echo + correct))
                 precondition(!verify(launch + echo + correct + "[madeira-env] ml1062 GLADIOS_FEX_\(option.rawValue)=0\n"))
                 precondition(!verify(launch + echo + other))

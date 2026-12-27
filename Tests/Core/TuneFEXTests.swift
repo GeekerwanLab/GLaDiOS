@@ -219,12 +219,47 @@ final class TuneFEXTests: XCTestCase {
         XCTAssertNil(try store.finish(run, sample: sample(51), played: true, compatible: true, verified: true))
     }
 
+    func testProfileResetDuringManualSearchNeverRestartsOrdinaryTrials() throws {
+        for stage in [DeckTuneFEX.Stage.baseline, .trial, .confirmation, .retained] {
+            var state = withWin()
+            state.change(.startFEX(.scalar, translator))
+            if stage != .baseline { play(&state, .baseline, 45) }
+            if stage == .confirmation || stage == .retained {
+                state.change(.approveFEX(try XCTUnwrap(state.fex?.descriptor)))
+                play(&state, .trial, 50)
+            }
+            if stage == .retained {
+                state.change(.approveFEX(try XCTUnwrap(state.fex?.descriptor)))
+                play(&state, .confirmation, 50)
+            }
+            if stage.isTest { state.change(.approveFEX(try XCTUnwrap(state.fex?.descriptor))) }
+            let changed = DeckTuneProfile(fingerprint: "edited", resolution: "960x540", bits: 64,
+                                          processors: 8, api: "D3D12", keys: [], cpuOverride: false)
+            var control = state.prepare(changed, ask: false, repair: false, translator: translator)
+            XCTAssertTrue(control.lines.isEmpty)
+            XCTAssertNil(state.fex)
+            XCTAssertTrue(state.hold)
+            control.profile.observedDX12 = true
+            let result = state.finish(control, sample: sample(40), played: true, compatible: true, verified: true)
+            XCTAssertEqual(result?.result, .baseline)
+            XCTAssertTrue(state.hold)
+            state = try JSONDecoder().decode(DeckTuneSearch.self, from: JSONEncoder().encode(state))
+            let later = state.prepare(changed, ask: false, repair: false, translator: translator)
+            XCTAssertNil(later.trial)
+            XCTAssertTrue(later.lines.isEmpty)
+            state.finish(later, sample: sample(40), played: true, compatible: true, verified: true)
+            state.change(.hold)
+            XCTAssertEqual(state.prepare(changed, ask: false, repair: false, translator: translator).trial, .submission)
+        }
+    }
+
     func testLegacyFieldsNeverContainNewOptionCases() throws {
         var state = withWin()
         let saved = state
         let initial = try JSONSerialization.jsonObject(with: JSONEncoder().encode(state)) as! [String: Any]
         XCTAssertNil(initial["fex"])
         XCTAssertNil(initial["fexHistory"])
+        XCTAssertNil(initial["pausedByFEX"])
         state.change(.startFEX(.simd, translator))
         play(&state, .baseline, 45)
         state.change(.approveFEX(state.fex!.descriptor))
@@ -236,6 +271,7 @@ final class TuneFEXTests: XCTestCase {
         var legacy = try JSONSerialization.jsonObject(with: payload) as! [String: Any]
         legacy["fex"] = nil
         legacy["fexHistory"] = nil
+        legacy["pausedByFEX"] = nil
         let stripped = try JSONSerialization.data(withJSONObject: legacy)
         XCTAssertFalse(String(decoding: stripped, as: UTF8.self).contains("GLADIOS_FEX"))
         let old = try JSONDecoder().decode(DeckTuneSearch.self, from: stripped)

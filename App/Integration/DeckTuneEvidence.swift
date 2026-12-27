@@ -73,7 +73,8 @@ extension DeckTuneRun {
 }
 
 /// Do not combine a request from the game with an activation from another
-/// architecture. The FEX information messages use true/false, the bridge 1/0.
+/// architecture. GLaDiOS logs comparisons as booleans. The host feature
+/// messages instead print unsigned bitfields, including AFP, as digits.
 private struct FEXSignals {
     let request: DeckTuneFEX.Request
     let bits: Int
@@ -109,12 +110,16 @@ private struct FEXSignals {
     private var probe: String {
         bits == 32 ? "[WineProc] FEX host feature probe: AFP=" : "FEX: ml1231 iOS ARM64EC host features:"
     }
-    private var noAFP: String { bits == 32 ? "AFP=0," : " AFP=false (probe " }
-    private var checkAFP: Bool { !request.applies && request.option == .scalar }
+    private var noAFP: [String] {
+        if bits == 32 { return [probe + "0,"] }
+        // Only the module's effective value counts, never AFP=0 nested in
+        // its parenthesized hardware probe (or a similarly named feature).
+        return [probe + " LRCPC2=0 AFP=0 (probe ", probe + " LRCPC2=1 AFP=0 (probe "]
+    }
 
     var items: [[String]] {
         var result = [[gameKey], [echo], [globalKey], [module], [module, requested], [module, opposite]]
-        if checkAFP { result += [[probe], [probe, noAFP]] }
+        if request.option == .scalar { result += [[probe]] + noAFP.map { [$0] } }
         return result
     }
 
@@ -123,7 +128,13 @@ private struct FEXSignals {
         guard request.option.supports(bits), count(globalKey) == 0,
               count(module) > 0, count(module, requested) == count(module),
               count(module, opposite) == 0 else { return false }
-        if checkAFP && (count(probe) == 0 || count(probe, noAFP) != count(probe)) { return false }
+        if request.option == .scalar {
+            let total = count(probe)
+            // The control needs evidence of AFP being off. An enabled fold
+            // already proves eligibility, but conflicting records invalidate it.
+            guard (request.applies || total > 0),
+                  noAFP.reduce(0, { $0 + count($1) }) == total else { return false }
+        }
         if request.applies { return count(gameKey) == 1 && count(echo) == 1 }
         return count(gameKey) == 0
     }
