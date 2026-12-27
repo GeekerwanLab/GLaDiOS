@@ -57,7 +57,10 @@ enum DeckDisplayPolicy {
             if width >= 640 && width * height <= budget { return Mode(w: width, h: height) }
             height -= 2
         }
-        return fallback
+        // Rounding minWidth down can put the square root just below
+        // minHeight. Try the budgeted minimum only if the search failed.
+        let minimum = Mode(w: min(limit, minWidth), h: min(h & ~1, minHeight))
+        return minimum.w * minimum.h <= budget ? minimum : fallback
     }
 
     /// Read the two dimensions as a pair. Reject extra or missing fields
