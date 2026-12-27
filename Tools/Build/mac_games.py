@@ -606,6 +606,28 @@ def integrate(replace, read):
             }
             return d
         }''')
+    # An upsert refreshes the size itself. Only skip the initial lookup when
+    # no size is needed or the Mac details page already shows its scan result.
+    replace("Library", 'func steamEntry(_ game: DockGame, title: String? = nil)',
+            'func steamEntry(_ game: DockGame, title: String? = nil, readSize: Bool = true)')
+    size = '        entry.folderBytes = SteamInstallFiles.sizeOnDisk(appID: game.id, steamApps: Self.drive.appendingPathComponent(game.library, isDirectory: true))'
+    replace("Library", size + '\n', '        if readSize {\n    ' + size + '\n        }\n')
+    replace("Library", 'var entry = steamEntry(game, title: title)',
+            'var entry = steamEntry(game, title: title, readSize: false)')
+    page = "BCDGamePageLive"
+    replace(page, 'func entry(for game: BCDGame)', 'func entry(for game: BCDGame, readSize: Bool = true)')
+    replace(page, 'return library.steamEntry(installed, title: game.title)',
+            'return library.steamEntry(installed, title: game.title, readSize: readSize)')
+    for check in ('entry.startsSteamGameDirectly', 'let appID = entry.steamAppID'):
+        replace(page, 'guard let entry = entry(for: game), ' + check,
+                'guard let entry = entry(for: game, readSize: false), ' + check)
+    replace(page, details, '''        guard game.state.isInstalled else { return d }
+        let scanned = id.flatMap { id in SteamGamesModel.shared.games.first { $0.id == id } }
+        let native = scanned.map { DeckMacPorts.installed($0, owned: steam.game($0.id)) } ?? false
+        guard let entry = entry(for: game, readSize: !native || scanned?.deckMacDiskBytes == nil) else { return d }''')
+    replace(page, '''        if let id, let installed = SteamGamesModel.shared.games.first(where: { $0.id == id }),
+           DeckMacPorts.installed(installed, owned: steam.game(id)) {''',
+            '''        if native, let id, let installed = scanned {''')
     replace("BCDGamePageLive", '            if let id { d.groups.append(steamGroup(entry, id)) }',
             '''            if let version = d.deckEdition { d.groups.append(editionGroup(version)) }
             if let id { d.groups.append(steamGroup(entry, id)) }''')

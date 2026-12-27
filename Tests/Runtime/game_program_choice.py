@@ -83,7 +83,7 @@ struct LogStore {
     var hold: UUID?
     var paused: CheckedContinuation<Void, Never>?
     var onChange: (() -> Void)?
-    func entry(for game: BCDGame) -> LibraryEntry? { LibraryModel.shared.current }
+    func entry(for game: BCDGame, readSize: Bool = true) -> LibraryEntry? { LibraryModel.shared.current }
     func appID(_ game: BCDGame) -> Int? { entry(for: game)?.steamAppID }
     func open(_ game: BCDGame) { resolveProgram(game) }
     func set(_ setting: String, _ value: String, _ game: BCDGame) {
