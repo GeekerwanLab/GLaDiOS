@@ -610,6 +610,7 @@ static void MadeiraCtl(struct madeira_ctl_args *a) {
 #define mad_eb_repoint(...) abort()
 #define mad_mtl4_wmt_op_ok(kind, op, mesh) ((void)(kind), (void)(op), (void)(mesh), 1)
 #define mad_eb_size(...) (sizeof(struct wmtcmd_base))
+static void mad_m4_replay_ts_fallback(struct mad_queue *q, struct mad_mtl4_rec *r) { (void)q; (void)r; }
 static void d3d12_log(const char *fmt, ...) { (void)fmt; }
 static void mad_queue_retire_pending(struct mad_queue *q, int rolling) {
     (void)rolling;
@@ -1034,14 +1035,15 @@ static void *pega_worker_fn(void *p) {
     for (int i = 0; i < a->iters; i++) {
         if (mad_m4_stopped(&g_dev)) break;
         if (a->role == 0) {
-            if (i >= 60 && __atomic_load_n(&g_pega_m3_alive, __ATOMIC_ACQUIRE) == 0) break;
+            if (i >= 60 && __atomic_load_n(&g_sim.m4_commits, __ATOMIC_ACQUIRE) >= 60 &&
+                __atomic_load_n(&g_pega_m3_alive, __ATOMIC_ACQUIRE) == 0) break;
             /* M4 producer running concurrently with open gated M3 CBs on queues 2 & 3! */
             LONG64 m3 = __atomic_load_n(&g_dev.mtl3_last_serial, __ATOMIC_ACQUIRE);
             DWORD tw0 = mt_tick_ms();
             while (__atomic_load_n(&g_sim.gpu_completed, __ATOMIC_ACQUIRE) < m3 &&
                    (DWORD)(mt_tick_ms() - tw0) < 100u && !mad_m4_stopped(&g_dev))
                 sched_yield();
-            struct mad_list l = { .closed = 1, .script = "RCB", .ncmds = 3, .refs = 2, .m4_work_score = 80 };
+            struct mad_list l = { .closed = 1, .script = "RCB", .ncmds = 3, .refs = 2, .m4_work_score = 160 };
             struct mad_list *lp = &l;
             mad_ecl_run(q, 1, &lp);
             if (q->open_cb) mad_queue_flush(q);
@@ -1129,7 +1131,7 @@ static void test_b6_pega_concurrent_race(void) {
     mt_setup(1, 1, 1, 15, 0);
     g_dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
     g_dev.mtl4_pega_on = 1;
-    g_dev.mtl4_pega_min_score = 64;
+    g_dev.mtl4_pega_min_score = 128;
     pthread_t gpu_t, col_t, workers[NQUEUES];
     struct pega_arg args[NQUEUES];
     __atomic_store_n(&g_collector_stop, 0, __ATOMIC_RELEASE);

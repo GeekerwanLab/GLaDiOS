@@ -54,8 +54,9 @@ enum { WMTStoreActionDontCare=0, WMTStoreActionStore=1, WMTStoreActionUnknown=99
        MC_QUERY_END=100, MC_QUERY_RESOLVE, MC_BCD_FX, MC_DRAW, MC_DRAW_INDEXED,
        MC_DRAW_INDIRECT, MC_DRAW_INDEXED_INDIRECT, MC_DISPATCH, MC_DISPATCH_INDIRECT,
        MC_COPY_BB, MC_COPY_B2T, MC_COPY_T2B, MC_COPY_T2T, MC_FILL_BB, MC_FILL_TEX,
-       MC_WBI, MC_RESOLVE, MC_CLEAR_RT, MC_CLEAR_DS, MC_BARRIER, MC_RTS,
-       MC_PSO, MC_TOPO, D3D12_QUERY_TYPE_OCCLUSION, D3D12_QUERY_TYPE_TIMESTAMP, F6_BLIT };
+       MC_WBI, MC_RESOLVE, MC_CLEAR_RT, MC_CLEAR_DS, MC_BARRIER, MC_RTS, MC_DISCARD,
+       MC_PSO, MC_TOPO, D3D12_QUERY_TYPE_OCCLUSION, D3D12_QUERY_TYPE_TIMESTAMP,
+       D3D12_QUERY_HEAP_TYPE_OCCLUSION, D3D12_QUERY_HEAP_TYPE_TIMESTAMP, F6_BLIT };
 enum {
     WMTRenderCommandNop = 1, WMTRenderCommandUseResource,
     WMTRenderCommandSetVertexBuffer, WMTRenderCommandSetVertexBufferOffset,
@@ -126,11 +127,28 @@ struct bcd_fx_cache {
     obj_handle_t scaler;
     struct bcd_wmt_info descriptor;
 };
-struct mad_resource {
+typedef struct mad_resource {
     obj_handle_t bcd_fx_2d;
     obj_handle_t texture;
+    obj_handle_t buffer;
+    UINT64 buf_off, size;
+    void *cpu;
     UINT32 tex_pf, width, height;
     int has_stencil;
+    int refs;
+} ID3D12Resource;
+typedef struct mad_queryheap {
+    struct { UINT Type, Count; } desc;
+    obj_handle_t ts_buf;
+    void *ts_cpu;
+    volatile LONG sw_ts_pending;
+    int refs;
+} ID3D12QueryHeap;
+struct wmtcmd_blit_copy_from_buffer_to_buffer {
+    UINT type;
+    union { void *ptr; } next;
+    obj_handle_t src, dst;
+    UINT64 src_offset, dst_offset, copy_length;
 };
 struct mad_rtvp { UINT level, layers; };
 struct bcd_fx_frame {
@@ -160,6 +178,8 @@ struct mad_device {
     LONG mtl4_op58_retry,mtl4_op58_retry_elided,mtl4_sw_resume_skipped_ready,mtl4_fatal_stops;
     LONG mtl4_m3_gated_open,mtl4_precheck_rej_pega_cost,mtl4_pega_gpu_signals,mtl4_pega_cpu_signals;
     LONG mtl4_pega_gate_fails,mtl4_rp_discard_patched,mtl4_fx_v2_segs;
+    UINT32 mtl4_ts_freq_hz;
+    LONG mtl4_hw_ts_writes,mtl4_hw_ts_resolves;
     LONG f5_nonrender;
     LONG64 gpu_serial,gpu_serial_committed,gpu_serial_failed,mtl4_sw_wait_ns;
     LONG64 mtl3_last_serial,mtl4_last_serial,mtl4_waited_mtl3,mtl3_waited_mtl4;
@@ -170,11 +190,16 @@ struct mad_device {
     UINT64 mtl_device,mtl_queue,mtl4_queue,gpu_event,resset,enc_fence;
 };
 typedef struct mad_device ID3D12Device10;
-struct mad_rp_carry { obj_handle_t renc; };
+struct mad_rp_carry {
+    obj_handle_t renc;
+    struct mad_resource *rp_disc[16];
+    unsigned rp_ndisc;
+};
 struct mad_cmd {
     int kind;
     union {
-        struct { int type; } query;
+        struct { struct mad_queryheap *heap; UINT type, index, count; struct mad_resource *dst; UINT64 off; } query;
+        struct { struct mad_resource *res; int whole; } discard;
         const struct bcd_fx_frame *fx;
         const struct mad_pso *pso;
         D3D_PRIMITIVE_TOPOLOGY topo;
@@ -193,12 +218,20 @@ struct mad_list {
     const struct mad_pso *pso;
 };
 typedef struct mad_list ID3D12CommandList;
-struct mad_vis_state { int active; int has_timestamp; };
+struct mad_vis_query { struct mad_queryheap *heap; UINT index; UINT64 b, e; UINT64 end_seq; int applied, timestamp; };
+struct mad_vis_resolve { struct mad_queryheap *heap; UINT type, start, count; struct mad_resource *dst; UINT64 off; UINT64 seq; };
+struct mad_vis_batch {
+    int active;
+    int has_timestamp;
+    UINT64 evseq;
+    struct mad_vis_query *q; unsigned nq, qcap;
+    struct mad_vis_resolve *r; unsigned nr, rcap;
+};
 typedef struct mad_queue {
     struct mad_device *device;
     struct mad_m4_batch *m4_open_batch;
     struct mad_rp_carry *rp_carry;
-    struct mad_vis_state *vis;
+    struct mad_vis_batch *vis;
     struct { int motion; } xess;
     struct { unsigned idx; } f6_pend[MAD_F6_PEND_MAX];
     ID3D12CommandList *const *rp_lists;
@@ -257,7 +290,13 @@ static struct {
     int no_feedback,no_status,partial,old_released,drop,force_abort,fail_commit;
     int fail_cancel,commit_precommit_reject,fail_publish_m4,fail_publish_m3,signal_async_ok;
     int fb_faulted,use_ring,expect_scaler_width;
-    int fail_new_gate_ev,fail_signal_only,hold_gate_gpu,ts_native_on,fx_on;
+    int fail_new_gate_ev,fail_signal_only,hold_gate_gpu,ts_native_on,fx_on,m4_rp_carry,fail_ts_buf;
+    unsigned ts_replay_writes,ts_replay_resolves,ts_replay_order_ok;
+    unsigned m4_seg_counts[8];
+    struct mad_mtl4_wmt_resolve_ts_seg last_ts_resolve;
+    unsigned ts_resolve_count;
+    struct wmtcmd_blit_copy_from_buffer_to_buffer last_ts_copy;
+    unsigned ts_copy_count;
     UINT32 prep_fb_reason;
     UINT32 last_fx_seg_kind;
     struct mad_mtl4_fx_temporal_seg_v2 last_fx_v2;
@@ -401,7 +440,8 @@ static obj_handle_t encoder(obj_handle_t h) {
     return spy.active = h + 1;
 }
 static void encode(obj_handle_t enc, struct wmtcmd_base *c, char k) {
-    assert(enc == spy.active && enc && c && !c->next.ptr && c->type == (unsigned)k);
+    assert(enc == spy.active && enc && c && !c->next.ptr &&
+           (c->type == (unsigned)k || (k == 'B' && c->type == WMTBlitCommandCopyFromBufferToBuffer)));
     obj_handle_t h = spy.active_cb;
     cb[h].bytes[cb[h].n++] = k;
     spy.encoded++;
@@ -446,6 +486,15 @@ static void complete_m4(UINT64 serial) {
     spy.m4++;
     for (unsigned i = 0; i < g_eb.mtl4_rec.nseg; i++) {
         UINT32 k = g_eb.mtl4_rec.segs[i].kind;
+        if (k < 8u) spy.m4_seg_counts[k]++;
+        if (k == MAD_MTL4_SEG_RESOLVE_TIMESTAMPS && g_eb.mtl4_rec.segs[i].head) {
+            spy.last_ts_resolve = *(const struct mad_mtl4_wmt_resolve_ts_seg *)g_eb.mtl4_rec.segs[i].head;
+            spy.ts_resolve_count++;
+        } else if (k == 2u && g_eb.mtl4_rec.segs[i].head &&
+                   g_eb.mtl4_rec.segs[i].head->type == WMTBlitCommandCopyFromBufferToBuffer) {
+            spy.last_ts_copy = *(const struct wmtcmd_blit_copy_from_buffer_to_buffer *)g_eb.mtl4_rec.segs[i].head;
+            spy.ts_copy_count++;
+        }
         if ((k == MAD_MTL4_SEG_FX_TEMPORAL || k == MAD_MTL4_SEG_FX_TEMPORAL_V2) && g_eb.mtl4_rec.segs[i].head) {
             const struct mad_mtl4_fx_temporal_seg *fxs =
                 (const struct mad_mtl4_fx_temporal_seg *)g_eb.mtl4_rec.segs[i].head;
@@ -582,7 +631,7 @@ static void MadeiraCtl(struct madeira_ctl_args *a) {
 #define mad_eb_flush_cur(...) ((void)0)
 #define mad_eb_repoint(...) abort()
 #define mad_mtl4_wmt_op_ok(kind,op,mesh) ((void)(kind), (void)(op), (void)(mesh), !spy.force_abort)
-#define mad_eb_size(...) (spy.malformed ? 0u : sizeof(struct wmtcmd_base))
+#define mad_eb_size(kind, p, pay, plen) (spy.malformed ? 0u : ((kind) == MAD_EB_BLIT && (p)->type == WMTBlitCommandCopyFromBufferToBuffer ? sizeof(struct wmtcmd_blit_copy_from_buffer_to_buffer) : sizeof(struct wmtcmd_base)))
 #define mad_tick_ms() spy.clock_ms
 #define Sleep(n) (spy.clock_ms+=(n))
 static void d3d12_log(const char *format, ...) { (void)format; }
@@ -674,7 +723,7 @@ static struct mad_mtl4_fx_temporal_seg fx = {
 static void record(struct mad_mtl4_rec *r, char op) {
     struct WMTRenderPassInfo rp = {0};
     rp.colors[0].texture = 1;
-    unsigned kind = op=='R' ? 0 : op=='C' ? 1 : op=='B' ? 2 : op=='F' ? MAD_MTL4_SEG_FX_TEMPORAL : 7;
+    unsigned kind = op=='R' ? 0 : op=='C' ? 1 : op=='B' ? 2 : op=='F' ? MAD_MTL4_SEG_FX_TEMPORAL : 99;
     obj_handle_t enc = mad_mtl4_rec_open(r, kind, kind==1 ? 2 : 0, kind==0 ? &rp : NULL);
     if (!enc) return;
     if (op == 'F') { r->segs[r->cur_seg].head = (void *)&fx; return; }
@@ -724,6 +773,8 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t 
         }
         if (e.cb == MAD_MTL4_VCB_HANDLE) {
             record(&g_eb.mtl4_rec, (char)c->kind);
+            if (spy.m4_rp_carry && c->kind == 'R' && q->rp_carry && q->rp_next)
+                q->rp_carry->renc = (obj_handle_t)(MAD_MTL4_VENC_TAG | (UINT64)g_eb.mtl4_rec.cur_seg);
             if (!i) for (unsigned k = 0; k < l->refs; k++) {
                 unsigned id = ++spy.issued;
                 mad_es_release_ex(RESOURCE + id, id % 2);
@@ -742,22 +793,68 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t 
 static struct mad_eb *mad_es_begin(void) { return &g_eb; }
 #define mad_es_finish(b) assert(!(b)->mtl4_rec.recording)
 #define mad_mtl4_multi_list_on() spy.multi
-#define mad_m4_rp_carry_on() 0
+#define mad_m4_rp_carry_on() spy.m4_rp_carry
 #define mad_rs_on() 0
 #define mad_tick() 0
 #define mad_rs_step(which,t) ((void)*(t))
 #define mad_prebuild_lists(...) ((void)0)
-#define mad_rp_close(q) assert(!(q)->rp_carry->renc)
+static void script_rp_close(struct mad_queue *q) {
+    if (q->rp_carry && q->rp_carry->renc) q->rp_carry->renc = 0;
+}
+#define mad_rp_close(q) script_rp_close(q)
 #define mad_rp_next(...) NULL
 #include "run.inc"
 
-/* Include REAL M2-PE extracted implementations under clean names to test actual PE logic. */
+/* Include REAL M2/M3-PE extracted implementations under clean names to test actual PE logic. */
 #undef mad_mtl4_wmt_op_ok
 #undef mad_mtl4_cmd_needs_mtl3_state_d
 #undef mad_mtl4_fx_frame_supported
+#undef mad_rp_next
 #define mad_mtl4_fx_on() (spy.fx_on)
 #define mad_mtl4_ts_native_on() (spy.ts_native_on)
 #define bcd_fx_color_format(pf) ((pf) == RGBA || (pf) == BGRA)
+static obj_handle_t mad_qheap_ensure_ts_buf(struct mad_device *d, struct mad_queryheap *qh) {
+    (void)d;
+    if (!qh || qh->desc.Type != D3D12_QUERY_HEAP_TYPE_TIMESTAMP ||
+        !qh->desc.Count || qh->desc.Count > 65536u || spy.fail_ts_buf)
+        return 0;
+    if (!qh->ts_buf) {
+        unsigned id = ++spy.issued;
+        if ((id % 2) == 0) id = ++spy.issued;
+        qh->ts_buf = (obj_handle_t)(RESOURCE + id);
+    }
+    return qh->ts_buf;
+}
+#undef mad_grow
+static int mad_grow(void **arr, unsigned *cap, unsigned need, size_t elem) {
+    unsigned nc = *cap ? *cap : 8u;
+    void *p;
+    if (need <= *cap) return 1;
+    while (nc < need) nc *= 2u;
+    p = realloc(*arr, (size_t)nc * elem);
+    if (!p) return 0;
+    *arr = p;
+    *cap = nc;
+    return 1;
+}
+static void qheap_AddRef(ID3D12QueryHeap *h) { h->refs++; }
+static void ID3D12Resource_AddRef(ID3D12Resource *r) { r->refs++; }
+static void test_free_vis(struct mad_queue *q) {
+    if (!q->vis) return;
+    free(q->vis->q);
+    free(q->vis->r);
+    free(q->vis);
+    q->vis = NULL;
+}
+static int exec_enc_has(const struct mad_exec *e, const struct mad_resource *r) {
+    if (!e || !r) return 0;
+    for (unsigned k = 0; k < e->enc_nrt && k < 8; k++) if (e->enc_rt[k] == r) return 1;
+    return e->enc_depth == r;
+}
+static int mad_rp_plain(const struct mad_cmd *c, struct mad_resource *const *rt, UINT nrt, const struct mad_resource *depth) {
+    (void)rt; (void)nrt; (void)depth;
+    return c->kind == MC_DISCARD || c->kind == MC_PSO || c->kind == MC_TOPO;
+}
 static int exec_rp_dead(struct mad_exec *e, struct mad_resource *r, const struct mad_rtvp *v, int aspect) {
     (void)e; (void)v;
     if (aspect == 1) return (spy.dead_mask & (1u << 8)) != 0;
@@ -1471,7 +1568,7 @@ static void temporal_scaler_transition_cases(void) {
 
 /* ---- Suite A Group 7: Benchmark Split-Batch Errors --------------------- */
 static void benchmark_split_error_cases(void) {
-    struct mad_vis_state vis = { .active = 0, .has_timestamp = 1 };
+    struct mad_vis_batch vis = { .active = 0, .has_timestamp = 1 };
     struct mad_pso bench_pso = { .vs_name = "MainBenchmarkVS", .is_compute = 0 };
 
     /* 7a: M3 ideck_benchmark_boundary post-split flush triggers mad_m4_stop -> returns 0, no draw with cb==0! */
@@ -1663,11 +1760,11 @@ static void pega_nc_cases(void) {
     assert(spy.gate_val[0] == 1 && dev.mtl4_m3_gated_open == 0);
     end_case();
 
-    /* NC-5: Empirically grounded cost-model gate under mtl4_m3_gated_open > 0. */
+    /* NC-5: Empirically grounded cost-model gate under mtl4_m3_gated_open > 0 (calibrated default 128). */
     begin_case();
     dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
     dev.mtl4_pega_on = 1;
-    dev.mtl4_pega_min_score = 64;
+    dev.mtl4_pega_min_score = 128;
     spy.accept = 1; spy.split = 1;
     /* Without open gated M3 CB, tiny score=1 list is admitted (no PEGA cost to pay). */
     {
@@ -1680,32 +1777,34 @@ static void pega_nc_cases(void) {
     /* Open gated M3 CB on qa -> now cost gate is active! */
     assert(mad_mtl4_open_mtl3_cb(&qa));
     assert(dev.mtl4_m3_gated_open == 1);
-    /* Small list (score=16 < 64) rejected to M3 with 0 op 61/62 waste! */
+    /* Small & mid lists (score=64 and score=113 < 128) rejected to M3 with 0 op 61/62 waste! */
     {
         unsigned prev61 = spy.op61_calls;
-        struct mad_list small = script("R", 0);
-        small.m4_work_score = 16;
-        struct mad_list *lp = &small;
-        mad_ecl_run(&qb, 1, &lp);
-        assert(spy.m4 == 1 && dev.mtl4_precheck_rej_pega_cost == 1 && spy.op61_calls == prev61);
+        struct mad_list s64 = script("R", 0), s113 = script("R", 0);
+        s64.m4_work_score = 64; s113.m4_work_score = 113;
+        struct mad_list *lp1 = &s64, *lp2 = &s113;
+        mad_ecl_run(&qb, 1, &lp1);
+        mad_queue_flush(&qb);
+        mad_ecl_run(&qb, 1, &lp2);
+        assert(spy.m4 == 1 && dev.mtl4_precheck_rej_pega_cost == 2 && spy.op61_calls == prev61);
         mad_queue_flush(&qb);
     }
-    /* Large list (score=64 >= 64) admitted to M4! */
+    /* Large list (score=128 >= 128) admitted to M4! */
     {
         struct mad_list big = script("R", 0);
-        big.m4_work_score = 64;
+        big.m4_work_score = 128;
         struct mad_list *lp = &big;
         mad_ecl_run(&qb, 1, &lp);
-        assert(spy.m4 == 2 && dev.mtl4_precheck_rej_pega_cost == 1);
+        assert(spy.m4 == 2 && dev.mtl4_precheck_rej_pega_cost == 2);
     }
-    /* Multi-list coalesced run (4 x score 16 = 64) admitted when multi=1! */
+    /* Multi-list coalesced run (4 x score 32 = 128) admitted when multi=1! */
     {
         spy.multi = 1;
         struct mad_list m[4];
         struct mad_list *lps[4];
-        for (int k = 0; k < 4; k++) { m[k] = script("R", 0); m[k].m4_work_score = 16; lps[k] = &m[k]; }
+        for (int k = 0; k < 4; k++) { m[k] = script("R", 0); m[k].m4_work_score = 32; lps[k] = &m[k]; }
         mad_ecl_run(&qb, 4, lps);
-        assert(spy.m4 == 3 && dev.mtl4_precheck_rej_pega_cost == 1);
+        assert(spy.m4 == 3 && dev.mtl4_precheck_rej_pega_cost == 2);
         spy.multi = 0;
     }
     /* Sweep mode (min_score == 0) admits tiny list even while gated M3 CB is open. */
@@ -1972,6 +2071,286 @@ static void m2_compat_perf_cases(void) {
     puts("PASS m2_compat_perf rp_discard=2 m3_edge_score=1 object_mesh=1 fx_v2_subrect=1");
 }
 
+/* ---- M3-PE: N1 Hardware Timestamps + m4-rp-carry Safety Guards --------- */
+static void m3_n1_timestamps_and_rp_carry_cases(void) {
+    /* TS-1 & TS-2: Same-batch HW timestamp write+resolve on READBACK & GPU-only DEFAULT buffers! */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_COUNTER_HEAP_TS;
+    dev.mtl4_ts_freq_hz = 24000000u;
+    spy.ts_native_on = 1;
+    spy.accept = 1;
+    assert(mad_mtl4_hw_ts_on(&dev) == 1);
+    /* Verify gated OFF when host lacks bit 17 or freq == 0 or ts_native == 0. */
+    dev.mtl4_ts_freq_hz = 0; assert(mad_mtl4_hw_ts_on(&dev) == 0);
+    dev.mtl4_ts_freq_hz = 24000000u;
+    spy.ts_native_on = 0; assert(mad_mtl4_hw_ts_on(&dev) == 0);
+    spy.ts_native_on = 1;
+    /* Allocate dedicated odd ts_buf handle so unres+release checks stay exact! */
+    struct mad_queryheap qh = { .desc = { .Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP, .Count = 80 } };
+    qh.ts_buf = OLD; /* OLD doesn't collide with RESOURCE unres parity */
+    UINT64 rb_mem[8] = {0};
+    struct mad_resource dst_rb  = { .buffer = NEW,  .buf_off = 64,  .size = 64, .cpu = rb_mem };
+    struct mad_resource dst_def = { .buffer = NEW2, .buf_off = 128, .size = 64, .cpu = NULL }; /* GPU-only DEFAULT! */
+    struct mad_exec ex = { .q = &qa, .cb = MAD_MTL4_VCB_HANDLE };
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    struct mad_cmd c_e0 = { .kind = MC_QUERY_END, .u.query = { .heap = &qh, .type = D3D12_QUERY_TYPE_TIMESTAMP, .index = 0 } };
+    struct mad_cmd c_e1 = { .kind = MC_QUERY_END, .u.query = { .heap = &qh, .type = D3D12_QUERY_TYPE_TIMESTAMP, .index = 1 } };
+    struct mad_cmd c_r_rb  = { .kind = MC_QUERY_RESOLVE, .u.query = { .heap = &qh, .type = D3D12_QUERY_TYPE_TIMESTAMP, .index = 0, .count = 2, .dst = &dst_rb,  .off = 0 } };
+    struct mad_cmd c_r_def = { .kind = MC_QUERY_RESOLVE, .u.query = { .heap = &qh, .type = D3D12_QUERY_TYPE_TIMESTAMP, .index = 0, .count = 2, .dst = &dst_def, .off = 16 } };
+    assert(mad_mtl4_exec_query_end_hw(&ex, &c_e0) == 1);
+    assert(mad_mtl4_exec_query_end_hw(&ex, &c_e1) == 1);
+    assert(mad_mtl4_exec_query_resolve_hw(&ex, &c_r_rb) == 1);
+    assert(mad_mtl4_exec_query_resolve_hw(&ex, &c_r_def) == 1);
+    assert(dev.mtl4_hw_ts_writes == 2 && dev.mtl4_hw_ts_resolves == 2 && qa.vis == NULL);
+    /* Verify seg 7 targeted GPU-only DEFAULT buffer at buf_off + off = 144 with SCALE_NS! */
+    assert(g_eb.mtl4_rec.nseg == 4);
+    assert(g_eb.mtl4_rec.segs[0].kind == MAD_MTL4_SEG_WRITE_TIMESTAMP);
+    assert(g_eb.mtl4_rec.segs[1].kind == MAD_MTL4_SEG_WRITE_TIMESTAMP);
+    assert(g_eb.mtl4_rec.segs[2].kind == MAD_MTL4_SEG_RESOLVE_TIMESTAMPS);
+    assert(g_eb.mtl4_rec.segs[3].kind == MAD_MTL4_SEG_RESOLVE_TIMESTAMPS);
+    {
+        const struct mad_mtl4_wmt_resolve_ts_seg *rs_def =
+            (const struct mad_mtl4_wmt_resolve_ts_seg *)g_eb.mtl4_rec.segs[3].head;
+        assert(rs_def->dst_buffer == NEW2 && rs_def->dst_offset == 144ull &&
+               rs_def->start_local == 0u && rs_def->count == 2u &&
+               rs_def->flags == MAD_MTL4_TS_RESOLVE_FLAG_SCALE_NS);
+    }
+    /* mad_m4_finish calls mad_mtl4_ts_flush_heap_bufs -> appends coalesced resolve into qh.ts_buf (OLD)! */
+    assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_POSTED);
+    assert(spy.m4 == 1 && spy.m4_seg_counts[MAD_MTL4_SEG_WRITE_TIMESTAMP] == 2);
+    assert(spy.m4_seg_counts[MAD_MTL4_SEG_RESOLVE_TIMESTAMPS] == 3); /* rb + def + heap ts_buf flush */
+    assert(spy.last_ts_resolve.dst_buffer == OLD && spy.last_ts_resolve.dst_offset == 0ull &&
+           spy.last_ts_resolve.start_local == 0u && spy.last_ts_resolve.count == 2u &&
+           spy.last_ts_resolve.flags == MAD_MTL4_TS_RESOLVE_FLAG_SCALE_NS);
+
+    /* TS-3: Cross-batch resolve (Batch B resolves indices written in Batch A via qh.ts_buf blit copy!). */
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    assert(mad_mtl4_exec_query_resolve_hw(&ex, &c_r_def) == 1);
+    assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_POSTED);
+    assert(spy.ts_copy_count == 1 && spy.last_ts_copy.src == OLD && spy.last_ts_copy.src_offset == 0ull &&
+           spy.last_ts_copy.dst == NEW2 && spy.last_ts_copy.dst_offset == 144ull &&
+           spy.last_ts_copy.copy_length == 16ull);
+
+    /* TS-4: >64 cap fallback: 64 HW writes succeed, 65th cleanly returns 0 without aborting! */
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    for (UINT idx = 0; idx < MAD_MTL4_TS_MAX_PER_BATCH; idx++) {
+        struct mad_cmd ce = { .kind = MC_QUERY_END, .u.query = { .heap = &qh, .type = D3D12_QUERY_TYPE_TIMESTAMP, .index = idx } };
+        assert(mad_mtl4_exec_query_end_hw(&ex, &ce) == 1);
+    }
+    {
+        struct mad_cmd c65 = { .kind = MC_QUERY_END, .u.query = { .heap = &qh, .type = D3D12_QUERY_TYPE_TIMESTAMP, .index = 64 } };
+        assert(mad_mtl4_exec_query_end_hw(&ex, &c65) == 0);
+        assert(!g_eb.mtl4_rec.aborted && g_eb.mtl4_rec.ts_count == MAD_MTL4_TS_MAX_PER_BATCH);
+    }
+    assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_POSTED);
+
+    /* TS-5a: Same-batch M3 fallback replay (spy.accept = 0) skips segs 6/7, encodes R, populates REAL q->vis! */
+    spy.accept = 0;
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    record(&g_eb.mtl4_rec, 'R');
+    assert(mad_mtl4_exec_query_end_hw(&ex, &c_e0) == 1);
+    assert(mad_mtl4_exec_query_end_hw(&ex, &c_e1) == 1);
+    assert(mad_mtl4_exec_query_resolve_hw(&ex, &c_r_rb) == 1);
+    assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_REPLAY);
+    assert(qa.vis && qa.vis->has_timestamp && qa.vis->nq == 2 && qa.vis->nr == 1 && qa.vis->evseq == 3);
+    assert(qa.vis->q[0].index == 0 && qa.vis->q[0].end_seq == 1 &&
+           qa.vis->q[1].index == 1 && qa.vis->q[1].end_seq == 2 &&
+           qa.vis->r[0].start == 0 && qa.vis->r[0].count == 2 && qa.vis->r[0].seq == 3);
+    assert(qh.sw_ts_pending == 2);
+    qh.sw_ts_pending = 0;
+    test_free_vis(&qa);
+    mad_queue_flush(&qa);
+    assert(!dev.device_lost && spy.submitted[spy.n - 1] == 'R');
+
+    /* TS-5b: Mixed cross-batch M3 fallback replay encodes blit copy ('B') + skips segs 6/7 + runs REAL ts fallback! */
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    record(&g_eb.mtl4_rec, 'R');
+    assert(mad_mtl4_exec_query_end_hw(&ex, &c_e0) == 1);
+    assert(mad_mtl4_exec_query_resolve_hw(&ex, &c_r_rb) == 1);
+    assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_REPLAY);
+    assert(qa.vis && qa.vis->nq == 1 && qa.vis->nr == 1 && qa.vis->q[0].end_seq == 1 && qa.vis->r[0].seq == 2);
+    assert(qh.sw_ts_pending == 1);
+    qh.sw_ts_pending = 0;
+    test_free_vis(&qa);
+    mad_queue_flush(&qa);
+    assert(!dev.device_lost && spy.n >= 2 && spy.submitted[spy.n - 2] == 'R' && spy.submitted[spy.n - 1] == 'B');
+
+    /* TS-6: qheap_Release retires qh.ts_buf via mad_mtl4_defer_free(..., 1) (mad_m4_old 2-batch grace!). */
+    {
+        unsigned tid = ++spy.issued;
+        assert((tid % 2) == 1); /* odd id verifies mad_unresident + NSObject_release! */
+        obj_handle_t hbuf = RESOURCE + tid;
+        mad_mtl4_defer_free(&dev, hbuf, 1);
+        assert(spy.released == 0 && spy.unres == 0);
+        ordinary(&qb); /* moves l->old -> l->grace */
+        assert(spy.released == 0 && spy.unres == 0);
+        ordinary(&qb); /* +1 batch: still in grace */
+        assert(spy.released == 0 && spy.unres == 0);
+        ordinary(&qb); /* +2 batches: unresident + released safely! */
+        assert(spy.released == 1 && spy.unres == 1);
+    }
+
+    /* TS-7: count > 64 resolve (write 0..1, resolve 0..128) MUST flush 0..1 into tbuf BEFORE blit + replay cleanly! */
+    {
+        struct mad_queryheap qh128 = { .desc = { .Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP, .Count = 128 }, .ts_buf = OLD };
+        struct mad_resource dst128 = { .buffer = NEW2, .buf_off = 0, .size = 128 * 8, .cpu = NULL };
+        struct mad_cmd ce0 = { .kind = MC_QUERY_END, .u.query = { .heap = &qh128, .type = D3D12_QUERY_TYPE_TIMESTAMP, .index = 0 } };
+        struct mad_cmd ce1 = { .kind = MC_QUERY_END, .u.query = { .heap = &qh128, .type = D3D12_QUERY_TYPE_TIMESTAMP, .index = 1 } };
+        struct mad_cmd cr128 = { .kind = MC_QUERY_RESOLVE, .u.query = { .heap = &qh128, .type = D3D12_QUERY_TYPE_TIMESTAMP, .index = 0, .count = 128, .dst = &dst128, .off = 0 } };
+        spy.accept = 1;
+        spy.ts_copy_count = 0;
+        assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+        assert(mad_mtl4_exec_query_end_hw(&ex, &ce0) == 1);
+        assert(mad_mtl4_exec_query_end_hw(&ex, &ce1) == 1);
+        assert(mad_mtl4_exec_query_resolve_hw(&ex, &cr128) == 1);
+        /* Verify seg order: [WRITE(0), WRITE(1), RESOLVE(0..1 -> OLD), BLIT(OLD -> NEW2, 1024B)]! */
+        assert(g_eb.mtl4_rec.nseg == 4);
+        assert(g_eb.mtl4_rec.segs[2].kind == MAD_MTL4_SEG_RESOLVE_TIMESTAMPS);
+        assert(g_eb.mtl4_rec.segs[3].kind == 2u);
+        {
+            const struct mad_mtl4_wmt_resolve_ts_seg *rs =
+                (const struct mad_mtl4_wmt_resolve_ts_seg *)g_eb.mtl4_rec.segs[2].head;
+            assert(rs->dst_buffer == OLD && rs->dst_offset == 0ull &&
+                   rs->start_local == 0u && rs->count == 2u &&
+                   rs->flags == MAD_MTL4_TS_RESOLVE_FLAG_SCALE_NS);
+        }
+        assert(g_eb.mtl4_rec.ts_nresolve == 1 && g_eb.mtl4_rec.ts_resolves[0].count == 128u);
+        assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_POSTED);
+        assert(spy.ts_copy_count == 1 && spy.last_ts_copy.copy_length == 1024ull);
+        /* Also verify M3 fallback replay of count > 64 resolve! */
+        spy.accept = 0;
+        assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+        assert(mad_mtl4_exec_query_end_hw(&ex, &ce0) == 1);
+        assert(mad_mtl4_exec_query_end_hw(&ex, &ce1) == 1);
+        assert(mad_mtl4_exec_query_resolve_hw(&ex, &cr128) == 1);
+        assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_REPLAY);
+        assert(qa.vis && qa.vis->nq == 2 && qa.vis->nr == 1 && qa.vis->r[0].count == 128u && qh128.sw_ts_pending == 2);
+        qh128.sw_ts_pending = 0;
+        test_free_vis(&qa);
+        mad_queue_flush(&qa);
+    }
+
+    /* TS-8: sw_ts_pending > 0 M3<->M4 coherence bail + recovery once drained! */
+    spy.accept = 1;
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    __atomic_store_n(&qh.sw_ts_pending, 1, __ATOMIC_RELEASE);
+    assert(mad_mtl4_exec_query_end_hw(&ex, &c_e0) == 0);
+    assert(mad_mtl4_exec_query_resolve_hw(&ex, &c_r_rb) == 0);
+    assert(!g_eb.mtl4_rec.aborted && g_eb.mtl4_rec.nseg == 0);
+    /* Drain completes -> M4 HW path immediately recovers! */
+    __atomic_store_n(&qh.sw_ts_pending, 0, __ATOMIC_RELEASE);
+    assert(mad_mtl4_exec_query_end_hw(&ex, &c_e0) == 1);
+    assert(mad_mtl4_exec_query_end_hw(&ex, &c_e1) == 1);
+    assert(mad_mtl4_exec_query_resolve_hw(&ex, &c_r_rb) == 1);
+    assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_POSTED);
+
+    /* TS-9: Out-of-order q->vis replay prepend + evseq shift (later fallback q->vis entries stay AFTER replayed HW!). */
+    spy.accept = 0;
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    record(&g_eb.mtl4_rec, 'R');
+    assert(mad_mtl4_exec_query_end_hw(&ex, &c_e0) == 1);
+    assert(mad_mtl4_exec_query_end_hw(&ex, &c_e1) == 1);
+    assert(mad_mtl4_exec_query_resolve_hw(&ex, &c_r_rb) == 1);
+    /* Simulate a later fallback write #65 + fallback resolve pushed to qa.vis before MAD_M4_REPLAY! */
+    qa.vis = calloc(1, sizeof *qa.vis);
+    assert(qa.vis && mad_grow((void **)&qa.vis->q, &qa.vis->qcap, 1, sizeof *qa.vis->q));
+    assert(mad_grow((void **)&qa.vis->r, &qa.vis->rcap, 1, sizeof *qa.vis->r));
+    qa.vis->q[0] = (struct mad_vis_query){ .heap = &qh, .index = 64, .end_seq = 1, .timestamp = 1 };
+    qa.vis->r[0] = (struct mad_vis_resolve){ .heap = &qh, .type = D3D12_QUERY_TYPE_TIMESTAMP, .start = 64, .count = 1, .dst = &dst_rb, .off = 0, .seq = 2 };
+    qa.vis->nq = 1; qa.vis->nr = 1; qa.vis->evseq = 2; qa.vis->has_timestamp = 1;
+    assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_REPLAY);
+    /* shift = 2 writes + 1 resolve = 3 -> replayed entries get [1, 2, 3], pre-existing shifted to [4, 5]! */
+    assert(qa.vis->nq == 3 && qa.vis->nr == 2 && qa.vis->evseq == 5);
+    assert(qa.vis->q[0].index == 0 && qa.vis->q[0].end_seq == 1);
+    assert(qa.vis->q[1].index == 1 && qa.vis->q[1].end_seq == 2);
+    assert(qa.vis->q[2].index == 64 && qa.vis->q[2].end_seq == 4);
+    assert(qa.vis->r[0].start == 0 && qa.vis->r[0].seq == 3);
+    assert(qa.vis->r[1].start == 64 && qa.vis->r[1].seq == 5);
+    assert(qh.sw_ts_pending == 2);
+    qh.sw_ts_pending = 0;
+    test_free_vis(&qa);
+    mad_queue_flush(&qa);
+
+    /* TS-10: !tbuf (Count > 65536 and OOM) & unaligned dst->buf_off cleanly return 0 without aborting! */
+    spy.accept = 1;
+    assert(mad_m4_start(&qa, &g_eb.mtl4_rec));
+    {
+        struct mad_queryheap qh_huge = { .desc = { .Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP, .Count = 65537 } };
+        struct mad_queryheap qh_oom  = { .desc = { .Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP, .Count = 16 } };
+        struct mad_resource dst_unaligned = { .buffer = NEW, .buf_off = 4, .size = 64, .cpu = rb_mem };
+        struct mad_cmd c_huge = { .kind = MC_QUERY_END, .u.query = { .heap = &qh_huge, .type = D3D12_QUERY_TYPE_TIMESTAMP, .index = 0 } };
+        struct mad_cmd c_oom  = { .kind = MC_QUERY_END, .u.query = { .heap = &qh_oom,  .type = D3D12_QUERY_TYPE_TIMESTAMP, .index = 0 } };
+        struct mad_cmd c_r_unaligned = { .kind = MC_QUERY_RESOLVE, .u.query = { .heap = &qh, .type = D3D12_QUERY_TYPE_TIMESTAMP, .index = 0, .count = 2, .dst = &dst_unaligned, .off = 0 } };
+        assert(mad_mtl4_exec_query_end_hw(&ex, &c_huge) == 0 && !g_eb.mtl4_rec.aborted);
+        spy.fail_ts_buf = 1;
+        assert(mad_mtl4_exec_query_end_hw(&ex, &c_oom) == 0 && !g_eb.mtl4_rec.aborted);
+        spy.fail_ts_buf = 0;
+        assert(mad_mtl4_exec_query_end_hw(&ex, &c_e0) == 1);
+        assert(mad_mtl4_exec_query_end_hw(&ex, &c_e1) == 1);
+        assert(mad_mtl4_exec_query_resolve_hw(&ex, &c_r_unaligned) == 0 && !g_eb.mtl4_rec.aborted);
+    }
+    assert(mad_m4_finish(&qa, &g_eb.mtl4_rec) == MAD_M4_POSTED);
+    end_case();
+
+    /* RP-CARRY-1: mad_rp_next respects PEGA cost model (no truncation for rejected list, 0 double-count!). */
+    begin_case();
+    dev.mtl4_host_features |= MAD_MTL4_FEAT_QUEUE_SIGNAL;
+    dev.mtl4_ready_only = 0;
+    dev.mtl4_pega_on = 1;
+    dev.mtl4_pega_min_score = 128;
+    spy.m4_rp_carry = 1;
+    dev.mtl4_m3_gated_open = 1;
+    {
+        struct mad_list l0 = script("3", 0);
+        struct mad_list l1 = script("RRRRRRRR", 0); /* 8 cmds >= 8, eligible */
+        struct mad_list *lists[] = { &l0, &l1 };
+        l1.m4_work_score = 64; /* < 128 -> PEGA will reject -> mad_rp_next MUST keep carrying (return &l1)! */
+        assert(mad_rp_next(&qa, 2, lists, 0) == &l1);
+        assert(dev.mtl4_precheck_rej_pega_cost == 0); /* peek MUST NOT increment rejection counter! */
+        l1.m4_work_score = 128; /* >= 128 -> PEGA will admit -> mad_rp_next truncates M3 carry (returns NULL)! */
+        assert(mad_rp_next(&qa, 2, lists, 0) == NULL);
+        assert(dev.mtl4_precheck_rej_pega_cost == 0);
+    }
+    dev.mtl4_m3_gated_open = 0;
+    end_case();
+
+    /* RP-CARRY-2: exec_rp_tail_plain blocks carry on tail MC_DISCARD of active RT, allows unrelated RT discard! */
+    begin_case();
+    {
+        struct mad_resource rt_active = { .texture = 1 }, rt_other = { .texture = 2 };
+        struct mad_cmd cmds_active[2] = {
+            { .kind = MC_DRAW },
+            { .kind = MC_DISCARD, .u.discard = { .res = &rt_active, .whole = 1 } },
+        };
+        struct mad_cmd cmds_other[2] = {
+            { .kind = MC_DRAW },
+            { .kind = MC_DISCARD, .u.discard = { .res = &rt_other, .whole = 1 } },
+        };
+        struct mad_list la = { .closed = 1, .ncmds = 2, .cmds = cmds_active };
+        struct mad_list lo = { .closed = 1, .ncmds = 2, .cmds = cmds_other };
+        struct mad_exec e = { .q = &qa, .enc_nrt = 1, .enc_rt = { &rt_active } };
+        e.l = &la;
+        assert(exec_rp_tail_plain(&e) == 0); /* active attachment discarded -> end pass! */
+        e.l = &lo;
+        assert(exec_rp_tail_plain(&e) == 1); /* unrelated texture discarded -> safe to carry! */
+    }
+    end_case();
+
+    /* RP-CARRY-3: End-to-end mad_ecl_run with m4_rp_carry=1 + multi=1 -> carry + handoff + M3 replay! */
+    for (int accept = 0; accept <= 1; accept++) {
+        begin_case();
+        spy.m4_rp_carry = 1; spy.multi = 1; spy.accept = accept;
+        struct mad_list a = script("R", 1), b = script("RBMCB", 1);
+        struct mad_list *lists[] = { &a, &b };
+        mad_ecl_run(&qa, 2, lists);
+        mad_queue_flush(&qa);
+        assert(!dev.device_lost && qa.executed == 2 && qa.rejected == 0);
+        assert(!qa.rp_carry);
+        end_case();
+    }
+    puts("PASS m3_n1_ts_and_rp_carry ts_rb_def=2 ts_xbatch=1 ts_cap64=1 ts_replay=2 ts_retire=1 ts_gt64=2 ts_coherence=1 ts_ooo_shift=1 ts_edge=3 rp_pega_guard=1 rp_discard_guard=1 rp_carry_e2e=2");
+}
+
 int main(void) {
     replay_cases();
     lifetime_cases();
@@ -1986,5 +2365,6 @@ int main(void) {
     pillar1a_waste_and_telemetry_cases();
     pega_nc_cases();
     m2_compat_perf_cases();
+    m3_n1_timestamps_and_rp_carry_cases();
     return 0;
 }

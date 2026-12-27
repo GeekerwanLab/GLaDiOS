@@ -77,6 +77,7 @@ def extract(src, out):
                 'ideck_benchmark_boundary',
                 'mad_mtl4_list_eligible_ex',
                 'mad_mtl4_list_eligible',
+                'mad_mtl4_pega_cost_ok_ex',
                 'mad_mtl4_pega_cost_ok',
                 'mad_signal_run',
                 'device_GetDeviceRemovedReason',
@@ -93,9 +94,15 @@ def extract(src, out):
                 'mad_mtl4_fx_frame_supported',
                 'mad_mtl4_cmd_needs_mtl3_state_d',
                 'exec_rp_late_store_mtl4',
+                'mad_mtl4_hw_ts_on',
+                'mad_mtl4_exec_query_end_hw',
+                'mad_mtl4_exec_query_resolve_hw',
+                'mad_m4_replay_ts_fallback',
+                'exec_rp_tail_plain',
+                'mad_rp_next',
+                'mad_list_add_m4_score',
             ]
-        )
-        + segment('static inline void mad_list_add_m4_score(', 'static struct mad_cmd *mad_list_push('),
+        ),
     )
     emit(
         'list_push_switch.inc',
