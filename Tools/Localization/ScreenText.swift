@@ -5,13 +5,29 @@ import Foundation
 import Vision
 import ImageIO
 
+struct Trace: Decodable {
+    var viewport: [Int]
+    var done: Bool
+
+    // The preview requests portrait or landscapeRight. simctl may return the
+    // other pixel layout, even for two captures from the same simulator.
+    func orientation(for image: CGImage) -> CGImagePropertyOrientation {
+        if viewport[2] > viewport[3], image.width < image.height { return .left }
+        if viewport[2] < viewport[3], image.width > image.height { return .right }
+        return .up
+    }
+}
+
 // Vision also recognizes nearly invisible text. Sample linear luminance in
 // the two single-line paper fixtures. Trim 2% at each end for stray pixels.
-func sampledContrast(_ box:CGRect, in image:CGImage, sideways:Bool) -> Double {
-    // Vision gives a bottom-left origin after applying the orientation.
-    let rect = sideways
-        ? CGRect(x:box.minY,y:box.minX,width:box.height,height:box.width)
-        : CGRect(x:box.minX,y:1-box.maxY,width:box.width,height:box.height)
+func sampledContrast(_ box:CGRect, in image:CGImage, orientation:CGImagePropertyOrientation) -> Double {
+    // Map Vision's oriented bottom-left coordinates back to the raw top-left crop.
+    let rect: CGRect
+    switch orientation {
+    case .left:  rect = CGRect(x:box.minY,y:box.minX,width:box.height,height:box.width)
+    case .right: rect = CGRect(x:1-box.maxY,y:1-box.maxX,width:box.height,height:box.width)
+    default:     rect = CGRect(x:box.minX,y:1-box.maxY,width:box.width,height:box.height)
+    }
     guard let crop=image.cropping(to:VNImageRectForNormalizedRect(rect,image.width,image.height)),
           let gray=CGColorSpace(name:CGColorSpace.linearGray),
           let bitmap=CGContext(data:nil,width:crop.width,height:crop.height,bitsPerComponent:8,
@@ -26,7 +42,6 @@ func sampledContrast(_ box:CGRect, in image:CGImage, sideways:Bool) -> Double {
     return (Double(pixels[pixels.count-1-skip])+0.05*255)/(Double(pixels[skip])+0.05*255)
 }
 
-struct Trace:Decodable { var viewport:[Int];var done:Bool }
 let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
 let files=try FileManager.default.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)
     .filter { $0.pathExtension=="png" }
@@ -42,19 +57,19 @@ for file in files {
         let trace=try JSONDecoder().decode(Trace.self,from:Data(contentsOf:report))
         guard trace.done,trace.viewport.count==4,let source=CGImageSourceCreateWithURL(file as CFURL,nil),
               let image=CGImageSourceCreateImageAtIndex(source,0,nil) else {return}
-        let sideways=trace.viewport[2]>trace.viewport[3] && image.width<image.height
+        let orientation=trace.orientation(for:image)
         let request=VNRecognizeTextRequest()
         request.recognitionLanguages=["zh-Hans","en-US"]
         request.usesLanguageCorrection=false
         request.recognitionLevel = .accurate
-        try VNImageRequestHandler(cgImage:image,orientation:sideways ? .left : .up).perform([request])
+        try VNImageRequestHandler(cgImage:image,orientation:orientation).perform([request])
         results[key]=request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
         if let words=contrastChecks[key] {
             let row=request.results?.first { observation in
                 guard let text=observation.topCandidates(1).first?.string else {return false}
                 return words.allSatisfy { text.contains($0) }
             }
-            let ratio=row.map { sampledContrast($0.boundingBox,in:image,sideways:sideways) } ?? 0
+            let ratio=row.map { sampledContrast($0.boundingBox,in:image,orientation:orientation) } ?? 0
             print(key,"sampled contrast",String(format:"%.2f",ratio))
             if ratio<4.5 { failedContrast=true }
         }
