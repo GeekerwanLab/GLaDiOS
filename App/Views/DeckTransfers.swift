@@ -1,19 +1,21 @@
 import SwiftUI
 
-private extension Array where Element == BCDDownload {
-    var rate: Double {
-        reduce(0.0) { sum,job in
-            let n=job.bytesPerSecond
-            return sum + (job.paused || job.failed != nil || !n.isFinite || n <= 0 ? 0 : n)
-        }
+private extension BCDDownload {
+    var activeRate: Double {
+        DeckBandwidth.transferRate(bytesPerSecond, done: doneBytes, total: totalBytes,
+                                   paused: paused, failed: failed != nil)
     }
+}
+
+private extension Array where Element == BCDDownload {
+    var rate: Double { reduce(0) { $0 + $1.activeRate } }
 }
 
 struct DeckDownloadShortcut: View {
     @EnvironmentObject private var store: BCDStore
     @Environment(DeckNavigation.self) private var nav
     var body: some View {
-        if let first = store.downloads.first {
+        if let first = DeckBandwidth.shortcut(in: store.downloads, rate: \.activeRate) {
             Button { nav.tab = .downloads } label: {
                 HStack(spacing:14) {
                     Image(systemName:"arrow.down.circle").font(.title2).foregroundStyle(DeckInk.active)
