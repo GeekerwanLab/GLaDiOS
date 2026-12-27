@@ -226,15 +226,23 @@ private struct DeckTransferRow: View {
             store.actions?.cancelDownload(job.id)
         }
     }
+    private var jobIsCurrent: Bool {
+        guard let live = store.downloads.first(where: { $0.id == job.id }), live.store == job.store,
+              live.paused == job.paused, live.failed == job.failed else { return false }
+        return !command.resumes || DeckTransferQueue.canResume(job)
+    }
+    private var windowsTransitioning: Bool { store.windowsStarting || store.windowsClosing }
     private func toggle() {
-        guard let live=store.downloads.first(where:{$0.id==job.id}),live.paused==job.paused,live.failed==job.failed else {return}
+        guard jobIsCurrent else { return }
         if !command.resumes { store.actions?.pauseDownload(job.id);return }
         guard store.windowsRunning else { store.actions?.resumeDownload(job.id);return }
-        guard !store.windowsStarting && !store.windowsClosing else {return}
+        guard !windowsTransitioning else { return }
         menu?.confirm(.init(title:"停止 Windows 并继续下载？",message:"所有 Windows 程序都将关闭，未保存的更改会丢失。",
                              confirm:"停止 Windows",destructive:true,defaultCancel:true)) {
-            store.actions?.resumeDownload(job.id)
-            store.stopWindows?()
+            guard jobIsCurrent, !windowsTransitioning, let actions = store.actions else { return }
+            let wasRunning = store.windowsRunning
+            actions.resumeDownload(job.id)
+            if wasRunning && store.windowsRunning && !windowsTransitioning { store.stopWindows?() }
         }
     }
 }

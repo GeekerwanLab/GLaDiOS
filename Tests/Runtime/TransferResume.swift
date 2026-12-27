@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+// Run with python3 -B Tests/Runtime/transfer_resume.py <restored source root>.
+import Foundation
+
+enum BCDStoreFront: String { case steam, gog, epic, ea, amazon, local }
+struct Download {
+    enum State: Equatable { case queued, active, paused, failed(String) }
+    let state: State
+}
+@MainActor final class Library<ID: Hashable> {
+    var downloads = [ID: Download]()
+}
+@MainActor enum SteamOwnedLibrary {
+    static let enabled = true, shared = Library<Int>()
+}
+@MainActor enum EALibrary {
+    static let enabled = true, shared = Library<String>()
+}
+@MainActor enum AmazonLibrary {
+    static let enabled = true, shared = Library<String>()
+}
+struct BCDContentKey: Hashable {
+    let store, id: String
+}
+struct Driver {
+    let store: String
+    func key(_ id: String) -> BCDContentKey { .init(store: store, id: id) }
+}
+enum BCDGOG {
+    static let enabled = true, shared = Driver(store: "gog")
+}
+enum BCDEpic {
+    static let enabled = true, shared = Driver(store: "epic")
+}
+@MainActor final class BCDContentQueue {
+    static let shared = BCDContentQueue()
+    var jobs = [BCDContentKey: Download]()
+    func job(_ key: BCDContentKey) -> Download? { jobs[key] }
+}
+private struct Question {
+    let title, message, confirm: String
+    let destructive, defaultCancel: Bool
+}
+@MainActor private final class Menu {
+    var accept: (() -> Void)?
+    func confirm(_ question: Question, run: @escaping () -> Void) { accept = run }
+}
+@MainActor private final class Actions {
+    var events = [String]()
+    var onResume: (() -> Void)?
+    func resumeDownload(_ id: String) { events.append("resume-" + id); onResume?() }
+    func pauseDownload(_ id: String) { events.append("pause-" + id) }
+    func cancelDownload(_ id: String) { events.append("cancel-" + id) }
+}
+@MainActor private final class Store {
+    var downloads = [BCDDownload]()
+    var actions: Actions?
+    var windowsRunning = true, windowsStarting = false, windowsClosing = false
+    var stopWindows: (() -> Void)?
+}
+
+@main @MainActor private struct Row {
+    let job: BCDDownload
+    let store: Store
+    let menu: Menu?
+
+    private static func sample(_ source: BCDStoreFront, _ id: String = "1", failed: String? = nil) -> BCDDownload {
+        BCDDownload(id: source.rawValue + "." + id, title: "Game", store: source,
+                    doneBytes: 50, totalBytes: 100, bytesPerSecond: 0, paused: failed == nil, failed: failed)
+    }
+
+    // Keep the visible array unchanged to model a pending, throttled progress update.
+    private static func publish(_ store: BCDStoreFront, _ state: Download.State?) {
+        let item = state.map(Download.init)
+        switch store {
+        case .steam: SteamOwnedLibrary.shared.downloads[1] = item
+        case .ea: EALibrary.shared.downloads["1"] = item
+        case .amazon: AmazonLibrary.shared.downloads["1"] = item
+        case .gog, .epic: BCDContentQueue.shared.jobs[.init(store: store.rawValue, id: "1")] = item
+        case .local: preconditionFailure()
+        }
+    }
+
+    static func main() {
+        let paused = sample(.steam), failed = sample(.steam, failed: "first")
+        let resumed = ["resume-steam.1", "stop"]
+        var failures = 0, cases = 0
+        func check(_ name: String, _ job: BCDDownload, _ expected: [String] = [], change: (Store) -> Void) {
+            cases += 1
+            publish(job.store, job.failed.map(Download.State.failed) ?? .paused)
+            let store = Store(), menu = Menu(), actions = Actions()
+            store.downloads = [job]
+            store.actions = actions
+            store.stopWindows = { actions.events.append("stop") }
+            Row(job: job, store: store, menu: menu).toggle()
+            precondition(menu.accept != nil && actions.events.isEmpty, name)
+            change(store)
+            menu.accept?()
+            menu.accept = nil
+            if actions.events != expected {
+                print("FAIL", name, actions.events, "expected", expected)
+                failures += 1
+            }
+        }
+        check("reordered", paused, resumed) { $0.downloads.insert(sample(.steam, "2"), at: 0) }
+        check("retry", failed, resumed) { _ in }
+        check("removed", paused) { $0.downloads = [] }
+        check("replaced", paused) { $0.downloads = [sample(.steam, "2")] }
+        check("active", paused) { $0.downloads[0].paused = false }
+        check("error changed", failed) { $0.downloads[0].failed = "second" }
+        check("error cleared", failed) { $0.downloads[0].failed = nil }
+        check("closing", paused) { $0.windowsClosing = true }
+        check("starting", paused) { $0.windowsStarting = true }
+        check("starting while stopped", paused) { $0.windowsStarting = true; $0.windowsRunning = false }
+        check("missing actions", paused) { $0.actions = nil }
+        check("closed", paused, ["resume-steam.1"]) { $0.windowsRunning = false }
+        check("started during resume", paused, ["resume-steam.1"]) { store in
+            store.windowsRunning = false
+            store.actions?.onResume = { [weak store] in store?.windowsRunning = true }
+        }
+        check("closing during resume", paused, ["resume-steam.1"]) { store in
+            store.actions?.onResume = { [weak store] in store?.windowsClosing = true }
+        }
+        for source in [BCDStoreFront.steam, .ea, .amazon, .gog, .epic] {
+            let job = sample(source), retry = sample(source, failed: "first")
+            let accepted = ["resume-" + job.id, "stop"]
+            let name = source.rawValue
+            check(name + " still paused", job, accepted) { _ in }
+            check(name + " same failure", retry, accepted) { _ in }
+            check(name + " removed", job) { _ in publish(source, nil) }
+            check(name + " active", job) { _ in publish(source, .active) }
+            check(name + " queued", job) { _ in publish(source, .queued) }
+            check(name + " new failure", job) { _ in publish(source, .failed("first")) }
+            check(name + " failure changed", retry) { _ in publish(source, .failed("second")) }
+            check(name + " paused after failure", retry) { _ in publish(source, .paused) }
+        }
+        if failures > 0 { exit(1) }
+        print("PASS transfer resume confirmation (\(cases) checks)")
+    }
+}
