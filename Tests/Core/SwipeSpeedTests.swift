@@ -112,6 +112,42 @@ final class SwipeSpeedTests: XCTestCase {
         }
     }
 
+    func testReverseFlickClearsThresholdDespiteOpposingDrift() throws {
+        for hz in [30, 60, 90, 120, 240] {
+            var motion = swipe()
+            for step in 1...(hz / 2) {
+                let time = Double(step) / Double(hz)
+                motion.move(to: CGPoint(x: 2 * time, y: 0), time: time)
+            }
+            XCTAssertNil(motion.deadline)
+            var direct = swipe(at: 0.5)
+            for step in 1...2 {
+                let time = 0.5 + Double(step) / Double(hz)
+                motion.move(to: CGPoint(x: -Double(step), y: 0), time: time)
+                direct.move(to: CGPoint(x: -Double(step + 1), y: 0), time: time)
+                XCTAssertLessThan(motion.output.x, 0)
+                XCTAssertEqual(motion.output.x, direct.output.x, accuracy: 1e-9)
+                XCTAssertEqual(try XCTUnwrap(motion.deadline), try XCTUnwrap(direct.deadline), accuracy: 1e-9)
+            }
+        }
+    }
+
+    func testReversalUsesTheSelectedFlickDirection() {
+        // The last step is nearly vertical. Earlier drift would flip its
+        // horizontal component and choose the wrong smoothing direction.
+        for drift in [-0.1, 0.1] {
+            var motion = swipe()
+            motion.move(to: CGPoint(x: 6, y: 0), time: 0.03)
+            var direct = motion
+            motion.move(to: CGPoint(x: 6 + drift, y: 0), time: 0.05)
+            direct.move(to: CGPoint(x: 6, y: 0), time: 0.05)
+            motion.move(to: CGPoint(x: 6 + drift / 2, y: 2), time: 0.07)
+            direct.move(to: CGPoint(x: 6 - drift / 2, y: 2), time: 0.07)
+            XCTAssertEqual(motion.output.x, direct.output.x, accuracy: 1e-9)
+            XCTAssertEqual(motion.output.y, direct.output.y, accuracy: 1e-9)
+        }
+    }
+
     func testPauseDiscardsPendingTravelButKeepsFirstFlickAndReversal() throws {
         var motion = swipe()
         motion.move(to: CGPoint(x: 8, y: 0), time: 0.01)

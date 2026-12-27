@@ -130,20 +130,20 @@ struct DeckStickMotion {
         }
         var elapsed = pendingDuration + frame
         var dx = point.x - last.x, dy = point.y - last.y
-        // A stationary finger never becomes a click or a standing turn. Let
-        // small movements accumulate against the last accepted point.
-        let reversing = velocity.x * dx + velocity.y * dy < 0
         let threshold = 0.6 + 0.12 * Double(tuning.deadZone)
-        let minimum = sliding ? (reversing ? min(threshold, 0.7) : 0.20) : threshold
-        guard hypot(dx, dy) >= minimum else { pendingDuration = elapsed; return }
-        pendingDuration = 0
         // A fresh flick that clears the start threshold on its own should
-        // not be averaged over a long run of tiny movements.
+        // not be averaged over, or cancelled by, earlier drift.
         if elapsed > maxFrame + timestampULP, hypot(point.x - previous.x, point.y - previous.y) >= threshold {
             dx = point.x - previous.x
             dy = point.y - previous.y
             elapsed = frame
         }
+        // A stationary finger never becomes a click or a standing turn. Let
+        // small movements accumulate against the last accepted point.
+        let reversing = velocity.x * dx + velocity.y * dy < 0
+        let minimum = sliding ? (reversing ? min(threshold, 0.7) : 0.20) : threshold
+        guard hypot(dx, dy) >= minimum else { pendingDuration = elapsed; return }
+        pendingDuration = 0
         // Bound smoothing and expiry only after selecting the motion window.
         let duration = max(1.0 / 240, elapsed)
         let dt = min(maxFrame, duration)
