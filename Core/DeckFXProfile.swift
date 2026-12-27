@@ -83,8 +83,23 @@ enum DeckFXFile {
     typealias FX = BCDLocalFX
     private static let maxBytes = 4 * 1024 * 1024
 
-    private static func lines(_ text: String) -> [Substring] {
-        text.split(omittingEmptySubsequences:false) { $0 == "\n" || $0 == "\r\n" }
+    // Report each setting including its line ending, but keep only the last value per key.
+    private static func scan(_ text: String, onSetting: (String, Range<String.Index>) -> Void = { _, _ in })
+        -> (values: [String:String], joiner: String) {
+        var found: [String:String] = [:]
+        var joiner = "\n"
+        var start = text.startIndex
+        while start < text.endIndex {
+            let end = text[start...].firstIndex { $0 == "\n" || $0 == "\r\n" } ?? text.endIndex
+            let next = end == text.endIndex ? end : text.index(after:end)
+            if end < text.endIndex, text[end] == "\r\n" { joiner = "\r\n" }
+            if let (key,value) = pair(text[start..<end]) {
+                found[key] = value
+                onSetting(key, start..<next)
+            }
+            start = next
+        }
+        return (found, joiner)
     }
     private static func pair(_ row: Substring) -> (String,String)? {
         guard let pos = row.firstIndex(of:"=") else { return nil }
@@ -93,33 +108,32 @@ enum DeckFXFile {
         return (name,row[row.index(after:pos)...].trimmingCharacters(in:.whitespaces))
     }
     static func values(_ text: String) -> [String:String] {
-        var found: [String:String] = [:]
-        for line in lines(text) {
-            if let (k,v) = pair(line) { found[k] = v }
-        }
-        return found
+        scan(text).values
     }
     static func merged(_ text: String, expected: [String:String], draft: DeckFXDraft,
                        resolution: String, screen: FX.Size) throws -> String {
-        guard values(text) == expected else { throw DeckFXWriteError.changed }
-        guard case .success = draft.plan(resolution:resolution,screen:screen) else { throw DeckFXWriteError.invalid }
         let edits = draft.changes
+        var kept = ""
+        var keepFrom = text.startIndex
+        let (found,joiner) = scan(text) { key, range in
+            guard edits[key] != nil else { return }
+            kept.append(contentsOf:text[keepFrom..<range.lowerBound])
+            keepFrom = range.upperBound
+        }
+        guard found == expected else { throw DeckFXWriteError.changed }
+        guard case .success = draft.plan(resolution:resolution,screen:screen) else { throw DeckFXWriteError.invalid }
         for (key,value) in edits {
             guard FX.settings.contains(key), value.utf8.count <= 24,
                   value.utf8.allSatisfy({ (48...57).contains($0) || (97...122).contains($0) || $0 == 46 }) else {
                 throw DeckFXWriteError.invalid
             }
         }
-        let joiner = text.contains("\r\n") ? "\r\n" : "\n"
-        var kept = lines(text).filter { row in
-            guard let (key,_) = pair(row) else { return true }
-            return edits[key] == nil
-        }.map(String.init)
-        if kept.last == "" { kept.removeLast() }
+        kept.append(contentsOf:text[keepFrom...])
+        if let last = kept.last, last != "\n", last != "\r\n" { kept += joiner }
         for key in edits.keys.sorted() {
-            if let value=edits[key], !value.isEmpty { kept.append(key+" = "+value) }
+            if let value=edits[key], !value.isEmpty { kept += key+" = "+value+joiner }
         }
-        return kept.isEmpty ? "" : kept.joined(separator:joiner)+joiner
+        return kept
     }
     static func load(_ url: URL) throws -> String {
         do {
