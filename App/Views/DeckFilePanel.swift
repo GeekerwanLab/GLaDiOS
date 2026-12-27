@@ -115,7 +115,10 @@ struct DeckFilePanel: View {
                 }
         }
         .interactiveDismissDisabled(files.busy || files.pending != nil || download.hasWork)
-        .task { inbox.open = true; files.load() }
+        .task {
+            inbox.open = true
+            if files.root == nil { files.load() }
+        }
         .task(id: files.filter.requestID) { await files.filter.search() }
         .onDisappear { inbox.open = false }
         .onChange(of: files.path) { _,_ in copied = nil }
@@ -203,7 +206,7 @@ struct DeckFilePanel: View {
                     ProgressView()
                     Text(verbatim: progress).font(.subheadline)
                     Spacer()
-                    Button("取消") { files.stop() }
+                    Button("取消") { files.stop() }.disabled(!files.canStop)
                 }
                 .padding().background(.regularMaterial)
             }

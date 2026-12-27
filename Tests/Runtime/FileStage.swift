@@ -2,6 +2,7 @@
 // Copyright (c) 2026 GeekerwanLab
 // Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 import Foundation
+import Combine
 import os
 
 struct BCDGame {
@@ -140,6 +141,97 @@ struct BCDGame {
               fm.fileExists(atPath: folder.appendingPathComponent("next").path), "fresh stage can auto-commit")
     }
 
+    static func refresh(_ base: URL) async throws {
+        let model = try await fixture(base, name: "refresh")
+        model.stage("first") { batch, path in
+            try batch.file(path.child("a"), size: 1) { try $0.write(contentsOf: Data([1])) }
+        }
+        try await idle(model)
+        check(model.history?.record.title == "first" && model.filter.rows.count == 1, "first listing and receipt")
+
+        var completed = 0
+        var stops = 0
+        let token = model.$progress.sink { progress in
+            guard completed > 0, progress != nil else { return }
+            stops += 1
+            check(model.busy && !model.canStop, "post-commit read stays busy without offering cancellation")
+            model.stop()
+        }
+        model.stage("second", onSuccess: { completed += 1 }) { batch, path in
+            for name in ["b", "c"] {
+                try batch.file(path.child(name), size: 1) { try $0.write(contentsOf: Data([2])) }
+            }
+        }
+        try await idle(model)
+        token.cancel()
+        let latest = try DeckFilePlan.latest(model.game.root)
+        check(stops == 1 && completed == 1 && model.feedback?.contains("完成") == true,
+              "stop during automatic refresh preserves success")
+        check(model.writable && model.filter.rows.map(\.name) == ["a", "b", "c"] &&
+              latest?.record.title == "second" && model.history?.id == latest?.id, "listing matches latest receipt")
+        model.load(model.path)
+        check(model.canStop, "manual refresh allows cancellation")
+        model.stop()
+        try await idle(model)
+        check(model.writable && model.history?.id == latest?.id, "manual refresh keeps the last receipt")
+
+        let reopened = DeckFileModel(model.game)
+        reopened.load()
+        check(reopened.root == nil && reopened.canStop, "first read waits for a snapshot and allows cancellation")
+        reopened.stop()
+        try await wait { !reopened.busy }
+        // A small directory can finish before the worker observes cancellation.
+        let loaded = reopened.filter.rows.count == 3 && reopened.history?.id == latest?.id
+        check(reopened.writable ? loaded : reopened.problem != nil, "first read either completes or offers retry")
+        reopened.load()
+        try await idle(reopened)
+        check(reopened.writable && reopened.filter.rows.count == 3, "manual read restores the listing")
+    }
+
+    static func finishHistory(_ base: URL, undo: Bool) async throws {
+        let name = undo ? "undo" : "remove-backup"
+        let model = try await fixture(base, name: name)
+        model.stage(name) { batch, path in try batch.directory(path.child("item")) }
+        try await idle(model)
+        guard let plan = model.history else { fatalError("Missing receipt") }
+        var operations = 0
+        let token = model.$progress.sink { progress in
+            guard progress != nil else { return }
+            operations += 1
+            if operations == 2 {
+                check(model.busy && !model.canStop, "\(name) finishes with a protected read")
+                model.stop()
+            }
+        }
+        if undo { model.undo(plan) } else { model.removeBackup(plan) }
+        try await idle(model)
+        token.cancel()
+        let latest = try DeckFilePlan.latest(model.game.root)
+        check(operations == 2 && model.writable && latest == nil && model.history == nil &&
+              model.filter.rows.count == (undo ? 0 : 1), "\(name) publishes the final listing and receipt")
+    }
+
+    static func missingFolder(_ base: URL) async throws {
+        let model = try await fixture(base, name: "moved")
+        model.stage("create") { batch, path in try batch.directory(path.child("child")) }
+        try await idle(model)
+        model.load(try DeckFilePath("child"))
+        try await idle(model)
+        let root = model.game.root.url
+        // Another writer moves the directory between a successful write and its refresh.
+        model.stage("save", onSuccess: {
+            try! fm.moveItem(at: root.appendingPathComponent("child"), to: root.appendingPathComponent("renamed"))
+        }) { batch, path in try batch.directory(path.child("item")) }
+        try await wait { !model.busy }
+        check(model.problem != nil && !model.writable && model.history == nil,
+              "failed refresh blocks writes and hides the old receipt")
+        model.notice = nil
+        model.load()
+        try await idle(model)
+        check(model.writable && model.history?.record.title == "save" &&
+              model.filter.rows.map(\.name) == ["renamed"], "reopen shows the committed change")
+    }
+
     static func run() async throws {
         let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: base, withIntermediateDirectories: false)
@@ -147,6 +239,10 @@ struct BCDGame {
         try await cancel(base, conflict: false)
         try await cancel(base, conflict: true)
         try await confirm(base)
+        try await refresh(base)
+        try await finishHistory(base, undo: true)
+        try await finishHistory(base, undo: false)
+        try await missingFolder(base)
     }
 
     static func main() async throws {

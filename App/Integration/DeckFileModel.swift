@@ -3,7 +3,7 @@ import Foundation
 import Combine
 
 /// Only the UI actor may authorize a change. I/O, hashes and extraction all
-/// run on a cancellable worker. A plan waiting for an overwrite decision holds
+/// run off the UI actor. A plan waiting for an overwrite decision holds
 /// no destination files open and has changed none of them.
 @MainActor final class DeckFileModel: ObservableObject {
     struct Clipboard {
@@ -30,7 +30,8 @@ import Combine
 
     init(_ game: BCDGame) { self.game = game }
 
-    var busy: Bool { cancelWorker != nil }
+    private(set) var busy = false
+    var canStop: Bool { cancelWorker != nil }
     var writable: Bool { root != nil && !busy && history?.interrupted != true && pending == nil && problem == nil }
     var windows: String { root?.windowsPath(path) ?? "" }
 
@@ -38,23 +39,28 @@ import Combine
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    private func work<T: Sendable>(_ label: String, _ operation: @escaping @Sendable () throws -> T,
+    private func work<T: Sendable>(_ label: String, finishingWrite: Bool = false,
+                                   _ operation: @escaping @Sendable () throws -> T,
                                    then: @escaping (T) -> Void) {
         guard !busy else { return }
         let worker = Task.detached(priority: .userInitiated) { try operation() }
-        cancelWorker = { worker.cancel() }
+        busy = true
+        if !finishingWrite { cancelWorker = { worker.cancel() } }
         progress = label
         feedback = nil
         Task {
             let result = await worker.result
             cancelWorker = nil
+            busy = false
             progress = nil
             switch result {
             case .success(let value): then(value)
             case .failure(let error):
                 self.stageID = nil
                 self.completion = nil
-                if error is CancellationError { self.feedback = "已取消" }
+                if self.root == nil || finishingWrite {
+                    self.problem = DeckFileError.text(error)
+                } else if error is CancellationError { self.feedback = "已取消" }
                 else { self.notice = DeckFileError.text(error) }
                 if error as? DeckFileError == .recovery { self.load(self.path) }
             }
@@ -67,8 +73,9 @@ import Combine
         cancelWorker?()
     }
 
-    func load(_ to: DeckFilePath = .root, note: String? = nil) {
+    func load(_ to: DeckFilePath = .root, note: String? = nil, afterCommit: Bool = false) {
         guard !busy, pending == nil else { return }
+        if afterCommit { history = nil }
         let location: DeckFileRoot
         do {
             location = try DeckGameFiles.open(game)
@@ -77,15 +84,16 @@ import Combine
             problem = DeckFileError.text(error)
             return
         }
-        if let root, !root.matches(location) { clipboard = nil }
-        root = location
-        problem = nil
-        work("正在读取文件", {
+        // Once a write succeeds, finish publishing its listing and receipt together.
+        work("正在读取文件", finishingWrite: afterCommit, {
             let listing = try location.list(to)
             let receipt = Result { try DeckFilePlan.latest(location) }
             let snapshot = DeckFileFilter.Snapshot(listing.items, at: to)
             return (listing, snapshot, receipt)
         }) { [self] listing, snapshot, receipt in
+            if let root, !root.matches(location) { clipboard = nil }
+            root = location
+            problem = nil
             filter.replace(snapshot)
             free = listing.free
             skipped = listing.skipped
@@ -171,7 +179,7 @@ import Combine
                 let callback = completion
                 completion = nil
                 callback?()
-                load(path, note: "\(plan.record.title)完成 · 共 \(plan.count) 项")
+                load(path, note: "\(plan.record.title)完成 · 共 \(plan.count) 项", afterCommit: true)
             }
         } catch {
             discard(plan)
@@ -194,7 +202,7 @@ import Combine
                 try plan.undo()
             }) { [self] in
                 clipboard = nil
-                load(.root, note: "已恢复「\(plan.record.title)」之前的文件")
+                load(.root, note: "已恢复「\(plan.record.title)」之前的文件", afterCommit: true)
             }
         } catch { notice = DeckFileError.text(error) }
     }
@@ -208,7 +216,7 @@ import Combine
             work("正在清理备份，请勿拔下存储设备", {
                 try plan.discardBackup()
             }) { [self] in
-                load(path, note: "已清理「\(plan.record.title)」的备份，保留当前文件")
+                load(path, note: "已清理「\(plan.record.title)」的备份，保留当前文件", afterCommit: true)
             }
         } catch { notice = DeckFileError.text(error) }
     }

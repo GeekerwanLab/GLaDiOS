@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+import SwiftUI
+import AppKit
+struct BCDGame { let root: DeckFileRoot; var id:String {root.url.path} }
+@MainActor enum DeckGameFiles {
+    static var opens=0
+    static func open(_ game:BCDGame) throws -> DeckFileRoot {opens += 1; return game.root}
+    static func validate(_ id:String,_ root:DeckFileRoot) throws {
+        guard id==root.url.path else { throw DeckFileError.changed }
+    }
+}
+@MainActor final class Tabs:ObservableObject {
+    @Published var selected=0
+    var count=0
+    var current:DeckFileModel?
+}
+struct TestPanel:View {
+    @StateObject private var files:DeckFileModel
+    @ObservedObject private var inbox=DeckFileInbox.shared
+    @State private var copied:String?
+    let tabs:Tabs
+    init(_ game:BCDGame, _ tabs:Tabs) {
+        _files=StateObject(wrappedValue:DeckFileModel(game))
+        self.tabs=tabs
+    }
+    var body:some View {
+        Text(verbatim:files.windows)
+            .onAppear { tabs.current=files; tabs.count += 1 }
+        // APPEARANCE
+    }
+}
+struct Session:View {
+    let game:BCDGame
+    @ObservedObject var tabs:Tabs
+    var body:some View {
+        TabView(selection:$tabs.selected) {
+            TestPanel(game,tabs).tabItem { Text("one") }.tag(0)
+            Text("two").tabItem { Text("two") }.tag(1)
+        }
+    }
+}
+@main @MainActor enum Appear {
+    static func main() throws {
+        _=NSApplication.shared.setActivationPolicy(.prohibited)
+        let fm=FileManager.default
+        let base=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true).appendingPathComponent(UUID().uuidString)
+        let child=base.appendingPathComponent("sample/child")
+        try fm.createDirectory(at:child,withIntermediateDirectories:true)
+        defer { try? fm.removeItem(at:base) }
+        let root=try DeckFileRoot(base:base,relative:DeckFilePath("sample"),windows:"C:\\Test")
+        let tabs=Tabs(), hostGame=BCDGame(root:root)
+        let host=NSHostingView(rootView:Session(game:hostGame,tabs:tabs))
+        host.sizingOptions=[]
+        let window=NSWindow(contentRect:CGRect(x:0,y:0,width:440,height:500),styleMask:.borderless,backing:.buffered,defer:true)
+        window.isReleasedWhenClosed=false
+        window.contentView=host
+        defer {window.contentView=nil;window.close()}
+        func drain(_ done:()->Bool) {
+            let until=Date(timeIntervalSinceNow:15)
+            var ticks=0
+            repeat {
+                host.needsLayout=true
+                host.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until:Date(timeIntervalSinceNow:0.015))
+                ticks += 1
+            } while (ticks<7 || !done()) && Date()<until
+            precondition(!window.isVisible && !window.isKeyWindow)
+        }
+        drain { tabs.current?.writable==true }
+        guard let model=tabs.current else { print("not mounted"); return }
+        func log(_ phase:String) {
+            print(phase,"count",tabs.count,"same-model",tabs.current===model,"open",DeckFileInbox.shared.open,"reads",DeckGameFiles.opens,
+                  "path",model.path.string,"feedback",model.feedback ?? "-","query",model.filter.query,"rows",model.filter.rows.map(\.name))
+        }
+        model.load(try DeckFilePath("child"))
+        drain { !model.busy }
+        model.filter.query="fresh"
+        log("selected")
+        let finish=DispatchSemaphore(value:0)
+        model.stage("complete") { b,p in
+            try b.file(p.child("fresh.dat"),size:1) { try $0.write(contentsOf:Data([7])) }
+            guard finish.wait(timeout:.now()+25) == .success else { throw DeckFileError.busy }
+        }
+        precondition(model.busy)
+        tabs.selected=1
+        drain { !DeckFileInbox.shared.open }
+        log("away")
+        precondition(model.busy)
+        finish.signal()
+        drain { !model.busy }
+        log("written-while-away")
+        tabs.selected=0
+        drain { DeckFileInbox.shared.open && !model.busy }
+        log("visible-again")
+        precondition(tryData(child.appendingPathComponent("fresh.dat"))==Data([7]))
+        print("completed",DeckGameFiles.opens)
+    }
+    private static func tryData(_ url:URL)->Data? {try? Data(contentsOf:url)}
+}
