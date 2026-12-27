@@ -38,6 +38,17 @@ def integrate(read,files,replace,section):
             #if IDECK_PREVIEW
             if let sample = UserDefaults.standard.string(forKey:"DeckOptionQuery") { query = sample }
             #endif''')
+    # A user edit can leave the page before SwiftUI delivers onChange.
+    edit('    private func searchField(count: Int)', '''    private func editQuery(_ text: String) {
+        let previous = query
+        guard text != previous else { return }
+        query = text
+        if !previous.isEmpty && model.allQuery == previous { model.allQuery = "" }
+    }
+
+    private func searchField(count: Int)''')
+    edit('text: $query)', 'text: Binding(get: { query }, set: { editQuery($0) }))')
+    edit('Button { query = "" }', 'Button { editQuery("") }')
     section(unit,'    private func matches(_ entry: BCDConfigEntry)','    private var unlistedKeys:', '')
     section(unit,'            Text("Every option BCD reads','                .font(BCDStyle.body', '''            Text("大部分选项在重开 GLaDiOS 后生效。选择默认值会移除对应配置，也可在手柄上按 Y 恢复。内存开关位于「内存与性能」。")
 ''')
@@ -56,9 +67,13 @@ def integrate(read,files,replace,section):
     edit('        let unlisted = unlistedKeys','''        let unlisted = unlistedKeys
         let results = lines(shown)
         let filtering = !term.isEmpty''')
-    edit('            Text("大部分选项', '''            if filtering {
-                HStack(spacing:10) {
-                    searchField(count:shown.count + unlisted.count)
+    # Keep the same TextField mounted when typing or clearing the first character.
+    edit('            Text("大部分选项', '''            if !filtering {
+                Text("大部分选项''')
+    edit('            searchField(count: shown.count)', '''            }
+            HStack(spacing:10) {
+                searchField(count: shown.count + (filtering ? unlisted.count : 0))
+                if filtering {
                     Button { technicalNotes.toggle() } label: {
                         Image(systemName:"character.bubble")
                             .font(.system(size:20,weight:.medium))
@@ -71,8 +86,8 @@ def integrate(read,files,replace,section):
                     .accessibilityValue(technicalNotes ? "技术原文" : "简体中文")
                     .bcdSettingsControl(BCDSettingsID.control(.all, "guide"),cornerRadius:23) { technicalNotes.toggle() }
                 }
-            } else {
-            Text("大部分选项''')
+            }
+            if !filtering {''')
     edit('            if backend.changed', '            }\n            if backend.changed')
     edit('ForEach(lines(shown))','ForEach(results)')
     edit('order(shown, unlisted)','order(results, unlisted, filtering:filtering)')
