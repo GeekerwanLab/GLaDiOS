@@ -106,6 +106,18 @@ enum DeckWineFonts {
         try data(url, limit: BCDRegistryEdit.maxFileBytes)
     }
 
+    // Match RegText.text's LF separators without allocating a joined String.
+    static func registryBytes(_ hive: DockReset.RegText, limit: Int) -> Data? {
+        let size = hive.lines.reduce(max(0, hive.lines.count - 1)) { $0 + $1.utf8.count }
+        guard size <= limit else { return nil }
+        var result = Data(capacity: size)
+        for (index, line) in hive.lines.enumerated() {
+            if index > 0 { result.append(0x0a) }
+            result.append(contentsOf: line.utf8)
+        }
+        return result
+    }
+
     private struct RegistryUpdate {
         let url: URL
         let original: Data
@@ -124,8 +136,7 @@ enum DeckWineFonts {
             else { throw damaged }
         var hive = DockReset.RegText(text)
         try edit(&hive)
-        let result = Data(hive.text.utf8)
-        guard result.count <= limit else { throw damaged }
+        guard let result = registryBytes(hive, limit: limit) else { throw damaged }
         guard original != result else { return nil }
         return RegistryUpdate(url: url, original: original, result: result)
     }
@@ -189,9 +200,10 @@ enum DeckWineFonts {
         guard face.chinese, face.name == family else { throw invalid }
         let limit = min(registryLimit, BCDRegistryEdit.maxFileBytes)
         var user: RegistryUpdate?
-        let result = try DeckLauncherFont.prepare(prefix: prefix, resource: resource, registryLimit: limit) { hive, name, filename in
-            try merge(&hive, prefix: prefix, filename: filename, label: name, builtIn: true)
+        let result = try DeckLauncherFont.prepare(prefix: prefix, resource: resource, registryLimit: limit, beforeLink: {
             user = try prepareTextFields(prefix, limit: limit)
+        }) { hive, name, filename in
+            try merge(&hive, prefix: prefix, filename: filename, label: name, builtIn: true)
         }
         guard result == .registered || result == .retained else { throw damaged }
         try user?.save()

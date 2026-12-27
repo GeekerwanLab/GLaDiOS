@@ -126,6 +126,13 @@ enum BCDFormat {
         print("PASS EA launcher font registration, upgrade, retraction and user overrides")
 
         typealias Win = DeckWineFonts
+        for lines in [[], [""], ["", ""], ["", "中文", "e\u{301}🖋", "abc\r", "", ""]] {
+            var hive = DockReset.RegText("")
+            hive.lines = lines
+            let bytes = Data(hive.text.utf8)
+            precondition(Win.registryBytes(hive, limit: bytes.count) == bytes)
+            precondition(Win.registryBytes(hive, limit: bytes.count - 1) == nil)
+        }
         let old = #"str(7):"GOTHIC.TTC,Japanese\0other.ttf\0""#
         let linked = Win.link(old, filename: "cjk.otf")
         precondition(linked == #"str(7):"GOTHIC.TTC,Japanese\0other.ttf\0cjk.otf\0""#)
@@ -165,8 +172,9 @@ enum BCDFormat {
                     try bytes.write(to: userURL)
                     return bytes
                 }
-                func reject(limit: Int, spare: Int) throws {
-                    let before = try fillUser(spare: spare)
+                func reject(limit: Int, spare: Int?) throws {
+                    let before = try spare.map { try fillUser(spare: $0) }
+                    if before == nil { try fm.removeItem(at: userURL) }
                     do {
                         try Win.prepare(prefix: prefix, resource: first, registryLimit: limit)
                         preconditionFailure("accepted an oversized registry")
@@ -182,6 +190,8 @@ enum BCDFormat {
                     }
                 }
                 try reject(limit: bound - 1, spare: room + 1)
+                // A bad system hive takes precedence over a missing user hive.
+                try reject(limit: bound - 1, spare: nil)
                 try reject(limit: bound, spare: room - 1)
                 try reject(limit: bound, spare: 0)
                 _ = try fillUser(spare: room)
