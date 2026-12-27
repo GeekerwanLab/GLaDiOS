@@ -35,8 +35,8 @@ enum BCDFormat {
             try Data("font".utf8).write(to: url)
             return url
         }
-        func expect(_ resource: URL?, _ result: Font.Outcome) throws {
-            let actual = try Font.prepare(prefix: prefix, resource: resource)
+        func expect(_ resource: URL?, _ result: Font.Outcome, limit: Int = .max) throws {
+            let actual = try Font.prepare(prefix: prefix, resource: resource, registryLimit: limit)
             precondition(actual == result, "Expected \(result), got \(actual)")
         }
         func verify(_ text: String) throws {
@@ -65,14 +65,31 @@ enum BCDFormat {
         let remaining = try fm.contentsOfDirectory(atPath: fonts.path)
         precondition(remaining.isEmpty)
 
+        // Use the small UTF-8 fixture's serialized size as the registry limit.
+        let limit = registered.utf8.count
+        try expect(second, .occupied, limit: limit - 1)
+        try verify(original)
+        let afterOverflow = try fm.contentsOfDirectory(atPath: fonts.path)
+        precondition(afterOverflow.isEmpty)
+        try expect(second, .registered, limit: limit)
+        try verify(registered)
+        try expect(second, .retained, limit: limit)
+        try expect(nil, .removed, limit: limit)
+        try verify(original)
+
         precondition(Font.filename.hasPrefix("GLaDiOS-") && Font.name.hasPrefix("GLaDiOS "))
         let previousLeaf = "iDeck-EA-NotoSansCJKsc-Regular.otf"
         let previousName = "iDeck EA Noto Sans CJK SC (TrueType)"
         let previousLink = fonts.appendingPathComponent(previousLeaf)
         let previousHive = registered.replacingOccurrences(of: Font.filename, with: previousLeaf)
             .replacingOccurrences(of: Font.name, with: previousName)
-        try Data(previousHive.utf8).write(to: reg)
         try fm.createSymbolicLink(atPath: previousLink.path, withDestinationPath: first.path)
+        try expect(second, .occupied, limit: previousHive.utf8.count - 1)
+        try verify(original)
+        let stale = try fm.destinationOfSymbolicLink(atPath: previousLink.path)
+        let entries = try fm.contentsOfDirectory(atPath: fonts.path)
+        precondition(stale == first.path && entries == [previousLeaf])
+        try Data(previousHive.utf8).write(to: reg)
         try expect(second, .retained)
         try verify(previousHive)
         let retained = try fm.destinationOfSymbolicLink(atPath: previousLink.path)
@@ -120,6 +137,68 @@ enum BCDFormat {
         let system = try Data(contentsOf: template.appendingPathComponent("system.reg"))
         let user = try Data(contentsOf: template.appendingPathComponent("user.reg"))
         let userURL = prefix.appendingPathComponent("user.reg")
+        if CommandLine.arguments.count >= 3 {
+            try fm.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[2]), to: first)
+            try fm.removeItem(at: second)
+            let header = "WINE REGISTRY Version 2\n#arch=win64\n#"
+            for upgrade in [false, true] {
+                let target = upgrade ? previousLink : path
+                func reset() throws {
+                    try Data(original.utf8).write(to: reg)
+                    if upgrade {
+                        try fm.createSymbolicLink(atPath: target.path, withDestinationPath: second.path)
+                    }
+                }
+                // Measure the complete edits, including sections created by Wine.
+                try reset()
+                let minimal = Data((header + "\n").utf8)
+                try minimal.write(to: userURL)
+                try Win.prepare(prefix: prefix, resource: first)
+                let bound = try Data(contentsOf: reg).count
+                let room = try Data(contentsOf: userURL).count - minimal.count
+                try expect(nil, .removed)
+                try reset()
+
+                func fillUser(spare: Int) throws -> Data {
+                    let padding = String(repeating: "x", count: bound - minimal.count - spare)
+                    let bytes = Data((header + padding + "\n").utf8)
+                    try bytes.write(to: userURL)
+                    return bytes
+                }
+                func reject(limit: Int, spare: Int) throws {
+                    let before = try fillUser(spare: spare)
+                    do {
+                        try Win.prepare(prefix: prefix, resource: first, registryLimit: limit)
+                        preconditionFailure("accepted an oversized registry")
+                    } catch let error as DeckFileError {
+                        precondition(error == Win.damaged)
+                    }
+                    try verify(original)
+                    precondition((try? Data(contentsOf: userURL)) == before)
+                    let names = try fm.contentsOfDirectory(atPath: fonts.path)
+                    precondition(names == (upgrade ? [previousLeaf] : []))
+                    if upgrade {
+                        precondition((try? fm.destinationOfSymbolicLink(atPath: target.path)) == second.path)
+                    }
+                }
+                try reject(limit: bound - 1, spare: room + 1)
+                try reject(limit: bound, spare: room - 1)
+                try reject(limit: bound, spare: 0)
+                _ = try fillUser(spare: room)
+                try Win.prepare(prefix: prefix, resource: first, registryLimit: bound)
+                let installed = try Data(contentsOf: reg)
+                let fields = try Data(contentsOf: userURL)
+                precondition(installed.count == bound && fields.count == bound)
+                precondition((try? fm.destinationOfSymbolicLink(atPath: target.path)) == first.path)
+                try Win.prepare(prefix: prefix, resource: first, registryLimit: bound)
+                precondition((try? Data(contentsOf: reg)) == installed)
+                precondition((try? Data(contentsOf: userURL)) == fields)
+                try expect(nil, .removed, limit: bound)
+                try expect(nil, .absent)
+                precondition((try? fm.contentsOfDirectory(atPath: fonts.path)) == [])
+            }
+            print("PASS full Wine registry limits, failed and retried upgrades, and launcher retraction")
+        }
         try user.write(to: userURL)
         try system.write(to: reg)
         let latin = template.appendingPathComponent("drive_c/windows/Fonts/tahoma.ttf")
@@ -135,7 +214,6 @@ enum BCDFormat {
         precondition((try? Data(contentsOf: reg)) == once)
         print("PASS real template, TTF import, missing Chinese glyphs and invalid TTC")
         guard CommandLine.arguments.count >= 3 else { return }
-        try fm.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[2]), to: first)
         var hive = DockReset.RegText(String(decoding: once, as: UTF8.self))
         let override = BCDRegValue.string("Custom Font").regText
         hive.setValue(key: Win.aliases, name: "SimSun", raw: override, now: Date())
