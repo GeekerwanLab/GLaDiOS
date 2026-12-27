@@ -3,6 +3,19 @@ import XCTest
 @testable import DeckCore
 
 final class CollectionsTests: XCTestCase {
+    func testScopeAndCollectionSwitchPublishesOnlyCompleteQueries() {
+        let pinned = DeckQuery(text: "Port", scope: .pinned, order: .size, source: "steam", hide32Bit: true)
+        let folder = DeckQuery(text: "Port", order: .size, source: "steam", collection: "weekend", hide32Bit: true)
+        var updates: [DeckQuery] = []
+        var query = pinned {
+            didSet { updates.append(query) }
+        }
+
+        query.select(collection: "weekend")
+        query.select(scope: .pinned)
+        XCTAssertEqual(updates, [folder, pinned])
+    }
+
     func testPortableFolders() throws {
         var c = DeckCollections()
         let folder = try XCTUnwrap(c.create(" \n 单机  RPG   ", adding: "4"))
