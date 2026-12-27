@@ -77,12 +77,41 @@ func jit_task_map_range(_ low: inout UInt64, _ high: inout UInt64) -> Bool {
         }
         func env(_ key: String) -> String? { getenv(key).map { String(cString: $0) } }
         reset()
+        for option in DeckFEXOptions.controls { unsetenv(option.name) }
+        let original: [String: [CChar]] = [
+            "GLADIOS_FEX_SCALAR": [49, 0], "GLADIOS_FEX_BITFIELDS": [-1, -2, 0],
+            "GLADIOS_FEX_LEA": [48, 0], "GLADIOS_FEX_SIMD": [0],
+            "GLADIOS_FEX_BRANCH_MOVES": [48, 49, 0]
+        ]
+        for (name, value) in original {
+            value.withUnsafeBufferPointer { precondition(setenv(name, $0.baseAddress!, 1) == 0) }
+        }
+        setenv("GlAdIoS_FeX_SeTcC", "1", 1)
+        setenv("GLADIOS_FEX_UNRELATED", "1", 1)
+        DeckFEXOptions.captureInheritedEnvironment()
+        setenv("GLADIOS_FEX_SCALAR", "0", 1)
+        DeckFEXOptions.captureInheritedEnvironment()
+        func checkInherited() {
+            precondition(DeckFEXOptions.inheritedKeys == DeckFEXOptions.keys)
+            precondition(DeckFEXOptions.inheritedEnabledKeys == ["env.GLADIOS_FEX_SCALAR"])
+            for (name, value) in original {
+                guard let p = getenv(name) else { preconditionFailure("Missing inherited " + name) }
+                precondition(Array(UnsafeBufferPointer(start: p, count: strlen(p) + 1)) == value)
+            }
+            precondition(getenv("GLADIOS_FEX_SETCC") == nil && env("GlAdIoS_FeX_SeTcC") == "1")
+            precondition(env("GLADIOS_FEX_UNRELATED") == "1")
+        }
         DeckWindowsSession.apply(nil, tool: nil, dock: dock, installing: false)
+        checkInherited()
+        // Simulate exported game values and a launch aborted before the
+        // normal end callback. The following launch must restore its inputs.
+        for option in DeckFEXOptions.controls { setenv(option.name, "0", 1) }
         precondition(env(Policy.gl) == "zink" && env(Policy.gdi) == "1" && env(Policy.gc) == "400000000")
         reset()
         let direct = LibraryEntry(relativePath: relative, steamAppID: 77, steamProgram: "Bin/Render.exe",
                                   startsSteamGameDirectly: true)
         DeckWindowsSession.apply(direct, tool: nil, dock: nil, installing: false)
+        checkInherited()
         precondition(env(Policy.gl) == "zink" && env(Policy.gdi) == "1")
         reset()
         let manual = LibraryEntry(relativePath: "External/SSD/Game/Launch.exe")

@@ -23,6 +23,7 @@ import media_audio
 import media_bridge
 import msc_pkg
 import tunnel
+import translator
 import universal as u
 from device_check import Problem
 from device_framework import compile_chinese
@@ -295,9 +296,10 @@ def assemble(work, host, resource, tag, output, kk_cache, windows=False, ea_font
     shutil.copyfile(graphics / 'nvngx.dll', app / 'BCDMetalFX/nvngx.dll')
     # Compare the new graphics modules against the locked ABI before replacing them.
     modules = compile_media(work, app, tag)
-    if source_fex:
-        import translator
+    if source_fex is not None:
         modules.update(translator.stage(work, app, kk_cache, source_fex))
+        info['GLaDiOSFEXProfile'] = source_fex.profile
+        info['GLaDiOSFEXSeries'] = source_fex.series_sha256
     modules.update(brand_windows.stage(work / 'native', work / fetch_inputs.MINGW_DIR / 'bin', work, app))
     modules.update({'fonts-ea/' + EA_FONT: EA_FONT_SHA, 'fonts-ea/OFL.txt': EA_FONT_LICENSE_SHA})
     modules.update(kosmickrisp.stage(app, kk_cache, native=work / 'native'))
@@ -337,8 +339,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', default='dev', help='ID for the local build (default: dev)')
     parser.add_argument('--cache', type=Path, default=CACHE)
-    parser.add_argument('--source-fex', type=Path, metavar='CHECKOUT',
-                        help='Build both experimental translators with the verified GLaDiOS-fex review checkout.')
+    fex = parser.add_mutually_exclusive_group()
+    fex.add_argument('--template-fex', action='store_true',
+                     help='Use the original iv Windows translators (default).')
+    fex.add_argument('--standard-fex', type=Path, metavar='CHECKOUT',
+                     help='Build the standard candidate using a verified local GLaDiOS-fex review checkout.')
+    fex.add_argument('--source-fex', type=Path, metavar='CHECKOUT',
+                     help='Build the experimental translators with a verified GLaDiOS-fex review checkout.')
     parser.add_argument('--offline', action='store_true', help='Require all inputs in the cache')
     parser.add_argument('--fetch-only', action='store_true', help='Verify inputs without compiling')
     parser.add_argument('--windows-kit', action='store_true', help='Also produce Windows.zip')
@@ -365,9 +372,14 @@ def main():
         parser.error('请选择 2 至 12 位小写字母或数字，以字母开头。iv 保留给资源基线。')
     dest = (args.out or ROOT / 'outputs' / ('GLaDiOS-1023-' + args.build)).absolute()
     kit = None
-    if args.source_fex:
-        import translator
+    if args.standard_fex:
+        kit = translator.SourceKit(args.standard_fex, standard=True)
+    elif args.source_fex:
         kit = translator.SourceKit(args.source_fex)
+    if kit is not None:
+        print('Windows FEX', kit.profile, kit.series_sha256, flush=True)
+    else:
+        print('Windows FEX iv', flush=True)
     if not args.fetch_only:
         if dest.exists() or dest.is_symlink():
             parser.error('输出目录已存在，请指定新的 --out。')

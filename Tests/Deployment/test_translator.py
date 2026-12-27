@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -63,11 +64,56 @@ class TranslationTests(unittest.TestCase):
         }))
         return manifest, diff, source
 
+    def test_standard_and_experimental_kits_are_separate(self):
+        # A single checkout may contain both kits. Selecting a different
+        # profile must never fall through to whichever file is present.
+        manifest, _, _ = self.kit()
+        root = manifest.parent
+        with self.assertRaisesRegex(ValueError, 'regular file'):
+            fex.SourceKit(self.root, standard=True)
+        standard = root / 'standard'
+        standard.mkdir()
+        shutil.copyfile(root / 'edit.patch', standard / 'edit.patch')
+        raw = manifest.read_bytes() + b'\n'
+        (standard / 'series.json').write_bytes(raw)
+        std, exp = hashlib.sha256(raw).hexdigest(), hashlib.sha256(manifest.read_bytes()).hexdigest()
+        self.assertEqual(len({fex.STANDARD_SHA256, fex.SERIES_SHA256, fex.PREVIOUS_SERIES_SHA256}), 3)
+        with patch.object(fex, 'STANDARD_SHA256', std), patch.object(fex, 'SERIES_SHA256', exp):
+            candidate = fex.SourceKit(self.root, standard=True)
+            self.assertEqual((candidate.profile, candidate.series_sha256), ('standard', std))
+            trial = fex.SourceKit(self.root)
+            self.assertEqual((trial.profile, trial.series_sha256), ('experimental', exp))
+            (standard / 'series.json').write_bytes(manifest.read_bytes())
+            with self.assertRaisesRegex(ValueError, 'SHA-256.*series.json'):
+                fex.SourceKit(self.root, standard=True)
+            manifest.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, 'SHA-256.*series.json'):
+                fex.SourceKit(self.root)
+            candidate.apply(self.root / 'tree', 'arm64ec')
+
+    def test_standard_kit_is_checked_before_any_tool_runs(self):
+        manifest, _, _ = self.kit()
+        folder = manifest.parent / 'standard'
+        folder.mkdir()
+        digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        shutil.copyfile(manifest, folder / 'series.json')
+        target = folder / 'edit.patch'
+        with patch.object(fex, 'STANDARD_SHA256', digest), patch.object(subprocess, 'run') as build:
+            target.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'SHA-256.*edit'):
+                fex.SourceKit(self.root, standard=True)
+            target.unlink()
+            target.symlink_to(manifest.parent / 'edit.patch')
+            with self.assertRaisesRegex(ValueError, 'regular file'):
+                fex.SourceKit(self.root, standard=True)
+            build.assert_not_called()
+
     def test_previous_series_is_pinned_and_reported(self):
         manifest, diff, source = self.kit()
         digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
         with patch.object(fex, 'PREVIOUS_SERIES_SHA256', digest):
             kit = fex.SourceKit(self.root)
+            self.assertEqual(kit.profile, 'experimental')
             self.assertEqual(kit.series_sha256, digest)
             kit.apply(self.root / 'tree', 'arm64ec')
             self.assertEqual(source.read_bytes(), b'new\n')

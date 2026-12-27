@@ -1,25 +1,46 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <!-- Copyright (c) 2026 GeekerwanLab. Additional permission under GPL-3.0 section 7. See legal/LICENSE-EXCEPTION.md. -->
 
-# CPU 转译器的源码构建与性能验证
+# Windows CPU 转译器的构建与验证
 
-默认真机构建继续使用校验过的 iv 模板。要评审 GLaDiOS 的 FEX 改动，在[新 Mac 构建环境](Mac构建.md)中选择一个未用过的构建号。将下游审查提交取到独立目录，避免切换已有的依赖工作树。已有对应检出时可直接把 `FEX_CHECKOUT` 设为该仓库根目录。
+**不传 FEX 参数仍使用已校验的 iv 模板。** 需要对照时，在[新 Mac 构建环境](Mac构建.md)中显式指定一份独立的下游检出。源码构建会额外编译 ARM64EC 和 WoW64，增加本地构建时间及临时空间占用。已有指定检出且缓存齐全时可离线验证。
+
+| 选择 | 读取的输入 | 六项指令优化 | 代码缓存 |
+| --- | --- | --- | --- |
+| 省略 FEX 参数，或 `--template-fex` | 原 iv 模板 | 隐藏六项设置 | 原版 |
+| `--standard-fex CHECKOUT` | [标准候选清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/series.json) | 默认关闭，可独立开启 | 保留原版文件名、版本与失效逻辑 |
+| `--source-fex CHECKOUT` | [第二轮实验清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/series.json)或[第一轮](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8a49c630d35a2340189f13acae5cb1fb4287aefe/GLaDiOS/1023/series.json) | 条件满足时默认开启，可独立关闭 | 使用独立进程键与 FXCC 版本 |
+
+[默认构建提案](https://github.com/GeekerwanLab/GLaDiOS/pull/95)仍需跨仓库评审。个人下游的[标准候选归档](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/3)与应用原审查提交 `6290717` 使用相同的转译器输入，清单 SHA-256 为 `ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6`。历史测量只适用于原受测版本。将候选改为默认值前，须由维护者按[组织贡献规范第 4 节](https://github.com/GeekerwanLab/.github/blob/main/CONTRIBUTING.md#4-cross-repository-change-workflow)完成依赖评审和合入、带校验和的版本发布、主应用依赖锁和声明更新，再重新验收。本次接入不自动下载个人仓库，也不修改发行依赖或上游项目。
+
+## 三种构建方式
+
+三个 FEX 参数互斥。选择未使用的构建号，用同一个应用提交和相同的其他参数做比较。构建不会自行安装应用。缺少 Metal Shader Converter 且只验证 CPU 时可统一加 `--omit-msc`，这类包缺少 D3D12 的 DXIL 转换器。
+
+下面先在独立目录取得标准候选。已有此提交时直接将 `STANDARD_FEX` 设为检出根目录。构建器只读取选定的清单和列出的增量，不执行检出内的构建脚本。
+
+```sh
+STANDARD_FEX="$(mktemp -d)/fex"
+git init -q "$STANDARD_FEX"
+git -C "$STANDARD_FEX" fetch --depth=1 https://github.com/Yunfei-Geekerwan/GLaDiOS-fex.git 25494c627e21037bca6afbc3294c4cffea4fe9db
+git -C "$STANDARD_FEX" checkout --detach FETCH_HEAD
+python3 -B Tools/Build/device.py --build fexstd01 --standard-fex "$STANDARD_FEX"
+python3 -B Tools/Build/device.py --build fexiv01 --template-fex
+```
+
+第二轮实验沿用原来的选项。标准候选检出也保留第二轮实验输入。传入同一检出时，`--source-fex` 读取 `GLaDiOS/1023/series.json`，`--standard-fex` 读取 `GLaDiOS/1023/standard/series.json`。两个位置各自校验，缺失或不匹配时中止。
 
 ```sh
 FEX_CHECKOUT="$(mktemp -d)/fex"
 git init -q "$FEX_CHECKOUT"
 git -C "$FEX_CHECKOUT" fetch --depth=1 https://github.com/Yunfei-Geekerwan/GLaDiOS-fex.git 8d3687360b9be21bacbf3a4d67540bf1d2c14d27
 git -C "$FEX_CHECKOUT" checkout --detach FETCH_HEAD
-python3 -B Tools/Build/device.py --build fex01 --source-fex "$FEX_CHECKOUT"
+python3 -B Tools/Build/device.py --build fexexp01 --source-fex "$FEX_CHECKOUT"
 ```
-
-如需对照，用同一个提交、相同的其余选项、另一个构建号，省略 `--source-fex` 及其路径。构建本身不安装应用。没有 Metal Shader Converter 且只验证 CPU 时，两边都可加 `--omit-msc`，这类包缺少 D3D12 的 DXIL 转换器。
-
-本版也接受[上一轮审查提交](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/commit/8a49c630d35a2340189f13acae5cb1fb4287aefe)。两份清单分别锁定，不混用补丁。旧应用提交只认识上一轮输入。普通构建不读取这两份清单。
 
 ## 替换范围
 
-[构建器](../Tools/Build/translator.py)只读取下游仓库的 [GLaDiOS/1023 清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/series.json)和列出的补丁，核对清单、每个补丁和变更前后文件的摘要。它使用锁定的 BCD 0.1.1023 源码、[还原脚本](../Runtime/Base/apply_source.py)、[构建参数](../Runtime/Base/fex-make.sh)、LLVM-MinGW 和 KosmicKrisp 已校验的 CMake、Ninja。两个目标在独立目录中还原，WoW64 使用自己的补丁链和 32 位地址窗口。源码来自同一个归档，两个目标的还原结果有差异。
+[构建器](../Tools/Build/translator.py)核对清单、每个增量和变更前后文件的摘要。它使用锁定的 BCD 0.1.1023 源码、[还原脚本](../Runtime/Base/apply_source.py)、[构建参数](../Runtime/Base/fex-make.sh)、LLVM-MinGW 和 KosmicKrisp 已校验的 CMake、Ninja。两个目标在独立目录中还原，WoW64 使用自己的补丁链和 32 位地址窗口。源码来自同一个归档，两个目标的还原结果有差异。
 
 | 目标 | 模板中要替换的文件 | 适用改动 |
 | --- | --- | --- |
@@ -28,50 +49,85 @@ python3 -B Tools/Build/device.py --build fex01 --source-fex "$FEX_CHECKOUT"
 
 构建器检查补丁的目标文件、模板 DLL 摘要、架构、Wine 内置标志、混合架构元数据和导入导出。两个目标都通过后才写入临时应用目录。封包阶段核对三份模块的 SHA-256。安装模板、引擎缓存、`engine.lock.json`、签名身份与依赖版本保持原样。
 
+在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 表示标准候选（`standard`）或实验版（`experimental`），`GLaDiOSFEXSeries` 记录所用清单的 SHA-256。模板不写这两个字段。
+
 ## 运行时开关
 
-以下优化适用于源码构建的 iOS 内存 JIT。WoW64 还要求非零地址窗口、未启用 AVX、未设置 `BCD_DISABLE_WOW_LOOKUP=1`。LEA、条件复制和 SETcc 只在 ARM64EC 启用。磁盘缓存、预生成代码缓存、代码缓存验证、SVE 或 `MADEIRA_FEX_LOCAL_OFF=1` 时保留原指令路径。标量优化也要求 AFP 关闭。每个开关可在单游戏配置中独立设为 0，退出并重新启动游戏后生效。删除对应行可恢复默认。可在启动日志中查找 `GLaDiOS: scalar fold=`、`GLaDiOS: branch moves=` 或 `GLaDiOS: WoW64 bitfields=` 核对实际状态。
+使用任一源码构建时，在「设置 › 高级设置」中搜索 `GLADIOS_FEX` 或中文名称。先只改一项，完整退出并重新打开 GLaDiOS，再启动游戏。用相同场景比较首次加载和预热后的帧耗时。某项导致游戏变慢或显示异常时，选择「关闭」。选择「默认」会删除对应的全局覆盖。
 
-| 单游戏配置 | 关闭的优化 | 保留原路径的情况举例 |
+单游戏配置中可以按下表写一行，`1` 表示请求开启，`0` 表示关闭。该游戏的行优先于全局设置。删去这一行会重新继承全局值。同一配置重复写入时，以最后一行为准。应用启动时保存六个变量的初始值，在 Windows 启动前及结束时恢复这些初始值。原先没有的变量会被移除，不更改配置文件。模板构建隐藏这六项，切回源码构建后原有配置仍在。
+
+以下优化适用于源码构建的 iOS 内存 JIT。WoW64 还要求非零地址窗口、未启用 AVX、未设置 `BCD_DISABLE_WOW_LOOKUP=1`。LEA、条件复制和 SETcc 只在 ARM64EC 启用。磁盘缓存、预生成代码缓存、代码缓存验证、SVE 或 `MADEIRA_FEX_LOCAL_OFF=1` 时保留原指令路径。标量优化也要求 AFP 关闭。可在启动日志中查找 `GLaDiOS: scalar fold=`、`GLaDiOS: branch moves=` 或 `GLaDiOS: WoW64 bitfields=` 核对实际状态。
+
+| 单游戏配置 | 请求开启的优化 | 保留原路径的情况举例 |
 | --- | --- | --- |
-| `env.GLADIOS_FEX_SCALAR = 0` | 标量加减乘除省去多余的高位合并 | 同一基本块无法确认第一操作数的高位全零、元素宽度不符 |
-| `env.GLADIOS_FEX_SIMD = 0` | 简化单元素重排、等值寄存器重排和比较后的字节掩码 | 拷贝源被改写、掩码缺少完整的 128 位比较定义 |
-| `env.GLADIOS_FEX_BITFIELDS = 0` | 移位与连续掩码合为 UBFX 或 UBFIZ | 目标寄存器不同、需要写标志、掩码不连续或跨指令位置标记 |
-| `env.GLADIOS_FEX_LEA = 0` | ARM64EC 上直接按 32 位计算 LEA 的低 32 位 | 分段或地址长度前缀、重定位、可修补位移、实际内存访问、异源运算覆盖索引 |
-| `env.GLADIOS_FEX_BRANCH_MOVES = 0` | 条件分支和一条寄存器复制改为条件选择 | 独立复制、访存、回边、需要保留中断检查或额外的指令位置标记 |
-| `env.GLADIOS_FEX_SETCC = 0` | SETcc 写低字节时省去不必要的合并 | 同一块内未证明原寄存器全零、写高字节或内存 |
+| `env.GLADIOS_FEX_SCALAR = 1` | 标量加减乘除省去多余的高位合并 | 同一基本块无法确认第一操作数的高位全零、元素宽度不符 |
+| `env.GLADIOS_FEX_SIMD = 1` | 简化单元素重排、等值寄存器重排和比较后的字节掩码 | 拷贝源被改写、掩码缺少完整的 128 位比较定义 |
+| `env.GLADIOS_FEX_BITFIELDS = 1` | 移位与连续掩码合为 UBFX 或 UBFIZ | 目标寄存器不同、需要写标志、掩码不连续或跨指令位置标记 |
+| `env.GLADIOS_FEX_LEA = 1` | ARM64EC 上直接按 32 位计算 LEA 的低 32 位 | 分段或地址长度前缀、重定位、可修补位移、实际内存访问、异源运算覆盖索引 |
+| `env.GLADIOS_FEX_BRANCH_MOVES = 1` | 条件分支和一条寄存器复制改为条件选择 | 独立复制、访存、回边、需要保留中断检查或额外的指令位置标记 |
+| `env.GLADIOS_FEX_SETCC = 1` | SETcc 写低字节时省去不必要的合并 | 同一块内未证明原寄存器全零、写高字节或内存 |
 
 当 LEA 的基址、索引和目标是三个不同的寄存器时，只对同一基本块内已有移位加法结果的算式做简化。保留部分原指令可避免混合分支负载中实测到的布局回退。
 
-[条件选择](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/arm64ec/Predication.patch)在寄存器分配后检查跳过的整块，只处理向前跳过一条纯寄存器复制的情况。若同一目标刚被零扩展写入，且接下来只有 32 位比较，可直接用 W 寄存器选择。前面刚计算出 0 或 1 时，用 X 寄存器保留跳过复制时的完整旧值。两条路径都保留原块，供其他分支进入。可预测的分支有时更快，因此独立复制仍走原路径。
+[条件选择](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/ARM64EC.patch)在寄存器分配后检查跳过的整块，只处理向前跳过一条纯寄存器复制的情况。若同一目标刚被零扩展写入，且接下来只有 32 位比较，可直接用 W 寄存器选择。前面刚计算出 0 或 1 时，用 X 寄存器保留跳过复制时的完整旧值。两条路径都保留原块，供其他分支进入。可预测的分支有时更快，因此独立复制仍走原路径。
 
 条件复制与 SETcc 在单步、调试符号、GDB 服务或完整自修改检查下不启用。插入指令前还会检查调试寄存器、陷阱标志、代码映射与缓存状态。日志表示模块开关状态，某个块是否符合条件取决于上述检查。
 
-六项全部关闭后，以下通用改动仍生效。要完全回到发布基线，使用未带 `--source-fex` 的构建。
+## 标准候选的改动与边界
 
-## 通用改动与边界
+六项全部关闭时仍然使用以下编译改动。完整回退可省略 FEX 参数或指定 `--template-fex`，不必改动任何游戏设置或删除用户缓存。
 
-- [解码器](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/Frontend.patch)直接处理入口，按最小来宾地址依次取出待解码目标。多个前驱可以指向同一地址，取出时一并移除所有副本。用已排序的基本块表识别访问过的目标，单独记录因指令重叠等原因略过的地址。[取指检查](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/Fetch.patch)只在本条指令的最长范围落入已有可执行区间，且没有调试寄存器断点时复用结果。不会预读整段或扩大读取宽度。
-- [编译阶段](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/IRPasses.patch)把四个相关的 IR 实现文件放进同一编译单元。[标志计算](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/Flags.patch)按本次调用保存小图、短队列和少量前驱。超出容量时使用原分配器，保留无效块号、缺失节点、链表与迭代次数检查。
-- [跳转表](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/Targets.patch)按地址排列，创建完所有目标后再查询。[返回标签](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/ReturnLabels.patch)与块主体标签分开存放，用同一块号定位。编译线程会暂时保留数组容量，超大表在下一次小图编译时释放。
+- [解码器](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/AddressTables.patch)直接处理入口，按最小来宾地址依次取出待解码目标。多个前驱可以指向同一地址，取出时一并移除所有副本。用已排序的基本块表识别访问过的目标，单独记录因指令重叠等原因略过的地址。
+- [解码与入口表](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/AddressTables.patch)按访问顺序收集来宾入口与代码页。发生乱序时，在解码暂停或返回之前排序去重，再按地址与已解码块匹配。重新开始时释放容量超过 1,024 项的地址表。跨页登记先独立保存后续通知还要用的地址，以免在回调期间依赖原来的解码迭代器。此前的任意嵌套编译风险仍需在设备上验证。
+- 编译结果按完整 64 位来宾地址排列，重复键保留首次映射。正常按序追加，乱序时在有序位置插入。查找缺失键返回空指针。每次编译最多预留 8 项入口，实际条数不受预留量限制。较高的预留量可能增加短时内存开销。
+- [跳转表](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/Branches.patch)按地址排列，创建完所有目标后再查询。[返回标签](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/Branches.patch)与块主体标签分开存放，用同一块号定位。编译线程会暂时保留数组容量，超大表在下一次小图编译时释放。
+- [编译阶段](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/IRPasses.patch)把四个相关的 IR 实现文件放进同一编译单元。[标志计算](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/IRPasses.patch)按本次调用保存小图、短队列和少量前驱。超出容量时使用原分配器，保留无效块号、缺失节点、链表与迭代次数检查。
+- [寄存器分配](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/IRPasses.patch)把一个 SSA 值的首选寄存器和实际寄存器放在相邻的两个字节中。逆向扫描保存最近一次访问对应的值，减少重复查询。未登记类别的寄存器数量初始化为零。保留换出、回填和合并约束。
+- [标志计算](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/IRPasses.patch)将仅读标志的操作和不碰标志的操作放在同一条短路径上。控制流图仍逐项核对块号，并保留原来的错误计数与日志。
+- [清零检查](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/ZeroScrub.patch)用于创建查找表和返回栈。每个 16 KiB 区段先检查开头的 8 个字节，再以 256 字节为一组检查，逐字节核对末尾不足一组的部分。只有发现残留数据才写入该段。短段和未对齐起点使用相同的边界约束。
+- [取指检查](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/Emission.patch)逐次核对当前字节或整个字段是否落在已知可执行区间。调试寄存器 DR7 非零、区间失效或字段跨界时，仍执行完整的断点和映射检查。不会预读后续字节。
+- [指令位置表](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/Emission.patch)按预计用量预留至多 64 项，实际记录可继续增长。仅在启用块符号命名时收集子块偏移。内存 JIT 因远距离跳转或临时缓冲不足而重新生成代码时，会丢弃上一次尝试留下的指令位置，避免故障回到错误的来宾指令。
+
+标准候选保留原来的文件区间查询、链接分配和失效逻辑。启用磁盘缓存读取或生成预编译缓存时，保留原版重试行为和持久化格式。
+
+## 完整实验版另有的改动
+
+显式传入 `--source-fex` 时，构建器使用下列实验版实现。关闭六个运行时开关后仍会保留这些编译和缓存改动。
+
+- [取指检查](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/Fetch.patch)只在本条指令的最长范围落入已有可执行区间，且没有调试寄存器断点时复用结果。不会预读整段或扩大读取宽度。
 - [内存 JIT](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/Section.patch)仅在有消费者时查询文件区间。[块元数据](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/Metadata.patch)按需记录子块符号，远跳或缓冲区不足触发重试时清掉上一次的指令偏移。测试用两条远距离奇偶分支和 4,500 条加载指令，检查保护页故障能回到第一条加载。
 - [缓存版本](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/CacheRevision.patch)在进程键及 FXCC 头使用 `0x474c0201`，隔离可能含旧指令偏移的缓存。机器目录保持不变。新读者拒绝旧版、未知和过短的头。本版 FXCC 记录布局不变，锁定的旧读者仍能读回。首次使用可能重编，保留两代缓存会增加占用。
 - [页表](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/BlockPages.patch)在块内保存最多两个页号，较长列表独立拥有。失效时[单次遍历](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/Invalidate.patch)匹配范围。[清零扫描](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/ZeroScrub.patch)按 128 字节归并，逐字节检查余数，避免反复写入全零页。
 - [跨页登记](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/PageEntries.patch)只遍历一次解码器给出的地址集合。当页面列表至少有 256 项且即将扩容时，核对最近一段是否以完整的 64 位地址序列重复。只删去确认重复的完整周期，保留每个地址第一次出现的顺序。无规律的重复仍可能累积。磁盘缓存和 FXCC 读入沿用原登记方式。
 - [链接表](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/BlockLinks.patch)优先复用已解除链接的节点，清表时重置游标。分配量跟随同一代的峰值，最后一个所有者销毁后释放页。底层分配器仍可能在新分配时处理其他线程归还的页。正常 ARM64EC 编译与链接入口会屏蔽重复通知。嵌套异常可能清除保护位，仍需真机覆盖重编、异常和旧缓冲换代重叠的情况。
 
-### 第二轮冷编译
+第一轮实验使用旧的解码和寄存器分配。第二轮加入标准候选的入口表、标志计算与寄存器分配改动，并将指令位置映射的预留量上限提高到 128。两代使用同样的实验缓存格式。
 
-- [解码与入口表](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/AddressTables.patch)按访问顺序收集来宾入口与代码页。发生乱序时，在解码暂停或返回之前排序去重，再按地址与已解码块匹配。重新开始时释放容量超过 1,024 项的地址表。跨页登记先独立保存后续通知还要用的地址，以免在回调期间依赖原来的解码迭代器。此前的任意嵌套编译风险仍需在设备上验证。
-- 编译结果按完整 64 位来宾地址排列，重复键保留首次映射。正常按序追加，乱序时在有序位置插入。查找缺失键返回空指针。每次编译最多预留 8 项入口和 128 条指令位置映射，实际条数不受预留量限制。较高的预留量可能增加短时内存开销。
-- [寄存器分配](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/RegisterAllocation.patch)把一个 SSA 值的首选寄存器和实际寄存器放在相邻的两个字节中。逆向扫描保存最近一次访问对应的值，减少重复查询。未登记类别的寄存器数量初始化为零。保留换出、回填和合并约束。
-- [标志计算](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/common/FlagReads.patch)将仅读标志的操作和不碰标志的操作放在同一条短路径上。控制流图仍逐项核对块号，并保留原来的错误计数与日志。
+## 在 Apple 芯片 Mac 上复现标准候选
 
-以上通用改动无需新开关。第二轮不改变代码生成规则或缓存布局。只回退第二轮时，传入上一轮检出重新构建。
+沿用上文的 `STANDARD_FEX`。所有结果文件须使用未占用的路径。自定义缓存时，给下列命令加相同的 `--cache` 参数。在同一台 Mac 上依次运行，避免同时编译或执行其他计时任务。
 
-## 在 Apple 芯片 Mac 上复现
+~~~sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+python3 -B Tools/Build/device.py --fetch-only --standard-fex "$STANDARD_FEX"
+OUT="$(mktemp -d)"
+python3 -B Tests/Runtime/Translation/check_compiler.py --standard-fex "$STANDARD_FEX" --rounds 72 --results "$OUT/standard-compile.json"
+python3 -B Tests/Runtime/Translation/check.py --standard-fex "$STANDARD_FEX" --sanitize --wow64 --windows-bc \
+  --windows-compression --pairs 41 --results "$OUT/standard.json"
+echo "$OUT"
+~~~
 
-首次按构建指南准备缓存。下列命令从指定版本归档重新建立两套对照，使用独立临时目录，无需游戏数据、真机或签名。使用自定义缓存时，两条命令都加相同的 `--cache` 参数。结果文件须使用未占用的路径。
+- 编译检查在两种架构上分别构建原始和标准 FEXCore。按地址和五种乱序逐字节比较解码、JIT、入口及页面登记。计时轮数须为偶数，每两轮各执行一次正序和反序。省略 `--rounds` 只检查一致性。
+- 运行检查同时验证标准指令路径与显式开启全部可用指令优化的路径。性能计时只比较原始和标准配置。两版必须共享进程缓存键，FXCC 文件逐字节相同，并能双向完整或局部重定位。
+- [故障位置测试](../Tests/Runtime/Translation/check_scalar.py)用两条远距离奇偶分支和 4,500 条加载指令触发重试。原版可能将保护页上的第一条加载误报为来宾偏移 `+19`。标准候选在默认配置和开启全部可用优化时都必须恢复到 `+16`。[解码测试](../Tests/Runtime/Translation/check_invalidation.cpp)还会在已缓存的区间内分别对操作码和立即数字段设置断点，检查跨界字段、区间重置及过长指令。
+- [配置测试](../Tests/Runtime/Translation/check_environment.py)使用还原的应用配置读取器、Wine 过滤逻辑和本仓库的 Swift 会话清理入口，覆盖全部 64 种开关组合。还原后运行 `bash Tools/Build/check.sh "$T/src" --standard-fex "$STANDARD_FEX"`，可额外从已校验的标准输入提取两个目标实际使用的 CPU 与调试状态条件。省略此参数时，组件检查仍验证应用设置、默认值、会话清理和中文检索。
+
+界面预览可按[构建说明](构建.md)运行 `Tools/Build/simulator.py`，再用 `--fex-profile standard` 或 `--fex-profile experimental` 查看对应选项。不传参数时预览模板设置。界面预览不包含 Wine，也不能用来评价转译性能。
+
+## 在 Apple 芯片 Mac 上复现实验版
+
+首次按构建指南准备缓存。沿用上文的 `FEX_CHECKOUT`。第一轮实验可换用下文的 `PREVIOUS_FEX`，另选结果路径。下列命令从指定版本归档重新建立两套对照，使用独立临时目录，无需游戏数据、真机或签名。使用自定义缓存时，两条命令都加相同的 `--cache` 参数。结果文件须使用未占用的路径。
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -90,7 +146,7 @@ echo "$RESULTS"
 
 ## 只比较 Windows 入口的编译
 
-[独立编译检查](../Tests/Runtime/Translation/check_compiler.py)在同一次运行里建立原始 1023、上一轮和本轮三套 FEXCore。沿用上文的 `FEX_CHECKOUT`。在同一台 Mac 上用相同缓存，避免同时编译或跑其他计时任务。
+[独立编译检查](../Tests/Runtime/Translation/check_compiler.py)传入以下两份检出时，在同一次运行里建立原始 1023、上一轮和本轮三套 FEXCore。沿用上文的 `FEX_CHECKOUT`。在同一台 Mac 上用相同缓存，避免同时编译或跑其他计时任务。
 
 ```sh
 PREVIOUS_FEX="$(mktemp -d)/fex"
@@ -105,7 +161,7 @@ echo "$COMPILE_RESULTS"
 
 - 从锁定 LLVM-MinGW 的四个运行库提取代码段内的导出入口，另取 BCD 归档自带的 40 个 x64 和 x86 可执行文件的入口与函数符号。同一文件内相同偏移只取一次，不同程序可以包含相同启动代码。驱动只编译，不运行任何 Windows 输入或其翻译结果。来宾地址固定，地址冲突时测试会终止。
 - 比较三版的解码记录。按地址顺序和五种乱序，另将两轮 GLaDiOS 源码构建生成的代码、元数据、入口偏移和双向页映射逐字节对比。只把每块末尾随进程变化的分派器引用清零，宿主入口统一记录为相对于代码缓冲起点的偏移。结果文件只保存摘要、计时和计数。
-- 省略 `--rounds` 时只做一致性检查。计时轮数须为 6 的倍数。每六轮覆盖三种版本的六种执行顺序。每种架构、输入和入口顺序分别统计。`cold_cpu_ns` 为完成整个列表的线程 CPU 时间，`repeat_lookup_cpu_ns` 为再次查找同一列表的时间。两者都不测来宾代码执行速度。
+- 省略 `--rounds` 时只做一致性检查。三版计时的轮数须为 6 的倍数。每六轮覆盖三种版本的六种执行顺序。每种架构、输入和入口顺序分别统计。`cold_cpu_ns` 为完成整个列表的线程 CPU 时间，`repeat_lookup_cpu_ns` 为再次查找同一列表的时间。两者都不测来宾代码执行速度。
 
 ## Windows x64 纹理解码与压缩
 

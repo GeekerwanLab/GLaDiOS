@@ -233,7 +233,7 @@ def integrate(replace):
         guard deckTool == nil else { return }''')
     replace('Library', '        deckEALogin = nil\n        current = nil;',
             '        deckEALogin = nil\n        if deckTool != nil { unsetenv("IDECK_FILE_TOOL_SESSION") }\n'
-            '        deckTool = nil\n        current = nil;')
+            '        DeckFEXOptions.restoreEnvironment()\n        deckTool = nil\n        current = nil;')
     replace('Library', '        winios_post_key(0x12, 1); winios_post_key(0x73, 1)',
             '''        if deckTool?.requestClose() == true {
             sessionMessage = "已请求关闭程序，请在安装窗口中确认。"

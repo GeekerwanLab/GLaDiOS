@@ -221,6 +221,7 @@ replace("MadeiraApp","    init() {\n        // Retire","""    init() {
         if let bootstrap = NSClassFromString("IDeckEngineStartup") as? NSObject.Type {
             _ = bootstrap.init()
         }
+        DeckFEXOptions.captureInheritedEnvironment()
         // Retire""")
 # Retire the template mark and the intermediate, theme-coloured setup
 # tiles. All ten routes below retain their own labels and actions.
@@ -532,6 +533,7 @@ replace('Library','''    func launchFailed(_ reason: String? = nil, offerJIT: Bo
         guard current != nil && !sawProcess else { return }''',
 '''    func launchFailed(_ reason: String? = nil, offerJIT: Bool = false) {
         guard current != nil && !sawProcess else { return }
+        if wine_process_is_running() == 0 { DeckFEXOptions.restoreEnvironment() }
         Task { @MainActor in DeckJITNetwork.shared.finish(reason:"launch.failed") }''')
 replace('ContentView','''            WireGuardLoopback.stopRelayAsync()
             JITNetworkShortcut.restoreBlocking()''',

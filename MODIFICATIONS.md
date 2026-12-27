@@ -40,3 +40,7 @@ GLaDiOS can rebuild the Windows ARM64EC and WoW64 modules from the pinned BCD 0.
 ## Cold compilation follow-up (2026-12-27 UTC)
 
 The optional 1023 translator build accepts two pinned GLaDiOS source manifests. The second adds ordered decoder and entry tables, compact register allocation state and a shorter path for read-only flag operations. It retains the original flag checks and cache layout. The host tests cover both generations, including a compile-only comparison of code, entry points and page registrations. Neither the default template nor the release locks change.
+
+## Optional standard Windows translator candidate (2026-12-27 UTC)
+
+The default continues to use the verified iv template. An explicit `--standard-fex CHECKOUT` accepts the separately pinned GLaDiOS 1023 standard review inputs. The app exposes six independent settings for supported bundles, restores the inherited process environment at Windows session boundaries and retains the two existing experimental input versions. The application repository contains the integration and tests. The review inputs are maintained separately in `Yunfei-Geekerwan/GLaDiOS-fex` under `GLaDiOS/1023/standard/`. The review archive does not change any organization dependency, release asset or lockfile. See `Docs/CPU转译.md` for the approval and release steps required before a default change.

@@ -23,6 +23,27 @@ private extension DeckOptionGuide {
                          category:spec.category,note:spec.note,choices:spec.choices.map { .init(value:$0.value,label:$0.label) })
         }
         let strict = !CommandLine.arguments.contains("--partial")
+        #if CHECK_FEX_OPTIONS
+        let controls = ["SCALAR","SIMD","BITFIELDS","LEA","BRANCH_MOVES","SETCC"].map { "env.GLADIOS_FEX_" + $0 }
+        precondition(DeckOptionGuide.translationEntries(profile:nil).isEmpty)
+        precondition(DeckOptionGuide.translationEntries(profile:"unsupported").isEmpty)
+        for (profile, value) in [("standard","0"), ("experimental","1")] {
+            let rows = DeckOptionGuide.translationEntries(profile:profile)
+            precondition(rows.map(\.key) == controls)
+            for row in rows {
+                precondition(row.kind == .toggle && row.defaultValue == value && row.category == "x86 emulation (FEX)")
+                let item = row
+                let display = page.display(item,technical:false)
+                precondition(display.title.contains("实验") && display.note.contains("重启 GLaDiOS"))
+                precondition(display.key == row.key && display.kind == .toggle && display.defaultValue == value)
+                precondition(page.matches(item,term:"gladios_fex") && page.matches(item,term:display.title))
+            }
+        }
+        // The unbundled test executable has no profile, just like a template build.
+        precondition(Set(controls) == DeckFEXOptions.keys)
+        precondition(ConfigCatalog.keys.isDisjoint(with:controls))
+        precondition(page.entries(all, matching: DeckOptionGuide.searchKey("GLADIOS_FEX")).isEmpty)
+        #endif
         var count = 0
         for entry in all {
             precondition(seen.insert(entry.key).inserted)

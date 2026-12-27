@@ -17,6 +17,28 @@ final class DeckOptionGuide {
     }()
     private var index: [String:Data] = [:]
 
+    static func translationEntries(profile: String?) -> [BCDConfigEntry] {
+        let fallback: String
+        switch profile {
+        case "standard": fallback = "0"
+        case "experimental": fallback = "1"
+        default: return []
+        }
+        return DeckFEXOptions.controls.map {
+            BCDConfigEntry(key: "env." + $0.name, title: $0.title, kind: .toggle,
+                           defaultValue: fallback, category: "x86 emulation (FEX)", note: $0.note, choices: [])
+        }
+    }
+
+    private static let translation = translationEntries(
+        profile: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String)
+
+    func entries(_ catalog: [BCDConfigEntry], matching term: Data) -> [BCDConfigEntry] {
+        let original = term.isEmpty ? catalog : catalog.filter { matches($0, term: term) }
+        guard !Self.translation.isEmpty else { return original }
+        return original + Self.translation.filter { matches($0, term: term) }
+    }
+
     /// Normalize both sides before matching UTF-8. Build the needle only once per
     /// query, and retain the index no longer than the settings page itself.
     static func searchKey(_ text: String) -> Data {

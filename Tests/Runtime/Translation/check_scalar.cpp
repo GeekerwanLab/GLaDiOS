@@ -23,6 +23,8 @@
 #include <fstream>
 #include <libkern/OSCacheControl.h>
 #include <mach/arm/thread_status.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/sysctl.h>
@@ -37,7 +39,13 @@ using Thread = Core::InternalThreadState;
 
 static jmp_buf finish;
 static uint64_t status;
-alignas(16384) static uint8_t guest[1 << 20], stack[1 << 18], output[256][256];
+constexpr size_t guestBytes = 1 << 20;
+#ifdef FEX_GUEST_WINDOW
+alignas(16384) static uint8_t guest[guestBytes];
+#else
+static uint8_t* guest;
+#endif
+alignas(16384) static uint8_t stack[1 << 18], output[256][256];
 alignas(16384) static uint32_t input[256][32];
 static uint8_t* boundary;
 static volatile sig_atomic_t retry;
@@ -104,13 +112,13 @@ struct Handler final : HLE::SyscallHandler, CodeMapOpener {
         std::longjmp(finish, 1);
     }
     HLE::ExecutableRangeInfo QueryGuestExecutableRange(Thread*, uint64_t pc) override {
-        if (pc - base >= sizeof guest) return {};
-        return {base, sizeof guest, false};
+        if (pc - base >= guestBytes) return {};
+        return {base, guestBytes, false};
     }
     std::optional<ExecutableFileSectionInfo> LookupExecutableFileSection(Thread*, uint64_t pc) override {
         ++lookups;
-        if (pc - base >= sizeof guest) return std::nullopt;
-        return ExecutableFileSectionInfo {info, base, base, base + sizeof guest};
+        if (pc - base >= guestBytes) return std::nullopt;
+        return ExecutableFileSectionInfo {info, base, base, base + guestBytes};
     }
 };
 
@@ -186,7 +194,7 @@ static void measure(Context::Context* ctx, Thread* thread, const Guest& kernel) 
         for (int i = 0; i < 16384; ++i) source[i] = (i * 14971 % 65536 - 32768) / Real(32768);
     }
     const size_t Pitch = windows ? 16384 : kernel.size > 512 ? 2048 : 512;
-    const size_t Copies = windows ? 1 : sizeof guest / Pitch;
+    const size_t Copies = windows ? 1 : guestBytes / Pitch;
     if (kernel.size > Pitch) fail("kernel exceeds slot");
     for (size_t i = 0; i < Copies; ++i) std::memcpy(guest + Pitch * i, kernel.bytes, kernel.size);
     const uintptr_t base = guestAddress(guest);
@@ -237,13 +245,22 @@ static void measure(Context::Context* ctx, Thread* thread, const Guest& kernel) 
 int main(int argc, char** argv) {
     if (argc != 3) fail("case and mode required");
     auto it = std::find_if(std::begin(cases), std::end(cases), [&](const auto& c) { return !strcmp(c.name, argv[1]); });
-    if (it == std::end(cases) || it->size >= sizeof guest) fail("unknown case");
+    if (it == std::end(cases) || it->size >= guestBytes) fail("unknown case");
     const bool timed = !strcmp(argv[2], "benchmark");
     if (timed != (it->width != 0)) fail("wrong mode for fixture");
     retry = !strcmp(it->name, "retry");
     const bool fault = retry || !strcmp(it->name, "guard");
     const bool disk = !strcmp(argv[2], "disk");
     const bool record = !strcmp(argv[2], "map");
+#ifndef FEX_GUEST_WINDOW
+    // SMC checks materialize the guest PC in the emitted code. Different
+    // ASLR slides can change its instruction count even for identical builds.
+    // Reserve a fixed address without displacing any existing mapping.
+    mach_vm_address_t region = 0x200000000000ULL;
+    if (mach_vm_allocate(mach_task_self(), &region, guestBytes, VM_FLAGS_FIXED) != KERN_SUCCESS)
+        fail("unavailable test address");
+    guest = reinterpret_cast<uint8_t*>(region);
+#endif
     std::memcpy(guest, it->bytes, it->size);
     std::memset(output, 0xa5, sizeof output);
     // Include both NaN classes, infinities, subnormal and signed zero.
@@ -391,4 +408,7 @@ int main(int argc, char** argv) {
     ctx.reset();
     Config::Shutdown();
     munmap(shadow, Thread::CALLRET_STACK_SIZE);
+#ifndef FEX_GUEST_WINDOW
+    if (mach_vm_deallocate(mach_task_self(), region, guestBytes) != KERN_SUCCESS) fail("guest unmap");
+#endif
 }
