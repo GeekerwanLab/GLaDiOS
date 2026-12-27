@@ -784,6 +784,8 @@
   "\"The log was not sent: \\(error.localizedDescription) Your message is still here. Turn off \\u{201C}Send the game's last log\\u{201D} to send it alone.\"": "\"日志未能发送。\\(error.localizedDescription)\\n留言仍保留在这里。可关闭「发送游戏上次运行日志」仅发送留言。\""
  },
  "BCDGameDLC": {
+  "\"\\(selected.count) of \\(rows.count) DLC\"": "\"已选 \\(selected.count)/\\(rows.count) 个 DLC\"",
+  "\"Download: \"": "\"下载：\"",
   "\"Download: the game \\(fixed(gameBytes)) + \\(dlc) =\\u{00A0}\\(fixed(totalBytes))\"": "\"下载量为游戏本体 \\(fixed(gameBytes)) + \\(dlc) =\\u{00A0}\\(fixed(totalBytes))\""
  },
  "BCDGamePageLive": {
