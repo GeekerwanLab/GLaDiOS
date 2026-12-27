@@ -249,7 +249,7 @@ def stage_mac_runtime(work, app):
 
 
 def assemble(work, host, resource, tag, output, kk_cache, windows=False, ea_font=None,
-             msc_source=None, omit_msc=False):
+             msc_source=None, omit_msc=False, source_fex=None):
     info, _, _ = u.inspect_universal(resource, fetch_inputs.IPA_SHA256)
     if info['IDeckBuild'] != 'iv' or info['CFBundleVersion'] != '1023':
         raise ValueError('Expected the pinned iv resource package')
@@ -295,6 +295,9 @@ def assemble(work, host, resource, tag, output, kk_cache, windows=False, ea_font
     shutil.copyfile(graphics / 'nvngx.dll', app / 'BCDMetalFX/nvngx.dll')
     # Compare the new graphics modules against the locked ABI before replacing them.
     modules = compile_media(work, app, tag)
+    if source_fex:
+        import translator
+        modules.update(translator.stage(work, app, kk_cache, source_fex))
     modules.update(brand_windows.stage(work / 'native', work / fetch_inputs.MINGW_DIR / 'bin', work, app))
     modules.update({'fonts-ea/' + EA_FONT: EA_FONT_SHA, 'fonts-ea/OFL.txt': EA_FONT_LICENSE_SHA})
     modules.update(kosmickrisp.stage(app, kk_cache, native=work / 'native'))
@@ -334,6 +337,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', default='dev', help='ID for the local build (default: dev)')
     parser.add_argument('--cache', type=Path, default=CACHE)
+    parser.add_argument('--source-fex', type=Path, metavar='CHECKOUT',
+                        help='Build both experimental translators with the verified GLaDiOS-fex review checkout.')
     parser.add_argument('--offline', action='store_true', help='Require all inputs in the cache')
     parser.add_argument('--fetch-only', action='store_true', help='Verify inputs without compiling')
     parser.add_argument('--windows-kit', action='store_true', help='Also produce Windows.zip')
@@ -359,6 +364,10 @@ def main():
     if not re.fullmatch('[a-z][a-z0-9]{1,11}', args.build) or args.build == 'iv':
         parser.error('请选择 2 至 12 位小写字母或数字，以字母开头。iv 保留给资源基线。')
     dest = (args.out or ROOT / 'outputs' / ('GLaDiOS-1023-' + args.build)).absolute()
+    kit = None
+    if args.source_fex:
+        import translator
+        kit = translator.SourceKit(args.source_fex)
     if not args.fetch_only:
         if dest.exists() or dest.is_symlink():
             parser.error('输出目录已存在，请指定新的 --out。')
@@ -389,7 +398,7 @@ def main():
         output = work / 'result'
         output.mkdir()
         assemble(work, host, resource, args.build, output, kk_cache, args.windows_kit, args.ea_font,
-                 msc_source=args.msc_pkg, omit_msc=args.omit_msc)
+                 msc_source=args.msc_pkg, omit_msc=args.omit_msc, source_fex=kit)
         dest.mkdir(mode=0o700)
         for path in output.iterdir():
             target = dest / path.name
