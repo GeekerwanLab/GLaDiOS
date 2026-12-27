@@ -23,7 +23,7 @@ def span(unit, first, last):
     return text[start:text.index(last, start + len(first))]
 
 
-# Run the host's recommendation policy and file writes with a fixed rule and isolated preferences.
+# Run the host's matcher, recommendation policy and file writes with isolated preferences.
 policy = "GameRecommendationsApply"
 recommendations = """
 @MainActor final class UserDefaults {
@@ -45,14 +45,25 @@ recommendations += "@MainActor " + span("LibraryPrefs", "enum LibraryPrefs {", "
 recommendations += span("LibraryPrefs", "    private static func dict<", "    /// FNV-1a") + "}\n"
 recommendations += "enum CoverStore {\n" + span("GameFiles", "    static func stableHash(", "    private static func url(") + "}\n"
 recommendations += span("GameRecommendations", "struct GameRecommendation: Equatable", "    /// A short list") + "}\n"
+recommendations += span("GameRecommendationsList", "struct GameRecommendationMatch:", "/// The switches")
+recommendations += span("GameRecommendationsList", "struct GameRecommendationList {", "// MARK: - Reading JSON")
+# Keep the complete matcher after steamCommonFolder, including any Steam index declarations.
+matcher = (app / "GameRecommendations.swift").read_text()
 recommendations += """
 @MainActor enum GameRecommendations {
     static var rule: GameRecommendation?
-    static let standardID = "standard"
+    static var active = GameRecommendationList.empty
+    static var lookups = 0
+    nonisolated static let standardID = "standard"
     nonisolated static let smallRAMDevice = false
-    static func recommendation(windowsPath: String, steamAppID: Int?) -> GameRecommendation? { rule }
-}
-"""
+    static func recommendation(windowsPath: String, steamAppID: Int?) -> GameRecommendation? {
+        lookups += 1
+        return active.match(windowsPath: windowsPath, steamAppID: steamAppID, fileExists: { path in
+            let file = path.split(separator: "\\\\").last!
+            return FileManager.default.fileExists(atPath: CommandLine.arguments[1] + "." + file)
+        }) ?? rule
+    }
+    nonisolated """ + matcher[matcher.index("static func steamCommonFolder("):]
 recommendations += span(policy, "extension GameRecommendations {", "    /// The recommendation for a game in drive_c:")
 recommendations += span(policy, "    static func recommendation(for entry:", "    /// A madeira-bcd home screen game")
 recommendations += span(policy, "    static func followsList(", "    /// The question before a reset.")
@@ -107,8 +118,10 @@ struct LogStore {
     let url = URL(fileURLWithPath: CommandLine.arguments[1])
     // Only the atomic write reads file. A regular file cannot contain a child.
     var rejectSecond = false
+    var beforeFirstWrite: (() -> Void)?
     var file: URL {
         writes += 1
+        if writes == 1 { beforeFirstWrite?() }
         return fail || (rejectSecond && writes == 2) ? url.appendingPathComponent("child") : url
     }
     var entries = [LibraryEntry(title: "Custom", relativePath: "A")] { didSet { publications += 1 } }
@@ -182,7 +195,9 @@ struct LogStore {
         readOnly = false
         fail = false
         writes = 0; publications = 0
+        GameRecommendations.lookups = 0
         let added = scan(games)
+        check("one lookup per static rule", GameRecommendations.lookups == games.count)
         let saved = try disk()
         let marks = prefs.dictionary(forKey: "madeira.recommended.applied") as? [String: String]
         check("recommended after retry", added == 3 && saved == entries && writes == 2 && publications == 1
@@ -325,9 +340,11 @@ struct LogStore {
             GameRecommendations.rule = replacement
             GameProfile.rejectPath = paths[0]
             writes = 0; error = nil
+            GameRecommendations.lookups = 0
             try reopen()
             let partial = try disk()
             let modes = action == "version" ? [1] : [1, 2]
+            check("one lookup per pending " + action, GameRecommendations.lookups == paths.count)
             check("defer changed " + action, deferred && error == nil && partial == entries
                   && partial.first == batch.first && GameProfile(windowsPath: paths[0]).text == rule.fileText
                   && writes == paths.count - 1 && partial.map { $0.fpsMode } == modes)
@@ -377,6 +394,93 @@ struct LogStore {
         let fixedRows = try disk()
         check("fixed size recovery", fixedRows == entries && fixedRows.count == 1
               && fixedRows.first?.resolution == fixed.resolution && fixedRows.first?.iDeckAutomaticResolution == nil)
+
+        // A companion appearing during registration changes the standard match.
+        // Its switches must follow the same rule as the saved recovery IDs.
+        entries = []
+        let standard = GameRecommendation(id: GameRecommendations.standardID, title: "Default", version: 1, config: "base = 1")
+        let rows = ["Switch.exe", "personal"].map { LibraryEntry(title: $0, relativePath: $0) }
+        let profile = GameProfile(windowsPath: "Switch.exe")
+        let personal = GameProfile(windowsPath: "personal")
+        let companion = url.appendingPathExtension("companion")
+        GameRecommendations.rule = standard
+        GameRecommendations.active.rules = [
+            .init(recommendation: rule, match: .init(programs: [.init(name: "switch.exe", beside: "companion")])),
+            .init(recommendation: standard, match: nil)
+        ]
+        GameRecommendations.lookups = 0
+        writes = 0; error = nil; rejectSecond = true
+        beforeFirstWrite = {
+            try! Data().write(to: companion)
+            personal.text = "player = keep"
+        }
+        let count = scan(rows)
+        beforeFirstWrite = nil
+        rejectSecond = false
+        let initial = try disk()
+        check("companion after projection", count == 2 && writes == 2 && error != nil && initial == rows
+              && profile.text == rule.fileText && LibraryPrefs.avx("Switch.exe"))
+        check("one lookup per companion", GameRecommendations.lookups == rows.count)
+        check("late manual profile", personal.text == "player = keep\\n" && !LibraryPrefs.avx("personal"))
+        writes = 0
+        try reopen()
+        let upgraded = try disk()
+        check("recover companion fields", writes == 1 && upgraded == entries && upgraded.first?.fpsMode == 3
+              && upgraded.last == rows.last && profile.text == rule.fileText && LibraryPrefs.avx("Switch.exe")
+              && personal.text == "player = keep\\n")
+
+        // A file-dependent rule with projected switches can disappear too.
+        entries = []
+        let reverse = LibraryEntry(title: "Reverse", relativePath: "Switch.exe")
+        profile.text = ""
+        prefs.values = [:]
+        writes = 0
+        beforeFirstWrite = { try! FileManager.default.removeItem(at: companion) }
+        let reversed = scan([reverse])
+        beforeFirstWrite = nil
+        try reopen()
+        check("companion removed", reversed == 1 && entries == [reverse] && profile.text == standard.fileText
+              && !LibraryPrefs.avx("Switch.exe"))
+
+        // A negative condition can hide a same-name fallback with switches.
+        // If all choices are text-only, there is no need to rewrite the library.
+        let textOnly = GameRecommendationList.Rule(recommendation: plain, match: .init(programs: [
+            .init(name: "other.exe", notBeside: "companion")
+        ]))
+        GameRecommendations.active.rules = [textOnly, .init(recommendation: standard, match: nil)]
+        let other = LibraryEntry(title: "Other", relativePath: "Other.exe")
+        entries = []
+        writes = 0
+        let textCount = scan([other])
+        try reopen()
+        check("text-only companion", textCount == 1 && writes == 1 && entries == [other])
+        GameRecommendations.active.rules.append(.init(recommendation: rule, match: .init(programs: [
+            .init(name: "other.exe")
+        ])))
+        entries = []
+        prefs.values = [:]
+        GameProfile(windowsPath: other.windowsPath).text = ""
+        writes = 0; rejectSecond = true
+        beforeFirstWrite = { try! Data().write(to: companion) }
+        let fallbackCount = scan([other])
+        beforeFirstWrite = nil
+        rejectSecond = false
+        try reopen()
+        check("recover unconditional fallback", fallbackCount == 1 && entries.first?.fpsMode == 3
+              && GameProfile(windowsPath: other.windowsPath).text == rule.fileText)
+
+        // A folder can match before an App ID. Editing that rule must change the next match.
+        var steam = GameRecommendationList.empty
+        steam.rules = [
+            .init(recommendation: plain, match: .init(steamFolders: ["sample"])),
+            .init(recommendation: rule, match: .init(steamAppIDs: [42]))
+        ]
+        func steamMatch() -> GameRecommendation? {
+            steam.match(windowsPath: "C:/steamapps/common/Sample", steamAppID: 42, fileExists: { _ in false })
+        }
+        check("Steam folder before App ID", steamMatch() == plain)
+        steam.rules[0].match?.steamFolders = []
+        check("Steam rule edit", steamMatch() == rule)
         if !passed { exit(1) }
     }
 }

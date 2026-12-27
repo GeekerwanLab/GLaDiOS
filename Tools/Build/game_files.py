@@ -39,12 +39,43 @@ def install_native(app):
 
 
 def _integrate_library_batch(replace):
-    # Only stage recovery when the current rule could change the entry itself.
+    # Reuse the selected rule, but keep profile and mark checks after the first write.
+    replace('GameRecommendationsApply', 'new: Bool = false) -> Bool {',
+            'new: Bool = false, scanRule: GameRecommendation? = nil) -> Bool {')
+    replace('GameRecommendationsApply', 'ownLines: entry.config, title: entry.title),',
+            'ownLines: entry.config, title: entry.title, scanRule: scanRule),')
+    replace('GameRecommendationsApply', 'let rec = recommendation(for: entry), mark.hasPrefix',
+            'let rec = scanRule ?? recommendation(for: entry), mark.hasPrefix')
+    replace('GameRecommendationsApply', 'title: String) -> (rec: GameRecommendation, kind: Write)?',
+            'title: String, scanRule: GameRecommendation? = nil) -> (rec: GameRecommendation, kind: Write)?')
+    replace('GameRecommendationsApply', 'guard mark != "", let rec = recommendation(windowsPath:',
+            'guard mark != "", let rec = scanRule ?? recommendation(windowsPath:')
     anchor = '    private static var marks: [String: String] {'
-    replace('GameRecommendationsApply', anchor, '''    static func projectedEntry(_ entry: LibraryEntry) -> LibraryEntry {
-        guard let rec = recommendation(for: entry) else { return entry }
+    replace('GameRecommendationsApply', anchor, '''    // A companion can appear or disappear during registration. Include every rule
+    // sharing such a program name, even an unconditional fallback. Only the normal
+    // matcher chooses which rule wins, after the library write.
+    static func companionRules() -> [String: [GameRecommendation]] {
+        let list = active
+        var choices: [String: [GameRecommendation]] = [:]
+        for rule in list.rules {
+            for program in rule.match?.programs ?? [] where program.beside != nil || program.notBeside != nil {
+                choices[program.name] = []
+            }
+        }
+        for rule in list.rules {
+            for program in rule.match?.programs ?? [] {
+                choices[program.name]?.append(rule.recommendation)
+            }
+        }
+        if let fallback = list.standard {
+            for name in choices.keys { choices[name]?.append(fallback) }
+        }
+        return choices
+    }
+
+    static func projectedEntry(_ entry: LibraryEntry, using rule: GameRecommendation) -> LibraryEntry {
         var projected = entry
-        takeEntryFields(rec, &projected)
+        takeEntryFields(rule, &projected)
         return projected
     }
 
@@ -63,14 +94,13 @@ def _integrate_library_batch(replace):
             // First sight may still need to create the profile.
         } catch { return .retry }
         // An older mark for the same rule ID cannot confirm a new version or file.
-        if let mark {
-            guard let rec = recommendation(for: entry) else { return .retry }
-            if mark == stamp(rec) {
-                takeEntryFields(rec, &entry)
-                return .applied
-            }
+        guard let rec = recommendation(for: entry) else { return .retry }
+        if let mark, mark == stamp(rec) {
+            takeEntryFields(rec, &entry)
+            return .applied
         }
-        guard let found = due(path, steamAppID: entry.steamAppID, ownLines: entry.config, title: entry.title) else {
+        guard let found = due(path, steamAppID: entry.steamAppID, ownLines: entry.config,
+                              title: entry.title, scanRule: rec) else {
             return marks[key] == "" ? .manual : .retry
         }
         guard put(found.rec, to: path, found.kind, title: entry.title), marks[key] == stamp(found.rec) else {
@@ -152,18 +182,38 @@ def _integrate_library_batch(replace):
         let prior = entries
         var next = prior + additions
         var newScanIDs: [UUID] = []
-        for row in additions where !sameScanFields(row, GameRecommendations.projectedEntry(row)) {
-            newScanIDs.append(row.id)
+        var selected: [(Int, GameRecommendation?)] = []
+        selected.reserveCapacity(additions.count)
+        let companions = GameRecommendations.companionRules()
+        var provisional = false
+        for i in prior.count..<next.count {
+            let row = next[i]
+            guard row.desktop != true else { continue }
+            func changesFields(_ rule: GameRecommendation) -> Bool {
+                !sameScanFields(row, GameRecommendations.projectedEntry(row, using: rule))
+            }
+            if let name = row.windowsPath.split(separator: "\\\\").last?.lowercased(), let choices = companions[name] {
+                selected.append((i, nil))
+                if choices.contains(where: changesFields) {
+                    newScanIDs.append(row.id)
+                    provisional = true
+                }
+            } else if let rule = GameRecommendations.recommendation(for: row) {
+                selected.append((i, rule))
+                if changesFields(rule) { newScanIDs.append(row.id) }
+            }
         }
         guard persist(next, newScanIDs: newScanIDs) else { return nil }
         var changed = Set<UUID>()
-        for i in prior.count..<next.count {
+        for (i, cached) in selected {
             let original = next[i]
-            if GameRecommendations.prepare(&next[i], new: true), !sameScanFields(original, next[i]) {
+            guard let rule = cached ?? GameRecommendations.recommendation(for: original) else { continue }
+            if GameRecommendations.prepare(&next[i], new: true, scanRule: rule), !sameScanFields(original, next[i]) {
                 changed.insert(original.id)
             }
         }
-        if changed.isEmpty {
+        // Do not leave a provisional ID on disk for a text-only recommendation.
+        if changed.isEmpty && !provisional {
             entries = next
         } else if !persist(next) {
             // The games are registered. Publish the first write and retain the failed field changes.
