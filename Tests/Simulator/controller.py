@@ -53,6 +53,15 @@ def menus(add):
         flags=tune_flags+"tuning",end=tune+"goal.speed",portrait=True)
     add("tune-history","game.tune",panel+"down "*14+"a wait down down a wait down wait",
         flags=tune_flags+"tuning",end=tune+"compared",portrait=True)
+    # One accepted ordinary option, four more queued. Selecting a FEX
+    # experiment pauses that queue and must not approve an enabled launch.
+    fex = panel + "down "*11 + "a wait "
+    add("tune-fex-list","game.tune",fex,flags=tune_flags+"tuningFEX",end=tune+"options")
+    add("tune-fex32-list","game.tune",fex,flags=tune_flags+"tuningFEX32",end=tune+"options")
+    add("tune-fex-select","game.tune",fex+"down "*5+"a wait",
+        flags=tune_flags+"tuningFEX",end=tune+"enable")
+    add("tune-fex-cancel","game.tune",fex+"down "*6+"a wait down down a wait",
+        flags=tune_flags+"tuningFEX32",end=tune+"enable")
     add("tune-search","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 自动优化",end="settings.list.logs")
     confirm="x wait "+"down "*10+"a wait"
     add("options-confirm","game.main",confirm,flags=game,end="game.ask.no",portrait=True)
@@ -186,6 +195,23 @@ def check_menu(name,report,ids):
     elif name=="tune-panel":
         verify({"performance.source.scene","performance.history","performance.share","performance.kept",
                 "performance.options","performance.enable"} <= targets(PANEL), actions)
+    elif name in ("tune-fex-list", "tune-fex32-list"):
+        expected={"SCALAR","SIMD","BITFIELDS"}
+        if name=="tune-fex-list":
+            expected.update(["LEA","BRANCH_MOVES","SETCC"])
+        verify(targets(PANEL+"performance.fex.")==expected, actions)
+        verify(report["steps"][-1]["tuning"][4:]==["search","1","-","-"],report["steps"][-1])
+    elif name in ("tune-fex-select", "tune-fex-cancel"):
+        cancel=name=="tune-fex-cancel"
+        option="SIMD" if cancel else "SCALAR"
+        prefix=PANEL+"performance.fex."
+        states=[s["tuning"][3:] for s in report["steps"]]
+        selected=["-","held","1",option,"baseline"]
+        verify(prefix+option in ids and selected in states, (ids,states))
+        if cancel:
+            verify(prefix+"cancel" in ids and states[-1]==["-","held","1","-","-"],(ids,states))
+        else:
+            verify(states[-1]==selected and targets(prefix)=={"cancel"}, (states,actions))
     elif name=="tune-enable":
         verify(report["steps"][-1]["tuning"][:3]==["on","speed","scene"],report["steps"][-1])
     elif name=="tune-ask":

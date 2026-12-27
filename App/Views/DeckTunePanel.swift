@@ -207,7 +207,7 @@ struct DeckTunePanel: View {
 
     private var fexContext: DeckTuneFEX.Context? {
         #if IDECK_PREVIEW
-        return nil
+        return DeckTunePreview.fexContext
         #else
         guard let game = model.game, let backend = model.backend as? BCDGamePageLive,
               let entry = backend.entry(for: game) else { return nil }
