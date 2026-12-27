@@ -9,11 +9,11 @@ def compile_options(dist,catalog,preview=False):
     rows=blob['rows']=json.loads((LOCAL/'Options.zh-Hans.json').read_text())
     text=Path(catalog).read_text()
     keys=set(re.findall(r'ConfigOption\(key: "([^"]+)"',text))
-    # These six entries belong to GLaDiOS, and only appear in bundles
+    # These seven entries belong to GLaDiOS, and only appear in bundles
     # carrying a supported translator profile. Keep the engine catalog untouched.
     app=(ROOT/'App/Integration/DeckFEXOptions.swift').read_text()
     switches={'env.'+name for name in re.findall(r'\("(GLADIOS_FEX_[A-Z_]+)",',app)}
-    if len(switches)!=6 or not keys.isdisjoint(switches):
+    if len(switches)!=7 or not keys.isdisjoint(switches):
         raise ValueError('Check GLaDiOS FEX option keys and catalog conflicts')
     keys.update(switches)
     categories=set(re.findall(r', category: "([^"]+)"',text))

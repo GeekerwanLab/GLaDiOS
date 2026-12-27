@@ -1005,6 +1005,7 @@
 "env.GLADIOS_FEX_LEA":["FEX 地址计算（LEA） · 实验","仅用于 64 位程序。精简只需要低 32 位结果的地址计算。部分游戏会变慢。重启 GLaDiOS 后生效。"],
 "env.GLADIOS_FEX_BRANCH_MOVES":["FEX 条件复制 · 实验","仅用于 64 位程序。将部分跳转和寄存器复制改为条件选择。分支容易预测时可能更慢。重启 GLaDiOS 后生效。"],
 "env.GLADIOS_FEX_SETCC":["FEX 条件写入（SETcc） · 实验","仅用于 64 位程序。在已清零的寄存器中写入条件结果时，省去低字节合并。重启 GLaDiOS 后生效。"],
+"env.GLADIOS_FEX_RIP_LOADS":["FEX 相邻读取寻址（RIP） · 实验","仅用于 64 位程序。读取相邻的浮点数或向量时复用基址。部分游戏会变慢。重启 GLaDiOS 后生效。"],
 "env.FEX_HALFBARRIERTSOENABLED":["非对齐访问使用半屏障（FEX_HALFBARRIERTSOENABLED）","处理未对齐原子访问时使用较轻的顺序约束。遇到线程同步异常时再对照测试。"],
 "env.FEX_MEMCPYSETTSOENABLED":["有序块复制（FEX_MEMCPYSETTSOENABLED）","为块复制及填充操作增加内存顺序保证，可能降低大批量复制效率。"],
 "env.FEX_MULTIBLOCK":["同时翻译多个代码块（FEX_MULTIBLOCK）","将连续的客体代码块一起转译，减少块之间的调度开销。"],

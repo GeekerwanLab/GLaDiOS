@@ -113,7 +113,7 @@ def sample(root, group, version, mode, seed=0):
         return raw
     row = list(map(int, raw.split()))
     assert len(row) == 6 and row[0] > 0 and row[1] > 0 and row[3] >= row[2] and row[4] > 0
-    assert row[5] > 0 if version in ('original', 'standard') else row[5] == 0
+    assert row[5] > 0 if version not in ('previous', 'candidate') else row[5] == 0
     return row
 
 
@@ -128,7 +128,7 @@ def verify(root, inputs, versions):
         assert totals[0] == sum(item['count'] for item in files.values()) and totals[3] == 0
         images = {}
         for seed in (0, 37882, 127, 59984, 12036, 73639):
-            # Compare stock to standard, or compare the two experimental revisions.
+            # Compare stock to a default-off kit, or the two experimental revisions.
             before = sample(root, group, versions[-2], 'image', seed)
             after = sample(root, group, versions[-1], 'image', seed)
             if before != after:
@@ -173,6 +173,7 @@ def main():
     fex = parser.add_mutually_exclusive_group(required=True)
     fex.add_argument('--standard-fex', type=Path, metavar='CHECKOUT', help='Compare iv and the standard candidate')
     fex.add_argument('--source-fex', type=Path, metavar='CHECKOUT', help='Compare iv and both experimental versions')
+    translator.add_research_options(parser, fex)
     parser.add_argument('--previous-fex', type=Path, help='Earlier experimental kit, required with --source-fex')
     parser.add_argument('--cache', type=Path, default=fetch_inputs.CACHE)
     parser.add_argument('--rounds', type=int, default=0, help='Even count (multiple of six for experiments). Omit for correctness only.')
@@ -180,6 +181,7 @@ def main():
     args = parser.parse_args()
     if not __debug__ or (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
         parser.error('Requires native Python on an Apple silicon Mac, without -O')
+    research = translator.research_kit(parser, args)
     if bool(args.source_fex) != bool(args.previous_fex):
         parser.error('--previous-fex must be used together with --source-fex')
     panel = 6 if args.source_fex else 2
@@ -192,6 +194,8 @@ def main():
         if (kits['previous'].series_sha256 != translator.PREVIOUS_SERIES_SHA256 or
                 kits['candidate'].series_sha256 != translator.SERIES_SHA256):
             parser.error('Provide the previous and candidate source kits in their respective roles')
+    elif research is not None:
+        kits = {research.profile: research}
     else:
         kits = {'standard': translator.SourceKit(args.standard_fex, standard=True)}
     versions = ('original', *kits)

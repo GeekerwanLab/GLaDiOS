@@ -8,7 +8,7 @@ p = argparse.ArgumentParser()
 p.add_argument('--engine', type=Path, default=root/'work/bcd/r18/native')
 p.add_argument('--out', type=Path, default=root/'work/bcd/r18/private/sim')
 p.add_argument('--incremental', action='store_true',help='For local iterations only. Use a full build after changing shared SwiftUI modifiers.')
-p.add_argument('--fex-profile', choices=['template','standard','experimental'], default='template',
+p.add_argument('--fex-profile', choices=['template','standard','experimental','research-scalar','research-scalar-rip'], default='template',
                help='Preview the selected settings only. The simulator UI host does not load Wine.')
 opt = p.parse_args()
 engine, out = opt.engine.resolve(), opt.out.resolve()

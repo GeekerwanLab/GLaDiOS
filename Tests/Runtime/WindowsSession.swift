@@ -81,7 +81,7 @@ func jit_task_map_range(_ low: inout UInt64, _ high: inout UInt64) -> Bool {
         let original: [String: [CChar]] = [
             "GLADIOS_FEX_SCALAR": [49, 0], "GLADIOS_FEX_BITFIELDS": [-1, -2, 0],
             "GLADIOS_FEX_LEA": [48, 0], "GLADIOS_FEX_SIMD": [0],
-            "GLADIOS_FEX_BRANCH_MOVES": [48, 49, 0]
+            "GLADIOS_FEX_BRANCH_MOVES": [48, 49, 0], "GLADIOS_FEX_RIP_LOADS": [48, 0]
         ]
         for (name, value) in original {
             value.withUnsafeBufferPointer { precondition(setenv(name, $0.baseAddress!, 1) == 0) }
