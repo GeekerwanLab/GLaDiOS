@@ -92,21 +92,22 @@ enum DeckMenuNavigation {
         guard let here = frames[id], !here.isEmpty else { return nil }
         let horizontal = direction == .left || direction == .right
         let sign: CGFloat = direction == .up || direction == .left ? -1 : 1
-        var best: (String, CGFloat, CGFloat)?
-        for (key, rect) in frames where key != id && !rect.isEmpty && !rect.isInfinite {
+        typealias Candidate = (key: String, advance: CGFloat, cross: CGFloat)
+        let candidates = frames.lazy.compactMap { key, rect -> Candidate? in
+            guard key != id, !rect.isEmpty, !rect.isInfinite else { return nil }
             let dx = (rect.midX - here.midX) * sign
             let dy = (rect.midY - here.midY) * sign
             let sameLine = min(here.maxY, rect.maxY) - max(here.minY, rect.minY) > min(here.height, rect.height) / 2
             let advance = horizontal ? dx : dy
-            guard advance > 1, sameLine == horizontal else { continue }
-            let cross = horizontal ? abs(dy) : abs(dx)
-            if let (old, distance, offset) = best {
-                if advance > distance + 1 { continue }
-                if abs(advance - distance) <= 1 && (cross > offset || (cross == offset && key > old)) { continue }
-            }
-            best = (key, advance, cross)
+            guard advance > 1, sameLine == horizontal else { return nil }
+            return (key, advance, horizontal ? abs(dy) : abs(dx))
         }
-        return best?.0
+
+        // Anchor the tolerance to the nearest advance so successive ties cannot move it.
+        guard let nearest = candidates.min(by: { $0.advance < $1.advance }) else { return nil }
+        return candidates.filter { $0.advance <= nearest.advance + 1 }.min {
+            ($0.cross, $0.key) < ($1.cross, $1.key)
+        }?.key
     }
 }
 
