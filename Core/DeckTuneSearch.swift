@@ -16,6 +16,8 @@ struct DeckTuneRun: Codable, Equatable {
     let blocked: String?
     var rejectedByPlayer: Bool?
     var fex: DeckTuneFEX.Request?
+    var expectedFEX: Set<DeckTuneFEX>?
+    var activeFEX: Set<DeckTuneFEX>?
     var options: [DeckTuneOption] { kept + [trial].compactMap { $0 } }
     var applied: [String] { options.map(\.line) + (fex?.lines ?? []) }
     var lines: [String] { applied }
@@ -172,7 +174,7 @@ struct DeckTuneSearch: Codable, Equatable {
             guard canSelectFEX, context.bits == profile?.bits, context.available.contains(option) else { return }
             hold = true
             pausedByFEX = true
-            fex = DeckTuneFEX.Experiment(option: option, series: context.series, inherited: context.inherited)
+            fex = DeckTuneFEX.Experiment(option: option, series: context.series, snapshot: context.snapshot)
         case .approveFEX(let request):
             guard enabled, activeRun == nil, request.stage.isTest, fex?.descriptor == request else { return }
             fex?.approved = true
@@ -243,13 +245,19 @@ struct DeckTuneSearch: Codable, Equatable {
             abandonTrial()
             reason = "上次性能试验未完成分析，已停用所有性能改动。"
         }
-        if let old = profile, old.fingerprint == fresh.fingerprint {
+        let sameBackground: Bool
+        if let old = profile, let previous = fex?.snapshot, let translator {
+            sameBackground = previous.sameBackground(as: translator.snapshot, old: old, fresh: fresh)
+        } else {
+            sameBackground = false
+        }
+        if let old = profile, old.fingerprint == fresh.fingerprint || sameBackground {
             current.observedDX12 = old.observedDX12
             current.dxmt9 = old.dxmt9
             current.appleFeatures = old.appleFeatures
             current.frequentUnmaps = old.frequentUnmaps
         }
-        if current != profile || (baseline == nil && !wins.isEmpty) || kept.contains(where: {
+        if (current != profile && !sameBackground) || (baseline == nil && !wins.isEmpty) || kept.contains(where: {
             current.protected.contains($0) || !current.supported.contains($0) ||
                 ($0 == .tessellation && !allowTessellation)
         }) || Set(kept.map(\.key)).count != kept.count ||
@@ -261,6 +269,8 @@ struct DeckTuneSearch: Codable, Equatable {
             fex = nil
             hold = true
             reason = "FEX 构建或设置已变化，已取消实验。"
+        } else if let translator {
+            fex?.snapshot = translator.snapshot
         }
         let mayApply = enabled && !repair && reason == nil
         let test = mayApply && fex == nil && !hold && (!ask || approved == next) ? next : nil
@@ -271,6 +281,7 @@ struct DeckTuneSearch: Codable, Equatable {
         // silently run a risky candidate over and over on subsequent starts.
         if mayApply, let request = fex?.request {
             run.fex = request
+            run.expectedFEX = fex?.expectedSiblings
             fex?.approved = false
             // A downgraded build ignores the FEX ticket. A different
             // revision also stops its analyzer from scoring this marker
@@ -297,7 +308,8 @@ struct DeckTuneSearch: Codable, Equatable {
         let verdict: (DeckTuneEvent.Result, String)
         if let request = run.fex {
             fex?.running = nil
-            verdict = judgeFEX(request, sample: sample, verified: verified && profile == run.profile,
+            verdict = judgeFEX(request, sample: sample, siblings: run.activeFEX ?? [],
+                               verified: verified && profile == run.profile,
                                stable: played && compatible && run.rejectedByPlayer != true)
         } else {
             verdict = judge(run, sample: sample, played: played, compatible: compatible, verified: verified)

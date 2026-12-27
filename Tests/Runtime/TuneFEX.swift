@@ -20,7 +20,7 @@ extension SessionTrial {
         fexSeries = DeckTuneFEX.reviewedSeries
         precondition(Set(DeckTuneFEX.allCases.map(\.key)) == DeckFEXOptions.keys)
         let available = DeckTuneLive.fexChoices(entry)!
-        precondition(available.available == [.branchMoves] && available.inherited != nil)
+        precondition(available.available == [.branchMoves] && available.snapshot.settings[DeckTuneFEX.lea.key] == .on)
         var wow = entry
         wow.bits = 32
         precondition(DeckTuneLive.fexChoices(wow)?.available.isEmpty == true)
@@ -40,12 +40,12 @@ extension SessionTrial {
         try Data(own.utf8).write(to: GameProfile(windowsPath: path).url!)
         let base = try session(40, expects: [])
         let enabled = try file.change(.toggle, expecting: base.revision)
-        let old = DeckTuneFEX.Context(build: fexBuild, series: fexSeries, bits: 64, keys: [],
-                                      inherited: available.inherited)!
+        let old = DeckTuneFEX.Context(build: fexBuild, series: fexSeries, bits: 64, keys: [])!
         for option in DeckTuneFEX.allCases {
             var saved = enabled
-            saved.change(.startFEX(option, old))
+            saved.change(.startFEX(option, option == .branchMoves ? available : old))
             saved.fex?.baseline = base.baseline
+            saved.fex?.activeSiblings = []
             saved.change(.approveFEX(saved.fex!.descriptor))
             precondition(saved.fex?.approved == true)
             try JSONEncoder().encode(saved).write(to: file.url, options: .atomic)
@@ -90,14 +90,16 @@ extension SessionTrial {
         _ = try file.change(.toggle, expecting: start.revision)
         _ = try session(46, expects: [.submission])
         let before = try session(47, expects: [.submission])
+        try siblingChanges(before)
         let context = DeckTuneLive.fexChoices(entry)!
         precondition(context.available == DeckTuneFEX.allCases)
         var edited = entry
         edited.gameConfigText = "env.GLADIOS_FEX_SCALAR = 0"
         precondition(DeckTuneLive.fexChoices(edited)?.available == DeckTuneFEX.allCases.filter { $0 != .scalar })
         _ = try file.change(.startFEX(.scalar, context), expecting: before.revision)
-        let off = "GLaDiOS: scalar fold=false bitfields=false simd=false lea=false"
-        let on = "GLaDiOS: scalar fold=true bitfields=false simd=false lea=false"
+        let branch = "GLaDiOS: branch moves=false setcc=false\n"
+        let off = branch + "GLaDiOS: scalar fold=false bitfields=false simd=false lea=false"
+        let on = branch + "GLaDiOS: scalar fold=true bitfields=false simd=false lea=false"
         let probe = "FEX: ml1231 iOS ARM64EC host features: LRCPC2=1 AFP=0 (probe AFP=1,FLAGM=1)"
         func play(_ stage: DeckTuneFEX.Stage, _ fps: Int, _ receipt: String) throws -> DeckTuneSearch {
             try session(fps, expects: [.submission],
@@ -122,9 +124,120 @@ extension SessionTrial {
         precondition(reverted.hold && reverted.wins == before.wins && reverted.reference == before.reference)
         precondition(reverted.tried == before.tried && !reverted.report(ask: false).contains(series))
         try receiptBoundaries()
+        siblingReceipts()
         checkAppleFeaturesStack()
         try editedDuringHandoff(context, state: reverted, receipt: off + "\n" + probe)
         print("PASS: standard-only manual FEX, fresh control, explicit retry, kept wins and receipt conflict")
+    }
+
+    static func siblingChanges(_ initial: DeckTuneSearch) throws {
+        let global = MadeiraConfig.url!
+        let config = GameProfile(windowsPath: path).url!
+        let prior = try Data(contentsOf: file.url)
+        let auto = AutoTune.state(path)
+        let allStages: [DeckTuneFEX.Stage] = [.baseline, .trial, .confirmation, .retained]
+        let fast = DeckTuneSample(source: .session, seconds: 60, frames: 3120, p99: 22, worst: 120,
+                                  stalls: 0, stallSeconds: 0, generated: 0, cap: 60, thermal: 0, lowPower: false)
+        func save(_ stage: DeckTuneFEX.Stage, _ record: LibraryEntry = entry) throws {
+            let context = DeckTuneLive.fexChoices(record)!
+            var state = initial
+            var profile = DeckTuneLive.prepare(record, state: auto, blockedKeys: AutoTune.userKeys(record))!.run.profile
+            profile.observedDX12 = true
+            state.profile = profile
+            state.change(.startFEX(.scalar, context))
+            if stage != .baseline {
+                state.fex?.baseline = initial.reference
+                state.fex?.activeSiblings = []
+            }
+            if stage == .confirmation || stage == .retained { state.fex?.first = fast }
+            if stage == .retained { state.fex?.winner = fast }
+            if stage.isTest { state.change(.approveFEX(state.fex!.descriptor)) }
+            precondition(state.fex?.request?.stage == stage)
+            try JSONEncoder().encode(state).write(to: file.url, options: .atomic)
+        }
+        func cancelled() throws {
+            let updated = try file.load()
+            precondition(updated.fex == nil && updated.hold && updated.wins == initial.wins)
+            precondition(updated.tried == initial.tried && updated.reference == initial.reference)
+        }
+        let breaks = ["\n", "\r\n", "\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}"]
+        let edits: [(String?, String?)] = [(nil, "1"), ("0", "1"), ("1", "0"), ("0", ""),
+                                           ("0", nil), ("0", "+0"), ("0", "0")]
+        for sep in breaks {
+            for sibling in DeckTuneFEX.allCases where sibling != .scalar {
+                func change(_ value: String?) throws {
+                    let key = String(sibling.key.dropFirst(4))
+                    let text = "# options" + sep + (value.map { "env. \t" + key + " = " + $0 + "\n" } ?? "")
+                    try Data(text.utf8).write(to: global, options: .atomic)
+                }
+                for (old, new) in edits {
+                    try change(old)
+                    try save(.trial)
+                    try change(new)
+                    let plan = DeckTuneLive.prepare(entry, state: auto, blockedKeys: AutoTune.userKeys(entry))!
+                    if old == new {
+                        precondition(plan.run.fex?.stage == .trial)
+                    } else {
+                        precondition(plan.run.fex == nil && plan.run.lines.isEmpty)
+                        _ = try plan.begin()
+                        try cancelled()
+                    }
+                }
+            }
+        }
+        let sibling = DeckTuneFEX.simd
+        let changed = "# test\r" + sibling.line + "\n"
+        // A hidden config change previously let a 45, 49, 51 FPS sequence
+        // keep a combined result as if only the selected switch had changed.
+        try FileManager.default.removeItem(at: global)
+        try save(.trial)
+        try Data(changed.utf8).write(to: global)
+        let skipped = try session(49, expects: [])
+        precondition(skipped.latest?.result == .skipped && skipped.fex == nil)
+        let after = try session(51, expects: [.submission])
+        precondition(after.fex == nil && after.wins == initial.wins && after.hold)
+        try FileManager.default.removeItem(at: global)
+
+        for stage in allStages {
+            for source in ["global", "entry", "game", "repair"] {
+                try save(stage)
+                var current = entry
+                let launch = AutoTune.exportLayer(for: entry)
+                precondition(launch[DeckTuneFEX.scalar.key] == (stage == .baseline ? nil : "1"))
+                switch source {
+                case "global": try Data(changed.utf8).write(to: global)
+                case "entry": current.gameConfigText = changed
+                case "game": try Data((own + changed).utf8).write(to: config, options: .atomic)
+                default: AutoTune.save(AutoTuneState(kept: [sibling.line]), path)
+                }
+                precondition(DeckTuneLive.begin(current, allow: true) == nil)
+                try cancelled()
+                if let live = getenv("MADEIRA_CFG_GAME") {
+                    let text = try String(contentsOfFile: String(cString: live), encoding: .utf8)
+                    precondition(MadeiraConfig.parse(text)[DeckTuneFEX.scalar.key] == nil)
+                }
+                if MadeiraConfig.present { try FileManager.default.removeItem(at: global) }
+                try Data(own.utf8).write(to: config)
+                AutoTune.save(auto, path)
+                unsetenv("MADEIRA_CFG_GAME")
+            }
+        }
+        // Last value wins within a source. A user assignment supersedes a
+        // compatibility suggestion, and the game's own file wins over both.
+        let off = sibling.key + " = 0"
+        try Data((sibling.line + "\r" + off).utf8).write(to: global)
+        var live = entry
+        precondition(DeckTuneLive.fexChoices(live)?.snapshot.settings[sibling.key] == .off)
+        live.gameConfigText = sibling.line
+        AutoTune.save(AutoTuneState(kept: [off]), path)
+        precondition(DeckTuneLive.fexChoices(live)?.snapshot.settings[sibling.key] == .on)
+        try Data((own + off).utf8).write(to: config)
+        precondition(DeckTuneLive.fexChoices(live)?.snapshot.settings[sibling.key] == .off)
+        try Data(own.utf8).write(to: config)
+        try FileManager.default.removeItem(at: global)
+        AutoTune.save(auto, path)
+        try prior.write(to: file.url, options: .atomic)
+        print("PASS: FEX sibling values, native separators, launch order, four stages and handoff withdrawal")
     }
 
     static func editedDuringHandoff(_ context: DeckTuneFEX.Context, state: DeckTuneSearch,
@@ -144,15 +257,13 @@ extension SessionTrial {
         precondition(active == config.path)
         let original = try Data(contentsOf: config)
         let latest = try file.load()
-        precondition(original == Data(fallback.utf8) && latest == approved)
+        precondition(original == Data(fallback.utf8) && latest.fex == nil && latest.hold)
+        precondition(latest.wins == approved.wins && latest.reference == approved.reference)
         AutoTune.sessionEnded(AutoTuneSessionEnd(quitRequested: true, presents: 2400, seconds: 90))
         waitForAnalysis()
-        // A real saved edit invalidates the old fingerprint. Relearning the
-        // renderer on this same launch must not resume the automatic queue.
-        let changed = try session(46, expects: [], profile: fallback)
-        precondition(changed.fex == nil && changed.hold && changed.baseline?.fps == 46)
-        let next = try session(47, expects: [], profile: fallback)
-        precondition(next.hold && next.latest?.result == .recorded)
+        // A change confined to FEX leaves prior wins and the pause intact.
+        let next = try session(47, expects: [.submission], profile: fallback)
+        precondition(next.hold && next.fex == nil && next.wins == approved.wins)
         try Data(own.utf8).write(to: config, options: .atomic)
     }
 
@@ -167,7 +278,7 @@ extension SessionTrial {
         let old = AutoTune.echo(DeckTuneOption.instructions.line) + "\n"
             + "FEX: apple-features-v1 madeira-bcd CSSC=1 FRINTTS=0 RPRES=1 (MADEIRA_FEX_APPLE_FEATURES=1)\n"
         let ec = "FEX: ml1231 iOS ARM64EC host features: LRCPC2=1 AFP=0 (probe \(features))\n"
-        let prefix = launch + probe + old + ec
+        let prefix = launch + probe + old + ec + "GLaDiOS: branch moves=false setcc=false\n"
         let echo = AutoTune.echo(DeckTuneFEX.scalar.line) + "\n"
         let on = "GLaDiOS: scalar fold=true bitfields=false simd=true lea=false\n"
         let off = on.replacingOccurrences(of: "fold=true", with: "fold=false")
@@ -185,6 +296,63 @@ extension SessionTrial {
         precondition(!check(prefix + echo + off, .trial))
         precondition(!check(launch + probe + ec + echo + on, .trial))
         precondition(!check(prefix + echo + on.replacingOccurrences(of: "fold=true", with: "fold=1"), .trial))
+    }
+
+    // The file can still change after handoff. Score only the same effective
+    // sibling set as the control, including a requested but gated-off switch.
+    static func siblingReceipts() {
+        for bits in [32, 64] {
+            let profile = DeckTuneProfile(fingerprint: "probe", resolution: "1280x720", bits: bits,
+                                          processors: 8, api: nil, keys: [], cpuOverride: false)
+            func sample(_ fps: Int) -> DeckTuneSample {
+                DeckTuneSample(source: .session, seconds: 60, frames: UInt64(fps * 60), p99: 1200 / Double(fps),
+                               worst: 100, stalls: 0, stallSeconds: 0, generated: 0, cap: 60, thermal: 0, lowPower: false)
+            }
+            for requested in [false, true] {
+                let values: [String: DeckTuneFEX.Setting] = requested ? [DeckTuneFEX.simd.key: .on] : [:]
+                let context = DeckTuneFEX.Context(build: "standard", series: DeckTuneFEX.reviewedSeries,
+                                                  bits: bits, keys: [], snapshot: .init(settings: values))!
+                func measure(_ state: inout DeckTuneSearch, simd: Bool, fps: Int) -> DeckTuneEvent.Result {
+                    if let request = state.fex?.descriptor, request.stage.isTest { state.change(.approveFEX(request)) }
+                    var ticket = state.prepare(profile, ask: false, repair: false, translator: context)
+                    let on = ticket.fex!.applies
+                    var lines = ["[bcd] library launch game.exe"] + ticket.lines.map(AutoTune.echo)
+                    if bits == 32 {
+                        lines += ["[WineProc] FEX host feature probe: AFP=0,FLAGM=1",
+                                  "GLaDiOS: WoW64 bitfields=false simd=\(simd) scalar=\(on)"]
+                    } else {
+                        lines += ["FEX: ml1231 iOS ARM64EC host features: LRCPC2=1 AFP=0 (probe none)",
+                                  "GLaDiOS: scalar fold=\(on) bitfields=false simd=\(simd) lea=false",
+                                  "GLaDiOS: branch moves=false setcc=false"]
+                    }
+                    let scanner = AutoTuneLogScanner(signals: ticket.signals)
+                    scanner.feed(Data(lines.joined(separator: "\n").utf8))
+                    scanner.finish()
+                    let verified = ticket.check(scanner.counts[...])
+                    return state.finish(ticket, sample: sample(fps), played: true, compatible: true, verified: verified)!.result
+                }
+                for active in [false, true] {
+                    var state = DeckTuneSearch()
+                    state.enabled = true
+                    state.profile = profile
+                    state.baseline = sample(43)
+                    state.change(.startFEX(.scalar, context))
+                    let result = measure(&state, simd: active, fps: 45)
+                    if active && !requested {
+                        precondition(result == .skipped && state.fex == nil && state.hold)
+                        continue
+                    }
+                    precondition(result == .baseline)
+                    for (rate, expected) in [(49, DeckTuneEvent.Result.pending), (51, .accepted), (53, .retained)] {
+                        var changed = state
+                        precondition(measure(&changed, simd: !active, fps: rate) == .skipped)
+                        precondition(changed.fex == nil && changed.hold && changed.latest?.delta == nil)
+                        precondition(measure(&state, simd: active, fps: rate) == expected)
+                    }
+                }
+            }
+        }
+        print("PASS: fixed FEX controls, gated siblings, and module changes after handoff in both guest modes")
     }
 
     static func receiptBoundaries() throws {
@@ -219,6 +387,17 @@ extension SessionTrial {
                     : "FEX: ml1231 iOS ARM64EC host features: LRCPC2=1 AFP=0 (probe AFP=1,FLAGM=1)\n"
                 precondition(verify(launch + off + noAFP, baseline: true))
                 precondition(!verify(launch + correct + noAFP, baseline: true))
+                if bits == 64 {
+                    for fragment in ec.split(separator: "\n") {
+                        let one = String(fragment) + "\n"
+                        let control = one.replacingOccurrences(of: "true", with: "false")
+                        precondition(!verify(launch + control + noAFP, baseline: true))
+                        precondition(!verify(launch + echo + one))
+                        precondition(!verify(launch + off + control + noAFP, baseline: true))
+                        precondition(!verify(launch + echo + ec + one))
+                    }
+                    precondition(verify(launch + echo + ec + ec))
+                }
                 if scalar {
                     precondition(!verify(launch + off, baseline: true))
                     let wrong = bits == 32 ? "[WineProc] FEX host feature probe: AFP=1,FLAGM=1,AFP=0,\n"

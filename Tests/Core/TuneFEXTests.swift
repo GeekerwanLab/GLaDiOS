@@ -113,17 +113,17 @@ final class TuneFEXTests: XCTestCase {
     func testInheritedSwitchChangeInvalidatesOnlyTheManualPlan() throws {
         let before = withWin()
         let original = try XCTUnwrap(DeckTuneFEX.Context(build: "standard", series: series, bits: 64,
-                                                         keys: [DeckTuneFEX.scalar.key], inherited: 1))
-        for digest in [nil, UInt64(2)] {
+                                                         keys: [], snapshot: .init(settings: [DeckTuneFEX.scalar.key: .on])))
+        for value in [nil, DeckTuneFEX.Setting.off, .empty, .invalid] {
             var state = before
             state.change(.startFEX(.simd, original))
             let control = state.prepare(profile, ask: false, repair: false, translator: original)
             state.finish(control, sample: sample(44), played: true, compatible: true, verified: true)
             state.change(.approveFEX(try XCTUnwrap(state.fex?.descriptor)))
             state = try JSONDecoder().decode(DeckTuneSearch.self, from: JSONEncoder().encode(state))
-            XCTAssertEqual(state.fex?.inherited, 1)
+            XCTAssertEqual(state.fex?.snapshot?.settings[DeckTuneFEX.scalar.key], .on)
             let changed = DeckTuneFEX.Context(build: "standard", series: series, bits: 64,
-                                              keys: [DeckTuneFEX.scalar.key], inherited: digest)
+                                              keys: [], snapshot: .init(settings: value.map { [DeckTuneFEX.scalar.key: $0] } ?? [:]))
             let launch = state.prepare(profile, ask: false, repair: false, translator: changed)
             XCTAssertNil(launch.fex)
             XCTAssertNotNil(launch.blocked)
@@ -132,6 +132,23 @@ final class TuneFEXTests: XCTestCase {
             XCTAssertEqual(state.wins, before.wins)
             XCTAssertEqual(state.profile, before.profile)
         }
+    }
+
+    func testOlderApprovalWithoutManualSnapshotCannotBeApplied() throws {
+        let before = withWin()
+        var state = before
+        state.change(.startFEX(.scalar, translator))
+        play(&state, .baseline, 45)
+        state.change(.approveFEX(try XCTUnwrap(state.fex?.descriptor)))
+        state.fex?.snapshot = nil
+        state.fex?.activeSiblings = nil
+        state = try JSONDecoder().decode(DeckTuneSearch.self, from: JSONEncoder().encode(state))
+        let launch = state.prepare(profile, ask: false, repair: false, translator: translator)
+        XCTAssertTrue(launch.lines.isEmpty)
+        XCTAssertNil(launch.fex)
+        XCTAssertNil(state.fex)
+        XCTAssertTrue(state.hold)
+        XCTAssertEqual(state.wins, before.wins)
     }
 
     func testFreshControlAndTwoOneShotApprovalsPreserveOrdinaryStack() {

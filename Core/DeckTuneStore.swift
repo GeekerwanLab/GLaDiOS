@@ -73,6 +73,23 @@ struct DeckTuneStore {
         fileprivate let revision: UUID?
         fileprivate let proposed: DeckTuneSearch
 
+        // Retire the approval even if the edit is undone before a retry.
+        // A power or thermal hold keeps the plan and must not consume it.
+        func withdrawChangedExperiment(_ current: Preparation) throws {
+            guard proposed.fex != nil, current.proposed.fex == nil,
+                  current.revision == revision, current.store.url == store.url else { return }
+            try DeckTuneStore.lock.withLock {
+                var saved = try store.read()
+                guard saved.revision == revision else { throw Failure.changed }
+                saved.change(.cancelFEX)
+                if current.proposed.wins == saved.wins && current.proposed.baseline == saved.baseline {
+                    saved.profile = current.proposed.profile
+                }
+                saved.revision = UUID()
+                try store.save(saved)
+            }
+        }
+
         func begin() throws -> DeckTuneRun {
             try DeckTuneStore.lock.withLock {
                 guard try store.read().revision == revision else { throw Failure.changed }

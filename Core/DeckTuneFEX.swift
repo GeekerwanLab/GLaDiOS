@@ -40,21 +40,52 @@ enum DeckTuneFEX: String, CaseIterable, Codable {
     // understood by the manual trials. Unknown builds keep ordinary tuning.
     static let reviewedSeries = "ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6"
 
+    // Absent keys stay absent. Never write unrecognized raw values to disk.
+    enum Setting: String, Codable {
+        case empty, off, on, invalid
+
+        init(_ text: String) {
+            switch text {
+            case "": self = .empty
+            case "0": self = .off
+            case "1": self = .on
+            default: self = .invalid
+            }
+        }
+    }
+
+    struct Snapshot: Codable, Equatable {
+        var settings: [String: Setting] = [:]
+        var original: String?
+        var background: String?
+
+        // Preserve ordinary wins only when the old and new launch profiles
+        // are bound to the same non-FEX inputs. A real profile edit still
+        // follows the ordinary baseline reset path.
+        func sameBackground(as next: Snapshot, old: DeckTuneProfile, fresh: DeckTuneProfile) -> Bool {
+            original == old.fingerprint && next.original == fresh.fingerprint &&
+                background != nil && background == next.background &&
+                old.bits == fresh.bits && old.processors == fresh.processors &&
+                old.resolution == fresh.resolution && old.detected == fresh.detected &&
+                old.protected == fresh.protected
+        }
+    }
+
     struct Context: Equatable {
         let bits: Int
         let series: String
         let available: [DeckTuneFEX]
-        let inherited: UInt64?
+        let snapshot: Snapshot
 
         // Defer the configuration reads until the bundled translator is known.
-        init?(build: String?, series: String?, bits: Int, keys: @autoclosure () -> Set<String>,
-              inherited: UInt64? = nil) {
+        init?(build: String?, series: String?, bits: Int, keys: Set<String>,
+              snapshot: @autoclosure () -> Snapshot? = Snapshot()) {
             guard build == "standard", let series, series == DeckTuneFEX.reviewedSeries,
-                  bits == 32 || bits == 64 else { return nil }
+                  bits == 32 || bits == 64, let snapshot = snapshot() else { return nil }
             self.series = series
             self.bits = bits
-            self.inherited = inherited
-            let taken = Set(keys().map { $0.lowercased() })
+            self.snapshot = snapshot
+            let taken = Set(keys.union(snapshot.settings.keys).map { $0.lowercased() })
             available = DeckTuneFEX.allCases.filter { $0.supports(bits) && !taken.contains($0.key.lowercased()) }
         }
     }
@@ -85,7 +116,9 @@ enum DeckTuneFEX: String, CaseIterable, Codable {
     struct Experiment: Codable, Equatable {
         let option: DeckTuneFEX
         let series: String
-        let inherited: UInt64?
+        // A trial saved before complete snapshots were introduced is stale.
+        var snapshot: Snapshot?
+        var activeSiblings: Set<DeckTuneFEX>?
         var approved = false
         var baseline: DeckTuneSample?
         var first: DeckTuneSample?
@@ -95,11 +128,12 @@ enum DeckTuneFEX: String, CaseIterable, Codable {
 
         func valid(in context: Context?, search: DeckTuneSearch) -> Bool {
             guard let context, context.bits == search.profile?.bits, context.series == series,
-                  context.inherited == inherited, context.available.contains(option), (0...1).contains(misses),
+                  snapshot?.settings == context.snapshot.settings,
+                  context.available.contains(option), (0...1).contains(misses),
                   search.hold, search.reference != nil, !search.capped,
                   search.choice == nil, search.confirmation == nil, search.approved == nil else { return false }
-            guard let baseline else { return winner == nil && first == nil }
-            guard baseline.source == search.source, baseline.exclusion == nil,
+            guard let baseline else { return winner == nil && first == nil && activeSiblings == nil }
+            guard activeSiblings != nil, baseline.source == search.source, baseline.exclusion == nil,
                   !(search.goal == .speed && baseline.nearCap) else { return false }
             guard let first else { return winner == nil }
             guard search.goal.compare(first, to: baseline) == .improved else { return false }
@@ -110,6 +144,9 @@ enum DeckTuneFEX: String, CaseIterable, Codable {
             if winner != nil { return .retained }
             if baseline == nil { return .baseline }
             return first == nil ? .trial : .confirmation
+        }
+        var expectedSiblings: Set<DeckTuneFEX> {
+            activeSiblings ?? Set(DeckTuneFEX.allCases.filter { snapshot?.settings[$0.key] == .on })
         }
         var descriptor: Request { Request(option: option, stage: stage, series: series) }
         var request: Request? { stage.isTest && !approved ? nil : descriptor }
@@ -150,7 +187,7 @@ extension DeckTuneSearch {
     }
 
     mutating func judgeFEX(_ request: DeckTuneFEX.Request, sample: DeckTuneSample?,
-                           verified: Bool, stable: Bool) -> (DeckTuneEvent.Result, String) {
+                           siblings: Set<DeckTuneFEX>, verified: Bool, stable: Bool) -> (DeckTuneEvent.Result, String) {
         // Never continue the automatic queue on a manual trial's failure.
         hold = true
         guard var plan = fex, plan.option == request.option, plan.series == request.series,
@@ -169,6 +206,13 @@ extension DeckTuneSearch {
         guard verified else {
             fex = nil
             return (.skipped, "未确认本次配置与转译器状态，已取消 FEX 调整。")
+        }
+        // A requested switch may be gated off by the module. Use the actual
+        // control as the comparison, and reject unrequested activations.
+        guard siblings.allSatisfy({ plan.snapshot?.settings[$0.key] == .on }),
+              request.stage == .baseline || plan.activeSiblings == siblings else {
+            fex = nil
+            return (.skipped, "其他 FEX 开关的生效状态已变化，已取消实验。")
         }
         if request.stage == .retained { return (.retained, "本次沿用已验证的 FEX 设置。") }
 
@@ -190,6 +234,7 @@ extension DeckTuneSearch {
                 return (.skipped, "已接近帧率上限，已取消 FEX 调整。")
             }
             plan.baseline = sample
+            plan.activeSiblings = siblings
             plan.misses = 0
             fex = plan
             return (.baseline, "已测量此前配置。请确认是否试用这一项。")

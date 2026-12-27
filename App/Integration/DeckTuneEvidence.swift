@@ -67,7 +67,13 @@ extension DeckTuneRun {
                       }) else { return false }
             } else if !seen([option.receipt]) { return false }
         }
-        if let fex { return FEXSignals(fex, bits: profile.bits).matches(hits) }
+        if let fex {
+            guard let active = FEXSignals(fex, bits: profile.bits).siblings(hits) else { return false }
+            if let expectedFEX {
+                guard fex.applies ? active == expectedFEX : active.isSubset(of: expectedFEX) else { return false }
+            }
+            activeFEX = active
+        }
         return true
     }
 }
@@ -78,32 +84,42 @@ extension DeckTuneRun {
 private struct FEXSignals {
     let request: DeckTuneFEX.Request
     let bits: Int
-    let module: String
-    let field: String
-
     init(_ request: DeckTuneFEX.Request, bits: Int) {
         self.request = request
         self.bits = bits
-        let wow = bits == 32
-        switch request.option {
-        case .branchMoves, .setCC: module = "GLaDiOS: branch moves="
-        default: module = wow ? "GLaDiOS: WoW64 bitfields=" : "GLaDiOS: scalar fold="
-        }
-        field = switch request.option {
-        case .scalar: wow ? " scalar=" : "scalar fold="
-        case .simd: " simd="
-        case .bitfields: " bitfields="
-        case .lea: " lea="
-        case .branchMoves: "branch moves="
-        case .setCC: " setcc="
+    }
+
+    // The scanner counts substrings. Recognize complete boolean tuples so
+    // repeated records must agree on every field, including the other switches.
+    private struct Group {
+        let prefix: String
+        let options: [DeckTuneFEX]
+        let rows: [[String]]
+
+        init(_ prefix: String, _ fields: [(DeckTuneFEX, String)]) {
+            self.prefix = prefix + fields[0].1 + "="
+            options = fields.map { $0.0 }
+            rows = (0..<(1 << fields.count)).map { mask in
+                let values = fields.enumerated().map { index, field in
+                    field.1 + (mask & (1 << index) != 0 ? "=true" : "=false")
+                }
+                return [prefix + values.joined(separator: " ")]
+            }
         }
     }
+
+    private static let ec = [
+        Group("GLaDiOS: ", [(.scalar, "scalar fold"), (.bitfields, "bitfields"), (.simd, "simd"), (.lea, "lea")]),
+        Group("GLaDiOS: ", [(.branchMoves, "branch moves"), (.setCC, "setcc")])
+    ]
+    private static let wow = [
+        Group("GLaDiOS: WoW64 ", [(.bitfields, "bitfields"), (.simd, "simd"), (.scalar, "scalar")])
+    ]
+    private var groups: [Group] { bits == 32 ? Self.wow : Self.ec }
 
     private var echo: String { AutoTune.echo(request.option.line) }
     private var gameKey: String { String(echo.dropLast()) }
     private var globalKey: String { "[madeira-env] ml1062 " + String(request.option.key.dropFirst(4)) + "=" }
-    private var requested: String { field + (request.applies ? "true" : "false") }
-    private var opposite: String { field + (request.applies ? "false" : "true") }
 
     // ARM64EC may disable AFP on a chip that reports hardware support.
     // WoW64 only clears it on an explicit negative probe.
@@ -118,25 +134,40 @@ private struct FEXSignals {
     }
 
     var items: [[String]] {
-        var result = [[gameKey], [echo], [globalKey], [module], [module, requested], [module, opposite]]
+        var result = [[gameKey], [echo], [globalKey]]
+        for group in groups { result += [[group.prefix]] + group.rows }
         if request.option == .scalar { result += [[probe]] + noAFP.map { [$0] } }
         return result
     }
 
-    func matches(_ hits: [[String]: Int]) -> Bool {
-        func count(_ keys: String...) -> Int { hits[keys] ?? 0 }
+    func siblings(_ hits: [[String]: Int]) -> Set<DeckTuneFEX>? {
+        func count(_ key: String) -> Int { hits[[key]] ?? 0 }
         guard request.option.supports(bits), count(globalKey) == 0,
-              count(module) > 0, count(module, requested) == count(module),
-              count(module, opposite) == 0 else { return false }
+              count(gameKey) == (request.applies ? 1 : 0),
+              !request.applies || count(echo) == 1 else { return nil }
+        // Each ARM64EC context emits both records. A truncated companion
+        // group leaves its switches unknown, even when the target is clear.
+        var active = Set<DeckTuneFEX>()
+        let total = count(groups[0].prefix)
+        guard total > 0 else { return nil }
+        for group in groups {
+            guard count(group.prefix) == total else { return nil }
+            let matches = group.rows.indices.filter { (hits[group.rows[$0]] ?? 0) != 0 }
+            guard matches.count == 1, let mask = matches.first, hits[group.rows[mask]] == total else { return nil }
+            for (index, option) in group.options.enumerated() where mask & (1 << index) != 0 {
+                active.insert(option)
+            }
+        }
+        guard active.contains(request.option) == request.applies else { return nil }
+        active.remove(request.option)
         if request.option == .scalar {
             let total = count(probe)
             // The control needs evidence of AFP being off. An enabled fold
             // already proves eligibility, but conflicting records invalidate it.
             guard (request.applies || total > 0),
-                  noAFP.reduce(0, { $0 + count($1) }) == total else { return false }
+                  noAFP.reduce(0, { $0 + count($1) }) == total else { return nil }
         }
-        if request.applies { return count(gameKey) == 1 && count(echo) == 1 }
-        return count(gameKey) == 0
+        return active
     }
 }
 #endif

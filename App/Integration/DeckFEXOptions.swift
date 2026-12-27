@@ -46,6 +46,18 @@ enum DeckFEXOptions {
         bytes == [0x31, 0] ? "env." + name : nil
     })
 
+    /// Give manual comparisons only the four possible classes of a present
+    /// startup value. Never expose arbitrary launcher input to the sidecar.
+    static func inheritedSetting(_ name: String) -> String? {
+        guard let bytes = inherited[name] else { return nil }
+        switch bytes {
+        case [0]: return ""
+        case [0x30, 0]: return "0"
+        case [0x31, 0]: return "1"
+        default: return "?"
+        }
+    }
+
     /// Force the snapshot at app startup, before a game or tool can export
     /// its settings. Swift initializes the static property exactly once.
     static func captureInheritedEnvironment() {
