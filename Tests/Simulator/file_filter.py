@@ -59,13 +59,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--device", required=True)
-    parser.add_argument("--language", choices=("zh-Hans", "en"), default="zh-Hans")
+    parser.add_argument("--language", choices=("zh-Hans", "en"), default="zh-Hans",
+                        help="Preview language. Use en only with a preview that includes English.")
     args = parser.parse_args()
-    devices = json.loads(sim("list", "devices", "booted", "-j"))["devices"]
-    verify(any(d["udid"] == args.device for group in devices.values() for d in group), "Booted simulator only")
     info = plistlib.loads((args.app / "Info.plist").read_bytes())
     verify(info["CFBundleIdentifier"] == APP_ID and info["CFBundleExecutable"] == "GLaDiOSPreview"
            and info["CFBundleSupportedPlatforms"] == ["iPhoneSimulator"], "Offline simulator preview only")
+    languages = info.get("CFBundleLocalizations", [info.get("CFBundleDevelopmentRegion")])
+    if args.language not in languages:
+        parser.error(f"Preview does not support --language {args.language}. Choose a matching preview or language.")
+    devices = json.loads(sim("list", "devices", "booted", "-j"))["devices"]
+    verify(any(d["udid"] == args.device for group in devices.values() for d in group), "Booted simulator only")
     sim("install", args.device, args.app)
     data = Path(sim("get_app_container", args.device, APP_ID, "data")).resolve(strict=True)
     root = data / "Documents/Preview"
