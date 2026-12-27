@@ -65,6 +65,7 @@ finish = importer[importer.index("\n", queue):importer.index("\n            }", 
 save = library[library.index("    func save(_ entry: LibraryEntry)"):library.index("    func remove(_ id: UUID)")]
 if "func saveScannedGames(" in library:
     save += extract("func saveScannedGames(")
+save += extract("func remove(_ id: UUID)")
 persist = extract("@discardableResult\n    private func persist(")
 pending = load_pending = ""
 if "private var pendingScanIDs" in library:
@@ -338,6 +339,118 @@ struct LogStore {
             check("resume changed " + action, writes == 1 && restored == entries && restored.count == paths.count
                   && restored.allSatisfy { $0.fpsMode == 2 && $0.resolution == replacement.resolution
                       && GameProfile(windowsPath: $0.windowsPath).text == replacement.fileText })
+        }
+
+        // An edit can precede the first successful profile write, even across restarts.
+        for key in ["released", "held", "fpsOnly", "fixedDefault"] {
+            entries = []
+            let row = LibraryEntry(title: key, relativePath: key)
+            GameRecommendations.rule = rule
+            GameProfile.rejectPath = key
+            let added = scan([row])
+            let initial = try disk()
+            var edited = row
+            if key != "fixedDefault" { edited.fpsMode = 4 }
+            if key != "fpsOnly" { edited.resolution = key == "fixedDefault" ? row.resolution : "1920x1080" }
+            if key != "held" { GameProfile.rejectPath = nil }
+            save(edited)
+            let saved = try disk()
+            GameProfile.rejectPath = nil
+            try reopen()
+            let recovered = try disk()
+            try reopen()
+            let again = try disk()
+            let size = key == "fpsOnly" ? rule.resolution : edited.resolution
+            check("first profile " + key, added == 1 && initial == [row] && saved == (key == "held" ? [edited] : recovered)
+                  && recovered == again && again == entries && again.first?.fpsMode == (key == "fixedDefault" ? 3 : 4)
+                  && again.first?.resolution == size && again.first?.iDeckAutomaticResolution == nil
+                  && again.first?.fastSync == true && LibraryPrefs.avx(key) && GameProfile(windowsPath: key).text == rule.fileText)
+        }
+
+        // A non-nil switch is explicit even when it equals the default. The other still follows the rule.
+        for held in [false, true] {
+            for value in [false, true] {
+                entries = []
+                let key = "held-\\(held)-value-\\(value)"
+                var rows = ["sync", "semaphore"].map { LibraryEntry(title: $0, relativePath: key + $0) }
+                var recommendation = rule
+                recommendation.fastSync = !value
+                recommendation.semaphoreFastPath = !value
+                GameRecommendations.rule = recommendation
+                GameProfile.reject = true
+                let added = scan(rows)
+                rows[0].fastSync = value
+                rows[1].semaphoreFastPath = value
+                GameProfile.reject = held
+                save(rows[0])
+                save(rows[1])
+                let saved = try disk()
+                GameProfile.reject = false
+                try reopen()
+                let restored = try disk()
+                check("switches " + key, added == 2 && saved == (held ? rows : restored) && restored == entries
+                      && restored.map { $0.fastSync } == [value, !value]
+                      && restored.map { $0.semaphoreFastPath } == [!value, value]
+                      && restored.allSatisfy { LibraryPrefs.avx($0.windowsPath)
+                          && GameProfile(windowsPath: $0.windowsPath).text == rule.fileText })
+            }
+        }
+
+        // A selected "fit" is explicit. Only the untouched row takes the rule's scaling.
+        for held in [false, true] {
+            for (mode, choice) in [("fit", "fill"), ("stretch", "fit")] {
+                entries = []
+                let key = "scale-\\(mode)-\\(held)"
+                var rows = ["selected", "untouched"].map { LibraryEntry(title: $0, relativePath: key + $0) }
+                var recommendation = rule
+                recommendation.display = mode
+                GameRecommendations.rule = recommendation
+                GameProfile.reject = true
+                let added = scan(rows)
+                rows[0].display = choice
+                GameProfile.reject = held
+                save(rows[0])
+                let saved = try disk()
+                GameProfile.reject = false
+                try reopen()
+                let restored = try disk()
+                let expected: [String?] = [choice, mode == "fit" ? nil : mode]
+                check(key, added == 2 && saved.first?.display == choice && restored == entries
+                      && restored.map { $0.display } == expected && restored.allSatisfy { $0.fpsMode == 3 })
+            }
+        }
+
+        // Re-adding a path can reuse a rule only if both the stamp and its file still match.
+        let prior = GameRecommendation(id: "return", title: "Sample", version: 1,
+                                       config: "label = Café", fpsMode: 2, resolution: "1400x800")
+        let equivalent = "label = Cafe\\u{301}"
+        for key in ["denied", "manualOld", "sameEdited", "gone", "unicode", "upgraded", "unchanged"] {
+            entries = []
+            let row = LibraryEntry(title: key, relativePath: key)
+            let profile = GameProfile(windowsPath: key)
+            GameRecommendations.rule = prior
+            let added = scan([row])
+            remove(row.id)
+            if key == "manualOld" { profile.text = "personal = 1" }
+            if key == "sameEdited" { profile.text = equivalent }
+            if key == "gone" { profile.text = "" }
+            let before = profile.text
+            let updated = GameRecommendation(id: prior.id, title: prior.title, version: 2,
+                                             config: key == "unicode" ? equivalent : "mode = 2",
+                                             fpsMode: 3, resolution: "1600x900")
+            if key != "unchanged" && key != "sameEdited" { GameRecommendations.rule = updated }
+            if key == "denied" || key == "gone" || key == "unicode" { GameProfile.rejectPath = key }
+            let count = scan([row])
+            let saved = try disk()
+            try reopen()
+            GameProfile.rejectPath = nil
+            let held = try disk()
+            let mode = key == "upgraded" ? 3 : key == "unchanged" ? 2 : 1
+            let size = mode == 3 ? updated.resolution : mode == 2 ? prior.resolution : row.resolution
+            let expected = key == "upgraded" ? updated.fileText : before
+            check("readd " + key, added == 1 && count == 1 && saved == held && held == entries
+                  && held.first?.fpsMode == mode && held.first?.resolution == size
+                  && (key != "gone" || before.isEmpty) && profile.text.utf8.elementsEqual(expected.utf8))
         }
 
         // A text-only rule must not turn a normal update into a first-time setup.
