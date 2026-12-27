@@ -3,6 +3,7 @@
 
 
 def integrate(read, files, replace, section):
+    cloud_launch(replace, section)
     # The row types and the shared controls still serve other native screens.
     section('BCDInGameMenu', '// The in-game menu:', '// MARK: - Small controls',
             '// Session UI lives in GLaDiOS/App/Views/DeckSessionMenu.swift.\n\n')
@@ -426,3 +427,98 @@ def integrate(read, files, replace, section):
             'library.launching || (library.deckBar.visible && library.menuButtonRect.contains(point))')
     replace(content, '        FoldTabletop.shared.attach(to: self)',
             '        DeckMenuHold.install(on: self)\n        FoldTabletop.shared.attach(to: self)')
+
+
+def cloud_launch(replace, section):
+    # Reserve the retry before scheduling settleCloud. cloudWaitingFor is
+    # published inside that task, too late to stop two Plays in the same turn.
+    replace('ContentView', '        guard let hold = SteamOwnedLibrary.shared.cloudHold(appID) else { return true }\n'
+                           '        library.cloudRetry = retry',
+            '''        guard library.cloudRetry == nil, SteamOwnedLibrary.shared.cloudWaitingFor == nil else { return false }
+        guard let hold = SteamOwnedLibrary.shared.cloudHold(appID) else { return true }
+        library.cloudRetry = (appID, name, retry)''')
+    section('ContentView', '        guard SteamOwnedLibrary.shared.cloudWaitingFor == nil', '\n    }',
+            '''        guard let request = library.cloudRetry, request.appID == appID else { return }
+        Task { @MainActor in
+            if let hold = await SteamOwnedLibrary.shared.settleCloud(appID) {
+                library.cloudNotice = cloudNotice(appID, name: request.name, hold: hold)
+            } else {
+                library.cloudRetry = nil
+                request.play()
+            }
+        }''')
+
+    # A retry can produce the very same message. Late actions and dismissal
+    # from the previous presentation must not answer the new question.
+    replace('Library', '    struct CloudNotice: Equatable {',
+            '''    struct CloudNotice: Equatable {
+        let id = UUID()''')
+    replace('Library', '    var cloudRetry: (() -> Void)?',
+            r'''    var cloudRetry: (appID: Int, name: String, play: () -> Void)?
+    enum CloudAction { case cancel, choose, play, sync((Int) -> Void) }
+
+    @MainActor func answerCloud(_ notice: CloudNotice, _ action: CloudAction) {
+        guard cloudNotice?.id == notice.id, let request = cloudRetry, request.appID == notice.appID else { return }
+        cloudNotice = nil
+        switch action {
+        case .sync(let wait):
+            wait(notice.appID)
+        case .cancel:
+            cloudRetry = nil
+        case .choose:
+            cloudRetry = nil
+            showDetail = entries.first { $0.steamAppID == notice.appID }?.id
+        case .play:
+            cloudRetry = nil
+            LogStore.shared.log("[steam-cloud] app=\(notice.appID) before-play: launched anyway")
+            cloudBypass = notice.appID
+            defer { cloudBypass = nil }  // Play can return before reaching cloudClear.
+            request.play()
+        }
+    }''')
+    # SwiftUI can coalesce nil and an immediate retry into one update.
+    # Change only the alert presenter's identity, never the game library's.
+    section('ContentView', '            .alert(library.cloudNotice?.title',
+            '            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)',
+            '''            .background {
+                if !BCDDuoFeatures.active, let notice = library.cloudNotice {
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .alert(notice.title, isPresented: Binding(
+                            get: { library.cloudNotice?.id == notice.id },
+                            set: { shown in
+                                // Let the selected button consume its notice first.
+                                if !shown { Task { @MainActor in library.answerCloud(notice, .cancel) } }
+                            })) {
+                            switch notice.kind {
+                            case .syncing: Button("Sync first") { library.answerCloud(notice, .sync(cloudWait)) }
+                            case .unchecked: Button("Try again") { library.answerCloud(notice, .sync(cloudWait)) }
+                            case .conflict: Button("Choose saves") { library.answerCloud(notice, .choose) }
+                            }
+                            Button("Play anyway") { library.answerCloud(notice, .play) }
+                            Button("Cancel", role: .cancel) { library.answerCloud(notice, .cancel) }
+                        } message: { Text(notice.message) }
+                        .id(notice.id)
+                }
+            }
+''')
+    # Duo focus registers row actions on appearance. Reusing a card during
+    # dismissal can leave every row pointing to the previous cloud notice.
+    replace('BCDMenu', '    var cancel: (() -> Void)? = nil',
+            '    var cancel: (() -> Void)? = nil\n    var cardID: UUID? = nil')
+    card = 'BCDMenuCard(content: content, prefix: prefix) { model.pick($0) }'
+    replace('BCDMenu', card, card + '.id(content.cardID)')
+    section('BCDLiveFrontEnd', '            let matches = { library.cloudNotice.map', '        } else if let entry = live.graphicsTip',
+            '''            let cancel = { library.answerCloud(notice, .cancel) }
+            let first: BCDMenuItem
+            switch notice.kind {
+            case .syncing: first = item("sync", "Sync first") { library.answerCloud(notice, .sync(waitForCloud)) }
+            case .unchecked: first = item("retry", "Try again") { library.answerCloud(notice, .sync(waitForCloud)) }
+            case .conflict: first = item("choose", "Choose saves") { library.answerCloud(notice, .choose) }
+            }
+            let items = [first, item("anyway", "Play anyway") {
+                library.answerCloud(notice, .play)
+            }, item("cancel", "Cancel", checked: true, run: cancel)]
+            systemMenu.show(BCDMenuContent(title: notice.title, items: items, message: notice.message,
+                                           cancel: cancel, cardID: notice.id))
+''')
