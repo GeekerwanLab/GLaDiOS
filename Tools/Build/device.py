@@ -346,6 +346,7 @@ def main():
                      help='Build the standard candidate using a verified local GLaDiOS-fex review checkout.')
     fex.add_argument('--source-fex', type=Path, metavar='CHECKOUT',
                      help='Build the experimental translators with a verified GLaDiOS-fex review checkout.')
+    translator.add_research_options(parser, fex)
     parser.add_argument('--offline', action='store_true', help='Require all inputs in the cache')
     parser.add_argument('--fetch-only', action='store_true', help='Verify inputs without compiling')
     parser.add_argument('--windows-kit', action='store_true', help='Also produce Windows.zip')
@@ -371,7 +372,7 @@ def main():
     if not re.fullmatch('[a-z][a-z0-9]{1,11}', args.build) or args.build == 'iv':
         parser.error('请选择 2 至 12 位小写字母或数字，以字母开头。iv 保留给资源基线。')
     dest = (args.out or ROOT / 'outputs' / ('GLaDiOS-1023-' + args.build)).absolute()
-    kit = None
+    kit = translator.research_kit(parser, args)
     if args.standard_fex:
         kit = translator.SourceKit(args.standard_fex, standard=True)
     elif args.source_fex:

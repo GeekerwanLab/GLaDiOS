@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 GeekerwanLab
 # Additional permission under GPL-3.0 section 7. See legal/LICENSE-EXCEPTION.md.
-"""Exercise the restored Wine configuration reader and the six FEX options on macOS."""
+"""Exercise the restored Wine configuration reader and the FEX options on macOS."""
 from pathlib import Path
 import argparse
 import subprocess
@@ -27,8 +27,7 @@ def policy(kit, target, first):
     return between(added, first, 'LogMan::Msg::IFmt(')
 
 
-def run(native, checkout=None):
-    kit = translator.SourceKit(checkout, standard=True) if checkout else None
+def run(native, kit=None):
     app = native / 'app/Madeira'
     startup = between((app / 'MadeiraApp.swift').read_text(), '    init() {', '\n    }')
     if startup.index('DeckFEXOptions.captureInheritedEnvironment()') < startup.index('bootstrap.init()'):
@@ -68,6 +67,7 @@ def run(native, checkout=None):
         probe = root / 'settings.o'
         subprocess.run(['xcrun', 'clang++', '-std=c++20', '-fobjc-arc', '-O2', '-I', root,
                         *(['-DCHECK_STANDARD_FEX=1'] if kit else []),
+                        *(['-DCHECK_RIP_LOADS=1'] if kit and kit.profile == 'research-scalar-rip' else []),
                         '-c', here / 'FEXEnvironment.mm', '-o', probe], check=True)
         subprocess.run(['xcrun', 'swiftc', '-parse-as-library', '-O', here / 'FEXCleanup.swift',
                         here.parents[2] / 'App/Integration/DeckFEXOptions.swift', probe,
@@ -78,7 +78,12 @@ def run(native, checkout=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('native', type=Path)
-    parser.add_argument('--standard-fex', type=Path, metavar='CHECKOUT',
+    fex = parser.add_mutually_exclusive_group()
+    fex.add_argument('--standard-fex', type=Path, metavar='CHECKOUT',
                         help='Also check the policy extracted from the pinned standard review kit')
+    translator.add_research_options(parser, fex)
     args = parser.parse_args()
-    run(args.native.resolve(), args.standard_fex)
+    kit = translator.research_kit(parser, args)
+    if args.standard_fex:
+        kit = translator.SourceKit(args.standard_fex, standard=True)
+    run(args.native.resolve(), kit)

@@ -88,6 +88,12 @@ class BuildInputTests(unittest.TestCase):
                          ['--source-fex', folder, '--mac-steam-usb', '--windows-kit'],
                          ['--standard-fex', folder, '--mac-steam-usb', '--windows-kit'],
                          ['--source-fex', folder, '--template-fex'], ['--standard-fex', folder, '--template-fex'],
+                         ['--research-fex', folder], ['--variant', 'scalar'],
+                         ['--variant', 'scalar-rip', '--standard-fex', folder],
+                         ['--research-fex', folder, '--variant', 'standard'],
+                         ['--research-fex', folder, '--variant', 'scalar', '--source-fex', folder],
+                         ['--research-fex', folder, '--variant', 'scalar', '--standard-fex', folder],
+                         ['--research-fex', folder, '--variant', 'scalar-rip', '--template-fex'],
                          ['--source-fex', folder, '--standard-fex', folder], ['--standard-fex']):
                 with patch.object(sys, 'argv', ['device.py', *args]), contextlib.redirect_stderr(io.StringIO()):
                     with self.assertRaises(SystemExit) as stop:
@@ -128,12 +134,21 @@ class BuildInputTests(unittest.TestCase):
             with patch.object(sys, 'argv', [*args, '--standard-fex', 'checkout']):
                 device.main()
                 kit.assert_called_once_with(Path('checkout'), standard=True)
+            for variant in ('scalar', 'scalar-rip'):
+                kit.reset_mock()
+                with patch.object(sys, 'argv', [*args, '--research-fex', 'checkout', '--variant', variant]):
+                    device.main()
+                    kit.assert_called_once_with(Path('checkout'), research=variant)
 
     def test_mac_steam_usb_remains_independent_of_local_fex_selection(self):
-        for flag in ('--source-fex', '--standard-fex'):
-            with self.subTest(flag=flag), tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
+        selections = [('--source-fex', {}), ('--standard-fex', {'standard': True}),
+                      ('--research-fex', {'research': 'scalar'}), ('--research-fex', {'research': 'scalar-rip'})]
+        for flag, kwargs in selections:
+            with self.subTest(flag=flag, options=kwargs), tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
                 args = ['device.py', flag, 'checkout', '--offline', '--mac-steam-usb',
                         '--out', str(Path(temp) / 'result')]
+                if 'research' in kwargs:
+                    args.extend(['--variant', kwargs['research']])
                 stack.enter_context(patch.object(sys, 'argv', args))
                 for method in ('resolve_font', 'configure', 'compile_host'):
                     stack.enter_context(patch.object(device, method))
@@ -144,10 +159,7 @@ class BuildInputTests(unittest.TestCase):
                 run = stack.enter_context(patch.object(device, 'run'))
                 assemble = stack.enter_context(patch.object(device, 'assemble'))
                 device.main()
-                if flag == '--standard-fex':
-                    kit.assert_called_once_with(Path('checkout'), standard=True)
-                else:
-                    kit.assert_called_once_with(Path('checkout'))
+                kit.assert_called_once_with(Path('checkout'), **kwargs)
                 self.assertNotIn('--mac-steam-usb', run.call_args_list[0].args)
                 self.assertIn('--mac-steam-usb', run.call_args_list[1].args)
                 self.assertIs(assemble.call_args.kwargs['source_fex'], kit.return_value)

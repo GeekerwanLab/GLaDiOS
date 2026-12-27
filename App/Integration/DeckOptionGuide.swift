@@ -17,16 +17,21 @@ final class DeckOptionGuide {
     }()
     private var index: [String:Data] = [:]
 
+    private static let scalarReview = "FEX 标量运算（跨基本块） · 实验"
+
     static func translationEntries(profile: String?) -> [BCDConfigEntry] {
         let fallback: String
         switch profile {
-        case "standard": fallback = "0"
+        case "standard", "research-scalar", "research-scalar-rip": fallback = "0"
         case "experimental": fallback = "1"
         default: return []
         }
-        return DeckFEXOptions.controls.map {
-            BCDConfigEntry(key: "env." + $0.name, title: $0.title, kind: .toggle,
-                           defaultValue: fallback, category: "x86 emulation (FEX)", note: $0.note, choices: [])
+        let available = profile == "research-scalar-rip" ? DeckFEXOptions.controls : DeckFEXOptions.commonControls
+        let research = profile == "research-scalar" || profile == "research-scalar-rip"
+        return available.map {
+            let title = research && $0.name == "GLADIOS_FEX_SCALAR" ? scalarReview : $0.title
+            return BCDConfigEntry(key: "env." + $0.name, title: title, kind: .toggle,
+                                  defaultValue: fallback, category: "x86 emulation (FEX)", note: $0.note, choices: [])
         }
     }
 
@@ -54,6 +59,12 @@ final class DeckOptionGuide {
         if let row = catalog.rows[item.key], row.count == 2 {
             item.title = row[0]
             item.note = technical && !original.note.isEmpty ? original.note : row[1]
+        }
+        if original.key == "env.GLADIOS_FEX_SCALAR", original.title == Self.scalarReview {
+            item.title = original.title
+            if !technical {
+                item.note = "研究构建沿用原有标量开关。跨基本块检查高位，可能增加首次转译耗时。仅在 AFP 关闭时使用。重启 GLaDiOS 后生效。"
+            }
         }
         item.choices = item.choices.map {
             BCDSettingsChoice(value:$0.value,label:catalog.labels[$0.label] ?? $0.label)

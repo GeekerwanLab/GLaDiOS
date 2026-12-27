@@ -45,6 +45,7 @@ def main():
     fex = parser.add_mutually_exclusive_group(required=True)
     fex.add_argument('--standard-fex', type=Path, metavar='CHECKOUT', help='Check the standard candidate against iv')
     fex.add_argument('--source-fex', type=Path, metavar='CHECKOUT', help='Check a pinned experimental checkout')
+    translator.add_research_options(parser, fex)
     parser.add_argument('--cache', type=Path, default=fetch_inputs.CACHE)
     parser.add_argument('--pairs', type=int, default=0, help='Benchmark paired runs after correctness checks')
     parser.add_argument('--windows-bc', action='store_true', help='Also test Windows x64 BC1–5 in three code generation modes')
@@ -60,8 +61,11 @@ def main():
         parser.error('--pairs cannot be negative')
     if args.results and (not args.pairs or args.results.exists() or not args.results.parent.is_dir()):
         parser.error('--results requires --pairs > 0 and an unused path in an existing directory')
-    kit = translator.SourceKit(args.standard_fex or args.source_fex, standard=args.standard_fex is not None)
-    profile = ['--standard'] if kit.profile == 'standard' else []
+    kit = translator.research_kit(parser, args)
+    if kit is None:
+        kit = translator.SourceKit(args.standard_fex or args.source_fex, standard=args.standard_fex is not None)
+    profile = [] if args.source_fex else ['--standard']
+    scalar = profile + (['--variant', args.variant] if args.variant else [])
     cache = args.cache.resolve()
     archive = cache / fetch_inputs.SOURCE
     mingw = cache / fetch_inputs.MINGW
@@ -92,7 +96,7 @@ def main():
         compare = [before_build, after_build]
         pairs = ['--pairs', str(args.pairs)]
         kernels, cache_ops = root / 'kernels.json', root / 'invalidation.json'
-        run(*python, HERE / 'check_scalar.py', *compare, root / fetch_inputs.MINGW_DIR / 'bin', '--check-sections', *profile,
+        run(*python, HERE / 'check_scalar.py', *compare, root / fetch_inputs.MINGW_DIR / 'bin', '--check-sections', *scalar,
             '--bcdec', stock / 'wine/dlls/d3dx9_36', *pairs, *(['--results', kernels] if args.results else []))
         run(*python, HERE / 'check_invalidation.py', *compare, '--link-rounds', str(args.link_rounds), *pairs, *profile,
             *(['--results', cache_ops] if args.results else []))
@@ -101,14 +105,14 @@ def main():
                                    (args.windows_compression, '--windows-compression', 'compression')):
             if enabled:
                 windows[key] = root / (key + '.json')
-                run(*python, HERE / 'check_scalar.py', *compare, root / fetch_inputs.MINGW_DIR / 'bin', flag, *profile,
+                run(*python, HERE / 'check_scalar.py', *compare, root / fetch_inputs.MINGW_DIR / 'bin', flag, *scalar,
                     '--bcdec', stock / 'wine/dlls/d3dx9_36', *pairs, *(['--results', windows[key]] if args.results else []))
         wow = root / 'wow64.json'
         if args.wow64:
             before32, after32 = root / 'wow-original-build', root / 'wow-downstream-build'
             build(root / 'wow-base', before32, tools, kit, wow64=True)
             build(root / 'wow-after', after32, tools, kit, wow64=True)
-            run(*python, HERE / 'check_scalar.py', before32, after32, root / fetch_inputs.MINGW_DIR / 'bin', '--wow64', *profile,
+            run(*python, HERE / 'check_scalar.py', before32, after32, root / fetch_inputs.MINGW_DIR / 'bin', '--wow64', *scalar,
                 '--bcdec', stock / 'wine/dlls/d3dx9_36', *pairs, *(['--results', wow] if args.results else []))
         if args.results:
             data = {

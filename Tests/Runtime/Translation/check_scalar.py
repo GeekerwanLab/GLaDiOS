@@ -40,6 +40,74 @@ def fixtures(width, avx):
     return ops
 
 
+def lane_fixture(width, *, avx=False, wow64=False):
+    # Both forward predecessors clear the upper lanes of XMM2. A legacy
+    # write must preserve YMM2[255:128]. VEX writes must zero that half.
+    src, dst, count = ('edi', 'esi', 'ecx') if wow64 else ('rdi', 'rsi', 'rcx')
+    mov, reg = ('vmovups', 'ymm') if avx else ('movups', 'xmm')
+    other = 'sd' if width == 'ss' else 'ss'
+    code = [
+        '1:', f'{mov} {reg}2,[{src}+32]', f'mov{width} xmm1,[{src}+8]',
+        f'test byte ptr [{src}+124],1', 'jnz 2f', f'mov{width} xmm2,[{src}]',
+        'jmp 3f', '2:', f'mov{width} xmm2,[{src}+16]', '3:',
+        f'min{width} xmm2,xmm1', f'{mov} [{dst}],{reg}2',
+        f'max{width} xmm2,xmm1', f'{mov} [{dst}+32],{reg}2',
+        'mov eax,99', f'cvtsi2{width} xmm2,eax', f'{mov} [{dst}+64],{reg}2',
+        f'cvt{width}2{other} xmm2,xmm2', f'{mov} [{dst}+96],{reg}2',
+        f'mov{width} xmm2,[{src}]', f'cmplt{width} xmm2,xmm1', f'{mov} [{dst}+128],{reg}2',
+        # Only one forward predecessor can prove zeros.
+        f'movups xmm2,[{src}+32]', f'test byte ptr [{src}+124],1', 'jnz 4f',
+        f'mov{width} xmm2,[{src}]', '4:', f'add{width} xmm2,xmm1', f'{mov} [{dst}+160],{reg}2',
+        # The backedge feeds nonzero upper lanes on the second iteration.
+        f'mov{width} xmm2,[{src}]', 'mov edx,2', '5:', f'mul{width} xmm2,xmm1',
+        f'{mov} [{dst}+192],{reg}2', f'movups xmm2,[{src}+32]', 'dec edx', 'jnz 5b',
+    ]
+    if avx:
+        code += ['vxorps xmm0,xmm0,xmm0', f'vmin{width} xmm2,xmm0,xmm2', 'vmovups [rsi+224],ymm2']
+    else:
+        # A 64-bit load leaves a live lane above a single-precision result.
+        code += [f'movsd xmm2,[{src}+32]', 'sqrtss xmm2,xmm1', f'movups [{dst}+224],xmm2']
+    return code + [f'add {src},128', f'add {dst},256', f'dec {count}', 'jnz 1b']
+
+
+def check_lanes(x, y, width, avx):
+    n = 4 if width == 'ss' else 8
+    for pos in (0, 32, 64, 128):
+        assert y[pos+n:pos+16] == bytes(16-n)
+    assert y[64:64+n] == struct.pack('<f' if n == 4 else '<d', 99)
+    other = struct.pack('<d' if n == 4 else '<f', 99)
+    assert y[96:112] == other + y[64+len(other):80]
+    preserved = x[32+n:48]
+    assert y[160+n:176] == (preserved if x[124] & 1 else bytes(16-n))
+    assert y[192+n:208] == preserved
+    if avx:
+        for pos in range(0, 224, 32):
+            assert y[pos+16:pos+32] == x[48:64]
+        assert y[224+n:256] == bytes(32-n)
+    else:
+        assert y[228:240] == x[36:40] + bytes(8)
+
+
+def rip_load_fixture():
+    # Two reads with an intervening write. Only the address may be
+    # shared. Include unaligned and descending immediate displacements.
+    ops = ['1:']
+    for i, offset in enumerate((0, 512, 4, 129, 0, 16, 128, 1020)):
+        op = ('movups', 'movss', 'movsd')[i % 3]
+        for j in (0, 16):
+            ops += [f'movups xmm0,[rdi+{8*i+j}]', f'movups [rip+cells+{offset}],xmm0',
+                    f'{op} xmm1,[rip+cells+{offset}]', f'movups [rsi+{32*i+j}],xmm1']
+    return ops + ['add rdi,128', 'add rsi,256', 'dec rcx', 'jnz 1b',
+                  'mov eax,60', 'syscall', '.org 16384', 'cells:', '.zero 1040']
+
+
+def check_rip_loads(x, y):
+    for i in range(8):
+        width = (16, 4, 8)[i % 3]
+        for j in (0, 16):
+            assert y[32*i+j:32*i+j+16] == x[8*i+j:8*i+j+width].ljust(16, b'\0')
+
+
 def vector_fixtures(avx):
     # The legacy copy/shuffle pair leaves the high half of YMM2 live.
     load, store, reg = ('vmovups', 'vmovups', 'ymm') if avx else ('movups', 'movups', 'xmm')
@@ -123,9 +191,13 @@ def check_registers(x, y):
     assert struct.unpack_from('<8I', y, 128) == lanes + rotated
 
 
-def assemble(folder, mingw, kernels, reference):
+def assemble(folder, mingw, kernels, reference, *, variant=None):
     programs = {('avx-' if avx else 'sse-') + w: fixtures(w, avx)
                 for w in ('ss', 'sd') for avx in (False, True)}
+    if variant:
+        for width in ('ss', 'sd'):
+            for avx in (False, True):
+                programs[('avx-' if avx else 'sse-') + 'lanes-' + width] = lane_fixture(width, avx=avx)
     programs['registers'] = register_fixture(False)
     programs['sse-vector'] = vector_fixtures(False)
     programs['avx-vector'] = vector_fixtures(True)
@@ -205,6 +277,13 @@ def assemble(folder, mingw, kernels, reference):
     programs['retry'] = ['mov al,1', 'test al,al', 'jp 1f', 'jp 1f', '.rept 4500',
                          'mov eax,[r8]', '.endr', '1:']
     programs['guard'] = ['movups xmm3,[rdi+32]', 'movss xmm3,[rdi]', 'addss xmm3,[r8-4]', 'mulss xmm3,[r8]']
+    if variant == 'scalar-rip':
+        programs['rip-loads'] = rip_load_fixture()
+        # Each RIP-relative instruction has eight bytes. The fourth load,
+        # at +24, faults at +65536 with [6,0,0,0] already in XMM3.
+        programs['rip-guard'] = ['movss xmm3,[rip+two]', 'maxss xmm3,[rip+two]', 'addss xmm3,[rip+four]',
+                                 'mulss xmm3,[rip+bad]', 'movups [rsi],xmm3', 'mov eax,60', 'syscall',
+                                 '.org 65528', 'two:', '.float 2.0', 'four:', '.float 4.0', 'bad:', '.float 1.0']
     for name, body in programs.items():
         programs[name] = assemble_fixture(folder, mingw, body, wow64=False)
     write_cases(folder, {**programs, **kernels}, reference)
@@ -246,13 +325,15 @@ def write_cases(folder, programs, reference, text_sizes=None, iterations=1 << 20
     (folder / 'scalar_cases.h').write_text('\n'.join(header) + '\n')
 
 
-def build(directory, target, candidate, *, source=Path(__file__).with_suffix('.cpp').resolve()):
+def build(directory, target, candidate, *, rip_loads=False, source=Path(__file__).with_suffix('.cpp').resolve()):
     # Take definitions and include paths from the actual build, including unity builds.
     commands = json.loads((directory / 'compile_commands.json').read_bytes())
     row = next(row for row in commands if 'FEXCore_object.dir/' in row['command'])
     flags = [flag for flag in shlex.split(row['command']) if flag.startswith(('-I', '-D'))]
     if candidate:
         flags.append('-DCHECK_SCALAR_FOLD=1')
+        if rip_loads:
+            flags.append('-DCHECK_RIP_LOADS=1')
     archives = ['FEXCore', 'FEXCore_Base', 'JemallocLibs', 'fmt', 'cephes_128bit', 'softfloat_3e', 'xxhash']
     libs = [next(directory.rglob(f'lib{name}.a')) for name in archives]
     subprocess.run(['xcrun', 'clang++', '-std=gnu++20', '-O2', '-fno-exceptions', '-arch', 'arm64',
@@ -281,6 +362,22 @@ def check(program, mode, tools, sections):
     if sections:
         expected = a[0] if standard or mode in ('map', 'disk') else 0
         assert a[0] > 0 and b[0] == expected, (program, mode, a[:2], b[:2])
+    if '-lanes-' in program:
+        enabled_mode = 'noafp' if program.startswith('wow-') else 'on'
+        if mode == enabled_mode and standard:
+            assert b[1] < a[1], (program, mode, 'missing scalar rewrite', a[1], b[1])
+        for i in range(256):
+            check_lanes(b[3][128*i:128*(i+1)], b[3][32768+256*i:32768+256*(i+1)],
+                        program[-2:], program.startswith('avx-'))
+        return
+    if program == 'rip-loads':
+        if mode == 'on':
+            assert b[1] < a[1], (program, mode, 'missing address reuse', a[1], b[1])
+        else:
+            assert b[1] == a[1], (program, mode, 'unexpected address reuse', a[1], b[1])
+        for i in range(256):
+            check_rip_loads(b[3][128*i:128*(i+1)], b[3][32768+256*i:32768+256*(i+1)])
+        return
     if program == 'registers':
         for i in range(256):
             check_registers(b[3][128*i:128*(i+1)], b[3][32768+256*i:32768+256*(i+1)])
@@ -410,6 +507,7 @@ def main():
     p.add_argument('mingw_bin', type=Path)
     p.add_argument('--check-sections', action='store_true')
     p.add_argument('--standard', action='store_true', help='Time the stock instruction policy and also verify opt-in rewrites')
+    p.add_argument('--variant', choices=('scalar', 'scalar-rip'), help='Run additional research regressions')
     modes = p.add_mutually_exclusive_group()
     modes.add_argument('--windows-bc', action='store_true', help='Run Windows x64 decoders with compiler-selected loop expansion')
     modes.add_argument('--windows-compression', action='store_true', help='Run Windows x64 texture compressors')
@@ -418,6 +516,8 @@ def main():
     p.add_argument('--pairs', type=int, default=0, help='Also benchmark this many pairs of matched runs')
     p.add_argument('--results', type=Path, help='Record every matched pair as JSON')
     a = p.parse_args()
+    if a.variant and not a.standard:
+        p.error('--variant requires the standard cache and default policy')
     windows = a.windows_bc or a.windows_compression
     if windows and (a.wow64 or not a.bcdec):
         p.error('Windows BC tests require x86-64 and --bcdec')
@@ -440,12 +540,14 @@ def main():
         elif a.wow64:
             mingw = a.mingw_bin.resolve()
             registers = assemble_fixture(folder, mingw, register_fixture(True), wow64=True)
-            write_cases(folder, {**kernels, 'wow32': wow_fixture(folder, mingw), 'registers': registers}, reference)
+            lanes = {'wow-lanes-' + width: assemble_fixture(folder, mingw, lane_fixture(width, wow64=True), wow64=True)
+                     for width in ('ss', 'sd')} if a.variant else {}
+            write_cases(folder, {**kernels, 'wow32': wow_fixture(folder, mingw), 'registers': registers, **lanes}, reference)
         else:
-            assemble(folder, a.mingw_bin.resolve(), kernels, reference)
+            assemble(folder, a.mingw_bin.resolve(), kernels, reference, variant=a.variant)
         tools = folder / 'before', folder / 'after'
         build(a.baseline.resolve(), tools[0], False)
-        build(a.candidate.resolve(), tools[1], True)
+        build(a.candidate.resolve(), tools[1], True, rip_loads=a.variant == 'scalar-rip' and not a.wow64)
         if a.standard:
             tools += (folder / 'standard',)
             build(a.candidate.resolve(), tools[2], False)
@@ -463,12 +565,19 @@ def main():
             check('registers', 'noafp', tools, a.check_sections)
             for mode in ('on', 'off', 'noafp', 'tso', 'smc'):
                 check('wow32', mode, tools, False)
+                if a.variant:
+                    for width in ('ss', 'sd'):
+                        check('wow-lanes-' + width, mode, tools, False)
             if a.standard:
                 benchmark.run(reference, tools[:2], 1, None)
             benchmark.run(reference, timed, a.pairs or 1, a.results)
             print('Passed i686 register, nonzero guest-window output and FPSR checks.')
             return
         for prefix in ('sse', 'avx'):
+            if a.variant:
+                for width in ('ss', 'sd'):
+                    for mode in ('on', 'off', 'tso', 'smc', 'map'):
+                        check(f'{prefix}-lanes-{width}', mode, tools, a.check_sections)
             for width in ('ss', 'sd', 'vector'):
                 for mode in ('on', 'off', 'tso', 'smc', 'map'):
                     check(f'{prefix}-{width}', mode, tools, a.check_sections)
@@ -484,6 +593,12 @@ def main():
                 check('pred-' + case, mode, tools, a.check_sections)
         check('graph', 'on', tools, a.check_sections)
         check('guard', 'on', tools, a.check_sections)
+        if a.variant == 'scalar-rip':
+            for mode in ('on', 'off', 'tso', 'smc', 'map'):
+                check('rip-loads', mode, tools, a.check_sections)
+                for exe in tools:
+                    fault = subprocess.check_output([exe, 'rip-guard', mode], cwd=folder, timeout=15)
+                    assert len(fault) == 8 and int.from_bytes(fault, 'little') == 24, (exe.name, mode, fault)
         (folder / 'disk').mkdir()
         check('sse-ss', 'disk', tools, a.check_sections)
         # Only the experimental metadata revision needs a distinct process key.

@@ -64,6 +64,40 @@ class TranslationTests(unittest.TestCase):
         }))
         return manifest, diff, source
 
+    def test_research_uses_a_distinct_directory_and_pin_for_each_variant(self):
+        manifest, _, _ = self.kit()
+        self.assertEqual(set(fex.RESEARCH_SHA256), {'scalar', 'scalar-rip'})
+        all_pins = {fex.STANDARD_SHA256, fex.SERIES_SHA256, fex.PREVIOUS_SERIES_SHA256,
+                    *fex.RESEARCH_SHA256.values()}
+        self.assertEqual(len(all_pins), 5)
+        for variant in ('', '../standard', 'standard', 'other'):
+            with self.assertRaises(ValueError):
+                fex.SourceKit(self.root, research=variant)
+        with self.assertRaises(ValueError):
+            fex.SourceKit(self.root, standard=True, research='scalar')
+        with self.assertRaisesRegex(ValueError, 'regular file'):
+            fex.SourceKit(self.root, research='scalar')
+
+        base = manifest.parent / 'research'
+        locks = {}
+        for i, variant in enumerate(('scalar', 'scalar-rip'), 1):
+            folder = base / variant
+            folder.mkdir(parents=True)
+            shutil.copyfile(manifest.parent / 'edit.patch', folder / 'edit.patch')
+            raw = manifest.read_bytes() + b'\n' * i
+            (folder / 'series.json').write_bytes(raw)
+            locks[variant] = hashlib.sha256(raw).hexdigest()
+        with patch.object(fex, 'RESEARCH_SHA256', locks):
+            for variant, expected in locks.items():
+                kit = fex.SourceKit(self.root, research=variant)
+                self.assertEqual((kit.profile, kit.series_sha256), ('research-' + variant, expected))
+            shutil.copyfile(base / 'scalar' / 'series.json', base / 'scalar-rip' / 'series.json')
+            with self.assertRaisesRegex(ValueError, 'SHA-256.*series.json'):
+                fex.SourceKit(self.root, research='scalar-rip')
+            (base / 'scalar' / 'edit.patch').write_bytes(b'wrong source')
+            with self.assertRaisesRegex(ValueError, 'SHA-256.*edit.patch'):
+                fex.SourceKit(self.root, research='scalar')
+
     def test_standard_and_experimental_kits_are_separate(self):
         # A single checkout may contain both kits. Selecting a different
         # profile must never fall through to whichever file is present.

@@ -5,13 +5,16 @@ import Foundation
 
 /// App-owned settings. The verified compatibility catalog is left intact.
 enum DeckFEXOptions {
-    static let controls: [(name: String, title: String, note: String)] = [
+    static let commonControls: [(name: String, title: String, note: String)] = [
         ("GLADIOS_FEX_SCALAR", "Scalar arithmetic", "Skip upper-lane merges for proven zeros when AFP is off."),
         ("GLADIOS_FEX_SIMD", "SIMD shuffle and mask", "Simplify vector shuffles and comparison masks."),
         ("GLADIOS_FEX_BITFIELDS", "Bitfield operations", "Fold a shift and mask when the flags are unused."),
         ("GLADIOS_FEX_LEA", "32-bit LEA results", "Only in 64-bit games. Calculate the low 32 bits of eligible addresses."),
         ("GLADIOS_FEX_BRANCH_MOVES", "Conditional register moves", "Only in 64-bit games. Select a register value across eligible forward branches."),
         ("GLADIOS_FEX_SETCC", "Low-byte SETcc", "Only in 64-bit games. Skip merging into a known zero register.")
+    ]
+    static let controls = commonControls + [
+        ("GLADIOS_FEX_RIP_LOADS", "RIP-relative vector loads", "Only in 64-bit games. Reuse a nearby base address for scalar and vector reads.")
     ]
     static let keys = Set(controls.map { "env." + $0.name })
 
@@ -31,7 +34,7 @@ enum DeckFEXOptions {
 
     /// Report presence conservatively for case-insensitive configuration
     /// comparisons, even if Foundation omitted a non-UTF-8 inherited value.
-    /// Only the six known settings are exposed.
+    /// Only the known settings are exposed.
     static let inheritedKeys: Set<String> = {
         var selected = Set(inherited.keys.map { "env." + $0 })
         for name in ProcessInfo.processInfo.environment.keys {

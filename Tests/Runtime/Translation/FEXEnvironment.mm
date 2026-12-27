@@ -13,6 +13,7 @@
 static const char *names[] = {
     "GLADIOS_FEX_SCALAR", "GLADIOS_FEX_BITFIELDS", "GLADIOS_FEX_SIMD",
     "GLADIOS_FEX_LEA", "GLADIOS_FEX_BRANCH_MOVES", "GLADIOS_FEX_SETCC",
+    "GLADIOS_FEX_RIP_LOADS",
 };
 
 static void loadSettings() {
@@ -65,10 +66,10 @@ struct Features {
     struct { bool SupportsSVE128{}, SupportsSVE256{}; } ProcessFeatures;
     bool SupportsAVX() const { return avx; }
     bool SupportsSVE() const { return ProcessFeatures.SupportsSVE128 || ProcessFeatures.SupportsSVE256; }
-    bool FoldScalarInserts{}, FoldBitfields{}, FoldSIMD{}, FoldLEA{}, FoldBranchMoves{}, FoldSetCC{};
+    bool FoldScalarInserts{}, FoldBitfields{}, FoldSIMD{}, FoldLEA{}, FoldBranchMoves{}, FoldSetCC{}, FoldRIPLoads{};
     unsigned mask() const {
         return FoldScalarInserts + 2 * FoldBitfields + 4 * FoldSIMD +
-               8 * FoldLEA + 16 * FoldBranchMoves + 32 * FoldSetCC;
+               8 * FoldLEA + 16 * FoldBranchMoves + 32 * FoldSetCC + 64 * FoldRIPLoads;
     }
 };
 
@@ -116,17 +117,22 @@ int main() {
         assert(!ec() && !wow());
 #endif
         endSession();
-        for (unsigned mask = 0; mask < 64; ++mask) {
+#ifdef CHECK_RIP_LOADS
+        constexpr unsigned supported = 127;
+#else
+        constexpr unsigned supported = 63;
+#endif
+        for (unsigned mask = 0; mask < 128; ++mask) {
             // Invert alternate global options. A game overrides just those
             // keys, with a duplicate line to check the last value wins.
-            writeSettings("bcd.cfg", mask ^ 42, 63);
-            writeSettings("game.cfg", mask, 42);
+            writeSettings("bcd.cfg", mask ^ 106, 127);
+            writeSettings("game.cfg", mask, 106);
             setenv("MADEIRA_CFG_GAME", "game.cfg", 1);
             loadSettings();
             checkExports(mask);
 #ifdef CHECK_STANDARD_FEX
-            assert(ec() == mask && wow() == (mask & 7));
-            assert(ec({.SupportsAFP=true}) == (mask & 62) && wow({.SupportsAFP=true}) == (mask & 6));
+            assert(ec() == (mask & supported) && wow() == (mask & 7));
+            assert(ec({.SupportsAFP=true}) == (mask & supported & ~1u) && wow({.SupportsAFP=true}) == (mask & 6));
             assert(!ec({}, false) && !wow({}, false) && !wow({.avx=true}));
             Features sve;
             sve.ProcessFeatures.SupportsSVE128 = true;
@@ -146,15 +152,15 @@ int main() {
             endSession();
             unsetenv("MADEIRA_CFG_GAME");
             loadSettings();
-            checkExports(mask ^ 42);
+            checkExports(mask ^ 106);
 #ifdef CHECK_STANDARD_FEX
-            assert(ec() == (mask ^ 42) && wow() == ((mask ^ 42) & 7));
+            assert(ec() == ((mask ^ 106) & supported) && wow() == ((mask ^ 106) & 7));
 #endif
             endSession();
         }
-        puts("PASS 64 FEX option combinations, game overrides, Wine filters and app session cleanup");
+        puts("PASS 128 FEX option combinations, game overrides, Wine filters and app session cleanup");
 #ifdef CHECK_STANDARD_FEX
-        puts("PASS standard ARM64EC and WoW64 feature eligibility");
+        puts("PASS ARM64EC and WoW64 feature eligibility");
 #endif
     }
 }

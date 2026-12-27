@@ -22,6 +22,12 @@ BASE = Path(__file__).resolve().parents[2] / 'Runtime/Base'
 # Local review inputs, never a download or a replacement for the release lock.
 # The two experimental manifests live beside the standard subdirectory.
 STANDARD_SHA256 = 'ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6'
+# Explicit, independent research kits. Do not search other subdirectories
+# for a replacement if the selected manifest or a patch is missing.
+RESEARCH_SHA256 = {
+    'scalar': '4bc5ac134dadffa367aea6ee4e9a2a49658d60d45f779041a1d7ef79c4a766a4',
+    'scalar-rip': '1abb4540946f7cd0e2cb1d23e164bce6bab6e29e7c837f2b515ed512c9c87e42',
+}
 SERIES_SHA256 = '674c283d4e82a92dda8652f50f4e1b5b7f25f42df796abf13f1ecc65cdf1084c'
 # Keep the earlier, independently pinned checkout usable for paired runs.
 PREVIOUS_SERIES_SHA256 = '12c8cbd4b917f55b88b29be381b7bc2b7654cacda1fa8693e1097bf30e07eb46'
@@ -31,16 +37,38 @@ MODULES = {
 }
 
 
+def add_research_options(parser, group):
+    group.add_argument('--research-fex', type=Path, metavar='CHECKOUT',
+                       help='Use a separate local research checkout. Requires --variant.')
+    parser.add_argument('--variant', choices=tuple(RESEARCH_SHA256),
+                        help='Choose the scalar or scalar and RIP-relative load research kit.')
+
+
+def research_kit(parser, args):
+    if (args.research_fex is None) != (args.variant is None):
+        parser.error('--research-fex and --variant must be used together')
+    if args.research_fex is not None:
+        return SourceKit(args.research_fex, research=args.variant)
+    return None
+
+
 class SourceKit:
     """Consume the GLaDiOS 1023 bundle without executing its checkout's build scripts."""
 
-    def __init__(self, checkout, *, standard=False):
+    def __init__(self, checkout, *, standard=False, research=None):
         directory = checkout.resolve() / 'GLaDiOS/1023'
-        self.profile = 'standard' if standard else 'experimental'
-        if standard:
+        if research is not None:
+            if standard or research not in RESEARCH_SHA256:
+                raise ValueError('Select one known FEX research variant')
+            self.profile = 'research-' + research
+            directory = directory / 'research' / research
+            pins = (RESEARCH_SHA256[research],)
+        elif standard:
+            self.profile = 'standard'
             directory = directory / 'standard'
             pins = (STANDARD_SHA256,)
         else:
+            self.profile = 'experimental'
             pins = (SERIES_SHA256, PREVIOUS_SERIES_SHA256)
         raw = self._read(directory / 'series.json', *pins)
         self.series_sha256 = hashlib.sha256(raw).hexdigest()

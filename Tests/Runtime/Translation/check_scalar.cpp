@@ -48,7 +48,7 @@ static uint8_t* guest;
 alignas(16384) static uint8_t stack[1 << 18], output[256][256];
 alignas(16384) static uint32_t input[256][32];
 static uint8_t* boundary;
-static volatile sig_atomic_t retry;
+static volatile sig_atomic_t retry, ripLoadFault;
 extern "C" uint64_t ios_fex_rip_from_hostpc(uint64_t block, uint64_t pc);
 static std::vector<std::pair<void*, size_t>> executable;
 
@@ -72,7 +72,8 @@ static void* mapMemory(void* hint, size_t size, int prot, int flags, int fd, off
 static void guardFault(int signal, siginfo_t* info, void* raw) {
     if (info->si_addr != boundary) _exit(128 + signal);
     auto& machine = *static_cast<ucontext_t*>(raw)->uc_mcontext;
-    if (retry) {
+    if (retry || ripLoadFault) {
+        if (ripLoadFault && machine.__ns.__v[19] != 0x40c00000) _exit(128 + signal);
         // Like the iOS fault bridge, recover the guest RIP from x28 and the host PC.
         auto* frame = reinterpret_cast<const Core::CpuStateFrame*>(machine.__ss.__x[28]);
         const auto pc = arm_thread_state64_get_pc(machine.__ss);
@@ -249,7 +250,8 @@ int main(int argc, char** argv) {
     const bool timed = !strcmp(argv[2], "benchmark");
     if (timed != (it->width != 0)) fail("wrong mode for fixture");
     retry = !strcmp(it->name, "retry");
-    const bool fault = retry || !strcmp(it->name, "guard");
+    ripLoadFault = !strcmp(it->name, "rip-guard");
+    const bool fault = retry || ripLoadFault || !strcmp(it->name, "guard");
     const bool disk = !strcmp(argv[2], "disk");
     const bool record = !strcmp(argv[2], "map");
 #ifndef FEX_GUEST_WINDOW
@@ -281,11 +283,16 @@ int main(int argc, char** argv) {
     }
     if (fault) {
         const auto page = getpagesize();
-        auto* p = static_cast<uint8_t*>(mmap(nullptr, page * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
-        if (p == MAP_FAILED || mprotect(p + page, page, PROT_NONE)) fail("guard page");
-        boundary = p + page;
-        const float two = 2;
-        std::memcpy(boundary - 4, &two, 4);
+        if (ripLoadFault) {
+            boundary = guest + 65536;
+            if (mprotect(boundary, page, PROT_NONE)) fail("RIP-relative guard page");
+        } else {
+            auto* p = static_cast<uint8_t*>(mmap(nullptr, page * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
+            if (p == MAP_FAILED || mprotect(p + page, page, PROT_NONE)) fail("guard page");
+            boundary = p + page;
+            const float two = 2;
+            std::memcpy(boundary - 4, &two, 4);
+        }
         input[0][0] = 0x40800000;
         struct sigaction action {};
         action.sa_sigaction = guardFault;
@@ -302,7 +309,8 @@ int main(int argc, char** argv) {
     Threads::Thread::SetInternalPointers({worker, [] {}});
     Config::Initialize();
 #ifdef FEX_GUEST_WINDOW
-    if (!timed && strcmp(it->name, "wow32") && strcmp(it->name, "registers")) fail("wrong i686 fixture");
+    if (!timed && strcmp(it->name, "wow32") && strcmp(it->name, "registers") &&
+        strncmp(it->name, "wow-lanes-", 10)) fail("wrong i686 fixture");
     Config::Set(Config::CONFIG_IS64BIT_MODE, "0");
     Config::Set(Config::CONFIG_GUEST32BASE, std::to_string(windowBase).c_str());
 #else
@@ -347,6 +355,9 @@ int main(int argc, char** argv) {
     host.FoldLEA = folds && host.ProcessFeatures.Is64BitMode;
 #ifndef FEX_GUEST_WINDOW
     host.FoldBranchMoves = host.FoldSetCC = folds && strcmp(argv[2], "smc");
+#ifdef CHECK_RIP_LOADS
+    host.FoldRIPLoads = folds && strcmp(argv[2], "smc");
+#endif
 #endif
 #endif
     host.CPUMIDRs.resize(8);
