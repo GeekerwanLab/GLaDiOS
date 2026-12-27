@@ -506,6 +506,41 @@ def cloud_launch(replace, section):
     # dismissal can leave every row pointing to the previous cloud notice.
     replace('BCDMenu', '    var cancel: (() -> Void)? = nil',
             '    var cancel: (() -> Void)? = nil\n    var cardID: UUID? = nil')
+    # A cloud choice is still reversible until the host takes closed().
+    # Keep the matching cancel callback even after pick has removed content.
+    replace('BCDMenu', '    private var afterClose: (() -> Void)?',
+            '''    private var afterClose: (() -> Void)?
+    private var cancelCloud: (() -> Void)?
+    var closingCloud: Bool { !isOpen && cancelCloud != nil }''')
+    replace('BCDMenu', '        self.content = content',
+            '''        guard !closingCloud else { return }
+        cancelCloud = content.cardID == nil ? nil : content.cancel
+        self.content = content''')
+    replace('BCDMenu', '        afterClose = content?.cancel',
+            '''        if closingCloud { afterClose = cancelCloud; return }
+        afterClose = content?.cancel''')
+    replace('BCDMenu', '        defer { afterClose = nil }',
+            '        defer { afterClose = nil; cancelCloud = nil }')
+    # A page change can detach the host before its onChange. Cancel a
+    # closing choice, but leave an unanswered notice for the next appearance.
+    replace('BCDMenu', '''                guard model.isOpen else { return }
+                model.dismiss()
+                focus.closeLayer(prefix)''',
+            '''                let closing = model.closingCloud
+                guard model.isOpen || closing else { return }
+                model.dismiss()
+                focus.closeLayer(prefix)
+                if model.closingCloud {
+                    let cancel = model.closed()
+                    if closing { cancel?() }
+                }''')
+    # Check before page and prompt routing. Back must not reopen the notice.
+    replace('BCDLiveFrontEnd', '    private func command(_ name: String) {',
+            '''    private func command(_ name: String) {
+        if systemMenu.closingCloud {
+            if name == "back" { systemMenu.dismiss() }
+            return
+        }''')
     card = 'BCDMenuCard(content: content, prefix: prefix) { model.pick($0) }'
     replace('BCDMenu', card, card + '.id(content.cardID)')
     section('BCDLiveFrontEnd', '            let matches = { library.cloudNotice.map', '        } else if let entry = live.graphicsTip',

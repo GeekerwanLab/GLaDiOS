@@ -25,6 +25,30 @@ struct LogStore {
 
 @main @MainActor
 enum CloudNotices {
+    static func checkDuoClose() {
+        let view = NoticeView(), menu = view.systemMenu
+        var actions: [String] = []
+        let play = BCDMenuItem(id: "anyway", title: "", symbol: "") { actions.append("play") }
+        let ordinary = BCDMenuContent(title: "", items: [play])
+        for keys in ["A", "AA", "AB", "ABA", "ABB", "BA", "BB"] {
+            actions.removeAll()
+            menu.show(BCDMenuContent(title: "", items: [play], cancel: { actions.append("cancel") }, cardID: UUID()))
+            for key in keys {
+                if !menu.isOpen { view.command(key == "A" ? "accept" : "back") }
+                else if key == "A" { menu.pick(play) }
+                else { menu.dismiss() }
+            }
+            menu.show(ordinary) // A prompt update can also race the host.
+            precondition(!menu.isOpen && actions.isEmpty)
+            menu.closed()?()
+            precondition(actions == [keys.contains("B") ? "cancel" : "play"] && menu.closed() == nil)
+        }
+        menu.show(ordinary)
+        menu.pick(play)
+        menu.dismiss()
+        precondition(menu.closed() == nil)
+    }
+
     static func checkRetries() async {
         let view = NoticeView(), steam = SteamOwnedLibrary.shared
         let library = view.library
@@ -111,6 +135,7 @@ enum CloudNotices {
     }
 
     static func main() async {
+        checkDuoClose()
         await checkRetries()
         precondition(exitDetail(0xc0000096).contains("0xC0000096（特权指令异常）"))
         precondition(exitDetail(0xc000001d).contains("0xC000001D（非法指令）"))
