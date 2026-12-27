@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+import Foundation
+
+extension SessionTrial {
+    /// Calibrate against the bytes the real writer emitted, including its
+    /// filename and newline conventions. Vary only an inert comment after that.
+    static func launchLimits() throws {
+        let config = GameProfile(windowsPath: path).url!
+        let base = config.deletingLastPathComponent().deletingLastPathComponent()
+        precondition(MadeiraConfig.gameURL?.deletingLastPathComponent().standardizedFileURL.path
+                     == base.standardizedFileURL.path, "test requires an isolated application support folder")
+        let limit = Int(MADEIRA_CFG_MAX) - 1
+        let observer = NotificationCenter.default.addObserver(forName: DeckPoolLayout.handoff,
+                                                               object: nil, queue: nil) { note in
+            (note.object as? NSMutableDictionary)?["default"] = true
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let cases: [(String?, String, String, Bool, Int?)] = [
+            (nil, "", "\n", false, nil),
+            ("# 仅注释\r\n", "\u{FEFF}", "\r\n", true, nil),
+            ("vram-mb = 3072", "", "", true, nil),
+            ("\u{FEFF}vram-mb = 3072\r\n", "\u{FEFF}", "\r\n", false, nil),
+            (nil, "", "\n", false, 2358720),
+            ("bcd-fx-plan = 956,440,1434,660,2868,1320\nbcd-fx-backend = xess", "", "\n", true, 4115450),
+            (nil, "", "\n", false, 447040),
+            ("vram-mb = 3072", "", "\n", true, 1262560)
+        ]
+        for (launch, bom, ending, stack, app) in cases {
+            var record = entry
+            record.gameConfigText = launch
+            record.steamAppID = app
+            var padding = 0
+            for excess in [-1, 0, 1] {
+                AutoTune.reset(path)
+                let recommended = stack ? "swap-mb = 3072\r\n" : ""
+                let text = bom + recommended + "sched-hints = 0\r\n# 中文配置" + String(repeating: "x", count: padding)
+                    + "\r\nrt-compress-ext = 0" + ending
+                try Data(text.utf8).write(to: config)
+                if stack { AutoTune.save(AutoTuneState(kept: ["swap-mb = 6144"]), path) }
+                let baseline = try session(40, expects: [], record: record, profile: text)
+                var state = try file.change(.toggle, expecting: baseline.revision)
+                if stack {
+                    for _ in 0..<2 { state = try session(46, expects: [.submission], record: record, profile: text) }
+                    precondition(state.kept == [.submission])
+                }
+                let approved = try file.change(.select(state.next!), expecting: state.revision)
+                setenv("MADEIRA_CFG_GAME", config.path, 1)
+                AutoTune.exportLayer(for: record)
+                let ea = app == 1262560
+                DeckTuneLive.checkSteamLaunch(DeckTuneLive.preparationID, dockGame: app, ea: ea)
+                let fits = excess <= 0
+                AutoTune.sessionBegan(record, remember: true, dockWithoutEntry: false)
+                let selected = URL(fileURLWithPath: String(cString: getenv("MADEIRA_CFG_GAME")))
+                let applied = DeckPoolLayout.settings(launch, steamID: app, active: selected, global: nil, dockGame: app)
+                let pairs = try MadeiraConfig.applyGame(applied)
+                if let app {
+                    _ = try DeckPartnerPlan.prepareSession(app: app, ea: ea, launcher: BCDLauncherSpec.eaApp.launcherOnlyConfig,
+                                                           tuned: [], installing: false)
+                }
+                let url = URL(fileURLWithPath: String(cString: getenv("MADEIRA_CFG_GAME")))
+                let bytes = try Data(contentsOf: url).count
+                let original = try Data(contentsOf: config)
+                precondition(original == Data(text.utf8) && bytes <= limit)
+                precondition(pairs["rt-compress-ext"] == "0" && madeira_cfg_int("rt-compress-ext", 1) == 0)
+                precondition(pairs["sched-hints"] == "0" && madeira_cfg_int("sched-hints", 1) == 0)
+                precondition((madeira_cfg_int("async-submit", 0) == 1) == fits)
+                precondition((madeira_cfg_int("quiet-log", 0) == 1) == (stack && fits))
+                precondition((madeira_cfg_int("swap-mb", 0) == 6144) == stack)
+                if app == 2358720 { precondition(madeira_cfg_int("pool", 0) == 280) }
+                if app == 4115450 { precondition(madeira_cfg_int("xess-psv", 0) == 1) }
+                if app == 447040 { precondition(madeira_cfg_int("env.MADEIRA_SMC_HOT_PAGE", 0) == 64) }
+                if ea { precondition(madeira_cfg_int("env.MADEIRA_NFS13_WINDOW", 0) == 1) }
+                if launch?.contains("vram-mb") == true { precondition(madeira_cfg_int("vram-mb", 0) == 3072) }
+                if excess < 0 { padding = limit - bytes }
+                if excess == 0 { precondition(bytes == limit); padding += 1 }
+                let active = try file.load()
+                if fits {
+                    precondition(AutoTune.deckRun?.trial == approved.next && active.inFlight == AutoTune.deckRun?.id)
+                } else {
+                    precondition(AutoTune.deckRun == nil && active == approved)
+                }
+                AutoTune.sessionEnded(AutoTuneSessionEnd(quitRequested: true, presents: 2400, seconds: 90))
+                waitForAnalysis()
+                let after = try file.load()
+                if !fits { precondition(after == approved) }
+            }
+        }
+        AutoTune.reset(path)
+        print("PASS: native config at the byte limit and one over, standalone, merged, Steam pools and partner settings")
+    }
+
+    static func preflight() throws {
+        let base = try session(40, expects: [])
+        _ = try file.change(.toggle, expecting: base.revision)
+        _ = try session(46, expects: [.submission])
+        let win = try session(46, expects: [.submission])
+        defaults.setVolatileDomain([AutoTune.globalKey: true, AutoTuneAsk.key: true], forName: UserDefaults.argumentDomain)
+        defer {
+            defaults.setVolatileDomain([AutoTune.globalKey: true, AutoTuneAsk.key: false], forName: UserDefaults.argumentDomain)
+        }
+        let approved = try file.change(.select(.quiet), expecting: win.revision)
+        precondition(approved.kept == [.submission] && approved.approved == .quiet)
+        let config = GameProfile(windowsPath: path).url!
+        let launch = AutoTune.launchURL!
+        func prepare() -> UUID {
+            setenv("MADEIRA_CFG_GAME", config.path, 1)
+            let layer = AutoTune.exportLayer(for: entry)
+            precondition(layer["quiet-log"] == "1" && layer["async-submit"] == "1")
+            return DeckTuneLive.preparationID!
+        }
+        // Retry even when the cancelled preflight never calls back.
+        let old = prepare()
+        let current = prepare()
+        DeckTuneLive.cancelPreparation(path: path, id: old)
+        DeckTuneLive.cancelPreparation(path: path + ".other", id: current)
+        precondition(DeckTuneLive.preparationID == current && madeira_cfg_int("quiet-log", 0) == 1)
+        DeckTuneLive.cancelPreparation(path: path, id: current)
+        precondition(DeckTuneLive.preparationID == nil && madeira_cfg_int("quiet-log", 0) == 0)
+        let unchanged = try file.load()
+        precondition(unchanged == approved && !AutoTune.analysisPending(path))
+
+        func finishWithoutTrial() {
+            AutoTune.sessionBegan(entry, remember: true, dockWithoutEntry: false)
+            precondition(AutoTune.deckRun == nil && madeira_cfg_int("async-submit", 0) == 0)
+            precondition(madeira_cfg_int("sched-hints", 1) == 0)
+            AutoTune.sessionEnded(AutoTuneSessionEnd(quitRequested: true, presents: 2400, seconds: 90))
+            waitForAnalysis()
+        }
+        let install = prepare()
+        DeckTuneLive.checkSteamLaunch(install, dockGame: 1262560, installing: true)
+        finishWithoutTrial()
+        let skipped = try file.load()
+        precondition(skipped == approved)
+
+        // An unwritable temporary launch file must not arm a ticket.
+        try FileManager.default.removeItem(at: launch)
+        try FileManager.default.createDirectory(at: launch, withIntermediateDirectories: false)
+        setenv("MADEIRA_CFG_GAME", config.path, 1)
+        precondition(AutoTune.exportLayer(for: entry).isEmpty)
+        precondition(DeckTuneLive.preparationID == nil && madeira_cfg_int("sched-hints", 1) == 0)
+        finishWithoutTrial()
+        try FileManager.default.removeItem(at: launch)
+        _ = prepare()
+        try FileManager.default.removeItem(at: launch)
+        finishWithoutTrial()
+        _ = prepare()
+        try Data("async-submit = 1\n".utf8).write(to: launch, options: .atomic)
+        finishWithoutTrial()
+        let failed = try file.load()
+        precondition(failed == approved)
+
+        // An edit while Dock is waiting must win at handoff, including the
+        // native settings actually used by the game.
+        _ = prepare()
+        let changed = try file.change(.toggle, expecting: approved.revision)
+        finishWithoutTrial()
+        let result = try file.load()
+        precondition(result == changed)
+        AutoTune.reset(path)
+        print("PASS: preflight cancellation, stale callbacks, write failure and concurrent edits")
+    }
+}

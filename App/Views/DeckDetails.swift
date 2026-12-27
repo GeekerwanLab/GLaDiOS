@@ -12,6 +12,7 @@ struct DeckDetails: View {
     let options: Bool
     let close: () -> Void
     let configure: () -> Void
+    let tune: () -> Void
     let achievements: (BCDAchievementRoute) -> Void
     let restoreControls: () -> Void
     @EnvironmentObject private var focus: BCDFocus
@@ -233,7 +234,7 @@ struct DeckDetails: View {
         let header=["game.back","game.favorite"].filter(live.contains)
         let buttons=["game.main","game.options"].filter(live.contains)
         var below=live.filter { $0.hasPrefix("game.fix.") || $0.hasPrefix("game.other.") ||
-            ["game.files","game.fonts","game.metalfx","game.achievements","game.organize"].contains($0) }
+            ["game.files","game.fonts","game.metalfx","game.tune","game.achievements","game.organize"].contains($0) }
         if live.contains("game.store") { below.append("game.store") }
         let stacked=buttons.count==2 && (focus.frame(of:buttons[0])?.maxY ?? 0) <= (focus.frame(of:buttons[1])?.minY ?? -1)
         let editions=live.filter { $0.hasPrefix("game.edition.") }
@@ -526,6 +527,12 @@ struct DeckDetails: View {
             }
             if hasFX {
                 shortcut("game.metalfx",symbol:"display.2",title:fxTitle,note:fxSummary) { loadFX(open:true) }
+            }
+            if configured, !model.details.deckMacInstall, let tuning = model.details.tuning {
+                let last = tuning.performance?.latest
+                let summary = last?.sample.map { "上次 · " + $0.rates } ?? "兼容性修复 · 性能探索"
+                shortcut("game.tune",symbol:"speedometer",title:"自动调优",
+                         note:tuning.on ? summary : "本游戏已关闭",run:tune)
             }
             if let issue { Text(verbatim:issue).font(.footnote).foregroundStyle(.orange) }
             if let route=BCDAchievementRoute(game) {

@@ -158,14 +158,20 @@ enum DeckPartnerPlan {
         return extra.isEmpty ? nil : active + "\n" + extra.joined(separator: "\n") + "\n"
     }
 
+    static func launchSettings(app: Int, ea: Bool, active: String, launcher: [String],
+                               tuned: Set<String>, installing: Bool) -> String? {
+        sessionSettings(app: app, ea: ea, active: active, global: MadeiraConfig.all(),
+                        inherited: getenv("MADEIRA_OPTIN_DLLS").map { String(cString: $0) },
+                        launcher: launcher, tuned: tuned, installing: installing,
+                        eaRenderer: getenv("IDECK_EA_RENDERER").map { String(cString: $0) })
+    }
+
     static func prepareSession(app: Int, ea: Bool, launcher: [String], tuned: Set<String>, installing: Bool) throws -> Bool {
         guard ea || app == 447040, let url = MadeiraConfig.gameURL else { return false }
         let path = getenv("MADEIRA_CFG_GAME").map { String(cString: $0) } ?? ""
         let active = path.isEmpty ? "" : try String(contentsOfFile: path, encoding: .utf8)
-        guard let text = sessionSettings(app: app, ea: ea, active: active, global: MadeiraConfig.all(),
-                                        inherited: getenv("MADEIRA_OPTIN_DLLS").map { String(cString: $0) },
-                                        launcher: launcher, tuned: tuned, installing: installing,
-                                        eaRenderer: getenv("IDECK_EA_RENDERER").map { String(cString: $0) })
+        guard let text = launchSettings(app: app, ea: ea, active: active, launcher: launcher,
+                                       tuned: tuned, installing: installing)
         else { return false }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try text.write(to: url, atomically: true, encoding: .utf8)

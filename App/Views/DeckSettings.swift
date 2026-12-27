@@ -26,7 +26,7 @@ extension BCDSettingsSection {
         case .appearance: ("外观与配置","界面配色和保存的配置")
         case .all: ("高级设置","搜索或修改运行环境选项")
         case .developer: ("开发者","Windows 桌面、调试与输入测试")
-        case .logs: ("日志与诊断","检查运行记录并导出日志")
+        case .logs: ("日志与诊断","自动调优、运行记录和日志导出")
         case .feedback: ("反馈","查看反馈与支持渠道")
         case .updates: ("上游更新","查看上游项目发布的版本")
         case .about: ("关于 GLaDiOS","本机版本、安装自检、项目贡献与开源许可")
@@ -49,7 +49,7 @@ extension BCDSettingsSection {
         case .appearance: "颜色 主题 配置文件"
         case .all: "全部设置 环境变量"
         case .developer: "调试 手柄测试"
-        case .logs: "报错 故障 排查 崩溃"
+        case .logs: "报错 故障 排查 崩溃 自动优化 自动调优 性能探索 稳帧 低帧"
         case .feedback: "帮助 问题"
         case .updates: "上游 发布记录 版本"
         case .about: "签名 证书 自检 通知图标 下载通知 许可协议 版本号"

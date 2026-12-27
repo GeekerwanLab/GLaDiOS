@@ -35,6 +35,24 @@ def menus(add):
     options("files",8,"a wait","group.saveplace")
     options("management",9,"a wait","group.library")
     options("recommended",5,"a wait","latest")
+    tune_flags = game + " -DeckFactSample "
+    panel = "a wait down a wait "
+    tune = PANEL + "performance."
+    add("tune-detail","game.tune","a wait",flags=tune_flags+"tuning",end=PANEL+"tuning",portrait=True)
+    add("tune-panel","game.tune",panel,flags=tune_flags+"tuning",end=tune+"enable",portrait=True)
+    add("tune-return","game.tune",panel+"b wait b wait",flags=tune_flags+"tuning",end="game.tune")
+    add("tune-options","game.main","x wait "+"down "*7+"a wait "+"down "*5+panel+"b wait b wait",
+        flags=tune_flags+"tuning",end=PANEL+"tuning")
+    add("tune-enable","game.tune",panel+"a wait down right a down right a wait",
+        flags=tune_flags+"tuningEmpty",end=tune+"source.scene",portrait=True)
+    add("tune-ask","game.tune",panel+"down "*8+"a wait",flags=tune_flags+"tuningAsk",end=tune+"approve")
+    add("tune-pause","game.tune",panel+"down "*7+"a wait a wait",flags=tune_flags+"tuning",end=tune+"hold")
+    add("tune-undo","game.tune",panel+"down "*6+"a wait",flags=tune_flags+"tuning",end=tune+"hold")
+    add("tune-confirm","game.tune",panel+"down down right a wait down a wait",
+        flags=tune_flags+"tuning",end=tune+"goal.speed",portrait=True)
+    add("tune-history","game.tune",panel+"down "*14+"a wait down down a wait down wait",
+        flags=tune_flags+"tuning",end=tune+"compared",portrait=True)
+    add("tune-search","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 自动优化",end="settings.list.logs")
     confirm="x wait "+"down "*10+"a wait"
     add("options-confirm","game.main",confirm,flags=game,end="game.ask.no",portrait=True)
     # Keep values readable on paper and the title visible on the dark confirmation card.
@@ -159,6 +177,21 @@ def check_menu(name,report,ids):
         verify("reset" in targets(PANEL),actions)
     elif name=="options-config":
         verify("game.panel.save" in ids,ids)
+    elif name=="tune-panel":
+        verify({"performance.source.scene","performance.history","performance.share","performance.kept",
+                "performance.options","performance.enable"} <= targets(PANEL), actions)
+    elif name=="tune-enable":
+        verify(report["steps"][-1]["tuning"][:3]==["on","speed","scene"],report["steps"][-1])
+    elif name=="tune-ask":
+        verify(report["steps"][-1]["tuning"][3]=="quiet",report["steps"][-1])
+    elif name=="tune-pause":
+        states=[s["tuning"][4] for s in report["steps"] if s["key"]=="a"]
+        verify(states[-2:]==["held","search"],states)
+    elif name=="tune-undo":
+        verify(report["steps"][-1]["tuning"][-2:]==["held","0"],report["steps"][-1])
+    elif name=="tune-confirm":
+        verify(PANEL+"performance.cancel" in ids and report["steps"][-1]["tuning"][1]=="speed",ids)
+        verify(report["steps"][-1]["tuning"][-1]=="0",report["steps"][-1])
     elif name=="options-remove":
         verify("game.ask.no" in ids and "game.ask.yes" not in ids,ids)
     elif name=="library-row":
