@@ -31,6 +31,7 @@ def menus(add):
     add("organize-return","game.organize","a wait b wait",flags=game,end="game.organize")
     options("input",6,"a wait a wait b wait b wait","folder.input")
     options("compatibility",7,"a wait a wait b wait b wait","folder.compatibility",portrait=True)
+    add("options-tuning-reopen","current","b a wait a",tab="game-wc3-tuning",gap=80)
     options("config",7,"a wait "+"down "*5+"a wait b wait","config")
     options("files",8,"a wait","group.saveplace")
     options("management",9,"a wait","group.library")
@@ -153,6 +154,11 @@ def check_menu(name,report,ids):
         verify(PANEL+"group.aim" in ids and PANEL+"aim-zone" in ids,ids)
     elif name=="options-compatibility":
         verify(PANEL+"group.direct3d" in ids and PANEL+"anisotropy" in ids,ids)
+    elif name=="options-tuning-reopen":
+        # Both pages focus "tuning". Only the wc3 detail offers to write the fix.
+        verify(ids==[PANEL+"tuning"]*6,ids)
+        verify(all(step["active"] for step in report["steps"]),ids)
+        verify({"tuning","write"} <= targets(PANEL) and PANEL+"config" not in actions,actions)
     elif name=="options-files":
         verify({"backup","restore","repair","mods"} <= targets(PANEL),actions)
     elif name=="options-management":

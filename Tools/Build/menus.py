@@ -154,6 +154,19 @@ def integrate(read, files, replace, section):
     # Expose only the two row value types to the Swift adapter.
     for name in ('BCDGameRow', 'BCDGameSection'):
         patch('private struct '+name+': Identifiable {', 'struct '+name+': Identifiable {')
+
+    # The focus handler lives as long as the row ID. Keep its action current
+    # when the switch changes or a temporarily disabled row becomes available.
+    patch('    let row: BCDGameRow\n',
+          '''    let row: BCDGameRow
+    @State private var controllerAction: (() -> Void)?
+''')
+    patch('                .bcdFocusable(row.focusID, cornerRadius: 14) { if row.enabled { row.run() } }',
+          '''                .bcdFocusable(row.focusID, cornerRadius: 14) { controllerAction?() }
+                .onChange(of: [row.toggle, row.enabled], initial: true) {
+                    controllerAction = row.enabled ? row.run : nil
+                }''')
+
     patch('enum BCDGameOptionsPage: Equatable {\n    case main',
           'enum BCDGameOptionsPage: Equatable {\n    case main\n    case folder(DeckGameFolder)')
     patch('    func back(_ details: BCDGameDetails) -> (page: BCDGameOptionsPage, focus: String)? {',
@@ -210,6 +223,11 @@ def integrate(read, files, replace, section):
             return first.map { "game.panel.row."+$0 } ?? "game.panel.close"
         case .folder(let folder):
             return options(details,game:game).contents(folder).first?.focusID ?? "game.panel.back"''')
+    # The link and switch share a focus ID. Finish that handoff before a
+    # quick reversal can reuse a view whose focus registration was replaced.
+    patch('        withAnimation(.easeOut(duration: 0.18)) { options = page }',
+          '''        let tuningLink = (page == .tuning && id == nil) || (options == .tuning && id == "game.panel.row.tuning")
+        withAnimation(tuningLink ? nil : .easeOut(duration: 0.18)) { options = page }''')
     patch('    private static func sections(_ d: BCDGameDetails, game: BCDGame?, model: BCDGamePageModel?,\n'
           '                                 commands: Commands?) -> [BCDGameSection] {',
           '''    private static func options(_ d: BCDGameDetails, game: BCDGame?, model: BCDGamePageModel?,
