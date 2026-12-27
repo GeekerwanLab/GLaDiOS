@@ -3,6 +3,7 @@
 // Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 // One guest instruction crosses a 4 KiB boundary. Change a byte in its
 // immediate, invalidate that byte and check every FEX thread's view.
+#include "Interface/Core/CPUBackend.h"
 #include "Interface/Core/Frontend.h"
 #include "Interface/Core/LookupCache.h"
 #include <FEXCore/Core/SignalDelegator.h>
@@ -74,7 +75,27 @@ struct Handler final : HLE::SyscallHandler {
     }
 };
 
+// Earlier builds exposed a map directly. Test the new emitter's ordered
+// table with nonmonotonic guest PCs sharing the same low 32 bits.
+template<class Code>
+static void checkCompiledEntries(Code code) {
+    if constexpr (requires { code.FindEntry(0); }) {
+        uint8_t host[65] {};
+        CHECK(!code.FindEntry(0));
+        for (uint64_t i = 64; i; --i) code.AddEntry(i << 32, host + i);
+        CHECK(code.EntryPoints.size() == 64);
+        for (uint64_t i = 1; i <= 64; ++i) {
+            const auto pc = i << 32;
+            code.AddEntry(pc, host);
+            CHECK(code.EntryPoints[i - 1].first == pc && code.FindEntry(pc) == host + i);
+            CHECK(!code.FindEntry(pc + 1));
+        }
+        CHECK(!code.FindEntry(0) && code.EntryPoints.size() == 64);
+    }
+}
+
 static void checkDecoder(Thread* thread, Handler& sys) {
+    checkCompiledEntries(CPU::CPUBackend::CompiledCode {});
     using Status = Frontend::Decoder::DecodedBlockStatus;
     auto& d = *thread->FrontendDecoder;
     constexpr size_t start = 4093;
@@ -83,24 +104,29 @@ static void checkDecoder(Thread* thread, Handler& sys) {
     // NOP, JNE back to the entry, MOV EAX,imm32, RET.
     const uint8_t code[] = {0x90, 0x75, 0xfd, 0xb8, 1, 2, 3, 4, 0xc3};
     std::memcpy(p, code, sizeof code);
-    auto decode = [&](bool pause = false) {
+    auto decode = [&](size_t pause = 0) {
         d.SetupDecodeInstructionsAtEntry(thread, pc, 16);
         CHECK(!d.AllocFailed());
-        if (pause) d.DecodeLoop(p, 1);
+        if (pause) {
+            d.DecodeLoop(p, pause);
+            const auto* partial = d.GetDecodedBlockInfo();
+            CHECK(!partial->Blocks.empty() && !partial->TotalInstructionCount);
+            CHECK(std::ranges::is_sorted(partial->EntryPoints) && std::ranges::is_sorted(partial->CodePages));
+        }
         d.DecodeLoop(p);
         auto* info = d.GetDecodedBlockInfo();
         CHECK(!info->Blocks.empty() && info->Blocks[0].Entry == pc);
         d.DelayedDisownBuffer();
         return info;
     };
-    auto* info = decode(true);
+    auto* info = decode(1);
     CHECK(info->Blocks.size() == 2 && info->TotalInstructionCount == 4 && info->CodePages.size() == 2);
     CHECK(info->EntryPoints.size() == 1 && info->EntryPoints.contains(pc));
     // Every JNE has the same target. The final one also falls through
     // to that target. Pausing after the first JNE leaves two pending PCs.
     const uint8_t join[] = {0x75, 4, 0x75, 2, 0x75, 0, 0xc3};
     std::memcpy(p, join, sizeof join);
-    for (bool pause : {false, true}) {
+    for (unsigned pause : {0u, 1u}) {
         const auto* joined = decode(pause);
         CHECK(joined->Blocks.size() == 4 && joined->TotalInstructionCount == 4);
         for (size_t i = 0; i < 4; ++i) CHECK(joined->Blocks[i].Entry == pc + 2*i);
@@ -109,7 +135,7 @@ static void checkDecoder(Thread* thread, Handler& sys) {
     // A new backward edge splits a retained block at the second NOP.
     const uint8_t split[] = {0x90, 0x90, 0x75, 0xfd, 0xc3};
     std::memcpy(p, split, sizeof split);
-    const auto* cut = decode(true);
+    const auto* cut = decode(1);
     CHECK(cut->Blocks.size() == 3 && cut->TotalInstructionCount == 4);
     CHECK(cut->Blocks[1].Entry == pc + 1 && cut->Blocks[1].NumInstructions == 2);
 
@@ -119,6 +145,34 @@ static void checkDecoder(Thread* thread, Handler& sys) {
     const auto* kept = decode();
     CHECK(kept->Blocks.size() == 3 && kept->TotalInstructionCount == 4);
     CHECK(kept->Blocks[1].Entry == pc + 7 && kept->Blocks[2].Entry == pc + 9);
+
+    // Visit the upper CALL first, then jump back into a gap. The second
+    // CALL revisits a page and adds a lower return PC just before pausing.
+    auto branch = [&](int at, uint8_t opcode, int target) {
+        const int32_t delta = target - (at + 5);
+        p[at] = opcode;
+        std::memcpy(p + at + 1, &delta, sizeof delta);
+    };
+    branch(0, 0xe9, 8192);
+    branch(8192, 0xe8, 0);
+    branch(8197, 0xe9, 16);
+    branch(16, 0xe8, 0);
+    p[21] = 0xc3;
+    for (unsigned pause : {0u, 20u}) {
+        const auto* calls = decode(pause);
+        const auto page = pc - start;
+        const std::array entries {pc, pc + 21, pc + 8197};
+        CHECK(calls->Blocks.size() == 5 && calls->TotalInstructionCount == 5);
+        CHECK(std::ranges::equal(calls->CodePages, std::array {page, page + 4096, page + 8192, page + 12288}));
+        CHECK(std::ranges::equal(calls->EntryPoints, entries));
+        for (const auto& block : calls->Blocks)
+            CHECK(block.IsEntryPoint == std::ranges::binary_search(entries, block.Entry));
+    }
+    // Skipping the lower return block must not hide the higher entry.
+    p[21] = p[22] = 0;
+    const auto* skipped = decode(20);
+    CHECK(skipped->Blocks.size() == 4 && skipped->EntryPoints.contains(pc + 21));
+    CHECK(skipped->Blocks.back().Entry == pc + 8197 && skipped->Blocks.back().IsEntryPoint);
     std::memcpy(p, code, sizeof code);
     // A breakpoint must win even with the entire range cached.
     auto& s = thread->CurrentFrame->State;

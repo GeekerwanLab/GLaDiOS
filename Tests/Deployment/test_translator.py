@@ -63,6 +63,21 @@ class TranslationTests(unittest.TestCase):
         }))
         return manifest, diff, source
 
+    def test_previous_series_is_pinned_and_reported(self):
+        manifest, diff, source = self.kit()
+        digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        with patch.object(fex, 'PREVIOUS_SERIES_SHA256', digest):
+            kit = fex.SourceKit(self.root)
+            self.assertEqual(kit.series_sha256, digest)
+            kit.apply(self.root / 'tree', 'arm64ec')
+            self.assertEqual(source.read_bytes(), b'new\n')
+            diff.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                fex.SourceKit(self.root)
+            manifest.write_bytes(manifest.read_bytes() + b' ')
+            with self.assertRaisesRegex(ValueError, 'SHA-256.*series.json'):
+                fex.SourceKit(self.root)
+
     def test_verified_inputs_and_outputs(self):
         manifest, diff, source = self.kit()
         with self.assertRaisesRegex(ValueError, 'SHA-256'):

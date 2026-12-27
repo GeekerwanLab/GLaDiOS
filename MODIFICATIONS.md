@@ -36,3 +36,7 @@ GLaDiOS now indexes anonymous JIT mappings, fetches vector registers on demand d
 ## Optional CPU translator build (2026-12-26 UTC)
 
 GLaDiOS can rebuild the Windows ARM64EC and WoW64 modules from the pinned BCD 0.1.1023 sources. The downstream overlays in the `Yunfei-Geekerwan/GLaDiOS-fex` GLaDiOS 1023 source kit reduce decoder and IR work, isolate corrected guest address metadata, and recycle link storage. Both targets have separately gated scalar, vector and bitfield optimizations. ARM64EC also supports a narrower LEA path, a guarded conditional move transformation and low-byte SETcc simplification. Both modules use guest-address-ordered branch tables and compact repeated page registrations. The default build still uses the verified template modules. See `Docs/CPU转译.md` and `Tests/Runtime/Translation/` for reproduction and rollback.
+
+## Cold compilation follow-up (2026-12-27 UTC)
+
+The optional 1023 translator build accepts two pinned GLaDiOS source manifests. The second adds ordered decoder and entry tables, compact register allocation state and a shorter path for read-only flag operations. It retains the original flag checks and cache layout. The host tests cover both generations, including a compile-only comparison of code, entry points and page registrations. Neither the default template nor the release locks change.

@@ -111,7 +111,7 @@ def main():
         if args.results:
             data = {
                 'pairs': args.pairs,
-                'inputs': {'kit_sha256': translator.SERIES_SHA256, 'bcd_sha256': fetch_inputs.SOURCE_SHA256,
+                'inputs': {'kit_sha256': kit.series_sha256, 'bcd_sha256': fetch_inputs.SOURCE_SHA256,
                            'mingw_sha256': fetch_inputs.MINGW_SHA256},
                 'kernels': json.loads(kernels.read_bytes()),
                 'invalidation': json.loads(cache_ops.read_bytes()),
