@@ -80,11 +80,33 @@ for file in files {
         }
         results[key] = observations.compactMap { $0.topCandidates(1).first?.string }
         if let words = (trace.english ? englishChecks : chineseChecks)[key] {
-            let row=observations.first { observation in
-                guard let text=observation.topCandidates(1).first?.string else {return false}
+            func matches(_ observation: VNRecognizedTextObservation) -> Bool {
+                guard let text=observation.topCandidates(1).first?.string else { return false }
                 return words.allSatisfy { text.contains($0) }
             }
-            let ratio=row.map { sampledContrast($0.boundingBox,in:image,orientation:orientation) } ?? 0
+            var sample = image
+            var row = observations.first(where: matches)
+            // Vision can merge the small Chinese status with the chevron or
+            // misread its first glyph on a tall phone. Read the value column
+            // at native resolution and sample the same pixels Vision saw.
+            if row == nil, !trace.english, key == "options-paper", orientation == .up {
+                let left = image.width / 2
+                let bounds = CGRect(x: left, y: 0, width: image.width - left, height: image.height)
+                if let column = image.cropping(to: bounds) {
+                    let detail = VNRecognizeTextRequest()
+                    detail.recognitionLanguages = ["zh-Hans"]
+                    detail.usesLanguageCorrection = false
+                    detail.recognitionLevel = .accurate
+                    try VNImageRequestHandler(cgImage: column, orientation: .up).perform([detail])
+                    if let match = detail.results?.first(where: matches),
+                       let text = match.topCandidates(1).first?.string {
+                        results[key]?.append(text)
+                        sample = column
+                        row = match
+                    }
+                }
+            }
+            let ratio=row.map { sampledContrast($0.boundingBox,in:sample,orientation:orientation) } ?? 0
             print(key,"sampled contrast",String(format:"%.2f",ratio))
             if ratio<4.5 { failedContrast=true }
         }
