@@ -103,6 +103,9 @@ def menus(add):
         "-BCDEmpty YES","library.scope.type.nativeMac",portrait=True)
     add("library-sort","library.filter","a wait down a "+"down "*4+"a "+"down "*12+"a wait",
         "library",end="deck.filter.sort.title")
+    add("library-installed-only","library.scope.type.pinned",
+        "a wait up a wait "+"down "*5+"a wait "+"down "*10+"wait b wait down down a wait up up a wait",
+        "library","-DeckSearch nomatch12345","deck.filter.sort.recent",portrait=True)
     add("library-search","library.game."+GAME,"y wait b wait","library",end="library.scope.type.all")
     add("library-search-portrait","library.scope.type.installed","a y wait b wait down up","library",
         end="library.scope.type.installed",portrait=True)
@@ -242,6 +245,14 @@ def check_menu(name,report,ids):
         verify("deck.tools.launcher.battlenet" in ids and "library.launcher.install" in ids,ids)
     elif name=="library-sort":
         verify("deck.filter.clear" in ids and "deck.filter.clear" not in actions,ids)
+    elif name=="library-installed-only":
+        waits=[s for s in report["steps"] if s["key"]=="wait"]
+        verify([s["id"] for s in waits]==["library.scope.type.pinned","deck.filter.sort.recent",
+                "deck.filter.installed","deck.filter.clear","library.filter","library.empty","deck.filter.sort.recent"],ids)
+        verify("deck.filter.installed" in actions and "deck.filter.clear" not in actions,actions)
+        visible(report,step=waits[2])
+        visible(report,step=waits[3])
+        visible(report,step=waits[5])
     elif name=="library-mac":
         verify(ids[1]=="library.scope.type.nativeMac" and "game.main" in ids,ids)
         verify(ids[4]==ids[8]=="library.game.steam.620",ids)

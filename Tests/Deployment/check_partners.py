@@ -101,6 +101,7 @@ with tempfile.TemporaryDirectory(prefix="ideck-partners-") as temp:
     types.write_text("""
 import Foundation
 enum ExternalDrives { static let openedRoots: [(name: String, path: String)] = [] }
+enum BCDFormat { static func compactStamp(_ date: Date) -> String { fatalError("Unexpected reset") } }
 """ + part(entry, "struct SteamLaunchOption:", "    /// Entries in Steam's order") + "}\n"
         + part(game, "struct DockGame:", "\n}") + "\n}\n"
         + part(install, "struct SteamInstallRun:", "@MainActor\nenum DockInstallers")
@@ -123,6 +124,7 @@ enum ExternalDrives { static let openedRoots: [(name: String, path: String)] = [
                     core / "DeckMacGame.swift", core / "DeckMacBundle.swift",
                     app / "WineRuntime/BCDWineUpgrade.swift", app / "MadeiraConfig.swift",
                     root / "App/Integration/DeckPartnerPlan.swift",
+                    app / "DockReset.swift", app / "BCDGameSetupRules.swift", app / "BCDGameSetup/BCDRegistryEdit.swift",
                     root / "App/Integration/DeckEAInstallProgress.swift",
                     root / "App/Integration/DeckEAInstallPath.swift",
                     root / "App/Integration/DeckEALoginWindow.swift",

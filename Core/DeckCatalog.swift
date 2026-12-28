@@ -32,18 +32,28 @@ enum DeckOrder: String, CaseIterable, Sendable {
 
 struct DeckQuery: Equatable, Sendable {
     var text = ""
-    var scope: DeckScope = .all
+    var scope: DeckScope = .all {
+        didSet { if !canFilterInstalled { installedOnly = false } }
+    }
     var order: DeckOrder = .recent
     var source: String?
-    var collection: String?
+    var collection: String? {
+        // A deleted folder also leaves this scope without selecting a new chip.
+        didSet { if !canFilterInstalled { installedOnly = false } }
+    }
     var hide32Bit = false
+    var installedOnly = false {
+        didSet { if !canFilterInstalled { installedOnly = false } }
+    }
 
-    var hasFilters: Bool { source != nil || hide32Bit }
+    var canFilterInstalled: Bool { scope == .pinned || (scope == .all && collection != nil) }
+    var hasFilters: Bool { source != nil || hide32Bit || installedOnly }
     var isRestricted: Bool { hasFilters || !text.isEmpty || collection != nil || scope != .all }
 
     mutating func clearFilters() {
         source = nil
         hide32Bit = false
+        installedOnly = false
     }
 
     mutating func select(scope: DeckScope) {
@@ -370,6 +380,7 @@ struct DeckCatalog: Sendable {
             order = sortedIndices(by: query.order)
             needsSort = false
         }
+        let installedOnly = query.scope == .installed || (query.canFilterInstalled && query.installedOnly)
         var hits: [Int] = []
         hits.reserveCapacity(min(maxCount, order.count))
         for i in order {
@@ -378,9 +389,9 @@ struct DeckCatalog: Sendable {
             if let source = query.source, source != row.source { continue }
             if let ids = memberIDs, !ids.contains(row.id) { continue }
             if query.hide32Bit && row.is32Bit { continue }
+            if installedOnly && !row.availability.installed { continue }
             switch query.scope {
-            case .all: break
-            case .installed: if !row.availability.installed { continue }
+            case .all, .installed: break
             case .recentlyPlayed: if row.played == nil { continue }
             case .pinned: if !pinned.contains(row.id) { continue }
             case .nativeMac: if !row.hasMacVersion { continue }

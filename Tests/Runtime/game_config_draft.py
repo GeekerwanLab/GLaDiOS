@@ -146,7 +146,8 @@ check("", ["B", ""], [])
 check("A", [""], [""], rebuild: true)
 check("A", (0..<32).map { String($0) }, ["31"])
 check("A", ["B"], ["B"]) { $0.save() }
-check("A", ["B", "A"], ["A"]) { $0.save() }
+check("A", [], []) { $0.save() }
+check("A", ["B", "A"], []) { $0.save() }
 check("A", ["B"], []) { $0.cancel() }
 
 // Leave synchronously after the last binding write, including an undo to empty.
@@ -222,6 +223,29 @@ for reject in [false, true] {
     let after = try Data(contentsOf: file.url!)
     precondition(view.exits == 1 && m.messages["configError"] == nil)
     precondition(after == bytes && GameProfile.writes == writes)
+}
+
+// A different writer may have changed or removed the file while the editor was open.
+for undo in [false, true] {
+    for replacement in [Data("key = new\n".utf8), nil] {
+        try Data(old.utf8).write(to: file.url!)
+        let m = Model("")
+        m.disk = Live()
+        let view = Editor(m)
+        if undo { view.edit(""); view.edit(old) }
+        if let replacement { try replacement.write(to: file.url!, options: .atomic) }
+        else { try FileManager.default.removeItem(at: file.url!) }
+        let writes = GameProfile.writes
+        view.save()
+        precondition(view.exits == 1 && m.configDraft == nil && m.messages["configError"] == nil)
+        precondition(GameProfile.writes == writes)
+        if let replacement {
+            let stored = try Data(contentsOf: file.url!)
+            precondition(stored == replacement)
+        } else {
+            precondition(!FileManager.default.fileExists(atPath: file.url!.path))
+        }
+    }
 }
 
 // Canonically equivalent spellings are distinct user edits.

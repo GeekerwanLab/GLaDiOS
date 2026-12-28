@@ -369,8 +369,10 @@ def game_config_draft(patch, replace):
             if buttonsOnTop { buttons }''')
     patch('''        model.request(.saveConfig(draft))
         model.configDraft = nil
-        done()''', '''        // An unreadable config also opens as an empty string. Only an edit can request deletion.
-        if model.configDraft == nil && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        done()''', '''        // The file may have changed since opening. Compare bytes so a change in
+        // Unicode spelling still saves, and keep failed drafts eligible for retry.
+        if model.configDraft == nil,
+           draft.utf8.elementsEqual((savedConfig ?? "").utf8) || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             done()
             return
         }

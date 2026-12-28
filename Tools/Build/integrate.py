@@ -40,11 +40,14 @@ section('BCDFrontEnd','/// Tabs across the top','enum BCDTab:', '''struct BCDFro
     var tab: BCDTab = .home
     var focus: BCDFocus? = nil
     var body: some View {
-        if BCDDuoFeatures.active {
-            BCDDuoFrontEnd(store: store, tab: tab, focus: focus)
-        } else {
-            DeckRoot(store: store, initial: tab, suppliedFocus: focus)
+        Group {
+            if BCDDuoFeatures.active {
+                BCDDuoFrontEnd(store: store, tab: tab, focus: focus)
+            } else {
+                DeckRoot(store: store, initial: tab, suppliedFocus: focus)
+            }
         }
+        .deckCollectionAlert(store.deck, from: .library)
     }
 }
 

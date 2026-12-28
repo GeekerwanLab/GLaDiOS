@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DeckLibrary: View {
+    static var installedOnlyTitle: String { deckText("仅看已安装", "Installed Only") }
     static var macNote: String { deckText("包含仅支持 Intel 的游戏。Steam 双平台游戏可在详情页选择 Mac 版或 Windows 版，其他商店仅下载 Windows 版。",
             "Includes Intel-only games. For games on Steam with both versions, select Mac or Windows on the game page. Other stores only download the Windows version.") }
     static var macEmpty: String { deckText("暂未找到提供 Mac 版的游戏", "No games with a Mac version found") }
@@ -203,9 +204,11 @@ struct DeckLibrary: View {
         @Bindable var catalog=hub
         return HStack(spacing:7) {
             if nav.search {
+                if hub.query.canFilterInstalled { filterButton }
                 HStack(spacing:9) {
                     Image(systemName:"magnifyingglass").foregroundStyle(DeckInk.muted).accessibilityHidden(true)
-                    let prompt = m.accessibility ? deckText("搜索游戏", "Search games")
+                    let prompt = m.accessibility || (m.upright && hub.query.canFilterInstalled)
+                        ? deckText("搜索游戏", "Search games")
                         : deckText("搜索中文名、原名或 App ID", "Search by name or App ID")
                     TextField(prompt, text: $catalog.query.text, prompt: Text(verbatim: prompt).foregroundColor(DeckInk.muted))
                         .frame(minHeight:44)
@@ -245,11 +248,15 @@ struct DeckLibrary: View {
         }.padding(.horizontal,m.margin)
         .frame(minHeight:m.compact ? 52 : m.upright ? 64 : 76)
     }
+    private func showFilters() {
+        typing=false
+        filtering=true
+    }
     private var filterButton: some View {
-        Button { filtering=true } label: {
+        Button(action:showFilters) {
             HStack(spacing:6) {
                 Image(systemName:"line.3.horizontal.decrease").font(.system(size:19,weight:.medium))
-                if !m.narrow && !m.compact {
+                if !nav.search && !m.narrow && !m.compact {
                     Text(deckText("筛选与排序 · \(hub.query.order.title)", "Filter & Sort · \(hub.query.order.title)")).font(.subheadline.weight(.medium))
                 }
             }
@@ -262,9 +269,11 @@ struct DeckLibrary: View {
             }
         }
         .buttonStyle(DeckPress())
-        .bcdFocusable("library.filter",cornerRadius:22) { filtering=true }
+        .bcdFocusable("library.filter",cornerRadius:22,action:showFilters)
         .accessibilityLabel(deckText("筛选与排序", "Filter & Sort"))
-        .accessibilityValue(Text(verbatim:(hub.query.hasFilters ? deckText("已筛选，", "Filtered, ") : "")+hub.query.order.title))
+        .accessibilityValue(Text(verbatim:hub.query.installedOnly
+            ? deckText("仅看已安装，按\(hub.query.order.title)排序", "Installed only, sorted by \(hub.query.order.title)")
+            : (hub.query.hasFilters ? deckText("已筛选，", "Filtered, ") : "")+hub.query.order.title))
     }
     private struct Command:Identifiable {
         let id:String
@@ -314,7 +323,7 @@ struct DeckLibrary: View {
             items.append(.init("remove",deckText("移除合集", "Remove Collection"),"trash") {
                 menu?.confirm(.init(title:deckText("移除合集「\(collection.name)」？", "Remove “\(collection.name)”?"),message:deckText("游戏和存档都会保留。", "Your games and saves will be kept."),
                                     confirm:deckText("移除合集", "Remove Collection"),destructive:true,defaultCancel:true)) {
-                    hub.changeCollections { $0.remove(collection.id) }
+                    hub.changeCollections(expecting: collection) { $0.remove(collection.id) }
                 }
             })
         }
@@ -421,7 +430,11 @@ struct DeckLibrary: View {
     }
     private var blank: some View {
         VStack(spacing:18) {
-            if hub.query.scope == .nativeMac && hub.query.text.isEmpty && !hub.query.hasFilters {
+            if hub.query.installedOnly {
+                DeckBlank(title:deckText("没有匹配的已安装游戏", "No matching installed games"),
+                          note:deckText("关闭后会保留搜索词和其他筛选条件。", "Your search and other filters will stay in place."),
+                          symbol:"line.3.horizontal.decrease")
+            } else if hub.query.scope == .nativeMac && hub.query.text.isEmpty && !hub.query.hasFilters {
                 DeckBlank(title:Self.macEmpty,note:deckText("登录商店账号后，下拉刷新游戏库以更新平台信息。", "Sign in to your store account, then pull down to refresh platform information."),symbol:"desktopcomputer")
             } else {
                 DeckBlank(title:hub.query.text.isEmpty ? deckText("这里还没有游戏", "No games yet") : deckText("没有匹配的游戏", "No matching games"),
@@ -429,8 +442,16 @@ struct DeckLibrary: View {
                           symbol:"rectangle.stack")
             }
             if hub.query.isRestricted {
-                DeckAction(name:deckText("查看全部游戏", "See All Games"),symbol:"books.vertical",tone:.subdued) { nav.library(hub) }
-                    .bcdFocusable("library.empty") { nav.library(hub) }
+                let installedOnly = hub.query.installedOnly
+                // The same control can stay mounted while the filter changes.
+                let clear = {
+                    guard hub.results.isEmpty else { return }
+                    if hub.query.installedOnly { hub.query.installedOnly = false }
+                    else { nav.library(hub) }
+                }
+                DeckAction(name:installedOnly ? deckText("取消「仅看已安装」", "Turn Off Installed Only") : deckText("查看全部游戏", "See All Games"),
+                           symbol:installedOnly ? "xmark.circle" : "books.vertical",tone:.subdued,action:clear)
+                    .bcdFocusable("library.empty",action:clear)
             } else {
                 DeckAction(name:deckText("导入本地游戏", "Import Local Game"),symbol:"folder.badge.plus") { store.actions?.addGameFromFiles() }
                     .bcdFocusable("library.empty") { store.actions?.addGameFromFiles() }
