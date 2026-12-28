@@ -165,6 +165,16 @@ def integrate(read, files, replace, section):
     replace(start, 'Text(info.step.word)', 'Text(info.stepTitle ?? (info.canRestartInstall ? "请重开 GLaDiOS" : info.step.word))')
     replace(start, 'let any = info.canClose ||',
             'let any = info.preparationButton != nil || info.canRestartInstall || info.canClose ||')
+    replace(start, '        BCDLogLines(lines: info.logLines, size: 9)',
+            """        Group {
+            if info.logLines.isEmpty {
+                Text(verbatim: deckText("暂无日志", "No log entries yet."))
+                    .font(.footnote).foregroundStyle(DeckInk.muted)
+            } else {
+                BCDLogLines(lines: info.logLines, size: 9)
+            }
+        }""")
+    replace(start, '.accessibilityLabel("Live log")', '.accessibilityLabel(Text(verbatim: deckText("实时日志", "Live log")))')
     replace(start, '            pill(info.logShown ? "Hide log" : "Live log", "text.alignleft", on: info.logShown) { act(.toggleLog) }',
             """            pill(info.logShown ? deckText("隐藏日志", "Hide log") : deckText("实时日志", "Live log"),
                  "text.alignleft", on: info.logShown) { act(.toggleLog) }

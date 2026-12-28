@@ -11,6 +11,8 @@ import XCTest
         app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
                                "-BCDOrientation", portrait ? "portrait" : "landscape",
                                "-DeckMacSample", scenario, "-DeckNoPad", scenario == "hud" ? "NO" : "YES"]
+        // A guest does not inherit the presentation of the library window.
+        app.launchArguments += ["-bcd.interface.arcade.dark", "NO"]
         app.launch()
         XCUIDevice.shared.orientation = portrait ? .portrait : .landscapeLeft
     }
@@ -117,6 +119,7 @@ import XCTest
         XCTAssertTrue(back.isHittable && hide.isHittable)
         XCTAssertFalse(back.frame.intersects(hide.frame))
         XCTAssertTrue(app.frame.contains(back.frame))
+        XCTAssertTrue(app.staticTexts["No log entries yet."].waitForExistence(timeout: 3))
         snapshot("failureLogEN")
         back.tap()
         returned()
@@ -152,6 +155,9 @@ import XCTest
         tap("menu.back")
         tap("menu.close")
         guest()
+        let hud = app.descendants(matching: .any)["mac.hud"].firstMatch
+        XCTAssertTrue(hud.waitForExistence(timeout: 4))
+        XCTAssertTrue(hud.label.contains("Cool"), hud.label)
         snapshot("hudEN")
     }
 

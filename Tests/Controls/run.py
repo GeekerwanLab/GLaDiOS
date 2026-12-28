@@ -119,4 +119,4 @@ if __name__ == "__main__":
         subprocess.run(["xcodebuild", "-quiet", "-project", path, "-scheme", "ControlProbe",
                         "-destination", "platform=iOS Simulator,id=" + args.device, "-derivedDataPath", directory / "Build",
                         "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never", "test"],
-                       check=True, timeout=360)
+                       check=True, timeout=540 if args.mac_preview else 360)

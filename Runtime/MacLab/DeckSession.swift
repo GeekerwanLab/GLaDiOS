@@ -532,6 +532,10 @@ private struct DeckMacControls: View {
             #endif
         }
         .onChange(of: model.serviceNote) { _, _ in acknowledged = nil }
+        // This host is a child of the desktop window and does not inherit
+        // the Windows session's dark presentation. HUD and log plates are
+        // dark even when Settings and the presenting library are light.
+        .deckDarkPresentation()
         .environment(\.locale, DeckLanguage.current.locale)
         .environment(\.layoutDirection, .leftToRight)
     }

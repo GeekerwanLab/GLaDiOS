@@ -43,7 +43,7 @@ import UIKit
         previous = scene.keyWindow
         previous?.endEditing(true)
         cover = UIWindow(windowScene: scene)
-        cover.backgroundColor = .black
+        cover.backgroundColor = UIColor(DeckInk.base)
         var info = BCDStartingInfo(game: game)
         info.steps = Self.steps(connecting: connecting)
         info.stepTitle = deckText("正在准备 Mac 版", "Preparing the Mac Version")
@@ -51,7 +51,7 @@ import UIKit
                             "Tap Menu or press Back + Start. If the bar is hidden, hold two fingers at the top for half a second.")
         feed = BCDStartingFeed(info)
         let host = UIHostingController(rootView: DeckMacLaunchView(feed: feed) { [weak self] in self?.act($0) })
-        host.view.backgroundColor = .black
+        host.view.backgroundColor = UIColor(DeckInk.base)
         cover.rootViewController = host
         // Keep the real presentation owner key while the detail sheet
         // dismisses, so BCDLiveStore.settled still checks the right window.
@@ -253,7 +253,7 @@ import UIKit
             label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 0
             label.textAlignment = .center
-            label.textColor = .white
+            label.textColor = UIColor(DeckInk.shell)
             label.translatesAutoresizingMaskIntoConstraints = false
             panel.addSubview(label)
             let safe = panel.safeAreaLayoutGuide
@@ -300,6 +300,6 @@ private struct DeckMacLaunchView: View {
         }
         .ignoresSafeArea()
         .environment(\.locale, DeckLanguage.current.locale)
-        .preferredColorScheme(.dark)
+        .deckDarkPresentation()
     }
 }
