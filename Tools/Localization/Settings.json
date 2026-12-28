@@ -507,8 +507,7 @@
   "\"its signature is not BCD's\"": "\"签名与上游发行方不符\""
  },
  "Library": {
-  "\"BCD has recommended settings for \\(name). The Windows desktop does not use them. \"": "\"「\\(name)」有推荐设置。Windows 桌面不会使用这些设置。\"",
-  "\"Reset to Recommended after updating BCD.\"": "\"更新 GLaDiOS 后，请选择「恢复推荐设置」。\""
+  "\"BCD has recommended settings for \\(name). The Windows desktop does not use them. \"": "\"「\\(name)」有推荐设置。Windows 桌面不会使用这些设置。\""
  },
  "SavesAndShortcuts": {
   "\"This zip file is too big for BCD to read.\"": "\"压缩文件过大，无法读取。\""

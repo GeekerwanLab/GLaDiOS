@@ -4,10 +4,14 @@
 import argparse
 import os
 from pathlib import Path
+import plistlib
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/"Tools/Build"))
+from locale_resources import compile_locale
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -27,10 +31,18 @@ def main():
         end=hub.index("// MARK: - Input from GameController",start)
         controls=root/"Controls.swift"
         controls.write_text("import Foundation\n"+hub[start:end])
+        # Run the assembled exit messages through the same table as the app.
+        library=(b/"Library.swift").read_text()
+        start=library.index("enum ExitWords {")
+        words=root/"ExitWords.swift"
+        words.write_text("import Foundation\n"+library[start:library.index("\n}",start)+2])
+        (root/"Info.plist").write_bytes(plistlib.dumps({}))
+        compile_locale(root,preview=True)
         binary=root/"Check"
         subprocess.run(["xcrun","swiftc","-swift-version","5","-parse-as-library",
             *(b/("BCD"+file+".swift") for file in ("ReadinessCore","GraphicsScan","ThemeCore","BackgroundCPU","PadAuto")),
-            part,controls,ROOT/"Tests/Runtime/DisplayChecks.swift","-o",binary],check=True)
+            part,controls,words,ROOT/"Runtime/Base/LocalChinese/ChineseInterface.swift",
+            ROOT/"Tests/Runtime/DisplayChecks.swift","-o",binary],check=True)
         for zone in ("Asia/Shanghai","America/Los_Angeles","Pacific/Auckland"):
             subprocess.run([binary,b/"BCDThemes.json"],env=dict(os.environ,TZ=zone),check=True)
 
