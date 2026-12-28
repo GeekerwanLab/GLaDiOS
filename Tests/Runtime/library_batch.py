@@ -97,9 +97,17 @@ session += """
     var model: LibraryModel { self }
     var current: UUID?, menuSource: Menu?, hud = Menu(), desktopHome = false, deckTool: Int?
     var savedControls = [Control](), savedLayout: String?, deckBar = Menu()
-    var fpsMode = 1, displayMode = DisplayMode.fit, performance = false, overlayFields = [String]()
+    var fpsMode = 1, sessionMessage = "", performance = false, overlayFields = [String]()
+    enum MetalBackedView { static func refreshDisplayMode(reason: String) {} }
+""" + span("Library", "    @Published var displayMode =", "    @Published var error:").replace("@Published ", "") + """
+    func startMenu(_ entry: LibraryEntry) {
+        current = entry.id
+        displayMode = entry.displayMode
+""" + span("Library", "        fpsMode = entry.fpsMode;", "        opacity = min(max(entry.controlOpacity") + """
+    }
     var opacity = 1.0, controllerMode: String?, controllerBinds = [String: Int](), padMouseVertical = 1.0
 """ + extract("func setFPS(_ mode:") + extract("func saveCurrentProfile()")
+session += "".join(line + "\n" for line in library.splitlines() if line.startswith(("    private var savedMenu", "    func menuPicked")))
 source = """
 import Foundation
 struct Menu { var menu: Int?, override: Bool?; func dispose() {} }
@@ -133,6 +141,7 @@ struct LibraryEntry: Codable, Equatable {
     var bits: Int?
     var steamMetadataInstall: String?
     var metadataRevision: Int?
+""" + span("Library", "    var displayMode: DisplayMode {", "\n") + """
     var windowsPath: String { relativePath }
     var desktop: Bool?
     var config: String?
@@ -773,6 +782,72 @@ struct LogStore {
                           && saved.first?.iDeckStandardEdits == nil)
                     try FileManager.default.removeItem(at: companion)
                 }
+            }
+        }
+        BCDDuoFeatures.active = false
+
+        // The running session still shows its launch settings when a companion
+        // makes a new recommendation applicable. The next save can be game exit.
+        for duo in [false, true] {
+            BCDDuoFeatures.active = duo
+            for edit in ["none", "fps", "scale", "again", "back", "refused", "launch", "launchRetry",
+                         "sameFPS", "sameScale", "scaleBack", "both", "reverse", "model"] {
+                entries = []
+                prefs.values = [:]
+                profile.text = ""
+                let item = LibraryEntry(title: edit, relativePath: "Switch.exe")
+                var accepted = scan([item]) == 1
+                var launching = item
+                if edit == "launchRetry" {
+                    try Data().write(to: companion)
+                    fail = true; error = nil; publications = 0
+                    GameRecommendations.prepare(&launching)
+                    save(launching)
+                    let denied = try disk()
+                    accepted = accepted && error != nil && denied == [item] && entries == denied && publications == 0
+                    fail = false; error = nil
+                }
+                startMenu(launching)
+                if edit == "launch" { try Data().write(to: companion); save(item) }
+                close()
+                if !edit.hasPrefix("launch") { try Data().write(to: companion) }
+                // FPS saves immediately. Scaling alone waits until close.
+                let keptFPS = ["sameFPS", "both", "reverse"].contains(edit)
+                let keptScale = ["sameScale", "scaleBack", "both", "reverse"].contains(edit)
+                if edit == "model" { displayMode = .fill; displayMode = .fit; fpsMode = 4; fpsMode = 1 }
+                if edit == "reverse" { choose("fps", "1") }
+                if edit == "scale" || edit == "scaleBack" { choose("scale", "fill") }
+                if keptScale { choose("scale", "fit") }
+                if keptFPS && edit != "reverse" { choose("fps", "1") }
+                if edit == "fps" { choose("fps", "4") }
+                close()
+                let first = try disk()
+                let firstFPS = keptFPS ? 1 : (edit == "fps" ? 4 : 3)
+                let firstScale = keptScale ? "fit" : (edit == "scale" ? "fill" : "stretch")
+                accepted = accepted && first == entries && first.first?.fpsMode == firstFPS
+                    && first.first?.display == firstScale
+                if edit == "refused" {
+                    fail = true; error = nil; writes = 0; publications = 0
+                    choose("fps", "4")
+                    let denied = try disk()
+                    accepted = accepted && denied == first && error != nil && writes == 1 && publications == 0
+                    fail = false; error = nil; close()
+                }
+                if edit == "back" { choose("scale", "fill"); choose("fps", "4") }
+                let explicit = edit == "again" || edit == "back"
+                if explicit { choose("scale", "fit"); choose("fps", "1") }
+                writes = 0; publications = 0
+                saveCurrentProfile()
+                let saved = try disk()
+                let stable = writes == (duo ? 1 : 0) && publications == writes && entries == saved
+                try reopen()
+                let fps = explicit ? 1 : (edit == "refused" ? 4 : firstFPS)
+                let scale = explicit ? "fit" : firstScale
+                check("live menu \(edit) duo=\(duo)", accepted && stable && entries == saved
+                      && saved.first?.fpsMode == fps && saved.first?.display == scale
+                      && saved.first?.fastSync == first.first?.fastSync
+                      && saved.first?.iDeckStandardEdits == nil && profile.text == rule.fileText)
+                try FileManager.default.removeItem(at: companion)
             }
         }
         BCDDuoFeatures.active = false

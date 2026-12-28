@@ -485,20 +485,50 @@ def integrate(read, files, replace, section):
         if let id = current, let i = next.firstIndex(where: { $0.id == id }) {
             var entry = next[i]''')
     replace('Library', '\n            save(entry)\n        }\n    }', '''
-            // Duo Home also uses entries notifications to refresh Auto-tune badges.
-            guard !readOnly, !BCDDuoFeatures.active else { save(entry); return }
+            guard !readOnly else { save(entry); return }
             entry.trackStandardEdits(from: next[i])
             GameRecommendations.prepare(&entry, new: false)
+            // A tap can keep the value already on disk. Honour it for this save
+            // without marking a default as edited for a future recommendation.
+            if savedMenuFPS == nil { entry.fpsMode = fpsMode }
+            if savedMenuScale == nil && sessionTools { entry.display = displayMode.rawValue }
+            // Duo Home also uses entries notifications to refresh Auto-tune badges.
             // A player can clear and re-enter a custom label using a different Unicode spelling.
-            if entry == next[i], zip(entry.controls ?? [], next[i].controls ?? []).allSatisfy({
+            if BCDDuoFeatures.active || entry != next[i] || !zip(entry.controls ?? [], next[i].controls ?? []).allSatisfy({
                 ($0.face?.text ?? "").utf8.elementsEqual(($1.face?.text ?? "").utf8)
-            }) { return }
-            next[i] = entry
-            persist(next)
+            }) {
+                next[i] = entry
+                guard persist(next) else { return }
+            }
+            savedMenuFPS = fpsMode
+            savedMenuScale = displayMode
         }
     }''')
     replace('Library', '            entry.touchControls = controls.visible\n',
             '            entry.touchControls = controls.visible\n            entry.deckPlayBar = deckBar.override\n')
+    # A local recommendation can become applicable after launch. An unrelated menu
+    # save must not copy this session's old cap or scaling back over the current row.
+    anchor = '    private var savedControls: [TouchControl] = []'
+    replace('Library', anchor, '''    // nil means the player explicitly chose the setting since the last save.
+    private var savedMenuFPS: Int? = 1
+    private var savedMenuScale: DisplayMode? = .fit
+    func menuPickedFPS() { savedMenuFPS = nil }
+    func menuPickedScale() { savedMenuScale = nil }
+''' + anchor)
+    anchor = '        opacity = min(max(entry.controlOpacity ?? 0.7, 0.15), 1)'
+    replace('Library', anchor, '''        // Play may already have prepared new fields but failed to write the library.
+        let stored = entries.first { $0.id == entry.id } ?? entry
+        savedMenuFPS = stored.fpsMode
+        savedMenuScale = stored.displayMode
+''' + anchor)
+    replace(live, 'model.setFPS(mode)', 'model.menuPickedFPS(); model.setFPS(mode)')
+    replace(live, 'model.displayMode = mode', 'model.menuPickedScale(); model.displayMode = mode')
+    replace('Library', 'entry.selectFPS(fpsMode)', 'if savedMenuFPS != fpsMode { entry.selectFPS(fpsMode) }')
+    replace('Library', 'if MadeiraConfig.flag("MADEIRA_SESSION_TOOLS") { entry.display = displayMode.rawValue }',
+            '''let sessionTools = MadeiraConfig.flag("MADEIRA_SESSION_TOOLS")
+            if sessionTools, savedMenuScale != displayMode || (entry.display == nil && displayMode == .fit) {
+                entry.display = displayMode.rawValue
+            }''')
     replace('Library', '        controls.deckBarRect = .zero',
             '        menuButtonRect = .zero\n        controls.deckBarRect = .zero')
     page = 'BCDGamePageLive'
