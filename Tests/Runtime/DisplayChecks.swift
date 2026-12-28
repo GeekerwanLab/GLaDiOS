@@ -64,6 +64,15 @@ import Foundation
         expect(BCDFormat.dayWord(instant,now:instant.addingTimeInterval(86400))=="昨天","Yesterday")
         expect(BCDFormat.fileStamp(instant).range(of:#"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$"#,options:.regularExpression) != nil,"Filename changed")
 
+        let item = BCDWorkshopListing(id: 1, title: "Map 2", bytes: 48_000_000)
+        let keep = BCDWorkshop.question(.unsubscribeKeep, item)
+        let remove = BCDWorkshop.question(.unsubscribeAndRemove, item)
+        let unsubscribe = "「\(item.title)」将从 Steam 账户的订阅中移除，电脑上也会取消订阅。"
+        expect(keep?.message == unsubscribe + "相关文件将保留在本机。" && keep?.destructive == false,
+               "Workshop unsubscribe keeping files")
+        expect(remove?.message == unsubscribe + "GLaDiOS 会删除这台设备上的相关文件。" && remove?.destructive == true,
+               "Workshop unsubscribe removing files")
+
         for (program, window, target) in [(452, 448, 512), (419, 128, 448)] {
             let warning = ExitWords.windowTooSmall(programMiB: program, windowMB: window) ?? ""
             let english = "The game quit with Windows error 0xC0000018 (conflicting addresses). The game's program is \(program) MB "
