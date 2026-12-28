@@ -37,6 +37,8 @@ struct DeckTransfers: View {
     @Environment(DeckNavigation.self) private var nav
     @Environment(DeckHub.self) private var hub
     @Environment(\.deck) private var m
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var meter = DeckBandwidth()
 
@@ -66,6 +68,7 @@ struct DeckTransfers: View {
                         }.padding(.vertical,m.compact ? 6 : 23)
                     }
                     if !store.finishedToday.isEmpty {
+                        let dates = DeckDateLabels.interface(fallback: locale)
                         DeckHeading(text:"今天完成",count:store.finishedToday.count)
                         ForEach(store.finishedToday) { job in
                             HStack {
@@ -73,7 +76,7 @@ struct DeckTransfers: View {
                                 Text(verbatim:job.title).lineLimit(1)
                                 Spacer()
                                 Text(verbatim:BCDFormat.bytes(job.bytes)).foregroundStyle(DeckInk.muted)
-                                Text(job.finished,style:.time).foregroundStyle(DeckInk.muted)
+                                Text(verbatim:dates.finished(job.finished, in: timeZone)).foregroundStyle(DeckInk.muted)
                             }.font(.subheadline)
                         }
                     }

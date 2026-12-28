@@ -112,8 +112,9 @@ extension DeckTuneSearch {
         if let fex, let winner = fex.winner {
             lines += ["", "手选实验" + (enabled ? "" : "（当前未启用）"), fex.option.line, winner.rates]
         }
+        let dates = DeckDateLabels.interface()
         for event in records.reversed() {
-            let time = event.date.formatted(date: .numeric, time: .standard)
+            let time = dates.tune(event.date, seconds: true)
             lines += ["", "\(time) · \(event.api.rawValue) · 目标 \(event.resolution) · \(event.goal.title)",
                       "\(event.title) · \(event.result.title)", event.reason]
             lines += event.lines
