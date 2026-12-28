@@ -180,10 +180,19 @@ def integrate(replace, section, read):
         scanner.deckReceipts = receipts""")
     replace("AutoTuneCore", """        while let data = try? handle.read(upToCount: chunk), !data.isEmpty {
             scanner.feed(data)
-        }""", """        do {
-            while let data = try handle.read(upToCount: chunk), !data.isEmpty {
-                scanner.feed(data)
-            }
+        }""", """        // Release temporary Foundation objects after each chunk even on
+        // utility queues whose outer pool spans the whole scan.
+        func readChunk() throws -> Bool {
+            guard let data = try handle.read(upToCount: chunk), !data.isEmpty else { return false }
+            scanner.feed(data)
+            return true
+        }
+        do {
+            #if canImport(ObjectiveC)
+            while try autoreleasepool(invoking: readChunk) {}
+            #else
+            while try readChunk() {}
+            #endif
         } catch { return nil }""")
     replace("AutoTuneCore", "if !evidenced[i] && evidence.count < 24 {",
             "if !evidenced[i] && evidence.count < 24 && !deckReceipts.contains(i) {")

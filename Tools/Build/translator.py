@@ -225,16 +225,27 @@ class DefaultBuild:
 
     def check_commands(self, build, kind):
         selected = set()
-        expected = ['-fprofile-instr-use=' + str(build / 'cold.profdata'),
-                    '-Werror=profile-instr-out-of-date', '-Werror=profile-instr-unprofiled']
+        # CMake can spell the same macOS scratch tree /tmp or /private/tmp.
+        # Allow only the system aliases, keeping every path below them exact.
+        roots = [build]
+        if sys.platform == 'darwin':
+            for short in (Path('/tmp'), Path('/var')):
+                private = Path('/private') / short.name
+                if build.is_relative_to(private) and short.resolve() == private:
+                    roots.append(short / build.relative_to(private))
+        sources = {str(root.parent / 'FEX/FEXCore/Source/Interface' / name): name
+                   for root in roots for name in self.sources}
+        expected = [['-fprofile-instr-use=' + str(root / 'cold.profdata'),
+                     '-Werror=profile-instr-out-of-date', '-Werror=profile-instr-unprofiled']
+                    for root in roots]
         for row in check_apple_tune(build, kind, count=60):
             args = shlex.split(row['command'])
             flags = [flag for flag in args if flag.startswith(('-fprofile-', '-fcs-profile-', '-Werror=profile-instr-'))]
             if not flags:
                 continue
-            source = Path(row['file']).relative_to(build.parent / 'FEX/FEXCore/Source/Interface').as_posix()
+            source = sources.get(row['file'])
             if ('FEXCore_object.dir' not in Path(row['output']).parts or source in selected
-                    or source not in self.sources or flags != expected):
+                    or source is None or flags not in expected):
                 raise ValueError(f'Unexpected FEX profile options for {kind}: {source}')
             selected.add(source)
         if selected != self.sources:
@@ -298,10 +309,10 @@ def check_apple_tune(build, kind, *, count=57):
     return commands
 
 
-def stage(work, app, cache, kit):
+def stage(work, app, cache, kit, *, secondary=False):
     # This is a separate rebuild of the two Windows PEs. Never replace any
     # component of the locked engine cache or touch the verified IPA on disk.
-    folder = work / 'translators'
+    folder = work / ('rdr2-translators' if secondary else 'translators')
     folder.mkdir()
     tools = host_tools(cache, folder)
     mingw = work / fetch_inputs.MINGW_DIR / 'bin'

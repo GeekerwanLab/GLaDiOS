@@ -33,9 +33,13 @@ bridge = bridge_file.read_text()
 end = bridge[bridge.index('static void wine_session_end(void)\n{'):]
 end = end[:end.index('\n}')]
 # Exercise the restored cleanup in the part of session_end that owns these settings.
-assert end.index('g_session_end_claim') < end.index('unsetenv("MADEIRA_FEX_HOST_INHERIT");')
+setting_reset = 'unsetenv("MADEIRA_FEX_HOST_INHERIT");'
+assert end.index('g_session_end_claim') < end.index(setting_reset)
+assert end.count(setting_reset) == 1
 clear = end[end.index('unsetenv("FEX_X87REDUCEDPRECISION");'):end.index('unsetenv("MADEIRA_DINPUT_PAD");')]
-assert clear.count('unsetenv("MADEIRA_FEX_HOST_INHERIT");') == 1
+# Older service-only trees have no secondary translator to clear.
+secondary = '#include "DeckRDRTranslator.h"' in bridge
+assert end.count('deck_rdr2_translator_reset();') == int(secondary)
 
 code = r'''
 #include <assert.h>
@@ -67,7 +71,8 @@ static char *host_value(const char *name)
 #define dprintf(fd, format, mode, bits) (logged = (bits))
 '''
 code += r'''
-static unsigned int cleared;
+static unsigned int cleared, translator_resets;
+#define deck_rdr2_translator_reset() (++translator_resets)
 static void fixture_unset(const char *name)
 {
     if (!strcmp(name, "MADEIRA_FEX_HOST_INHERIT")) { cleared++; setting = NULL; }
@@ -119,6 +124,7 @@ int main(void)
     test(SCM,SVC,"0",0,BASE,NULL,0);
     end_settings();
     assert(cleared == 1 && setting == NULL);
+    assert(translator_resets == EXPECTED_RESETS);
     test(SCM,SVC,setting,3,BASE,BASE CORES PROBE,3);
     {
         WCHAR p[128], c[128], env[32];
@@ -189,6 +195,6 @@ int main(void)
 with tempfile.TemporaryDirectory() as work:
     exe = Path(work) / 'check-service-env'
     subprocess.run(['xcrun', '--sdk', 'macosx', 'clang', '-std=c11', '-Wall', '-Wextra', '-Werror',
-                    '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-x', 'c', '-', '-o', exe],
+                    '-DEXPECTED_RESETS=' + str(int(secondary)), '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-x', 'c', '-', '-o', exe],
                    input=code, text=True, check=True)
     subprocess.run([exe], check=True)
