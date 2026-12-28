@@ -155,6 +155,34 @@ def integrate(read, files, replace, section):
     for name in ('BCDGameRow', 'BCDGameSection'):
         patch('private struct '+name+': Identifiable {', 'struct '+name+': Identifiable {')
 
+    # request reloads the live settings synchronously. Keep the editor's draft
+    # when a local text edit did not reach the library. Previews opt out.
+    expected = '    func expectedTextValue(_ setting: String, value: String, for game: BCDGame) -> String?'
+    setter = '    func set(_ setting: String, to value: String, for game: BCDGame)'
+    patch(setter, setter + '\n' + expected)
+    default = '    func approveTuning(_ game: BCDGame) {}'
+    patch(default, default + '\n' + expected + ' { nil }')
+    anchor = "    /// Changes the entry's own fields and saves it."
+    replace("BCDGamePageLive", anchor, expected + ''' {
+        guard game.store == .local else { return nil }
+        if setting == "workdir" { return value.trimmingCharacters(in: .whitespaces) }
+        if setting == "arguments" { return LaunchArgumentText.plain(value) }
+        guard setting == "title" else { return nil }
+        let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if game.isWindowsDesktop && (name.isEmpty || name == "Desktop") { return "Windows desktop" }
+        return name.isEmpty ? nil : name
+    }
+
+''' + anchor)
+    patch('save: { model.request(.set(id, $0)); backFromSetting(id) }', '''save: { value in
+                                        model.request(.set(id, value))
+                                        if let current = model.details.setting(id)?.setting, current.locked == nil,
+                                           current.value != value, let game = model.game,
+                                           let expected = model.backend?.expectedTextValue(id, value: value, for: game),
+                                           current.value != expected { return }
+                                        backFromSetting(id)
+                                    }''')
+
     # The focus handler lives as long as the row ID. Keep its action current
     # when the switch changes or a temporarily disabled row becomes available.
     patch('    let row: BCDGameRow\n',
