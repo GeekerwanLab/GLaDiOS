@@ -15,11 +15,13 @@ import GameController
     var bar: DeckPlayVisibility
     var setup: BCDHUDSetup
     private let key: String
+    private let defaultLayout: BCDHUDLayout
 
     init(id: UInt32, title: String, mode: String, defaults: BCDHUDLayout) {
         self.id = id
         self.title = title
         self.mode = mode
+        defaultLayout = defaults
         key = "GLaDiOS.mac.hud.v1.\(id)"
         bar = DeckPlayVisibility(override: DeckMacPad.barOverride(id))
         let saved = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(BCDHUDSetup.self, from: $0) }
@@ -27,7 +29,13 @@ import GameController
     }
 
     func saveHUD() {
-        if let bytes = try? JSONEncoder().encode(setup) { UserDefaults.standard.set(bytes, forKey: key) }
+        // Returning to the default with no manual positions should not pin
+        // today's global choice forever, just as with the toolbar override.
+        if setup == BCDHUDSetup(layout: defaultLayout) {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else if let bytes = try? JSONEncoder().encode(setup) {
+            UserDefaults.standard.set(bytes, forKey: key)
+        }
     }
 }
 

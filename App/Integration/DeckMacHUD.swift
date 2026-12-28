@@ -15,6 +15,9 @@ import QuartzCore
     private var timer: Timer?
     private weak var measured: CAMetalLayer?
     private var source: DeckMacFrameSource?
+    #if !IDECK_PREVIEW
+    private var cpu: CPUMeter?
+    #endif
     private var frames: [BCDFrameSample] = []
     private var lastFrame: Double?
     private var obstacles: [CGRect] = []
@@ -83,6 +86,9 @@ import QuartzCore
     }
 
     private func resetMeter() {
+        #if !IDECK_PREVIEW
+        cpu = nil
+        #endif
         source?.stop()
         source = nil
         measured = nil
@@ -128,7 +134,7 @@ import QuartzCore
     private func update() {
         guard let session, let layout, let view = layout.touch.target, view.window?.isKeyWindow == true else { return }
         let layer = gameLayer(view.layer)
-        if layer !== measured || (layer == nil) != (source == nil) {
+        if layer !== measured || (layer == nil && source != nil) {
             resetMeter()
             if let layer, let type = NSClassFromString("DeckMacFrameClock") as? DeckMacFrameSource.Type {
                 source = type.source(for: layer)
@@ -157,7 +163,7 @@ import QuartzCore
             data.low01 = lows.low01
             data.worstMs = lows.worst
             data.stutters = lows.stutters
-            data.graph = BCDFrameMath.graph(frames, now: now, count: 40)
+            data.graph = BCDFrameMath.graph(frames, now: now, count: mode == .tune ? 60 : 120)
         }
         if let size = layer?.drawableSize, size.width > 0, size.height > 0 {
             data.api = "Metal"
@@ -167,6 +173,13 @@ import QuartzCore
         data.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         #if !IDECK_PREVIEW
         data.thermal = BCDHUDLive.thermalLevel(ProcessInfo.processInfo.thermalState)
+        if session.setup.needs.contains(.cpu) {
+            if cpu == nil { cpu = CPUMeter() }
+            if let sample = cpu?.sample() {
+                data.cpuTotal = sample.total
+                data.cpuTop = sample.top
+            }
+        } else { cpu = nil }
         if let memory = BCDHUDLive.memory() {
             data.footprintMB = memory.footprintMB
             data.peakMB = memory.peakMB

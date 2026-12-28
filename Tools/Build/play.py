@@ -312,6 +312,21 @@ def integrate(read, files, replace, section):
     replace('BCDHUDLive', 'Int(model.menuButtonRect.minX), Int(model.menuButtonRect.minY)]',
             'Int(model.menuButtonRect.minX), Int(model.menuButtonRect.minY), Int(model.menuButtonRect.width)]')
 
+    # Keep explicit and dragged positions unchanged. The slot chooser can
+    # return the least obstructed slot even when it covers the menu button.
+    replace('BCDHUDView', """            case .at(let point): origin = point
+            }
+            return CGPoint(x: origin.x + box.width / 2, y: origin.y + box.height / 2)""",
+            """            case .at(let point): origin = point
+            }
+            let area = CGRect(x: insets.leading + 2, y: insets.top + 2,
+                              width: max(0, viewport.width - insets.leading - insets.trailing - 4),
+                              height: max(0, viewport.height - insets.top - insets.bottom - 4))
+            let frame = CGRect(origin: origin, size: box)
+            let adjusted = DeckPlayLayout.freeHUDOrigin(frame, in: area,
+                bars: BCDHUDPlacement.bars(picture: feed.picture(), viewport: viewport), avoiding: feed.avoid(viewport))
+            return CGPoint(x: adjusted.x + box.width / 2, y: adjusted.y + box.height / 2)""")
+
     # Sample the mixer's last completed pass at the report HUD's existing cadence.
     replace('BCDHUDCore', '    var playSeconds = 0',
             '    var deckAudio: String?\n    var playSeconds = 0')

@@ -47,11 +47,28 @@ struct DeckPlayLayout {
         frame = shift == .zero ? Self.park(requested, in: safe, avoiding: avoiding) : requested
     }
 
+    /// All six automatic HUD slots can be occupied, even on a large tablet.
+    /// Only move a colliding automatic placement. Try the unused bands around
+    /// the picture before using space inside the game.
+    static func freeHUDOrigin(_ frame: CGRect, in safe: CGRect, bars: [CGRect], avoiding controls: [CGRect]) -> CGPoint {
+        guard frame.width > 0, frame.height > 0, safe.contains(frame),
+              controls.contains(where: { $0.intersects(frame) }) else { return frame.origin }
+        for area in bars.map({ $0.insetBy(dx: 6, dy: 6).intersection(safe) }) + [safe] {
+            guard !area.isNull, area.width >= frame.width, area.height >= frame.height else { continue }
+            var candidate = frame
+            candidate.origin.x = min(max(frame.minX, area.minX), area.maxX - frame.width)
+            candidate.origin.y = min(max(frame.minY, area.minY), area.maxY - frame.height)
+            let found = park(candidate, in: area, avoiding: controls, margin: 0)
+            if !controls.contains(where: { $0.intersects(found) }) { return found.origin }
+        }
+        return frame.origin
+    }
+
     /// Check the nearest free interval on each row where an obstacle starts
     /// or ends. Only invoked when the layout changes. The saved anchor is
     /// independent of the adjustment, and a drag always tracks the finger.
-    private static func park(_ preferred: CGRect, in safe: CGRect, avoiding controls: [CGRect]) -> CGRect {
-        let limits = safe.insetBy(dx: 2, dy: 2)
+    private static func park(_ preferred: CGRect, in safe: CGRect, avoiding controls: [CGRect], margin: CGFloat = 2) -> CGRect {
+        let limits = safe.insetBy(dx: margin, dy: margin)
         guard limits.contains(preferred), controls.contains(where: {
             $0.insetBy(dx: -4, dy: -4).intersects(preferred)
         }) else { return preferred }

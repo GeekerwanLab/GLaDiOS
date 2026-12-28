@@ -31,6 +31,27 @@ final class MacSessionTests: XCTestCase {
         }
     }
 
+    func testDetailedHUDUsesLetterboxWhenAllSlotsAreOccupied() {
+        let safe = CGRect(x: 2, y: 2, width: 830, height: 1206)
+        let top = CGRect(x: 0, y: 0, width: 834, height: 318)
+        let bottom = CGRect(x: 0, y: 892, width: 834, height: 318)
+        let controls = [
+            CGRect(x: 20, y: 30, width: 120, height: 180), CGRect(x: 694, y: 30, width: 120, height: 180),
+            CGRect(x: 20, y: 990, width: 148, height: 186), CGRect(x: 666, y: 990, width: 148, height: 186),
+            CGRect(x: 330, y: 1060, width: 160, height: 50), CGRect(x: 351, y: 2, width: 132, height: 44)
+        ]
+        let preferred = CGRect(x: 309, y: 20, width: 216, height: 142)
+        let origin = DeckPlayLayout.freeHUDOrigin(preferred, in: safe, bars: [top, bottom], avoiding: controls)
+        let result = CGRect(origin: origin, size: preferred.size)
+        XCTAssertTrue(top.contains(result))
+        XCTAssertTrue(controls.allSatisfy { !$0.intersects(result) })
+        XCTAssertEqual(preferred.midX, result.midX)
+        XCTAssertEqual(result.minY, 50)
+        XCTAssertEqual(DeckPlayLayout.freeHUDOrigin(result, in: safe, bars: [top], avoiding: controls), origin)
+        XCTAssertEqual(DeckPlayLayout.freeHUDOrigin(preferred, in: safe, bars: [], avoiding: [safe]), preferred.origin)
+        XCTAssertEqual(DeckPlayLayout.freeHUDOrigin(preferred, in: .zero, bars: [], avoiding: controls), preferred.origin)
+    }
+
     func testPerGameBarDoesNotChangeAnotherGameOrControllerRouting() {
         let name = "DeckMacSessionTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!

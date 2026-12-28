@@ -496,7 +496,7 @@ struct DeckDetails: View {
     }
     private static func message(_ note:String) -> String {
         switch note {
-        case "JIT is off. Games need it to start.": "JIT 待开启。已配置自动连接时，点「开始游戏」即可。"
+        case "JIT is off. Games need it to start.": "JIT 待开启。已配置自动连接时，可直接启动游戏。"
         case "Turning on JIT…": "正在开启 JIT…"
         case "This game needs Wine Mono (.NET). Download it in Settings › .NET Framework.": "本游戏需要 Wine Mono，请前往「设置 › .NET 环境」下载。"
         case "Downloads pause while you play and carry on afterwards.": "游玩时将暂停下载，退出游戏后自动继续。"

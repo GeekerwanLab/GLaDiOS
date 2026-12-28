@@ -488,6 +488,7 @@ private struct DeckMacControls: View {
                     }
                     BCDHUDHost(feed: model.overlay.hud.feed, viewport: model.area,
                                insets: model.insets, report: { _ in })
+                        .accessibilityIdentifier("mac.hud")
                     if model.overlay.showsLog && !model.movingHUD {
                         DeckMacLiveLog(feed: model.overlay.log, area: model.area)
                             .padding(.top, model.insets.top + 56)
