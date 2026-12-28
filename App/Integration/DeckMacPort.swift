@@ -87,11 +87,12 @@ extension DeckMacPorts {
     @MainActor private static func method(_ game: SteamOwnedGame, id: UInt32) -> String? {
         guard let build = game.deckPort, build.valid, build.appID == id, Int(build.buildID) == game.buildID,
               SteamOwnedLibrary.shared.branchToDownload(game.id) == SteamAppInfo.publicBranch else { return nil }
-        if port(id)?.builds.contains(build) == true { return "内置 iOS 移植" }
-        return DeckMacJIT.profile(build) == nil ? nil : "内置 Mac 运行环境（需要 JIT，实验性）"
+        if port(id)?.builds.contains(build) == true { return deckText("内置 iOS 移植", "Built-in iOS port") }
+        return DeckMacJIT.profile(build) == nil ? nil : deckText("内置 Mac 运行环境（需要 JIT，实验性）", "Built-in Mac runtime (experimental, requires JIT)")
     }
 
-    private static let trialNote = "可在本机尝试运行。需要 ARM64 程序、Steam 登录和 JIT，部分游戏可能无法启动。"
+    private static var trialNote: String { deckText("可在本机尝试运行。需要 ARM64 程序、Steam 登录和 JIT，部分游戏可能无法启动。",
+            "You can try running this game here. An ARM64 executable, Steam sign-in and JIT are required. Some games may fail to start.") }
 
     @MainActor private static func selection(_ game: SteamOwnedGame, _ offer: DeckMacOffer,
                                              _ id: UInt32) -> DeckMacInstall.Selection {
@@ -110,24 +111,25 @@ extension DeckMacPorts {
         let mac = (active ?? choice.platform) == .macos
         details.deckMacInstall = mac
         let demand = mac && onDemand(original)
-        let version = mac ? "Mac 版" : "Windows 版"
+        let version = mac ? deckText("Mac 版", "Mac version") : deckText("Windows 版", "Windows version")
         let automatic = choice.explicit == nil && !demand && offer.hasWindows
         let explanation = choice.reason
-        let selected = (automatic ? "已自动选择" : "将下载") + version + "。"
-        let alternative = offer.hasWindows ? "建议改用 Windows 版。" : ""
+        let selected = (automatic ? deckText("已自动选择", "Automatically selected ") : deckText("将下载", "Will download ")) + version + deckText("。", ". ")
+        let alternative = offer.hasWindows ? deckText("建议改用 Windows 版。", "We recommend switching to the Windows version.") : ""
         if active == nil {
             if demand {
-                details.installWarning = "已选择 Mac 版按需下载。需要 JIT 和联网，请额外预留 4 GiB。游玩时会继续下载并缓存资源，最多约 150 GB。"
+                details.installWarning = deckText("已选择 Mac 版按需下载。需要 JIT 和联网，请额外预留 4 GiB。游玩时会继续下载并缓存资源，最多约 150 GB。",
+                        "Mac on-demand downloads selected. JIT and an internet connection are required. Keep an extra 4 GiB free. The game downloads and caches up to about 150 GB as you play.")
             } else if !mac {
-                details.installWarning = selected + explanation
+                details.installWarning = DeckLanguage.sentences(selected, explanation)
             } else if choice.incompatible {
-                details.installWarning = selected + explanation + alternative
+                details.installWarning = DeckLanguage.sentences(selected, explanation, alternative)
             } else if let method = method(original, id: id) {
-                details.installWarning = selected + explanation + "使用" + method + "启动。"
+                details.installWarning = DeckLanguage.sentences(selected, explanation, deckText("使用\(method)启动。", "Launches with \(method)."))
             } else {
                 let needs = choice.recommended == .macos && offer.hasWindows ?
-                    "启动仍需 Steam 登录和 JIT，部分游戏可能无法运行。" : trialNote
-                details.installWarning = selected + explanation + needs
+                    deckText("启动仍需 Steam 登录和 JIT，部分游戏可能无法运行。", "Launching requires Steam sign-in and JIT. Some games may fail to start.") : trialNote
+                details.installWarning = DeckLanguage.sentences(selected, explanation, needs)
             }
         }
         guard mac else { return original }
@@ -152,44 +154,48 @@ extension DeckMacPorts {
             // A new catalog can stop offering on-demand content for an existing install.
             let installedMode: Bool? = active?.local.flatMap { $0.installed ? $0.deckMacOnDemand : nil }
             let demand = mac && (installedMode ?? onDemand(game))
-            let version = mac ? (demand ? "Mac 版（按需下载）" : "Mac 版") : "Windows 版"
+            let version = mac ? (demand ? deckText("Mac 版（按需下载）", "Mac (on demand)") : deckText("Mac 版", "Mac version")) : deckText("Windows 版", "Windows version")
             let note: String
             if !offer.hasWindows {
-                note = "当前没有可下载的 Windows 版。"
+                note = deckText("当前没有可下载的 Windows 版。", "No Windows version is available for download.")
             } else if let installed = active?.local {
                 if transfer {
-                    note = "更新和修复会保留当前版本。请等任务结束后再更换版本。"
+                    note = deckText("更新和修复会保留当前版本。请等任务结束后再更换版本。", "Updates and repairs keep the current version. Wait for the task to finish before switching.")
                 } else if SteamInstallPaths.isManaged(library: installed.library) {
-                    let other = mac ? "Windows 版" : "Mac 版"
-                    note = "如需改用\(other)，请先备份存档，在「游戏选项」底部卸载这款游戏，再回到详情页选择版本。"
+                    let other = mac ? deckText("Windows 版", "Windows version") : deckText("Mac 版", "Mac version")
+                    note = deckText("如需改用\(other)，请先备份存档，在「游戏选项」底部卸载这款游戏，再回到详情页选择版本。",
+                            "To switch to the \(other), back up your saves, uninstall the game at the bottom of Game Options, then return here to choose a version.")
                 } else {
-                    note = "此安装由外部游戏库管理。选择其他版本前，请先在原游戏库中处理现有安装。"
+                    note = deckText("此安装由外部游戏库管理。选择其他版本前，请先在原游戏库中处理现有安装。",
+                            "An external library manages this installation. Manage it there before selecting another version.")
                 }
             } else {
-                note = "暂停或续传会保留当前版本。要换版本，请先点「停止下载」，再重新选择。停止会清除已下载的部分。"
+                note = deckText("暂停或续传会保留当前版本。要换版本，请先点「停止下载」，再重新选择。停止会清除已下载的部分。",
+                        "Pausing and resuming keeps this version. To switch, tap Stop Download, then select another version. Stopping removes partial downloads.")
             }
-            return BCDGameSetting(id: "edition", title: "游戏版本", kind: .info, value: version, note: note)
+            return BCDGameSetting(id: "edition", title: deckText("游戏版本", "Game Version"), kind: .info, value: version, note: note)
         }
         guard offer.hasWindows else {
-            return BCDGameSetting(id: "edition", title: "游戏版本", kind: .info, value: "Mac 版",
-                                  note: "当前没有可下载的 Windows 版。")
+            return BCDGameSetting(id: "edition", title: deckText("游戏版本", "Game Version"), kind: .info, value: deckText("Mac 版", "Mac version"),
+                                  note: deckText("当前没有可下载的 Windows 版。", "No Windows version is available for download."))
         }
-        let recommended = choice.recommended == .macos ? "Mac 版" : "Windows 版"
-        var choices = [BCDGameChoice(value: DeckMacInstall.automatic, label: "自动选择（\(recommended)）"),
-                       BCDGameChoice(value: "macos", label: "Mac 版")]
-        var note = method(game, id: id).map { "Mac 版使用\($0)。" } ?? trialNote
+        let recommended = choice.recommended == .macos ? deckText("Mac 版", "Mac version") : deckText("Windows 版", "Windows version")
+        var choices = [BCDGameChoice(value: DeckMacInstall.automatic, label: deckText("自动选择（\(recommended)）", "Automatic (\(recommended))")),
+                       BCDGameChoice(value: "macos", label: deckText("Mac 版", "Mac version"))]
+        var note = method(game, id: id).map { deckText("Mac 版使用\($0)。", "The Mac version uses \($0).") } ?? trialNote
         if DeckMacStorage.offered(game), SteamOwnedLibrary.shared.branchToDownload(game.id) == SteamAppInfo.publicBranch {
-            choices[1] = BCDGameChoice(value: "macos", label: "Mac 版（完整下载）")
-            choices.append(BCDGameChoice(value: DeckMacPacks.edition, label: "Mac 版（按需下载）"))
-            note = "两种 Mac 版都需要 JIT。按需下载仅限本机存储，请额外预留 4 GiB。游玩时需联网，建议使用无线局域网。"
+            choices[1] = BCDGameChoice(value: "macos", label: deckText("Mac 版（完整下载）", "Mac (full download)"))
+            choices.append(BCDGameChoice(value: DeckMacPacks.edition, label: deckText("Mac 版（按需下载）", "Mac (on demand)")))
+            note = deckText("两种 Mac 版都需要 JIT。按需下载仅限本机存储，请额外预留 4 GiB。游玩时需联网，建议使用无线局域网。",
+                    "Both Mac options require JIT. On-demand downloads require internal storage and an extra 4 GiB of free space. Stay online while playing. Wi-Fi is recommended.")
         }
-        choices.append(BCDGameChoice(value: "windows", label: "Windows 版"))
+        choices.append(BCDGameChoice(value: "windows", label: deckText("Windows 版", "Windows version")))
         let value = onDemand(game) && choice.platform == .macos ? DeckMacPacks.edition :
             choice.explicit?.rawValue ?? DeckMacInstall.automatic
-        return BCDGameSetting(id: "edition", title: "游戏版本", kind: .choice(choices),
+        return BCDGameSetting(id: "edition", title: deckText("游戏版本", "Game Version"), kind: .choice(choices),
             value: value, defaultValue: DeckMacInstall.automatic,
-            note: choice.reason + "建议选择\(recommended)。" +
-                (choice.incompatible ? "" : note) + "选择仅对这款游戏生效。")
+            note: DeckLanguage.sentences(choice.reason, deckText("建议选择\(recommended)。", "We recommend the \(recommended)."),
+                choice.incompatible ? "" : note, deckText("选择仅对这款游戏生效。", "This choice applies only to this game.")))
     }
 
     @MainActor static func details(_ game: DockGame, bytes: Int64?, into details: inout BCDGameDetails) {
@@ -198,7 +204,7 @@ extension DeckMacPorts {
         let eligible = canInstall(owned)
         details.sizeOnDisk = bytes
         details.deckMacInstall = true
-        details.program = "Mac 版"
+        details.program = deckText("Mac 版", "Mac version")
         let profile = UInt32(exactly: game.id).flatMap(DeckMacJIT.init(rawValue:))
         // A profile selects optimisations. The live install and signed-in
         // product determine compatibility when the player starts the game.
@@ -206,24 +212,26 @@ extension DeckMacPorts {
         if !account.signedIn || owned == nil {
             details.blockers = [signIn]
         } else if details.deckMacAttempt {
-            details.program = "Mac 版 · 尝试运行"
+            details.program = deckText("Mac 版 · 尝试运行", "Mac · Try Running")
             let issue = DeckMacTrial.Startup.current.lastIssue(game.id, build: game.deckMacBuildID)
             if let reason = game.deckMacArchitecture?.reason ?? issue?.note {
                 let alternative = owned?.deckMacOffer?.hasWindows == true &&
                     SteamInstallPaths.isManaged(library: game.library)
-                details.storeNote = reason + (alternative ? "想试 Windows 版，请点「如何切换版本」。" : "")
+                details.storeNote = DeckLanguage.sentences(reason, alternative ? deckText("想试 Windows 版，请点「如何切换版本」。", "To try the Windows version, tap How to Switch Versions.") : "")
             } else {
-                details.storeNote = trialNote + "展开游戏上方的悬浮栏，点四格图标切换布局，点圆圈内的 i 查看运行帮助。"
+                details.storeNote = trialNote + deckText("展开游戏上方的悬浮栏，点四格图标切换布局，点圆圈内的 i 查看运行帮助。",
+                        " Expand the floating bar above the game. Tap the grid to change layouts or the circled i for help.")
             }
         } else if profile != nil {
-            details.program = "Mac 版 · JIT"
-            details.storeNote = "使用内置 Mac 运行环境（实验性）。点开始游戏时自动请求 JIT。"
+            details.program = deckText("Mac 版 · JIT", "Mac · JIT")
+            details.storeNote = deckText("使用内置 Mac 运行环境（实验性）。点开始游戏时自动请求 JIT。", "Uses the built-in Mac runtime (experimental). Tapping Play requests JIT automatically.")
             if game.deckMacOnDemand {
-                details.program = "Mac 版 · 按需下载 · JIT"
-                details.storeNote = "Mac 版 · 按需下载 · 需要 JIT。游玩时会从 Steam 下载并缓存资源，请保持联网并预留空间。"
+                details.program = deckText("Mac 版 · 按需下载 · JIT", "Mac · On Demand · JIT")
+                details.storeNote = deckText("Mac 版 · 按需下载 · 需要 JIT。游玩时会从 Steam 下载并缓存资源，请保持联网并预留空间。",
+                        "Mac · On demand · Requires JIT. Stay online and keep storage free for Steam files downloaded as you play.")
             }
         } else {
-            details.storeNote = "使用 Mac 版资源和 iOS 原生移植，无需开启 JIT。"
+            details.storeNote = deckText("使用 Mac 版资源和 iOS 原生移植，无需开启 JIT。", "Uses Mac assets and a native iOS port. No JIT required.")
         }
         if SteamInstallPaths.isManaged(library: game.library), account.downloads[game.id] == nil {
             details.canRepair = SteamOwnedLibrary.enabled && eligible && account.signedIn
@@ -240,7 +248,7 @@ extension DeckMacPorts {
         return true
     }
 
-    private static let signIn = "请登录拥有这款游戏的 Steam 账号并刷新游戏库。"
+    private static var signIn: String { deckText("请登录拥有这款游戏的 Steam 账号并刷新游戏库。", "Sign in to the Steam account that owns this game and refresh your library.") }
 
     enum Match: Equatable, Sendable {
         case supported(DeckMacGame.Build)
@@ -267,7 +275,7 @@ extension DeckMacPorts {
     @MainActor static func resolve(_ game: DockGame) throws -> (URL, Match, SteamOwnedGame) {
         let account = SteamOwnedLibrary.shared
         guard game.installed, account.downloads[game.id] == nil, GameMover.shared.moving == nil else {
-            throw SteamFileError.invalid("请等待安装、移动或更新完成后再开始游戏。")
+            throw SteamFileError.invalid(deckText("请等待安装、移动或更新完成后再开始游戏。", "Wait for installation, transfer or update to finish before starting the game."))
         }
         guard account.signedIn, let owned = account.game(game.id) else {
             throw SteamFileError.invalid(signIn)
@@ -277,7 +285,7 @@ extension DeckMacPorts {
         }
         let apps = try ExternalDrives.nativeURL(game.library)
         guard DeckMacInstall.pending(id, steamApps: apps) == nil else {
-            throw SteamFileError.invalid("游戏文件还没有更新完成，请先继续下载或校验文件。")
+            throw SteamFileError.invalid(deckText("游戏文件还没有更新完成，请先继续下载或校验文件。", "The update is incomplete. Resume the download or verify the game files."))
         }
         guard let record = SteamInstallFiles.record(appID: game.id, steamApps: apps) else {
             throw DeckMacTrial.Failure.installation
@@ -314,7 +322,7 @@ extension DeckMacPorts {
             }
             guard let scene = UIApplication.shared.bcdAppScenes.first(where: { $0.activationState == .foregroundActive }),
                   let presenter = scene.keyWindow?.rootViewController, presenter.presentedViewController == nil else {
-                throw SteamFileError.invalid("请返回游戏库后再开始游戏。")
+                throw SteamFileError.invalid(deckText("请返回游戏库后再开始游戏。", "Return to your library before starting the game."))
             }
             let player = try port.player(install: root, build: build)
             let host = UINavigationController(rootViewController: player)

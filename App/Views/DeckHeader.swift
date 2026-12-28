@@ -13,14 +13,9 @@ struct DeckHeader: View {
     var body: some View {
         let width = m.width - 2*m.margin
         HStack(spacing: m.compact ? 4 : m.upright ? 5 : 9) {
-            HStack(spacing:7) {
-                DeckMark().frame(width:m.compact ? 27 : 32,height:m.compact ? 27 : 32)
-                if !m.narrow || m.upright {
-                    Text(verbatim:"GLaDiOS")
-                        .font(.system(size:m.upright ? 20 : 22,weight:.bold,design:.rounded))
-                        .tracking(-0.55)
-                }
-            }.frame(minHeight:44).accessibilityHidden(true)
+            DeckWordmark(side: m.compact ? 27 : 32, size: m.upright ? 20 : 22,
+                         showName: !m.narrow || m.upright)
+                .frame(minHeight: 44)
             Spacer(minLength:6)
             HStack(spacing:7) {
                 if width >= 990 && !m.accessibility && !m.compact {
@@ -29,14 +24,14 @@ struct DeckHeader: View {
                 }
                 HStack(spacing:m.compact ? 0 : 2) {
                     let side: CGFloat = 44
-                    DeckIcon(symbol:"magnifyingglass",label:nav.tab == .store ? "搜索商店" : nav.tab == .library && nav.search ? "结束搜索" : "搜索游戏库",selected:nav.tab == .library && nav.search,size:side) {
+                    DeckIcon(symbol:"magnifyingglass",label:nav.tab == .store ? deckText("搜索商店", "Search Store") : nav.tab == .library && nav.search ? deckText("结束搜索", "End Search") : deckText("搜索游戏库", "Search Library"),selected:nav.tab == .library && nav.search,size:side) {
                         nav.find(hub)
                     }.bcdFocusable("deck.header.search",cornerRadius:side/2) { nav.find(hub) }
                         .accessibilityIdentifier("deck.search")
-                    DeckIcon(symbol:"slider.horizontal.3",label:"快速访问",size:side) { nav.quick=true }
+                    DeckIcon(symbol:"slider.horizontal.3",label:deckText("快速访问", "Quick Access"),size:side) { nav.quick=true }
                         .bcdFocusable("deck.header.quick",cornerRadius:side/2) { nav.quick=true }
                         .accessibilityIdentifier("deck.quick")
-                    DeckIcon(symbol:"gearshape",label:"设置",size:side) { nav.open() }
+                    DeckIcon(symbol:"gearshape",label:deckText("设置", "Settings"),size:side) { nav.open() }
                         .bcdFocusable("deck.header.settings",cornerRadius:side/2) { nav.open() }
                         .accessibilityIdentifier("deck.settings")
                 }.padding(.horizontal,3)
@@ -54,6 +49,7 @@ struct DeckHeader: View {
             if nav.tab == .home && nav.scrolledHome && !solid && contrast == .standard {
                 Rectangle()
                     .fill(.regularMaterial)
+                    .overlay(DeckInk.top.opacity(0.74))
                     .mask(LinearGradient(stops:[.init(color:.black,location:0.71),.init(color:.clear,location:1)],
                                          startPoint:.top,endPoint:.bottom))
                     .padding(.bottom,-22).ignoresSafeArea(edges:.top)
@@ -97,7 +93,8 @@ struct DeckTabs: View {
                                 .font(.system(size:footer ? 17 : 15,weight:.medium))
                                 .overlay(alignment:.topTrailing) {
                                     if tab == .downloads && !store.downloads.isEmpty {
-                                        Circle().fill(DeckInk.active).frame(width:8,height:8).offset(x:5,y:-3)
+                                        Circle().fill(DeckInk.active).overlay(Circle().stroke(DeckInk.base,lineWidth:1))
+                                            .frame(width:8,height:8).offset(x:5,y:-3)
                                     }
                                 }
                         }
@@ -107,12 +104,12 @@ struct DeckTabs: View {
                     }
                     .padding(.horizontal,footer ? 4 : close ? (m.width-2*m.margin<545 ? 7 : 11) : 15)
                     .frame(maxWidth:footer ? .infinity : nil,minHeight:footer ? 50 : 44)
-                    .foregroundStyle(selected ? Color(red:0.63,green:0.88,blue:1) : Color.white.opacity(0.93))
+                    .foregroundStyle(selected ? DeckInk.base : DeckInk.shell)
                     .contentShape(Rectangle())
                     .background {
                         if selected {
                             Capsule()
-                                .fill(.white.opacity(0.13))
+                                .fill(DeckInk.shell)
                                 .matchedGeometryEffect(id:"deck.route",in:current)
                         }
                     }
@@ -120,7 +117,7 @@ struct DeckTabs: View {
                 .bcdFocusable("deck.header.tab."+tab.rawValue,cornerRadius:21) { nav.tab=tab }
                 .accessibilityIdentifier("tab."+tab.rawValue)
                 .accessibilityLabel(Text(verbatim:tab.deckTitle))
-                .accessibilityValue(Text(verbatim:tab == .downloads && !store.downloads.isEmpty ? "\(store.downloads.count) 项任务" : ""))
+                .accessibilityValue(Text(verbatim:tab == .downloads && !store.downloads.isEmpty ? deckText("\(store.downloads.count) 项任务", "Tasks · \(store.downloads.count)") : ""))
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
                 .buttonStyle(DeckPress())
             }
@@ -158,9 +155,9 @@ private struct DeckSystem: View {
                     if m.width > 1030 {
                         Text("\(level)%").monospacedDigit().fixedSize()
                     }
-                }.foregroundStyle(low ? Color.yellow : DeckInk.muted)
+                }.foregroundStyle(low ? DeckInk.warning : DeckInk.muted)
                 .accessibilityElement(children:.ignore)
-                .accessibilityLabel("电量 \(level)%")
+                .accessibilityLabel(deckText("电量 \(level)%", "Battery \(level)%"))
             }
             TimelineView(.everyMinute) { tick in
                 Text(tick.date,format:.dateTime.hour(.twoDigits(amPM:.omitted)).minute(.twoDigits))

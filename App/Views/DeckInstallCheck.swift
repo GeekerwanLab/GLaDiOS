@@ -10,9 +10,9 @@ struct DeckInstallCheck: View {
 
     private func row(_ label: String, _ value: String, warning: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(verbatim: label).foregroundStyle(DeckInk.muted)
+            Text(verbatim: label).foregroundStyle(BCDStyle.textSoft)
             Spacer(minLength: 0)
-            Text(verbatim: value).foregroundStyle(warning ? Color.orange : Color.primary)
+            Text(verbatim: value).foregroundStyle(warning ? BCDStyle.amber : Color.primary)
                 .multilineTextAlignment(.trailing).monospacedDigit()
         }
         .font(.subheadline).fixedSize(horizontal: false, vertical: true)
@@ -22,7 +22,8 @@ struct DeckInstallCheck: View {
     var body: some View {
         BCDSettingsGroup {
             BCDSettingsActionRow(id: BCDSettingsID.control(.about, "installation"),
-                                 title: "安装自检", note: "检查扩展、内存授权和屏幕适配，完成后可测试通知图标。结果仅保存在本机。",
+                                 title: deckText("安装自检", "Installation Check"), note: deckText("检查扩展、内存授权和屏幕适配，完成后可测试通知图标。结果仅保存在本机。",
+                                         "Check extensions, memory access and display settings. You can also test the notification icon. Results stay on this device."),
                                  symbol: "checkmark.shield") {
                 report = DeckDeviceReport.checkInstallation()
             }
@@ -33,41 +34,43 @@ struct DeckInstallCheck: View {
             let embedded = report["transport"] as? String == "embedded"
             let tunnel = report["packetTunnel"] as? Bool == true
             VStack(alignment: .leading, spacing: 10) {
-                row("构建版本", report["build"] as? String ?? "未知")
-                row("JIT 助手", jit ? "已安装" : "未检测到", warning: !jit)
-                row("内存助手", memory ? "已安装" : "未检测到", warning: !memory)
-                row("VPN 通道", embedded != tunnel ? "扩展配置不一致" : (embedded ? "内置" : "外置或手动"),
+                row(deckText("构建版本", "Build"), report["build"] as? String ?? deckText("未知", "Unknown"))
+                row(deckText("JIT 助手", "JIT Helper"), jit ? deckText("已安装", "Installed") : deckText("未检测到", "Not Detected"), warning: !jit)
+                row(deckText("内存助手", "Memory Helper"), memory ? deckText("已安装", "Installed") : deckText("未检测到", "Not Detected"), warning: !memory)
+                row(deckText("VPN 通道", "VPN Connection"), embedded != tunnel ? deckText("扩展配置不一致", "Extension Configuration Mismatch") : (embedded ? deckText("内置", "Built-In") : deckText("外置或手动", "External or Manual")),
                     warning: embedded != tunnel)
                 let increased = report["memoryLimit"] as? Bool == true
                 if increased {
-                    row("提高内存上限", "已授权")
+                    row(deckText("提高内存上限", "Increased Memory Limit"), deckText("已授权", "Granted"))
                 } else {
                     DeckMemorySettingsAction(section: .about)
                 }
                 if let limit = report["processLimitMiB"] as? Int {
-                    row("当前应用内存上限（估算）", "\(limit) MiB")
+                    row(deckText("当前应用内存上限（估算）", "Estimated App Memory Limit"), "\(limit) MiB")
                 }
-                row("扩展虚拟地址", report["extendedVA"] as? Bool == true ? "已授权" : "未授权")
+                row(deckText("扩展虚拟地址", "Extended Virtual Addressing"), report["extendedVA"] as? Bool == true ? deckText("已授权", "Granted") : deckText("未授权", "Not Granted"))
                 Divider()
-                row("屏幕像素", report["panel"] as? String ?? "未知")
-                row("新游戏推荐分辨率", report["newGameDefault"] as? String ?? "未知")
+                row(deckText("屏幕像素", "Screen Pixels"), report["panel"] as? String ?? deckText("未知", "Unknown"))
+                row(deckText("新游戏推荐分辨率", "Suggested Resolution for New Games"), report["newGameDefault"] as? String ?? deckText("未知", "Unknown"))
                 if let supported = report["frameGenerationFX"] as? Bool {
-                    row("MetalFX 帧生成", supported ? "设备支持" : "设备不支持")
+                    row(deckText("MetalFX 帧生成", "MetalFX Frame Generation"), supported ? deckText("设备支持", "Supported") : deckText("设备不支持", "Unsupported"))
                 }
                 if !jit || !memory || embedded != tunnel {
-                    Text("请保留现有数据，使用原签名身份重新安装并保留所需扩展。")
-                        .font(.footnote).foregroundStyle(.orange)
+                    Text(deckText("请保留现有数据，使用原签名身份重新安装并保留所需扩展。",
+                            "Reinstall over the existing app using the original signing identity. Keep your data and the required extensions."))
+                        .font(.footnote).foregroundStyle(BCDStyle.amber)
                 }
                 Text(verbatim: report["written"] as? Bool == true
-                     ? "已生成本次自检结果。安装状态不代表 JIT 已开启。"
-                     : "结果未能写入本机缓存，电脑暂时无法读取。")
-                    .font(.footnote).foregroundStyle(DeckInk.muted)
+                     ? deckText("已生成本次自检结果。安装状态不代表 JIT 已开启。", "Check complete. Installation status doesn’t indicate whether JIT is active.")
+                     : deckText("结果未能写入本机缓存，电脑暂时无法读取。", "Couldn’t cache the results on this device. Your computer can’t read them yet."))
+                    .font(.footnote).foregroundStyle(BCDStyle.textSoft)
             }
             .bcdCard(padding: 16)
             BCDSettingsGroup {
                 BCDSettingsActionRow(id: BCDSettingsID.control(.about, "notificationIcon"),
-                                     title: "测试通知图标",
-                                     note: notificationStatus ?? "使用已有权限，5 秒后发送一条静音通知。无需下载或启动游戏。",
+                                     title: deckText("测试通知图标", "Test Notification Icon"),
+                                     note: notificationStatus ?? deckText("使用已有权限，5 秒后发送一条静音通知。无需下载或启动游戏。",
+                                             "Sends a silent notification in 5 seconds using existing permissions. No download or game launch required."),
                                      symbol: "bell.badge", enabled: !testingIcon) {
                     guard !testingIcon else { return }
                     testingIcon = true
@@ -79,8 +82,9 @@ struct DeckInstallCheck: View {
             }
             HStack(alignment: .top, spacing: 10) {
                 DeckMark().frame(width: 36, height: 36)
-                Text("若主屏幕已显示橙眼，通知仍是旧图标，请在游戏和下载结束后重启设备，再发一条测试通知。无需卸载。")
-                    .font(.footnote).foregroundStyle(DeckInk.muted)
+                Text(deckText("若主屏幕已显示橙眼，通知仍是旧图标，请在游戏和下载结束后重启设备，再发一条测试通知。无需卸载。",
+                        "If the Home Screen shows the orange eye but notifications still show the old icon, finish playing and downloading, restart the device, then send another test. You can keep the app installed."))
+                    .font(.footnote).foregroundStyle(BCDStyle.textSoft)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

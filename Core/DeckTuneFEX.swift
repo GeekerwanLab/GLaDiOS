@@ -17,22 +17,25 @@ enum DeckTuneFEX: String, CaseIterable, Codable {
 
     var title: String {
         switch self {
-        case .scalar: "FEX 标量运算"
-        case .simd: "FEX 向量运算（SIMD）"
-        case .bitfields: "FEX 位域运算"
-        case .lea: "FEX 地址计算（LEA）"
-        case .branchMoves: "FEX 条件复制"
-        case .setCC: "FEX 条件写入（SETcc）"
+        case .scalar: deckText("FEX 标量运算", "FEX Scalar Arithmetic")
+        case .simd: deckText("FEX 向量运算（SIMD）", "FEX Vector Arithmetic (SIMD)")
+        case .bitfields: deckText("FEX 位域运算", "FEX Bitfield Operations")
+        case .lea: deckText("FEX 地址计算（LEA）", "FEX Address Calculation (LEA)")
+        case .branchMoves: deckText("FEX 条件复制", "FEX Conditional Moves")
+        case .setCC: deckText("FEX 条件写入（SETcc）", "FEX Conditional Writes (SETcc)")
         }
     }
     var detail: String {
         switch self {
-        case .scalar: "精简浮点运算后的合并。仅在转译器关闭 AFP 时可用。"
-        case .simd: "简化部分向量重排和比较。"
-        case .bitfields: "合并部分移位和掩码运算。"
-        case .lea: "精简只需要低 32 位的地址计算。"
-        case .branchMoves: "用条件选择替代部分跳转。分支容易预测时可能更慢。"
-        case .setCC: "直接向已清零的寄存器写入条件结果。"
+        case .scalar: deckText("精简浮点运算后的合并。仅在转译器关闭 AFP 时可用。",
+                "Simplify merges after floating-point operations. Available only when AFP is off.")
+        case .simd: deckText("简化部分向量重排和比较。", "Simplify some vector shuffles and comparisons.")
+        case .bitfields: deckText("合并部分移位和掩码运算。", "Combine some shift and mask operations.")
+        case .lea: deckText("精简只需要低 32 位的地址计算。", "Simplify address calculations that use only the low 32 bits.")
+        case .branchMoves: deckText("用条件选择替代部分跳转。分支容易预测时可能更慢。",
+                "Replace some branches with conditional selects. Predictable branches may run slower.")
+        case .setCC: deckText("直接向已清零的寄存器写入条件结果。",
+                "Write conditional results directly to registers that are already zero.")
         }
     }
 
@@ -103,10 +106,10 @@ enum DeckTuneFEX: String, CaseIterable, Codable {
         var lines: [String] { applies ? [option.line] : [] }
         var title: String {
             switch stage {
-            case .baseline: option.title + " · 关闭时的对照"
-            case .trial: option.title + " · 首测"
-            case .confirmation: option.title + " · 复测"
-            case .retained: option.title + " · 已保留"
+            case .baseline: option.title + deckText(" · 关闭时的对照", " · Baseline with setting off")
+            case .trial: option.title + deckText(" · 首测", " · First test")
+            case .confirmation: option.title + deckText(" · 复测", " · Retest")
+            case .retained: option.title + deckText(" · 已保留", " · Kept")
             }
         }
     }
@@ -153,10 +156,10 @@ enum DeckTuneFEX: String, CaseIterable, Codable {
         var nextStep: String {
             let step: String
             switch stage {
-            case .baseline: step = "下次用此前配置测对照，不开启实验。"
-            case .trial: step = approved ? "已确认下次试用。" : "等待确认试用。"
-            case .confirmation: step = approved ? "已确认下次复测。" : "首次达标，等待确认复测。"
-            case .retained: step = "连续两次达标，只对此游戏生效。"
+            case .baseline: step = deckText("下次用此前配置测对照，不开启实验。", "The next run measures your previous settings with the test off.")
+            case .trial: step = approved ? deckText("已确认下次试用。", "Next test confirmed.") : deckText("等待确认试用。", "Waiting for test confirmation.")
+            case .confirmation: step = approved ? deckText("已确认下次复测。", "Retest confirmed.") : deckText("首次达标，等待确认复测。", "The first test met the goal. Confirm the retest.")
+            case .retained: step = deckText("连续两次达标，只对此游戏生效。", "Met the goal twice in a row. Applies only to this game.")
             }
             return option.title + " · " + step
         }
@@ -176,8 +179,9 @@ extension DeckTuneSearch {
         let manual: DeckTuneFEX.Context?
         var count: Int { ordinary.count + (manual?.available.count ?? 0) }
         var detail: String {
-            guard let n = manual?.available.count, n > 0 else { return "查看可选项、影响与已锁定的设置。" }
-            return ordinary.isEmpty ? "可手选 \(n) 项 FEX 实验。" : "普通试验 \(ordinary.count) 项，另有 \(n) 项 FEX 实验仅供手选。"
+            guard let n = manual?.available.count, n > 0 else { return deckText("查看可选项、影响与已锁定的设置。", "Review available tests, their effects and locked settings.") }
+            return ordinary.isEmpty ? deckText("可手选 \(n) 项 FEX 实验。", "FEX tests available by manual selection: \(n).") : deckText("普通试验 \(ordinary.count) 项，另有 \(n) 项 FEX 实验仅供手选。",
+                    "Standard tests: \(ordinary.count). Manual FEX tests: \(n).")
         }
     }
 
@@ -193,67 +197,67 @@ extension DeckTuneSearch {
         guard var plan = fex, plan.option == request.option, plan.series == request.series,
               plan.stage == request.stage else {
             fex = nil
-            return (.skipped, "实验记录已变化，已取消 FEX 调整。")
+            return (.skipped, DeckTuneReason.fexChanged.archived)
         }
         guard stable else {
             fex = nil
             if !request.applies && !wins.isEmpty {
                 enabled = false
-                return (.stopped, "未开启 FEX 实验的对照也出现异常，已停用性能修改并保留记录。")
+                return (.stopped, DeckTuneReason.fexBaselineFailed.archived)
             }
-            return (.rejected, "本次运行异常或已标记问题，已撤回 FEX 调整。")
+            return (.rejected, DeckTuneReason.fexFailed.archived)
         }
         guard verified else {
             fex = nil
-            return (.skipped, "未确认本次配置与转译器状态，已取消 FEX 调整。")
+            return (.skipped, DeckTuneReason.fexUnverified.archived)
         }
         // A requested switch may be gated off by the module. Use the actual
         // control as the comparison, and reject unrequested activations.
         guard siblings.allSatisfy({ plan.snapshot?.settings[$0.key] == .on }),
               request.stage == .baseline || plan.activeSiblings == siblings else {
             fex = nil
-            return (.skipped, "其他 FEX 开关的生效状态已变化，已取消实验。")
+            return (.skipped, DeckTuneReason.fexEnvironmentChanged.archived)
         }
-        if request.stage == .retained { return (.retained, "本次沿用已验证的 FEX 设置。") }
+        if request.stage == .retained { return (.retained, DeckTuneReason.fexKept.archived) }
 
         func miss(_ why: String) -> (DeckTuneEvent.Result, String) {
             plan.first = nil
             plan.misses += 1
             if plan.misses >= 2 {
                 fex = nil
-                return (.skipped, why + " 连续两次无法比较，已取消 FEX 调整。")
+                return (.skipped, why + DeckTuneReason.fexCanceled.archived)
             }
             fex = plan
             return (.skipped, why)
         }
-        guard let sample, sample.source == source else { return miss("未取得所选采样方式的帧数据。") }
+        guard let sample, sample.source == source else { return miss(DeckTuneReason.noFrameData.archived) }
         if let reason = sample.exclusion { return miss(reason) }
         guard let baseline = plan.baseline else {
             guard goal != .speed || !sample.nearCap else {
                 fex = nil
-                return (.skipped, "已接近帧率上限，已取消 FEX 调整。")
+                return (.skipped, DeckTuneReason.fexCapped.archived)
             }
             plan.baseline = sample
             plan.activeSiblings = siblings
             plan.misses = 0
             fex = plan
-            return (.baseline, "已测量此前配置。请确认是否试用这一项。")
+            return (.baseline, DeckTuneReason.fexMeasured.archived)
         }
         switch goal.compare(sample, to: baseline) {
         case .incomparable(let why): return miss(why)
         case .reject(let why):
             fex = nil
-            return (.rejected, why + " 已撤回 FEX 调整。")
+            return (.rejected, why + DeckTuneReason.fexReverted.archived)
         case .improved:
             plan.misses = 0
             guard let first = plan.first, goal.compare(first, to: baseline) == .improved else {
                 plan.first = sample
                 fex = plan
-                return (.pending, "首次达标。请确认复测，仍与开启实验前的对照比较。")
+                return (.pending, DeckTuneReason.fexConfirm.archived)
             }
             plan.winner = sample
             fex = plan
-            return (.accepted, "连续两次达标，已为本游戏保留该项。")
+            return (.accepted, DeckTuneReason.fexAccepted.archived)
         }
     }
 }

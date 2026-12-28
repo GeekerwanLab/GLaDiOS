@@ -12,6 +12,8 @@ public func restoreFEXEnvironment() {
 @_cdecl("gl_test_game_overrides")
 public func testGameOverrides(_ load: @convention(c) () -> Void) {
     let other = "GLADIOS_OTHER_FIXTURE"
+    precondition(DeckLanguage.current.rawValue == CommandLine.arguments.last)
+    let chinese = DeckLanguage.isChinese
     let keys = DeckFEXOptions.defaultKeys
     let global = MadeiraConfig.url!
     let workingDirectory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
@@ -24,8 +26,10 @@ public func testGameOverrides(_ load: @convention(c) () -> Void) {
         func row(_ value: String?) -> SettingRow {
             SettingRow(entry: entry, value: value) { precondition(MadeiraConfig.set(key, $0, fexKeys: keys)) }
         }
-        precondition(row(nil).shownChoice == "默认尝试" && row("1").shownChoice == "请求开启")
-        precondition(row("0").shownChoice == "关闭" && row("01").shownChoice.contains("01"))
+        precondition(row(nil).shownChoice == (chinese ? "默认尝试" : "Try by default"))
+        precondition(row("1").shownChoice == (chinese ? "请求开启" : "Enable if supported"))
+        precondition(row("0").shownChoice == (chinese ? "关闭" : "Off"))
+        precondition(row("01").shownChoice.contains("01"))
         func failedExport() {
             load()
             for control in DeckFEXOptions.bundledDefaults {
@@ -95,7 +99,7 @@ public func testGameOverrides(_ load: @convention(c) () -> Void) {
             let bytes = prefix + Data((key + " = ").utf8) + suffix
             try! bytes.write(to: global)
             let menu = row(MadeiraConfig.all(fexKeys: keys)[key])
-            precondition(menu.explicitEmpty && menu.shownChoice == "已设空值（关闭）")
+            precondition(menu.explicitEmpty && menu.shownChoice == (chinese ? "已设空值（关闭）" : "Empty value (off)"))
             menu.choose("")
             precondition(MadeiraConfig.all(fexKeys: keys)[key] == nil)
             let cleaned = try! Data(contentsOf: global)

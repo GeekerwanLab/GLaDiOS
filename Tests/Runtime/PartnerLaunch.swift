@@ -24,10 +24,11 @@ import Foundation
         func script(_ body: String) throws {
             try Data("\"InstallScript\" { \"Registry\" { \(body) } }".utf8).write(to: vdf)
         }
-        func run(_ app: Int = 1262560, installed: Bool = true, dir: String = "Racing") throws -> Int {
+        func run(_ app: Int = 1262560, installed: Bool = true, dir: String = "Racing",
+                 limit: Int = .max) throws -> Int {
             let game = DockGame(id: app, name: "Test", installDir: dir, library: "steamapps",
                                 installed: installed, customExecutables: false)
-            return try DeckEAInstallPath.register(game, drive: drive, prefix: prefix)
+            return try DeckEAInstallPath.register(game, drive: drive, prefix: prefix, registryLimit: limit)
         }
         precondition(DeckEAInstallPath.permitted(active: nil, global: nil, inherited: nil))
         precondition(!DeckEAInstallPath.permitted(active: "0", global: "1", inherited: "1"))
@@ -78,6 +79,24 @@ import Foundation
         precondition(both.contains(#""Install Dir"="C:\\steamapps\\common\\Racing\\""#))
         count = try run(1282690)
         precondition(count == 0)
+
+        // Existing sections avoid timestamp-dependent sizes. One byte over must skip both views.
+        let first = #"[Software\\Crytek\\Crysis 3] 1"# + "\n"
+        let second = #"[Software\\Wow6432Node\\Crytek\\Crysis 3] 1"# + "\n"
+        let line = #""Install Dir"="C:\\steamapps\\common\\Racing\\""# + "\n"
+        let header = original.replacingOccurrences(of: "keep", with: "保留")
+        let input = Data((header + first + second).utf8)
+        let expected = Data((header + first + line + second + line).utf8)
+        try input.write(to: reg)
+        try fm.removeItem(at: backup)
+        count = try run(1282690, limit: expected.count - 1)
+        let unchanged = try Data(contentsOf: reg)
+        precondition(count == 0 && unchanged == input && !fm.fileExists(atPath: backup.path))
+        count = try run(1282690, limit: expected.count)
+        let updated = try Data(contentsOf: reg)
+        let saved = try Data(contentsOf: backup)
+        precondition(count == 2 && updated == expected && saved == input)
+
         try fm.removeItem(at: reg)
         try fm.createSymbolicLink(at: reg, withDestinationURL: backup)
         count = try run(1282690)

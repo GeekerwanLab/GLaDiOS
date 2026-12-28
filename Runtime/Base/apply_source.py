@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Recreate ARM64EC or WOW64 build inputs without modifying upstream."""
 from pathlib import Path
-import argparse, hashlib, json, os, plistlib, shutil, subprocess, tempfile
+import argparse, hashlib, json, os, plistlib, shutil, stat, subprocess, sys, tempfile
 
 BASE=Path(__file__).resolve().parent
 
@@ -43,6 +43,47 @@ def verify(root,files,after,launch):
             path=checked(root,'LocalChinese/'+name)
             require(path.is_file() and digest(path)==value,f'LocalChinese drift {name}')
 
+def source_copier():
+    """Prefer independent copy-on-write files for a single staging tree."""
+    if sys.platform != 'darwin':
+        return shutil.copy2
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None)
+        clone = libc.clonefile
+        clone.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32)
+        clone.restype = ctypes.c_int
+        attrs = libc.listxattr
+        attrs.argtypes = (ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int)
+        attrs.restype = ctypes.c_ssize_t
+    except (ImportError, AttributeError, OSError):
+        return shutil.copy2
+
+    # Darwin flags from sys/clonefile.h and sys/xattr.h.
+    clone_flags = 0x0001 | 0x0002  # CLONE_NOFOLLOW | CLONE_NOOWNERCOPY
+    xattr_nofollow = 0x0001
+
+    def copy(src, dst):
+        nonlocal clone
+        if clone is None:
+            return shutil.copy2(src, dst)
+        info = os.lstat(src)
+        path = os.fsencode(src)
+        # clonefile strips set-ID bits and copies extended attributes, unlike copy2.
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & (stat.S_ISUID | stat.S_ISGID)
+                or getattr(info, 'st_flags', 0) or attrs(path, None, 0, xattr_nofollow) != 0):
+            return shutil.copy2(src, dst)
+        if clone(path, os.fsencode(dst), clone_flags) == 0:
+            return dst
+        # Avoid repeated failed clones on unsupported volumes. Never copy
+        # through an unexpected entry in the private staging directory.
+        if os.path.lexists(dst):
+            raise FileExistsError(dst)
+        clone = None
+        return shutil.copy2(src, dst)
+
+    return copy
+
 def apply(root,args,files,patches,launch,generated):
     dst=args.copy_to.resolve() if args.copy_to else None
     if dst:
@@ -61,7 +102,7 @@ def apply(root,args,files,patches,launch,generated):
         else:
             sub=Path('FEX' if args.wow else '.')
             shutil.copytree(root/sub,stage/sub,symlinks=True,dirs_exist_ok=True,
-                            ignore=shutil.ignore_patterns('.git'))
+                            ignore=shutil.ignore_patterns('.git'),copy_function=source_copier())
         verify(stage,files,False,{})
         for patch in patches:
             subprocess.run(['git','apply','--whitespace=nowarn',patch],cwd=stage,check=True)

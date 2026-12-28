@@ -7,12 +7,26 @@ struct DeckToolRun: Sendable, Identifiable {
     enum Directory: String, CaseIterable, Sendable {
         case program = "程序所在目录"
         case game = "游戏安装目录"
+        var title: String {
+            switch self {
+            case .program: deckText(rawValue, "Program Folder")
+            case .game: deckText(rawValue, "Game Installation Folder")
+            }
+        }
     }
     enum Graphics: String, CaseIterable, Sendable {
         case inherit = "自动（优先游戏设置）"
         case off = "关闭"
         case zink = "桌面 OpenGL（Zink）"
         case gles = "OpenGL ES"
+        var title: String {
+            switch self {
+            case .inherit: deckText(rawValue, "Automatic (Use Game Settings First)")
+            case .off: deckText(rawValue, "Off")
+            case .zink: deckText(rawValue, "Desktop OpenGL (Zink)")
+            case .gles: rawValue
+            }
+        }
 
         /// Never replay an arbitrary game config or the game's launch command.
         func config(inheriting value: String?) -> String? {
@@ -69,7 +83,8 @@ struct DeckToolRun: Sendable, Identifiable {
         bits = try Self.check(root, program)
         guard !arguments.unicodeScalars.contains(where: { $0.value < 32 && $0 != "\t" }),
               arguments.utf16.count <= 4096, exe.utf16.count < 1024, cwd.utf8.count < 500 else {
-            throw DeckFileError.message("路径或参数过长，或含有换行等控制字符。请缩短后重试。")
+            throw DeckFileError.message(deckText("路径或参数过长，或含有换行等控制字符。请缩短后重试。",
+                    "The path or arguments are too long or contain control characters such as line breaks. Shorten them and try again."))
         }
     }
 
@@ -140,31 +155,33 @@ struct DeckToolResult: Equatable, Sendable {
     func message(sessionEnded: Bool) -> String {
         let number = code > 65535 ? String(format: "0x%08X", code) : String(code)
         switch state {
-        case .running: return "临时程序正在运行"
-        case .children where !sessionEnded: return "主程序已退出（\(number)），仍在等待子进程。"
+        case .running: return deckText("临时程序正在运行", "Temporary program running")
+        case .children where !sessionEnded: return deckText("主程序已退出（\(number)），仍在等待子进程。", "Main program exited (\(number)). Waiting for child processes.")
         case .failed:
             let reason: String
             switch code {
-            case 2, 3, 267: reason = "找不到程序或工作目录。请检查文件和外置存储。"
-            case 5: reason = "无法访问程序或安装目录。请检查写入权限。"
-            case 126, 127: reason = "缺少运行所需的模块。请确认已完整解压安装包。"
-            case 193, 216: reason = "程序格式或处理器架构不兼容。"
-            case 740: reason = "此工具要求提升 Windows 权限，当前环境无法提供。"
-            case 1359: reason = "Wine 无法创建进程。若在启动 32 位程序，请检查「安装自检」中的内存权限和可用地址空间。"
-            default: reason = "请检查程序依赖和工作目录。"
+            case 2, 3, 267: reason = deckText("找不到程序或工作目录。请检查文件和外置存储。", "Can’t find the program or working directory. Check the files and external storage.")
+            case 5: reason = deckText("无法访问程序或安装目录。请检查写入权限。", "Can’t access the program or installation folder. Check write permissions.")
+            case 126, 127: reason = deckText("缺少运行所需的模块。请确认已完整解压安装包。", "A required module is missing. Make sure the installer was fully extracted.")
+            case 193, 216: reason = deckText("程序格式或处理器架构不兼容。", "Incompatible executable format or processor architecture.")
+            case 740: reason = deckText("此工具要求提升 Windows 权限，当前环境无法提供。", "This tool needs elevated Windows privileges, which aren’t available here.")
+            case 1359: reason = deckText("Wine 无法创建进程。若在启动 32 位程序，请检查「安装自检」中的内存权限和可用地址空间。",
+                    "Wine couldn’t create a process. For 32-bit programs, check memory entitlements and available address space in Installation Check.")
+            default: reason = deckText("请检查程序依赖和工作目录。", "Check program dependencies and the working directory.")
             }
-            return "临时程序启动失败（\(number)）。" + reason
+            return deckText("临时程序启动失败（\(number)）。", "Temporary program failed to start (\(number)). ") + reason
         case .children, .exited, .untracked:
             let suffix: String
             switch code {
-            case 0: suffix = "请核对安装器的结果。"
-            case 1602: suffix = "安装已取消。"
-            case 1359: suffix = "程序报告内部错误。若安装器无法启动 32 位组件，可能缺少连续的虚拟地址空间。可尝试原生解压或应用差分补丁。"
-            case 1641, 3010: suffix = "安装器请求重启，请退出并重新打开 GLaDiOS。"
-            case 0xc0000135, 0xc000007b: suffix = "请检查运行库、程序位数和安装包是否完整。"
-            default: suffix = "请核对安装器要求和运行库。"
+            case 0: suffix = deckText("请核对安装器的结果。", "Check the installer result.")
+            case 1602: suffix = deckText("安装已取消。", "Installation canceled.")
+            case 1359: suffix = deckText("程序报告内部错误。若安装器无法启动 32 位组件，可能缺少连续的虚拟地址空间。可尝试原生解压或应用差分补丁。",
+                    "The program reported an internal error. A 32-bit installer component may lack contiguous virtual address space. Try extracting files directly or applying a delta patch.")
+            case 1641, 3010: suffix = deckText("安装器请求重启，请退出并重新打开 GLaDiOS。", "The installer requested a restart. Close and reopen GLaDiOS.")
+            case 0xc0000135, 0xc000007b: suffix = deckText("请检查运行库、程序位数和安装包是否完整。", "Check the runtimes, program architecture and installer integrity.")
+            default: suffix = deckText("请核对安装器要求和运行库。", "Check installer requirements and runtimes.")
             }
-            return "主程序退出码 \(number)。" + suffix + (state == .exited ? "" : "未能跟踪全部子进程。")
+            return deckText("主程序退出码 \(number)。", "Main program exit code \(number). ") + suffix + (state == .exited ? "" : deckText("未能跟踪全部子进程。", " Some child processes couldn’t be tracked."))
         }
     }
 }

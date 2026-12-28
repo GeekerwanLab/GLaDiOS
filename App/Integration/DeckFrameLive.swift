@@ -70,7 +70,7 @@ import MetalFX
             controls = Array(BCDFrameGenMenu.section(on: true, status: BCDFrameGenLive.status,
                              guardOn: BCDFrameGenLive.guardOn(file), measuring: BCDFrameGenLive.measuring).rows.dropFirst())
         case .locked where active == .metal:
-            controls = [BCDMenuRow(id: "mm.fgen.note", title: "本次已启用 MetalFX 帧生成，帧率上限将被忽略。",
+            controls = [BCDMenuRow(id: "mm.fgen.note", title: deckText("本次已启用 MetalFX 帧生成，帧率上限将被忽略。", "MetalFX frame generation is on for this session. The frame rate limit will be ignored."),
                                    kind: .note(.soft))]
         default: break
         }
@@ -88,7 +88,7 @@ import MetalFX
             guard let url = file.url else { throw DeckFXWriteError.unavailable }
             try DeckFXFile.write(url, frameMode: mode, global: MadeiraConfig.all())
         } catch {
-            LibraryModel.shared.error = "无法保存帧生成设置，请检查可用存储空间。"
+            LibraryModel.shared.error = deckText("无法保存帧生成设置，请检查可用存储空间。", "Couldn’t save frame generation settings. Check available storage.")
             return false
         }
         guard inSession, session.accepts(mode) else { return true }

@@ -39,7 +39,7 @@ def main():
         files = [ROOT / "Core" / f"DeckFile{kind}.swift" for kind in ("Root", "Batch", "Changes", "Filter")]
         files += [ROOT / "App/Integration" / f"DeckFile{kind}.swift" for kind in ("Inbox", "Model")]
         subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-j1",
-                        "-whole-module-optimization", *files, source, "-o", out / "probe"], check=True)
+                        "-whole-module-optimization", *files, ROOT / "Core/DeckLanguage.swift", source, "-o", out / "probe"], check=True)
         check(subprocess.check_output([out / "probe", out], text=True, timeout=90))
 
 

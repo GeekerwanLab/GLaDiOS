@@ -67,7 +67,7 @@ struct BCDGame {
         try original?.write(to: file)
         var completed = false
         let released = OSAllocatedUnfairLock(uncheckedState: { false })
-        model.stage(name, onSuccess: { completed = true }) { batch, path in
+        model.stage(.receive, onSuccess: { completed = true }) { batch, path in
             try batch.file(path.child("item"), size: 1) { try $0.write(contentsOf: Data([2])) }
             // The worker owns the batch through finish(), but its result holds only the plan.
             released.withLockUnchecked { $0 = { [weak batch] in batch == nil } }
@@ -80,7 +80,7 @@ struct BCDGame {
         let unchanged = conflict ? try Data(contentsOf: file) == original : !fm.fileExists(atPath: file.path)
         check(unchanged && !completed && model.history == nil,
               "cancel \(name) · unchanged=\(unchanged) completed=\(completed) history=\(model.history != nil)")
-        check(model.pending == nil && slots.isEmpty && model.writable && model.feedback?.contains("取消") == true,
+        check(model.pending == nil && slots.isEmpty && model.writable && model.feedback?.contains(deckText("取消", "Canceled")) == true,
               "cancel \(name) · pending=\(model.pending != nil) slots=\(slots.count)")
     }
 
@@ -91,7 +91,7 @@ struct BCDGame {
         try Data([1]).write(to: file)
         var completed = 0
         let previous = OSAllocatedUnfairLock(uncheckedState: DeckFileBatch?.none)
-        model.stage("first", onSuccess: { completed += 1 }) { batch, path in
+        model.stage(.receive, onSuccess: { completed += 1 }) { batch, path in
             try batch.file(path.child("item"), size: 1) { try $0.write(contentsOf: Data([2])) }
             previous.withLockUnchecked { $0 = batch }
         }
@@ -105,19 +105,19 @@ struct BCDGame {
         try await idle(model)
         let written = try Data(contentsOf: file)
         check(written == Data([2]) && completed == 1 && model.history?.id == plan.id &&
-              model.feedback?.contains("完成") == true, "stop after commit reports success once")
+              model.feedback?.contains(deckText("完成", "complete")) == true, "stop after commit reports success once")
 
         let resume = DispatchSemaphore(value: 0)
-        model.stage("second") { batch, path in
+        model.stage(.copy) { batch, path in
             try batch.directory(path.child("next"))
             // Cross the real report throttle before parking the worker.
             Thread.sleep(forTimeInterval: 0.13)
             batch.progress(3)
             guard resume.wait(timeout: .now() + 5) == .success else { throw DeckFileError.busy }
         }
-        try await wait { model.progress != "second" }
+        try await wait { model.progress != DeckFilePlan.Operation.copy.displayTitle }
         let active = model.progress
-        check(active == "second · " + DeckFileModel.size(3), "current progress updates the title")
+        check(active == DeckFilePlan.Operation.copy.displayTitle + " · " + DeckFileModel.size(3), "current progress updates the title")
         // Replay the previous batch's callback, then drain the main queue with the gate still closed.
         previous.withLockUnchecked { $0!.progress(9) }
         await withCheckedContinuation { continuation in
@@ -127,27 +127,27 @@ struct BCDGame {
         model.stop()
         resume.signal()
         try await idle(model)
-        check(model.feedback == "已取消" && model.history?.id == plan.id, "stop before finish keeps prior history")
+        check(model.feedback == deckText("已取消", "Canceled") && model.history?.id == plan.id, "stop before finish keeps prior history")
         model.undo(plan)
         try await idle(model)
         let restored = try Data(contentsOf: file)
         check(restored == Data([1]) && model.history == nil, "undo restores the original")
 
-        model.stage("third", onSuccess: { completed += 1 }) { batch, path in
+        model.stage(.move, onSuccess: { completed += 1 }) { batch, path in
             try batch.directory(path.child("next"), requireNew: true)
         }
         try await idle(model)
-        check(completed == 2 && model.history?.record.title == "third" &&
+        check(completed == 2 && model.history?.record.title == DeckFilePlan.Operation.move.rawValue &&
               fm.fileExists(atPath: folder.appendingPathComponent("next").path), "fresh stage can auto-commit")
     }
 
     static func refresh(_ base: URL) async throws {
         let model = try await fixture(base, name: "refresh")
-        model.stage("first") { batch, path in
+        model.stage(.receive) { batch, path in
             try batch.file(path.child("a"), size: 1) { try $0.write(contentsOf: Data([1])) }
         }
         try await idle(model)
-        check(model.history?.record.title == "first" && model.filter.rows.count == 1, "first listing and receipt")
+        check(model.history?.record.title == DeckFilePlan.Operation.receive.rawValue && model.filter.rows.count == 1, "first listing and receipt")
 
         var completed = 0
         var stops = 0
@@ -157,7 +157,7 @@ struct BCDGame {
             check(model.busy && !model.canStop, "post-commit read stays busy without offering cancellation")
             model.stop()
         }
-        model.stage("second", onSuccess: { completed += 1 }) { batch, path in
+        model.stage(.copy, onSuccess: { completed += 1 }) { batch, path in
             for name in ["b", "c"] {
                 try batch.file(path.child(name), size: 1) { try $0.write(contentsOf: Data([2])) }
             }
@@ -165,16 +165,16 @@ struct BCDGame {
         try await idle(model)
         token.cancel()
         let latest = try DeckFilePlan.latest(model.game.root)
-        check(stops == 1 && completed == 1 && model.feedback?.contains("完成") == true,
+        check(stops == 1 && completed == 1 && model.feedback?.contains(deckText("完成", "complete")) == true,
               "stop during automatic refresh preserves success")
         check(model.writable && model.filter.rows.map(\.name) == ["a", "b", "c"] &&
-              latest?.record.title == "second" && model.history?.id == latest?.id, "listing matches latest receipt")
+              latest?.record.title == DeckFilePlan.Operation.copy.rawValue && model.history?.id == latest?.id, "listing matches latest receipt")
         try Data().write(to: model.game.root.url.appendingPathComponent("d"))
         model.load(model.path)
         check(model.canStop, "manual refresh allows cancellation")
         model.stop()
         try await idle(model)
-        check(model.writable && model.history?.id == latest?.id && model.feedback == "已取消" &&
+        check(model.writable && model.history?.id == latest?.id && model.feedback == deckText("已取消", "Canceled") &&
               model.filter.rows.map(\.name) == ["a", "b", "c"], "cancelled refresh keeps the listing and receipt")
 
         let reopened = DeckFileModel(model.game)
@@ -203,7 +203,7 @@ struct BCDGame {
         check(model.busy && model.canStop && model.progress != nil, "navigation offers cancellation")
         model.stop()
         try await idle(model)
-        check(model.writable && model.path == parent && model.feedback == "已取消" &&
+        check(model.writable && model.path == parent && model.feedback == deckText("已取消", "Canceled") &&
               model.filter.query == "chi" && model.filter.rows.map(\.name) == ["child"],
               "cancelled navigation preserves the visible path, filter and rows")
         model.load(child)
@@ -216,7 +216,7 @@ struct BCDGame {
     static func finishHistory(_ base: URL, undo: Bool) async throws {
         let name = undo ? "undo" : "remove-backup"
         let model = try await fixture(base, name: name)
-        model.stage(name) { batch, path in try batch.directory(path.child("item")) }
+        model.stage(.folder) { batch, path in try batch.directory(path.child("item")) }
         try await idle(model)
         guard let plan = model.history else { fatalError("Missing receipt") }
         var operations = 0
@@ -238,13 +238,13 @@ struct BCDGame {
 
     static func missingFolder(_ base: URL) async throws {
         let model = try await fixture(base, name: "moved")
-        model.stage("create") { batch, path in try batch.directory(path.child("child")) }
+        model.stage(.folder) { batch, path in try batch.directory(path.child("child")) }
         try await idle(model)
         model.load(try DeckFilePath("child"))
         try await idle(model)
         let root = model.game.root.url
         // Another writer moves the directory between a successful write and its refresh.
-        model.stage("save", onSuccess: {
+        model.stage(.saveDownload, onSuccess: {
             try! fm.moveItem(at: root.appendingPathComponent("child"), to: root.appendingPathComponent("renamed"))
         }) { batch, path in try batch.directory(path.child("item")) }
         try await wait { !model.busy }
@@ -253,7 +253,7 @@ struct BCDGame {
         model.notice = nil
         model.load()
         try await idle(model)
-        check(model.writable && model.history?.record.title == "save" &&
+        check(model.writable && model.history?.record.title == DeckFilePlan.Operation.saveDownload.rawValue &&
               model.filter.rows.map(\.name) == ["renamed"], "reopen shows the committed change")
     }
 

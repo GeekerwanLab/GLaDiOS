@@ -57,6 +57,7 @@ with tempfile.TemporaryDirectory(prefix="settings-save-") as tmp:
     check, exe = Path(tmp) / "Check.swift", Path(tmp) / "check"
     check.write_text(swift)
     subprocess.run(["xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-j1", "-num-threads", "1",
-                    "-whole-module-optimization", check, root / "Core/DeckMetalBackend.swift",
+                    "-whole-module-optimization", check, root / "Core/DeckLanguage.swift",
+                    root / "Core/DeckMetalBackend.swift",
                     root / "App/Integration/DeckFEXOptions.swift", "-o", exe], check=True)
     sys.exit(subprocess.run([exe], cwd=tmp, timeout=15).returncode)

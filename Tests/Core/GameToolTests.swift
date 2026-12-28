@@ -166,7 +166,7 @@ final class GameToolTests: XCTestCase {
         XCTAssertThrowsError(try DeckToolRun.check(root, .init(path:item.path, stamp:try XCTUnwrap(root.stamp(item.path)))))
         XCTAssertNil(DeckToolResult(Data(repeating: 0, count: 12)))
         let status = DeckToolResult(Data("IDT1".utf8) + [4,0,0,0,193,0,0,0])
-        XCTAssertTrue(status?.message.contains("架构") == true)
+        XCTAssertTrue(status?.message.contains(DeckLanguage.isChinese ? "架构" : "architecture") == true)
     }
 
     func testTemporaryGraphicsAndManagedHeapLeaveOtherOptionsOut() throws {

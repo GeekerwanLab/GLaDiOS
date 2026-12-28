@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 GeekerwanLab
 // Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+import UIKit
 import XCTest
 
 @MainActor final class FileFilterTests: XCTestCase {
     private let app = XCUIApplication(bundleIdentifier: "local.ideck.preview")
     private let language = "@LANGUAGE@"
+    private var navigationBar: XCUIElement { app.navigationBars[text("游戏文件", "Game Files")] }
     private var field: XCUIElement { app.textFields.firstMatch }
     private var folder: XCUIElement { app.buttons["AAA_Directory"] }
     private var clear: XCUIElement { app.buttons[text("清空筛选", "Clear Filter")] }
@@ -35,16 +37,50 @@ import XCTest
         button.tap()
     }
 
-    private func openFilter() {
+    private func openFiles(largeText: Bool = false) {
         continueAfterFailure = false
         app.launchArguments = ["-BCDTab", "home", "-AppleLanguages", "(\(language))", "-AppleLocale", text("zh_CN", "en_US"),
                                "-BCDOrientation", "portrait", "-DeckOpenID", "steam.2358720", "-DeckFiles", "YES"]
+        if largeText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName",
+                                    UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue]
+        }
         app.launch()
         XCUIDevice.shared.orientation = .portrait
-        expect(app.navigationBars[text("管理游戏文件", "Manage Game Files")])
+        expect(navigationBar)
+    }
+
+    private func openFilter() {
+        openFiles()
         expect(folder)
         XCTAssertEqual(field.placeholderValue, text("筛选当前目录", "Filter this folder"))
         field.tap()
+    }
+
+    func testFilterAtLargestTextSize() {
+        openFiles(largeText: true)
+        // A short phone needs to scroll past the game, path and import actions.
+        for _ in 0..<5 {
+            if field.exists && field.isHittable && app.frame.contains(field.frame) { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(field.isHittable)
+        XCTAssertGreaterThan(field.frame.height, 35)
+        field.tap()
+        expect(app.keyboards.firstMatch)
+        field.typeText("0001")
+        let first = row("Item00001.dat")
+        expect(first)
+        expect(clear)
+        expect(app.keyboards.firstMatch)
+        XCTAssertEqual(field.value as? String, "0001")
+        XCTAssertGreaterThan(field.frame.width, navigationBar.frame.width / 2)
+        XCTAssertLessThanOrEqual(field.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        XCTAssertTrue(first.isHittable)
+        XCTAssertGreaterThanOrEqual(clear.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(clear.frame.width, 44)
+        tapAfterTyping(clear)
+        XCTAssertFalse(clear.exists)
     }
 
     func testSplitTyping() {
@@ -98,11 +134,52 @@ import XCTest
     func testScrollDismissesKeyboard() {
         openFilter()
         expect(app.keyboards.firstMatch)
-        let originalY = field.frame.midY
-        row("Item00000.dat").swipeUp()
+        // On iPad the sheet recenters when the keyboard closes. Measure
+        // the pinned filter relative to its navigation bar in both states.
+        let originalY = field.frame.midY - navigationBar.frame.maxY
+        // On a small phone the second row can be under the keyboard's
+        // suggestion bar. Start the same swipe on the first, visible row.
+        XCTAssertTrue(folder.isHittable)
+        folder.swipeUp()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertFalse(folder.exists && folder.isHittable)
         XCTAssertTrue(field.isHittable)
-        XCTAssertLessThan(field.frame.midY, originalY)
+        let pinnedY = field.frame.midY - navigationBar.frame.maxY
+        XCTAssertGreaterThanOrEqual(pinnedY, 0)
+        XCTAssertLessThan(pinnedY, originalY)
+    }
+
+    func testOrderWhileFiltered() {
+        openFilter()
+        let menu = app.buttons["game.files.sort"]
+        expect(menu)
+        XCTAssertEqual(menu.label, text("文件排序", "Sort Files"))
+        let name = text("按名称", "Name")
+        XCTAssertEqual(menu.value as? String, name)
+        field.typeText("item0001")
+        expect(row("Item00010.dat"))
+
+        func choose(_ option: String, _ first: String) {
+            tapAfterTyping(menu)
+            let choice = app.buttons[option]
+            expect(choice)
+            choice.tap()
+            let file = row(first)
+            expect(file)
+            XCTAssertEqual(menu.value as? String, option)
+            XCTAssertTrue(file.isHittable)
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Item0001'"))
+                .firstMatch.label.hasPrefix(first))
+            XCTAssertEqual(field.value as? String, "item0001")
+            XCTAssertFalse(folder.exists)
+        }
+        choose(text("大文件优先", "Largest First"), "Item00011.dat")
+        choose(text("最近修改优先", "Newest First"), "Item00013.dat")
+        field.typeText("3")
+        XCTAssertEqual(field.value as? String, "item00013")
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        choose(name, "Item00010.dat")
+        clear.tap()
+        expect(folder)
     }
 }

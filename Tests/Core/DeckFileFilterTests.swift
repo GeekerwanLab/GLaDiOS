@@ -7,16 +7,90 @@ import XCTest
 @testable import DeckCore
 
 @MainActor final class DeckFileFilterTests: XCTestCase {
-    private func item(_ name: String, inode: UInt64 = 1, folder: Bool = false) throws -> DeckFileItem {
+    private func item(_ name: String, inode: UInt64 = 1, folder: Bool = false, size: Int64 = 0,
+                      seconds: Int = 0, nanos: Int = 0) throws -> DeckFileItem {
         var status = stat()
         status.st_mode = mode_t(folder ? S_IFDIR : S_IFREG)
         status.st_nlink = 1
         status.st_ino = inode
+        status.st_size = size
+        status.st_mtimespec = timespec(tv_sec: seconds, tv_nsec: nanos)
         return try DeckFileItem(path: DeckFilePath(name), stamp: DeckFileStamp(status))
     }
 
     private func largeDirectory() throws -> [DeckFileItem] {
         try (0..<256).map { try item("文件\($0).dat") }
+    }
+
+    func testFileOrderUsesExactStampsAndKeepsNaturalTiesAndFolders() async throws {
+        let filter = DeckFileFilter()
+        let items = try [item("Slot2", folder: true), item("Slot10", folder: true),
+                         item("Save2", size: .max - 1, seconds: 9, nanos: 1),
+                         item("Save3", seconds: 9, nanos: 2),
+                         item("Save10", size: .max - 1, seconds: 9, nanos: 1),
+                         item("Save11", size: .max, seconds: -1),
+                         item("Save20", size: 1, seconds: 10)]
+        filter.replace(.init(items))
+        assertSameStorage(filter.rows, items)
+        filter.order = .newest
+        XCTAssertNil(filter.requestID)
+        XCTAssertEqual(filter.rows.map(\.name), ["Slot2", "Slot10", "Save20", "Save3", "Save2", "Save10", "Save11"])
+        filter.query = "aVe"
+        filter.order = .largest
+        XCTAssertEqual(filter.query, "aVe")
+        XCTAssertEqual(filter.rows.map(\.name), ["Save11", "Save2", "Save10", "Save20", "Save3"])
+        filter.query = ""
+        XCTAssertEqual(filter.rows.prefix(2).map(\.name), ["Slot2", "Slot10"])
+        filter.order = .name
+        assertSameStorage(filter.rows, items)
+    }
+
+    func testLargeOrderedSnapshotReusedUntilRefreshOrNavigation() async throws {
+        let filter = DeckFileFilter()
+        var items = try largeDirectory()
+        items[22] = try item("文件22.dat", size: 1)
+        filter.replace(.init(items))
+        filter.order = .largest
+        XCTAssertNotNil(filter.requestID)
+        XCTAssertTrue(filter.rows.isEmpty)
+        await filter.search()
+        let ordered = filter.rows
+        XCTAssertEqual(ordered.first?.name, "文件22.dat")
+        filter.query = "件2"
+        await filter.search()
+        XCTAssertEqual(filter.rows.first?.name, "文件22.dat")
+        filter.query = ""
+        XCTAssertNil(filter.requestID)
+        assertSameStorage(filter.rows, ordered)
+        filter.query = "件2"
+        items[23] = try item("文件23.dat", inode: 2, size: 2)
+        filter.replace(.init(items))
+        await filter.search()
+        XCTAssertEqual(filter.rows.first?.stamp.inode, 2)
+        XCTAssertEqual(filter.query, "件2")
+        let next = try DeckFilePath("目录")
+        filter.replace(.init([try item("目录/a"), try item("目录/b", size: 1)], at: next))
+        XCTAssertEqual(filter.query, "")
+        XCTAssertEqual(filter.order, .largest)
+        XCTAssertEqual(filter.rows.map(\.id), ["目录/b", "目录/a"])
+        XCTAssertEqual(DeckFileFilter().order, .name)
+    }
+
+    func testPendingOrderCannotOverrideNewOrderAndCanRetryAfterDismissal() async throws {
+        var items = try largeDirectory()
+        items[11] = try item("文件11.dat", seconds: 1)
+        items[12] = try item("文件12.dat", size: 1)
+        try await withSearchPaused(items, order: .newest) { filter, _ in
+            let old = filter.requestID
+            filter.order = .largest
+            XCTAssertNotEqual(old, filter.requestID)
+            await filter.search()
+            XCTAssertEqual(filter.rows.first?.name, "文件12.dat")
+        }
+        let filter = try await withSearchPaused(items, order: .newest) { _, task in task.cancel() }
+        XCTAssertTrue(filter.rows.isEmpty)
+        await filter.search()
+        XCTAssertEqual(filter.rows.first?.name, "文件11.dat")
     }
 
     func testLocalizedMatchingOrderAndPatchAvailability() async throws {
@@ -131,7 +205,8 @@ import XCTest
     /// Hold the first comparison until the change, independent of scheduler timing.
     @discardableResult
     private func withSearchPaused(
-        _ items: [DeckFileItem], change: (DeckFileFilter, Task<Void, Never>) async throws -> Void
+        _ items: [DeckFileItem], order: DeckFileFilter.Order = .name,
+        change: (DeckFileFilter, Task<Void, Never>) async throws -> Void
     ) async throws -> DeckFileFilter {
         let calls = OSAllocatedUnfairLock(initialState: 0)
         let (started, signal) = AsyncStream<Void>.makeStream()
@@ -145,6 +220,7 @@ import XCTest
             return name.localizedCaseInsensitiveContains(query)
         }
         filter.replace(.init(items))
+        filter.order = order
         filter.query = "件1"
         let old = Task { await filter.search(); signal.finish() }
         var iterator = started.makeAsyncIterator()

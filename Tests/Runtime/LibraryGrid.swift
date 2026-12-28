@@ -136,6 +136,43 @@ enum DeckShellRoute {
         precondition(focus.focused == "library.game.steam.1")
     }
 
+    func checkInstalledOnly() {
+        var game = BCDGame(id:"steam.8", title:"Eight", store:.steam, state:.ready)
+        var folder = ""
+        hub.changeCollections {
+            folder = $0.create("Eight", adding:game.id)!
+            $0.toggle(game.id)
+        }
+        hub.load([game], differences:[])
+        hub.query = DeckQuery(scope:.pinned)
+        hub.query.installedOnly = true
+        let key = "library.game." + game.id
+        focus.focused = key
+        refresh([game.id])
+        let press = gameAction(game.id,tile:key)
+        hub.changeCollections { $0.toggle(game.id) }
+        refresh([])
+        press()
+        precondition(focus.focused == "library.empty" && nav.opened == nil)
+        hub.query.select(collection:folder)
+        refresh([game.id])
+        precondition(hub.query.installedOnly && focus.focused == key)
+        for state in [BCDGameState.queued, .downloading(progress:0.5), .installing(progress:0.5),
+                      .notInstalled, .updateAvailable(bytes:1), .broken(reason:"Test"), .ready] {
+            game.state = state
+            hub.load([game], differences:[])
+            if grid !== hub.libraryGrid { refresh(state.isInstalled ? [game.id] : []) }
+            precondition(hub.results.isEmpty == !state.isInstalled)
+            precondition(focus.focused == (state.isInstalled ? key : "library.empty"))
+        }
+        hub.changeCollections { $0.toggle(game.id,in:folder) }
+        refresh([])
+        precondition(focus.focused == "library.empty" && hub.query.installedOnly)
+        hub.changeCollections { $0.remove(folder) }
+        refresh([game.id])
+        precondition(hub.query == DeckQuery() && focus.focused == key)
+    }
+
     func checkActivation() {
         var game = BCDGame(id: "steam.2", title: "Twin", store: .steam, state: .ready)
         hub.load([game], differences: [])
@@ -218,6 +255,7 @@ enum DeckShellRoute {
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
         let hub = DeckHub(preferences: preferences)
+        GridCheck(hub).checkInstalledOnly()
         GridCheck(hub).checkActivation()
         weak var released: DeckLibraryGrid?
         let focus: BCDFocus

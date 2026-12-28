@@ -1,6 +1,7 @@
 """Rebuild the GLaDiOS localization and launch framework for an arm64 device."""
 from pathlib import Path
 import subprocess
+from locale_resources import make_interface
 
 ROOT=Path(__file__).resolve().parents[2]
 
@@ -11,13 +12,13 @@ def compile_chinese(app,out,tag,mode='daily'):
  units.extend((ROOT/'Core/DeckPoolLayout.swift', ROOT/'Runtime/Launch/DeckSpaceLease.swift'))
  # The local component is loaded before the main SwiftUI scene. Its startup
  # gate also runs on the first translated string, whichever comes first.
- interface=units[1].read_text()
- i=interface.index('        let missed = Launcher.start')
- j=interface.index('        #endif',i)
- interface=interface[:i]+'        _ = Launcher.start\n'+interface[j:]
- units[1]=out/'ChineseInterface.swift'
- units[1].write_text(interface)
+ units[1]=make_interface(out)
+ units.append(ROOT/'Core/DeckLanguage.swift')
  source=(local/'Launcher.swift').read_text()
+ # Preserve the existing game code-page support regardless of UI language.
+ source=source.replace('Bundle.main.preferredLocalizations.first?.hasPrefix("zh-Hans") == true','DeckLanguage.isChinese')
+ source=source.replace('chinese && available','available')
+ source=source.replace('{ chinese ? zh : en }','{ DeckLanguage.isChinese ? zh : en }')
  # Only GLaDiOS has a matching pre-census handoff in StikJITHelper. The stock
  # framework's timer remains the compatibility path for standalone BCD builds.
  assert source.count(' + WukongCheck.current.summary')==1

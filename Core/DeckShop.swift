@@ -16,14 +16,15 @@ enum DeckSteamLink: Hashable, Sendable, Identifiable {
         case .search(let query): Self.link("/search/",term:query)
         }
     }
-    static func link(_ path: String, term: String? = nil, country: String? = nil) -> URL {
+    static func link(_ path: String, term: String? = nil, country: String? = nil,
+                     language: DeckLanguage = .current) -> URL {
         var parts = URLComponents()
         parts.scheme = "https"
         parts.host = host
         parts.path = path
         var q: [URLQueryItem] = []
         if let term { q.append(.init(name:"term",value:term)) }
-        q.append(.init(name:"l",value:"schinese"))
+        q.append(.init(name:"l",value:language.storeCode))
         if let country { q.append(.init(name:"cc",value:country)) }
         parts.queryItems = q
         // PHP form-style decoding treats a literal '+' as a space.
@@ -64,10 +65,10 @@ enum DeckShelf: String, CaseIterable, Sendable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .hot: "热销"
-        case .sale: "特惠"
-        case .new: "新品"
-        case .soon: "即将推出"
+        case .hot: deckText("热销", "Top Sellers")
+        case .sale: deckText("特惠", "Specials")
+        case .new: deckText("新品", "New Releases")
+        case .soon: deckText("即将推出", "Coming Soon")
         }
     }
 }
@@ -127,27 +128,27 @@ enum DeckShopError: Error, Sendable, Equatable {
     }
     var title:String {
         switch self {
-        case .offline: "暂时无法联网"
-        case .timeout: "连接 Steam 商店超时"
-        case .dns: "找不到 Steam 商店服务器"
-        case .disconnected: "与 Steam 商店的连接中断"
-        case .secure: "无法与 Steam 建立安全连接"
-        case .response, .tooLarge: "无法读取 Steam 商店数据"
-        case .service(429): "Steam 请求过于频繁"
-        case .service(let code): "Steam 商店暂不可用（HTTP \(code)）"
-        case .unavailable: "暂时无法载入商店"
+        case .offline: deckText("暂时无法联网", "You’re Offline")
+        case .timeout: deckText("连接 Steam 商店超时", "Steam Store Timed Out")
+        case .dns: deckText("找不到 Steam 商店服务器", "Steam Store Server Not Found")
+        case .disconnected: deckText("与 Steam 商店的连接中断", "Steam Store Connection Lost")
+        case .secure: deckText("无法与 Steam 建立安全连接", "Can’t Connect Securely to Steam")
+        case .response, .tooLarge: deckText("无法读取 Steam 商店数据", "Can’t Read Steam Store Data")
+        case .service(429): deckText("Steam 请求过于频繁", "Too Many Steam Requests")
+        case .service(let code): deckText("Steam 商店暂不可用（HTTP \(code)）", "Steam Store Unavailable (HTTP \(code))")
+        case .unavailable: deckText("暂时无法载入商店", "Can’t Load the Store")
         }
     }
     var detail:String {
         switch self {
-        case .offline: "请检查网络连接和 GLaDiOS 的联网权限，再点「重新载入」。"
-        case .dns: "当前网络无法解析商店地址。请检查网络，或稍后再试。"
-        case .secure: "请核对系统日期与时间，并使用可信的网络重试。"
-        case .timeout, .disconnected: "当前网络未能完成请求。可重试，也可直接打开 Steam 官网。"
-        case .response: "Steam 返回的内容无法识别。可先在官网查看游戏。"
-        case .tooLarge: "返回的数据过大。可直接打开官网查看，或稍后再试。"
-        case .service(429): "请稍等几分钟后重试。"
-        case .service, .unavailable: "请稍后重新载入，或直接在 Steam 官网上查看。"
+        case .offline: deckText("请检查网络连接和 GLaDiOS 的联网权限，再点「重新载入」。", "Check your connection and GLaDiOS network access, then tap Reload.")
+        case .dns: deckText("当前网络无法解析商店地址。请检查网络，或稍后再试。", "This network can’t resolve the store address. Check your connection or try again later.")
+        case .secure: deckText("请核对系统日期与时间，并使用可信的网络重试。", "Check the date and time and try again on a trusted network.")
+        case .timeout, .disconnected: deckText("当前网络未能完成请求。可重试，也可直接打开 Steam 官网。", "The network couldn’t complete the request. Try again or open the Steam website.")
+        case .response: deckText("Steam 返回的内容无法识别。可先在官网查看游戏。", "Steam returned an unexpected response. You can browse games on its website.")
+        case .tooLarge: deckText("返回的数据过大。可直接打开官网查看，或稍后再试。", "The response is too large. Open the Steam website or try again later.")
+        case .service(429): deckText("请稍等几分钟后重试。", "Wait a few minutes and try again.")
+        case .service, .unavailable: deckText("请稍后重新载入，或直接在 Steam 官网上查看。", "Reload later or visit the Steam website.")
         }
     }
 }
@@ -204,7 +205,7 @@ actor DeckShopClient {
     static let shared = DeckShopClient()
     private let session:URLSession
     private var homeRequest = 0
-    private var recent:(region:String?,expires:Date,page:DeckShowcase,request:Int)?
+    private var recent:(region:String?,language:DeckLanguage,expires:Date,page:DeckShowcase,request:Int)?
 
     // One delegate per task. URLSession's serial delegate queue owns the budget.
     private final class Scope: NSObject, URLSessionDataDelegate, @unchecked Sendable {
@@ -259,16 +260,15 @@ actor DeckShopClient {
         config.urlCache=nil
         config.timeoutIntervalForRequest=8
         config.timeoutIntervalForResource=13
-        config.httpAdditionalHeaders=["Accept-Language":"zh-CN,zh;q=0.9,en;q=0.5"]
         session=URLSession(configuration:config)
     }
     deinit { session.invalidateAndCancel() }
 
     func load(term:String="",region:String?=Locale.current.region?.identifier,refresh:Bool=false,
-              now:@Sendable () -> Date = { .now }) async throws -> DeckShowcase {
+              language: DeckLanguage = .current, now:@Sendable () -> Date = { .now }) async throws -> DeckShowcase {
         let query=DeckSteamLink.clean(term)
         let cc=DeckSteamLink.region(region)
-        if query.isEmpty,!refresh,var recent,recent.region==cc {
+        if query.isEmpty,!refresh,var recent,recent.region==cc,recent.language==language {
             let date=now()
             if recent.expires > date {
                 recent.page.removeExpiredQuotes(at:date)
@@ -277,12 +277,14 @@ actor DeckShopClient {
             }
         }
         let url=DeckSteamLink.link(query.isEmpty ? "/api/featuredcategories" : "/api/storesearch/",
-                                   term:query.isEmpty ? nil : query,country:cc)
+                                   term:query.isEmpty ? nil : query,country:cc,language:language)
         try Task.checkCancellation()
         if query.isEmpty { homeRequest += 1 }
         let request = homeRequest
 
-        let task = session.dataTask(with: url)
+        var urlRequest = URLRequest(url: url)
+        urlRequest.setValue(language.acceptLanguage, forHTTPHeaderField: "Accept-Language")
+        let task = session.dataTask(with: urlRequest)
         let (stream, chunks) = AsyncThrowingStream<Data, Error>.makeStream()
         task.delegate = Scope(chunks)
         chunks.onTermination = { if case .cancelled = $0 { task.cancel() } }
@@ -295,7 +297,7 @@ actor DeckShopClient {
         try Task.checkCancellation()
         // A later successful refresh may have finished while this request was suspended.
         if query.isEmpty, request > (recent?.request ?? 0) {
-            recent=(cc,now().addingTimeInterval(300),page,request)
+            recent=(cc,language,now().addingTimeInterval(300),page,request)
         }
         return page
     }

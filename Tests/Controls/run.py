@@ -35,6 +35,11 @@ def project(folder, app):
     controls.prepare(folder, folder)
     extract(app, folder)
     files = controls.swift_files(folder) + [folder / "Probe.swift", app / "BCDTouchAcceleration.swift"]
+    return ui_project(folder, files, Path(__file__).with_name("Gestures.swift").resolve())
+
+
+def ui_project(folder, files, suite, name="Control"):
+    """Build a disposable XCUITest host for a specific simulator suite."""
     items = {}
 
     def add(kind, **fields):
@@ -75,15 +80,15 @@ def project(folder, app):
                    buildPhases=[source], dependencies=[add("PBXTargetDependency", target=host)] if host else [],
                    buildRules=[], productReference=ref)
 
-    host = target("ControlProbe", files)
-    tests = target("ControlTests", [Path(__file__).resolve().with_name("Gestures.swift")], host)
+    host = target(name + "Probe", files)
+    tests = target(name + "Tests", [suite], host)
     settings = config(SDKROOT="iphonesimulator", SUPPORTED_PLATFORMS="iphonesimulator",
                       IPHONEOS_DEPLOYMENT_TARGET="18.0", CLANG_ENABLE_MODULES="YES", CLANG_ENABLE_OBJC_ARC="YES",
                       ONLY_ACTIVE_ARCH="YES", COMPILER_INDEX_STORE_ENABLE="NO")
     root = add("PBXProject", buildConfigurationList=settings, compatibilityVersion="Xcode 14.0", developmentRegion="en",
                knownRegions=["en", "Base"], mainGroup=group, targets=[host, tests], projectDirPath="", projectRoot="",
                attributes={"TargetAttributes": {tests: {"TestTargetID": host}}})
-    project = folder / "ControlProbe.xcodeproj"
+    project = folder / (name + "Probe.xcodeproj")
     project.mkdir()
     (project / "project.pbxproj").write_bytes(plistlib.dumps(dict(archiveVersion="1", classes={}, objectVersion="56",
                                                                objects=items, rootObject=root)))
