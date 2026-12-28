@@ -84,7 +84,46 @@ private struct Question {
         }
     }
 
+    private static func checkSummary(english: Bool) {
+        let paused = sample(.gog), failed = sample(.epic, failed: "offline")
+        var queued = sample(.steam), finishing = sample(.ea), both = sample(.amazon, failed: "")
+        queued.paused = false
+        queued.totalBytes = 0
+        queued.doneBytes = 0
+        finishing.paused = false
+        finishing.doneBytes = finishing.totalBytes
+        both.paused = true
+        for jobs in [[], [paused], [failed], [queued, finishing]] {
+            precondition(jobs.queueSummary == nil)
+        }
+        precondition([paused, queued].queueSummary == (english ? "1 paused" : "1 项已暂停"))
+        precondition([queued, failed].queueSummary == (english ? "1 failed" : "1 项失败"))
+        precondition([both, failed].queueSummary == (english ? "2 failed" : "2 项失败"))
+
+        // Keep the IDs unchanged as jobs pause, fail and resume.
+        var jobs = [queued, paused, failed, finishing, both]
+        precondition(jobs.queueSummary == (english ? "2 failed · 1 paused" : "2 项失败 · 1 项已暂停"))
+        jobs[4].failed = nil
+        precondition(jobs.queueSummary == (english ? "1 failed · 2 paused" : "1 项失败 · 2 项已暂停"))
+        jobs[2].failed = nil
+        precondition(jobs.queueSummary == (english ? "2 paused" : "2 项已暂停"))
+        jobs[1].paused = false
+        jobs[4].paused = false
+        precondition(jobs.queueSummary == nil)
+        print("PASS download queue summaries", english ? "en" : "zh-Hans")
+    }
+
     static func main() {
+        let english = CommandLine.arguments[1] == "en"
+        checkSummary(english: english)
+        if CommandLine.arguments[2] == "switch" {
+            DeckLanguage.select(english ? .chinese : .english)
+            checkSummary(english: !english)
+            _ = UserDefaults.standard.synchronize()
+        } else {
+            DeckLanguage.select(.system)
+            checkSummary(english: !english)
+        }
         let paused = sample(.steam), failed = sample(.steam, failed: "first")
         let resumed = ["resume-steam.1", "stop"]
         var failures = 0, cases = 0
