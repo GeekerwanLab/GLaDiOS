@@ -58,6 +58,9 @@ private func read(_ file: URL) -> String? { try? String(contentsOf: file, encodi
     private static func checkConflict(_ error: EpicContentError) {
         let message = error.errorDescription ?? ""
         precondition(message.contains("backup") || message.contains("备份"))
+        #if EPIC_BACKUP_LANGUAGE_TEST
+        precondition(message.contains("备份") == DeckLanguage.isChinese)
+        #endif
     }
 
     private static func checkNestedRestore(_ a: EpicSaveWriter.SaveFile) async throws {
@@ -110,6 +113,15 @@ private func read(_ file: URL) -> String? { try? String(contentsOf: file, encodi
     static func main() async throws {
         let fm = FileManager.default
         let a = EpicSaveWriter.SaveFile(path: "a.sav", data: Data("netA".utf8))
+        #if EPIC_BACKUP_LANGUAGE_TEST
+        if CommandLine.arguments.contains("--switch") {
+            DeckLanguage.select(.system)
+            try await checkNestedRestore(a)
+            DeckLanguage.select(DeckLanguage.isChinese ? .english : .chinese)
+            _ = UserDefaults.standard.synchronize()
+        }
+        precondition(DeckLanguage.current != DeckLanguage.Preference.system.resolve(Locale.preferredLanguages))
+        #endif
         try await checkNestedRestore(a)
         let cloud = try archive([a])
         let latest = try await EpicCloudSaves.latest(app: "Fixture", transport: cloud)!

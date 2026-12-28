@@ -704,10 +704,8 @@ enum EpicCloudSaves {
     }
 
     private static var backupConflict: EpicContentError {
-        if Bundle.main.preferredLocalizations.first?.hasPrefix("zh-Hans") == true {
-            return .invalid("无法核对本机存档或备份。请检查文件是否冲突，稍后重试。")
-        }
-        return .invalid("Couldn’t verify the local save or its backup. Check for file conflicts and try again shortly.")
+        .invalid(deckText("无法核对本机存档或备份。请检查文件是否冲突，稍后重试。",
+                          "Couldn’t verify the local save or its backup. Check for file conflicts and try again shortly."))
     }
 
     private struct SaveVersion: Equatable {
@@ -921,4 +919,10 @@ enum EpicCloudSaves {
         }
         return (pkg.buildVersion, pkg.fileCount)
     }
+}
+
+// DeckLanguage's concrete deckText overload takes precedence in the bilingual app.
+// The standalone cloud tools only have the bundle's language.
+private func deckText<Text: StringProtocol>(_ chinese: Text, _ english: Text) -> String {
+    String(Bundle.main.preferredLocalizations.first?.hasPrefix("zh-Hans") == true ? chinese : english)
 }
