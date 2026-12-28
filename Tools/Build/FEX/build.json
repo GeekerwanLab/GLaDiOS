@@ -1,0 +1,24 @@
+{
+  "archive": "7a91b603eff7871b8a7489ad6649c9c83a8e58c719de99939de9607263fb1f4b",
+  "toolchain": "bd85a3975723815cef28dbbd2ca2cb0c926f6b348a12a0453f39f7af273cb3f7",
+  "targets": {
+    "arm64ec": {
+      "counts": "10c1fb61dec7dd4c2569823050944f594e8aa3d5833df640b6b1cc99ce1f5d87",
+      "profile": "d8dc7ec14c793618cd51dcb90d45a0e025edfbd39380ca41ef388e12a0c6a3a1",
+      "module": "554407e291e5cd315e1323a9a1e428a728616899781f527aa68f7fa6c5f95641"
+    },
+    "wow64": {
+      "counts": "53db61b36a6140a1c550893db3dd2376448eb18dd51f55ecc7213b06144ad734",
+      "profile": "9e206f64bb2e1f71a10c9d038dbfe6498f53e924da7ea3a99dcc3c03285dcefe",
+      "module": "9b90b067b46d14172d07f8fa3931922f7bab69d6103955c39f86905ed4d8562f"
+    }
+  },
+  "units": [
+    "Core/Frontend.cpp",
+    "IR/Passes/RegisterAllocationPass.cpp",
+    "IR/Passes/RedundantFlagCalculationElimination.cpp",
+    "Core/OpcodeDispatcher.cpp",
+    "Core/JIT/JIT.cpp"
+  ],
+  "cmake": "9c6fa7e0ceb6a733ec194348b128b4f649017c86fdee586aee322cf1fce89e4b"
+}

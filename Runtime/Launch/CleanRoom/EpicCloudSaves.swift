@@ -305,6 +305,23 @@ enum EpicSaveWriter {
         date: Date,
         guid: () -> [UInt32] = randomGUID
     ) throws -> Package {
+        try package(paths: files.map(\.path), appName: appName, accountID: accountID,
+                    saveFolder: saveFolder, date: date, guid: guid) { index in
+            let data = files[index].data
+            return (data, EpicCodec.sha1(data))
+        }
+    }
+
+    /// Sort the names first so an upload only needs one source file alongside the packed chunks.
+    fileprivate static func package(
+        paths: [String],
+        appName: String,
+        accountID: String,
+        saveFolder: String,
+        date: Date,
+        guid: () -> [UInt32] = randomGUID,
+        load: (Int) throws -> (data: Data, digest: Data)
+    ) throws -> Package {
         struct SliceRef {
             var guid: [UInt32]
             var offset: Int
@@ -316,7 +333,7 @@ enum EpicSaveWriter {
             var slices: [SliceRef]
         }
 
-        let ordered = files.sorted { $0.path.lowercased() < $1.path.lowercased() }
+        let ordered = paths.indices.sorted { paths[$0].lowercased() < paths[$1].lowercased() }
         var entries: [PackedEntry] = []
         var chunks: [BuiltChunk] = []
         var activeGUID: [UInt32]?
@@ -329,7 +346,8 @@ enum EpicSaveWriter {
             staging.removeAll(keepingCapacity: true)
         }
 
-        for file in ordered {
+        for index in ordered {
+            let file = try load(index)
             var slices: [SliceRef] = []
             var cursor = 0
             while cursor < file.data.count {
@@ -342,7 +360,7 @@ enum EpicSaveWriter {
                     try sealStaging()
                 }
             }
-            entries.append(PackedEntry(path: file.path, sha1: EpicCodec.sha1(file.data), slices: slices))
+            entries.append(PackedEntry(path: paths[index], sha1: file.digest, slices: slices))
         }
         try sealStaging()
 
@@ -703,6 +721,53 @@ enum EpicCloudSaves {
         return (snapshot, objects)
     }
 
+    private static var backupConflict: EpicContentError {
+        .invalid(deckText("无法核对本机存档或备份。请检查文件是否冲突，稍后重试。",
+                          "Couldn’t verify the local save or its backup. Check for file conflicts and try again shortly."))
+    }
+
+    private struct SaveVersion: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let links: nlink_t
+        let size: off_t
+        let seconds: Int
+        let nanoseconds: Int
+
+        init(_ url: URL) throws {
+            var info = stat()
+            guard fstatat(AT_FDCWD, url.path, &info, AT_SYMLINK_NOFOLLOW) == 0,
+                  (info.st_mode & S_IFMT) == S_IFREG else { throw backupConflict }
+            #if canImport(Darwin)
+            let time = info.st_mtimespec
+            #else
+            let time = info.st_mtim
+            #endif
+            device = info.st_dev
+            inode = info.st_ino
+            links = info.st_nlink
+            size = info.st_size
+            seconds = time.tv_sec
+            nanoseconds = time.tv_nsec
+        }
+    }
+
+    private static func localSaveDigest(of file: URL) throws -> Data {
+        do { return try EpicCodec.sha1(of: file) }
+        catch { throw backupConflict }
+    }
+
+    private static func verifyBackup(_ backup: URL, of source: URL, version: SaveVersion, digest: Data) throws {
+        let copy = try SaveVersion(backup)
+        // A write through another save slot or an open source handle could change a shared backup.
+        guard copy.links == 1, copy.device != version.device || copy.inode != version.inode,
+              try localSaveDigest(of: backup) == digest,
+              try SaveVersion(backup) == copy,
+              try SaveVersion(source) == version else {
+            throw backupConflict
+        }
+    }
+
     static func download(
         _ snapshot: EpicCloudSnapshot,
         all: [EpicCloudObject],
@@ -757,6 +822,7 @@ enum EpicCloudSaves {
         }
 
         let fm = FileManager.default
+        let preflightBackups = staged.count > 1 && fm.fileExists(atPath: backup.path)
         let baseComponents = folder.resolvingSymlinksInPath().standardizedFileURL.pathComponents
         for item in staged {
             guard let parts = EpicManifest.components(item.entry.name) else {
@@ -774,6 +840,20 @@ enum EpicCloudSaves {
             guard canonical.count > baseComponents.count,
                   Array(canonical.prefix(baseComponents.count)) == baseComponents else {
                 throw EpicContentError.invalid("A cloud save path leaves the save folder; nothing was changed.")
+            }
+
+            // Check conflicts from an earlier attempt before writing any file.
+            // Already restored entries can legitimately have a different backup.
+            if preflightBackups, fm.fileExists(atPath: probe.path) {
+                let original = try SaveVersion(probe)
+                let digest = try localSaveDigest(of: probe)
+                if digest == item.entry.sha1 { continue }
+
+                let prior = parts.reduce(backup) { $0.appendingPathComponent($1) }
+                do { _ = try fm.attributesOfItem(atPath: prior.path) }
+                catch CocoaError.fileReadNoSuchFile { continue }
+                catch { throw backupConflict }
+                try verifyBackup(prior, of: probe, version: original, digest: digest)
             }
         }
 
@@ -793,13 +873,20 @@ enum EpicCloudSaves {
             try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
 
             if fm.fileExists(atPath: destination.path) {
-                if (try? EpicCodec.sha1(of: destination)) == item.entry.sha1 {
-                    continue
-                }
+                let original = try SaveVersion(destination)
+                let digest = try localSaveDigest(of: destination)
+                if digest == item.entry.sha1 { continue }
                 let backupURL = parts.reduce(backup) { $0.appendingPathComponent($1) }
-                try fm.createDirectory(at: backupURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? fm.removeItem(at: backupURL)
-                try fm.copyItem(at: destination, to: backupURL)
+                // A retry can reuse the same timestamp. Keep the existing copy intact.
+                do {
+                    try fm.createDirectory(at: backupURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if !fm.fileExists(atPath: backupURL.path) {
+                        try fm.copyItem(at: destination, to: backupURL)
+                    }
+                } catch CocoaError.fileWriteFileExists {
+                    throw backupConflict
+                }
+                try verifyBackup(backupURL, of: destination, version: original, digest: digest)
                 backedUpCount += 1
             }
 
@@ -822,22 +909,25 @@ enum EpicCloudSaves {
             throw EpicContentError.invalid("There are no saves to upload.")
         }
 
-        var loaded: [EpicSaveWriter.SaveFile] = []
-        for item in saves {
-            let bytes = try Data(contentsOf: item.url)
-            guard EpicSaveScan.hex(EpicCodec.sha1(bytes)) == item.sha else {
-                throw EpicContentError.invalid("A save file changed while it was being read. Try again when the game is not writing.")
-            }
-            loaded.append(EpicSaveWriter.SaveFile(path: item.path, data: bytes))
+        // Preflight in caller order, keeping only each verified digest.
+        let changed = EpicContentError.invalid("A save file changed while it was being read. Try again when the game is not writing.")
+        let digests = try saves.map { item in
+            let digest = EpicCodec.sha1(try Data(contentsOf: item.url))
+            guard EpicSaveScan.hex(digest) == item.sha else { throw changed }
+            return digest
         }
-
         let pkg = try EpicSaveWriter.package(
-            files: loaded,
+            paths: saves.map(\.path),
             appName: app,
             accountID: accountID,
             saveFolder: config.folder,
             date: date
-        )
+        ) { index in
+            let bytes = try Data(contentsOf: saves[index].url)
+            let digest = EpicCodec.sha1(bytes)
+            guard digest == digests[index] else { throw changed }
+            return (bytes, digest)
+        }
         let targets = try await transport.writeTargets(app: app, paths: pkg.uploads.map(\.path))
         let targetMap = Dictionary(targets.map { ($0.path, $0) }, uniquingKeysWith: { _, latest in latest })
 
@@ -850,4 +940,10 @@ enum EpicCloudSaves {
         }
         return (pkg.buildVersion, pkg.fileCount)
     }
+}
+
+// DeckLanguage's concrete deckText overload takes precedence in the bilingual app.
+// The standalone cloud tools only have the bundle's language.
+private func deckText<Text: StringProtocol>(_ chinese: Text, _ english: Text) -> String {
+    String(Bundle.main.preferredLocalizations.first?.hasPrefix("zh-Hans") == true ? chinese : english)
 }

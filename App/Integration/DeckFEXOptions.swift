@@ -110,41 +110,35 @@ enum DeckFEXOptions {
         }
     }
 
-    // Capture the process defaults before the first Wine launch. The Wine
-    // reader then applies bcd.cfg and the merged game file in that order.
+    // The module reads exact names. An alternate spelling still blocks
+    // default selection and must leave the process with its game.
+    private static let names = Set(controls.map(\.name))
+    private static var launchNames: Set<String> {
+        names.union(ProcessInfo.processInfo.environment.keys.filter { names.contains($0.uppercased()) })
+    }
+
+    // Always use getenv for the bytes, including empty and non-UTF-8 values.
     private static let inherited: [String: [CChar]] = {
         var original = [String: [CChar]]()
-        for control in controls {
-            if let p = getenv(control.name) {
-                // Environment values are NUL-terminated bytes, including a
-                // single NUL for an explicitly set, empty override.
-                original[control.name] = Array(UnsafeBufferPointer(start: p, count: strlen(p) + 1))
+        for name in launchNames {
+            if let p = getenv(name) {
+                original[name] = Array(UnsafeBufferPointer(start: p, count: strlen(p) + 1))
             }
         }
         return original
     }()
 
-    /// Report presence conservatively for case-insensitive configuration
-    /// comparisons, even if Foundation omitted a non-UTF-8 inherited value.
-    /// Only the known settings are exposed.
-    static let inheritedKeys: Set<String> = {
-        var selected = Set(inherited.keys.map { "env." + $0 })
-        for name in ProcessInfo.processInfo.environment.keys {
-            let key = "env." + name.uppercased()
-            if keys.contains(key) { selected.insert(key) }
-        }
-        return selected
-    }()
+    static let inheritedKeys = Set(inherited.keys.map { "env." + $0.uppercased() })
 
-    /// Match the module's exact, case-sensitive getenv and "1" test.
-    static let inheritedEnabledKeys = Set(inherited.compactMap { name, bytes in
-        bytes == [0x31, 0] ? "env." + name : nil
+    /// A case alias alone cannot turn on an exact, case-sensitive getenv.
+    static let inheritedEnabledKeys = Set(controls.compactMap { control in
+        inherited[control.name] == [0x31, 0] ? "env." + control.name : nil
     })
 
     /// Give manual comparisons only the four possible classes of a present
     /// startup value. Never expose arbitrary launcher input to the sidecar.
     static func inheritedSetting(_ name: String) -> String? {
-        guard let bytes = inherited[name] else { return nil }
+        guard names.contains(name), let bytes = inherited[name] else { return nil }
         switch bytes {
         case [0]: return ""
         case [0x30, 0]: return "0"
@@ -163,11 +157,11 @@ enum DeckFEXOptions {
     /// Called only at session boundaries. Preserve launcher-provided values
     /// and remove prior game overrides without changing any settings file.
     static func restoreEnvironment() {
-        for control in controls {
-            if let value = inherited[control.name] {
-                value.withUnsafeBufferPointer { _ = setenv(control.name, $0.baseAddress!, 1) }
+        for name in launchNames.union(inherited.keys) {
+            if let value = inherited[name] {
+                value.withUnsafeBufferPointer { _ = setenv(name, $0.baseAddress!, 1) }
             } else {
-                unsetenv(control.name)
+                unsetenv(name)
             }
         }
     }

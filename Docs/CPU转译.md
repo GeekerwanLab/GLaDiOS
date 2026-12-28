@@ -3,11 +3,12 @@
 
 # Windows CPU 转译器的构建与验证
 
-**不传 FEX 参数仍使用已校验的 iv 模板。** 需要对照时，在[新 Mac 构建环境](Mac构建.md)中显式指定一份独立的下游检出。源码构建会额外编译 ARM64EC 和 WoW64，增加本地构建时间及临时空间占用。已有指定检出且缓存齐全时可离线验证。
+**普通构建默认优化 Windows 转译器。** 用已校验的 1023 源码重建 ARM64EC 和 WoW64，采用 Apple M1 指令排程，并仅在五个编译单元使用分支反馈。不需要个人仓库、额外下载或手动开启。重建会增加打包时间和临时空间。使用 `--template-fex` 可原样保留 iv 转译器。
 
 | 选择 | 读取的输入 | 指令优化 | 代码缓存 |
 | --- | --- | --- | --- |
-| 省略 FEX 参数，或 `--template-fex` | 原 iv 模板 | 隐藏这些设置 | 原版 |
+| 省略 FEX 参数 | 1023 原始源码与[编译配置](../Tools/Build/FEX/build.json) | 构建时优化，不提供研究开关 | 原版 |
+| `--template-fex` | 原 iv 模板 | 隐藏这些设置 | 原版 |
 | `--standard-fex CHECKOUT` | [标准候选清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/series.json) | 默认关闭，可独立开启 | 保留原版文件名、版本与失效逻辑 |
 | `--standard-fex CHECKOUT --fex-apple-tune` | 同一标准候选，试用 Apple M1 指令排程 | 六项默认关闭，仅支持配置文件和高级设置 | 与标准候选相同 |
 | `--source-fex CHECKOUT` | [第二轮实验清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/series.json)或[第一轮](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8a49c630d35a2340189f13acae5cb1fb4287aefe/GLaDiOS/1023/series.json) | 条件满足时默认开启，可独立关闭 | 使用独立进程键与 FXCC 版本 |
@@ -18,7 +19,20 @@
 | `--research-fex CHECKOUT --variant vector` | 本地向量研究输入 | 默认尝试 MOVMSKPS 与 BLENDV 掩码，其余关闭 | 与标准候选相同 |
 | `--research-fex CHECKOUT --variant wow64-absolute` | 本地 32 位寻址研究输入 | 七项默认关闭 | 与标准候选相同 |
 
-[默认构建提案](https://github.com/GeekerwanLab/GLaDiOS/pull/95)保留为草稿。低电量真机复验中，标准候选在不同输入上出现相反的冷转译结果，暂不建议更换生产默认值。个人下游的[标准候选归档](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/3)与应用原审查提交 `6290717` 使用相同的转译器输入，清单 SHA-256 为 `ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6`。历史测量只适用于原受测版本。将候选改为默认值前，须由维护者按[组织贡献规范第 4 节](https://github.com/GeekerwanLab/.github/blob/main/CONTRIBUTING.md#4-cross-repository-change-workflow)完成依赖评审和合入、带校验和的版本发布、主应用依赖锁和声明更新，再重新验收。本次接入不自动下载个人仓库，也不修改发行依赖或上游项目。
+[更换转译器源码的旧提案](https://github.com/GeekerwanLab/GLaDiOS/pull/95)保留为草稿。低电量真机复验中，标准候选在不同输入上出现相反的冷转译结果，暂不将该下游源码设为默认。个人下游的[标准候选归档](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/3)与应用原审查提交 `6290717` 使用相同的转译器输入，清单 SHA-256 为 `ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6`。历史测量只适用于原受测版本。将候选改为默认值前，须由维护者按[组织贡献规范第 4 节](https://github.com/GeekerwanLab/.github/blob/main/CONTRIBUTING.md#4-cross-repository-change-workflow)完成依赖评审和合入、带校验和的版本发布、主应用依赖锁和声明更新，再重新验收。本次接入不自动下载个人仓库，也不修改发行依赖或上游项目。
+
+## 普通构建与回退
+
+在[新 Mac 构建环境](Mac构建.md)使用以下命令。两份包采用同一应用提交。第一份采用默认编译配置，第二份提供原始模块对照。
+
+~~~sh
+python3 -B Tools/Build/device.py --build fexopt01
+python3 -B Tools/Build/device.py --build fexiv02 --template-fex
+~~~
+
+两种架构各有 60 个核心编译单元使用 `-mtune=apple-m1`，保留现有目标 CPU、ARMv8-A 和 CRC。只给译码、寄存器分配、标志消除、指令分派和 ARM64 发射五个单元增加 [Clang 分支计数](../Tools/Build/FEX/README.md)。构建器校验计数、编译选项、模块摘要、Wine 标记和导入导出，再写入临时应用。校验失败会停止，使用新构建号与 `--template-fex` 可直接回退。
+
+本配置只改变转译器本身的编译方式。应用不会采集游戏数据，不改变客体代码缓存的格式或失效规则。旧版 IPA 仍使用原来打包的转译器。要试用新的客体指令改写或逐游戏手选，需要另选对应的源码构建。
 
 ## 选择构建方式
 
@@ -47,7 +61,7 @@ python3 -B Tools/Build/device.py --build fexexp01 --source-fex "$FEX_CHECKOUT"
 
 ### 试用 Apple M1 指令排程
 
-只在构建标准候选时加 `--fex-apple-tune`。用新构建号分别打包，保持其他参数一致。去掉此参数即可构建原标准候选。省略全部 FEX 参数可退回 iv 模板。
+只在构建标准候选时加 `--fex-apple-tune`。用新构建号分别打包，保持其他参数一致。去掉此参数即可构建原标准候选。指定 `--template-fex` 可退回 iv 模板。
 
 ```sh
 python3 -B Tools/Build/device.py --build fextune01 --standard-fex "$STANDARD_FEX" --fex-apple-tune
@@ -157,13 +171,13 @@ python3 -B Tests/Runtime/Translation/check.py --research-fex "$RESEARCH_FEX" --v
 
 构建器检查补丁的目标文件、模板 DLL 摘要、架构、Wine 内置标志、混合架构元数据和导入导出。两个目标都通过后才写入临时应用目录。封包阶段核对三份模块的 SHA-256。安装模板、引擎缓存、`engine.lock.json`、签名身份与依赖版本保持原样。
 
-在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 区分 `standard`、`standard-apple-m1`、`experimental` 和各个 `research-*` 构建，`GLaDiOSFEXSeries` 记录所用清单的 SHA-256。两种标准候选的清单摘要相同。模板不写这两个字段。
+在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 区分 `optimized`、`standard`、`standard-apple-m1`、`experimental` 和各个 `research-*` 构建，`GLaDiOSFEXSeries` 记录所用清单的 SHA-256。普通构建使用编译配置清单的 SHA-256。两种标准候选的清单摘要相同。`--template-fex` 不写这两个字段。
 
 ## 运行时开关
 
 只有未加 `--fex-apple-tune` 的 `--standard-fex` 构建可在真机上[手选一项 FEX 实验](自动调优.md#只对这款游戏试用一项-fex-优化)，针对单款游戏测量与撤回。普通自动调优不会自行选择这些开关。切换到排程版后启动游戏会取消该游戏的手选 FEX 实验，切回后需重新选择和测量。原有的全局和单游戏显式设置仍生效。
 
-使用任一源码构建时，在「设置 › 高级设置」中搜索 `GLADIOS_FEX` 或中文名称。先只改一项，完整退出并重新打开 GLaDiOS，再启动游戏。用相同场景比较首次加载和预热后的帧耗时。某项导致游戏变慢或显示异常时，选择「关闭」。选择「默认」会删除对应的全局覆盖。
+使用带有研究开关的下游源码构建时，在「设置 › 高级设置」中搜索 `GLADIOS_FEX` 或中文名称。先只改一项，完整退出并重新打开 GLaDiOS，再启动游戏。用相同场景比较首次加载和预热后的帧耗时。某项导致游戏变慢或显示异常时，选择「关闭」。选择「默认」会删除对应的全局覆盖。
 
 单游戏配置中可以按下表写一行，`1` 表示请求开启，`0` 表示关闭。该游戏的行优先于全局设置。删去这一行会重新继承全局值。同一配置重复写入时，以最后一行为准。应用启动时保存转译器变量的初始值，在 Windows 启动前及结束时恢复这些初始值。原先没有的变量会被移除，不更改配置文件。模板构建隐藏转译器设置，切回源码构建后原有配置仍在。
 
@@ -195,7 +209,7 @@ python3 -B Tests/Runtime/Translation/check.py --research-fex "$RESEARCH_FEX" --v
 
 ## 标准候选的改动与边界
 
-六项全部关闭时仍然使用以下编译改动。完整回退可省略 FEX 参数或指定 `--template-fex`，不必改动任何游戏设置或删除用户缓存。
+六项全部关闭时仍然使用以下编译改动。完整回退请指定 `--template-fex`，不必改动任何游戏设置或删除用户缓存。
 
 - [解码器](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/AddressTables.patch)直接处理入口，按最小来宾地址依次取出待解码目标。多个前驱可以指向同一地址，取出时一并移除所有副本。用已排序的基本块表识别访问过的目标，单独记录因指令重叠等原因略过的地址。
 - [解码与入口表](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/AddressTables.patch)按访问顺序收集来宾入口与代码页。发生乱序时，在解码暂停或返回之前排序去重，再按地址与已解码块匹配。重新开始时释放容量超过 1,024 项的地址表。跨页登记先独立保存后续通知还要用的地址，以免在回调期间依赖原来的解码迭代器。此前的任意嵌套编译风险仍需在设备上验证。

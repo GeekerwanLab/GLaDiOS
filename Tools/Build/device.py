@@ -341,7 +341,7 @@ def main():
     parser.add_argument('--cache', type=Path, default=CACHE)
     fex = parser.add_mutually_exclusive_group()
     fex.add_argument('--template-fex', action='store_true',
-                     help='Use the original iv Windows translators (default).')
+                     help='Keep the original iv Windows translators instead of the optimized 1023 build.')
     fex.add_argument('--standard-fex', type=Path, metavar='CHECKOUT',
                      help='Build the standard candidate using a verified local GLaDiOS-fex review checkout.')
     fex.add_argument('--source-fex', type=Path, metavar='CHECKOUT',
@@ -381,6 +381,8 @@ def main():
         kit = translator.SourceKit(args.standard_fex, standard=True, apple_tune=args.fex_apple_tune)
     elif args.source_fex:
         kit = translator.SourceKit(args.source_fex)
+    elif kit is None and not args.template_fex:
+        kit = translator.DefaultBuild()
     if kit is not None:
         print('Windows FEX', kit.profile, kit.series_sha256, flush=True)
     else:

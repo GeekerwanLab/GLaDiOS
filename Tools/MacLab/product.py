@@ -158,19 +158,22 @@ static void *hook(const char *name) {
                 !atomic_exchange(&reported, true)) DeckMacRuntimeIssue(2, code);
             if ((flags & MAP_JIT) && !atomic_exchange(&reserved, true)) DeckMacRuntimeIssue(6, code);
         }""")
+    # A TXM-prepared host JIT pool can hold non-zero probe bytes on every
+    # page (e.g. prepare_memory_region). Zero-fill unstaged demand-zero
+    # data pages for every profile, including built-in ports and carried
+    # libraries, not only the generic steam-macos path.
     change(guest, '#include "NativeGuest.h"', '#include "NativeGuest.h"\n#include "DeckZeroFill.h"')
-    change(guest, "    size_t signed_pages_skipped=0;", """    size_t signed_pages_skipped=0, cleared=0;
-    BOOL generic=[native_profile_identifier isEqualToString:@"steam-macos"];""")
+    change(guest, "    size_t signed_pages_skipped=0;", "    size_t signed_pages_skipped=0, cleared=0;")
     change(guest, "        if(!page->bytes) continue;", """        if (!page->bytes) {
-            if (generic && !DeckZeroFill(page, &guest.arena, (size_t)(page->address-guest.base), &cleared)) goto done;
+            if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-guest.base), &cleared)) goto done;
             continue;
         }""")
     page = "            GMPage *page=&library->image.memory.pages[j];"
     change(guest, page, page + """
-            if (generic && !DeckZeroFill(page, &guest.arena, (size_t)(page->address-base+library_offset[k][i]),
-                                         &cleared)) goto done;""")
+            if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-base+library_offset[k][i]),
+                              &cleared)) goto done;""")
     done = "    if(gsv_enabled() && !gsv_code_alias(guest.arena.executable,guest.arena.writable,guest.arena.size)) {"
-    change(guest, done, """    if (generic) DeckMacRuntimeIssue(3, (int32_t)cleared);
+    change(guest, done, """    DeckMacRuntimeIssue(3, (int32_t)cleared);
 """ + done)
     # Record a filtered diagnostic in the preprocessor already installed
     # by NativeGuest. Keep its existing allocation guard and recursion guard.

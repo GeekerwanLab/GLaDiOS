@@ -27,7 +27,7 @@ struct BCDGOGRepositoryV1: Equatable {
         var products: [String]
         /// GOG's language names as the repository writes them ("English", "Neutral").
         var languages: [String]
-        /// The depot's files' size on the disk (0 when the repository states none): a repair's progress.
+        /// The depot's declared size on disk (0 when the repository states none).
         var size: Int64
     }
     var rootProductID: String
@@ -327,6 +327,71 @@ extension BCDGOGContent {
         return parts[0]
     }
 
+    /// Keep only the slice description until we know the file needs downloading.
+    struct V1File {
+        var path: String
+        let product: String
+        let offset: Int64
+        let size: Int64
+        let digest: BCDDigest
+
+        func add(to builder: inout BCDContentPlanBuilder, timestamp: String, isCurrent: ((BCDGOGFileFacts) -> Bool)?,
+                 result: inout DepotResult) throws {
+            if let isCurrent {
+                let facts = BCDGOGFileFacts(path: path, size: size, digest: digest, chunks: [], identity: "md5:" + digest.hex)
+                let matches = isCurrent(facts)
+                // A cancelled read can also return false. Never treat it as a missing file.
+                try Task.checkCancellation()
+                if matches {
+                    result.current += 1
+                    result.currentBytes += size
+                    return
+                }
+            }
+            let file = try builder.addFile(path, size: size, digest: digest)
+            result.files += 1
+            var at: Int64 = 0
+            for chunk in v1Chunks(product: product, timestamp: timestamp, offset: offset, size: size, digest: digest) {
+                try builder.addPart(chunk: builder.addChunk(chunk), chunkOffset: 0, length: chunk.size, file: file, fileOffset: at)
+                at += chunk.size
+            }
+        }
+    }
+
+    /// Validate the complete target tree as entries arrive, including paths that a repair
+    /// will leave on disk. The download builder only sees the files that need replacing.
+    final class V1Selection {
+        private var paths = BCDPathFolding()
+        private var indexByPath = [String: Int]()
+        private(set) var files = [V1File]()
+
+        func directory(_ path: String) throws -> String {
+            try paths.directory(BCDContentPaths.components(path))
+        }
+
+        func add(_ file: V1File) throws {
+            // Check the whole tree, but let the download builder spell folders from the
+            // files it actually stages. A skipped file must not rename a saved delta.
+            let spelled = try paths.file(BCDContentPaths.components(file.path))
+            let key = BCDContentPaths.fold(spelled)
+            if let index = indexByPath[key] {
+                // As in the builder, an override keeps the first slot and folder spelling.
+                var replacement = file
+                replacement.path = spelled
+                files[index] = replacement
+            } else {
+                indexByPath[key] = files.count
+                files.append(file)
+            }
+        }
+
+        /// Optional support files must also yield to installed files and their directories.
+        func acceptsSupport(_ path: String) -> Bool {
+            guard indexByPath[BCDContentPaths.fold(path)] == nil else { return false }
+            return (try? paths.file(BCDContentPaths.components(path))) != nil
+        }
+    }
+
     /// One generation-1 depot manifest into the plan. A file is its slice of its product's main.bin (v1Chunks); files at the same
     /// bytes (GOG keeps identical files once) share their chunks; a folder entry is an empty folder to create. Support files (GOG's
     /// setup helper) are left out, except the support folder's app/ files, which generation 2 keeps too (DOSBox games' .conf files:
@@ -334,8 +399,10 @@ extension BCDGOGContent {
     /// that names another source than its product's main.bin, a field BCD does not know, a size, offset or MD5 that is not one, or a
     /// path out of the game's folder refuses the plan.
     ///
-    /// `isCurrent` (an update or a repair): as for generation 2, true leaves a file out of the plan because the game has it right.
-    static func addV1(depot object: [String: Any], depot: BCDGOGRepositoryV1.Depot, timestamp: String, to builder: inout BCDContentPlanBuilder,
+    /// A single depot can skip files via `isCurrent`. A whole build can instead collect regular
+    /// files across depots before comparing them with the disk.
+    static func addV1(depot object: [String: Any], depot: BCDGOGRepositoryV1.Depot, timestamp: String,
+                      selection: V1Selection? = nil, to builder: inout BCDContentPlanBuilder,
                       isCurrent: ((BCDGOGFileFacts) -> Bool)? = nil) throws -> DepotResult {
         guard (object["version"] as? NSNumber)?.intValue ?? 1 == 1, let body = object["depot"] as? [String: Any],
               let items = body["files"] as? [[String: Any]], let owner = depot.products.first else {
@@ -349,6 +416,7 @@ extension BCDGOGContent {
         }
         var result = DepotResult()
         for item in items {
+            try Task.checkCancellation()
             guard Set(item.keys).isSubset(of: v1FileKeys) else {
                 BCDContentLog.write("[gog-content] generation-1 file entry of an unknown kind: " + BCDGOGAPI.shape(item, lists: []))
                 throw BCDGOGError.unknownFileSource
@@ -357,7 +425,7 @@ extension BCDGOGContent {
             if item["directory"] != nil {
                 var folder = clean(raw)
                 while folder.hasSuffix("/") { folder.removeLast() }
-                if !folder.isEmpty { try builder.addDirectory(folder) }
+                if !folder.isEmpty { try builder.addDirectory(selection?.directory(folder) ?? folder) }
                 continue
             }
             guard let size = v1Number(item["size"]), let offset = v1Number(item["offset"]), size >= 0, size <= 1 << 40,
@@ -379,12 +447,12 @@ extension BCDGOGContent {
                 product = named
             }
             let listed = clean(raw)
-            let chunks = v1Chunks(product: product, timestamp: timestamp, offset: offset, size: size, digest: digest)
             if (item["support"] as? Bool) == true {
                 // "<product>/app/x" is generation 2's "app/x"; "<product>/<helper>.exe" is GOG's setup helper, left out.
                 let parts = listed.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
                 let below = parts.count > 1 && BCDGOGCatalog.validID(parts[0]) ? parts.dropFirst().joined(separator: "/") : listed
                 if size > 0, let kept = supportKept(below) {
+                    let chunks = v1Chunks(product: product, timestamp: timestamp, offset: offset, size: size, digest: digest)
                     switch kept {
                     case .script(let name): result.kept.append(SupportFile(path: name, isScript: true, size: size, digest: digest, chunks: chunks))
                     case .app(let path): result.kept.append(SupportFile(path: path, isScript: false, size: size, digest: digest, chunks: chunks))
@@ -394,23 +462,16 @@ extension BCDGOGContent {
                 }
                 continue
             }
-            if let isCurrent {
+            let file = V1File(path: listed, product: product, offset: offset, size: size, digest: digest)
+            if let selection {
+                try selection.add(file)
+                continue
+            }
+            if isCurrent != nil {
                 result.seen.append(BCDContentPaths.fold(listed))
                 result.installBytes += size
-                let facts = BCDGOGFileFacts(path: listed, size: size, digest: digest, chunks: [], identity: "md5:" + digest.hex)
-                if isCurrent(facts) {
-                    result.current += 1
-                    result.currentBytes += size
-                    continue
-                }
             }
-            let file = try builder.addFile(listed, size: size, digest: digest)
-            result.files += 1
-            var at: Int64 = 0
-            for chunk in chunks {
-                try builder.addPart(chunk: builder.addChunk(chunk), chunkOffset: 0, length: chunk.size, file: file, fileOffset: at)
-                at += chunk.size
-            }
+            try file.add(to: &builder, timestamp: timestamp, isCurrent: isCurrent, result: &result)
         }
         return result
     }
@@ -435,37 +496,48 @@ extension BCDGOGContent {
         let folder = BCDContentPaths.folderName(repository.installDirectory) ?? BCDContentPaths.folderName(title) ?? "GOG \(key.id)"
         var builder = try BCDContentPlanBuilder(key: key, title: title, version: build.id, folder: folder)
 
-        var isCurrent: ((BCDGOGFileFacts) -> Bool)?
-        if let current {
-            let meter = V1Meter(total: chosen.reduce(0) { $0 + $1.size })
-            isCurrent = { facts in
-                guard let url = BCDGOGUpdate.existing(facts.path, in: current.folder) else { return false }
-                return BCDGOGUpdate.matches(url, facts) { current.report(meter.add($0), meter.total) }
-            }
-        }
-
+        // Resolve language and DLC overrides before skipping any installed file.
+        let selection = current == nil ? nil : V1Selection()
         var total = DepotResult()
         for depot in chosen {
             try Task.checkCancellation()
             guard let url = depotURLV1(depot, timestamp: repository.timestamp, near: build.link) else { throw BCDGOGError.badReply("v1-depot") }
-            let added = try addV1(depot: await fetch(url, false), depot: depot, timestamp: repository.timestamp, to: &builder, isCurrent: isCurrent)
+            let added = try addV1(depot: await fetch(url, false), depot: depot, timestamp: repository.timestamp, selection: selection, to: &builder)
             total.files += added.files
             total.support += added.support
             total.kept += added.kept
-            total.seen += added.seen
-            total.current += added.current
-            total.currentBytes += added.currentBytes
         }
         // A support app/ file never goes over a file of the game's own. In an install the game's file is in the plan, which
         // addSupportFiles looks at; in an update or a repair a game file that is right already is not, so the depots' list is asked.
-        let listed = Set(total.seen)
-        let kept = total.kept.filter { !listed.contains(BCDContentPaths.fold($0.path)) }
+        let kept = total.kept.filter { selection?.acceptsSupport($0.path) ?? true }
         total.support += total.kept.count - kept.count
+        var isCurrent: ((BCDGOGFileFacts) -> Bool)?
+        if let current, let files = selection?.files {
+            let meter = V1Meter(total: files.reduce(0) { $0 + $1.size } + kept.reduce(0) { $0 + $1.size })
+            isCurrent = { facts in
+                // The shared helper discovers dependency files after the game manifests.
+                // Count each file's uncompressed size before reporting any of its reads.
+                if facts.chunks.first?.group == redistGroup { meter.total += facts.size }
+                guard let url = BCDGOGUpdate.existing(facts.path, in: current.folder) else { return false }
+                return BCDGOGUpdate.matches(url, facts) { current.report(meter.add($0), meter.total) }
+            }
+            for file in files {
+                try Task.checkCancellation()
+                // All depots now share one synchronous verification loop. Release temporary
+                // Foundation objects from each file lookup before checking the next file.
+                try autoreleasepool {
+                    try file.add(to: &builder, timestamp: repository.timestamp, isCurrent: isCurrent, result: &total)
+                }
+            }
+        }
+        try Task.checkCancellation()
         let supportKept = addSupportFiles(kept, to: &builder, isCurrent: isCurrent)
+        try Task.checkCancellation()
         total.support += supportKept.skipped
         var setup: GOGSetup.Plan?
         if redistributables, !repository.dependencies.isEmpty {
             setup = try await addRedistributables(repository.dependencies, hasMsiexec: hasMsiexec, to: &builder, isCurrent: isCurrent, fetch: fetch)
+            try Task.checkCancellation()
         }
         let plan = try builder.build()
         var info = BCDGOGPlanInfo(productID: key.id, title: title, buildID: build.id, version: build.version, language: language,
@@ -499,7 +571,7 @@ extension BCDGOGContent {
 
     /// Bytes checked so far across the calls of one plan (read on the planning thread only).
     private final class V1Meter: @unchecked Sendable {
-        let total: Int64
+        var total: Int64
         private var done: Int64 = 0
         init(total: Int64) { self.total = total }
         func add(_ bytes: Int64) -> Int64 { done += bytes; return done }
