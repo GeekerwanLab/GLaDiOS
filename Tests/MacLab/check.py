@@ -188,6 +188,14 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
         prepare.sources(WORK / "archives", product_src, distribution=True)
         product.configure(product_src)
         native_guest = (product_src / "runtime/NativeGuest.m").read_text()
+        # Preserve valid in-bundle links and ensure optional absence is
+        # handled before either the host path resolver or its symbol hooks.
+        opening = native_guest[native_guest.index("static void open_dependencies("):]
+        assert (opening.index("if (gl_carried(") < opening.index("DeckOptionalDylib(image, i)")
+                < opening.index("handles[i] = ABSENT_LIBRARY;") < opening.index("library_path(original,frameworks)"))
+        resolver = native_guest[native_guest.index("static bool resolve(const char *symbol"):]
+        assert (resolver.index("DeckAbsentDylib(") < resolver.index("*value = 0;")
+                < resolver.index("return weak;") < resolver.index("hook(name)"))
         assert "if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-guest.base), &cleared)) goto done;" in native_guest
         assert "if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-base+library_offset[k][i])," in native_guest
         assert "generic && !DeckZeroFill" not in native_guest

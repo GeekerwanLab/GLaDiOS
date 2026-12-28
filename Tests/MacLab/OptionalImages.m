@@ -35,11 +35,15 @@ static void testOrdinals(void) {
         assert(DeckOptionalDylib(&image, i) == (i == 1 || i == 2));
         assert(DeckAbsentDylib(&image, hosts, &missing, (int)i + 1) == (i == 1));
     }
+    assert(!DeckOptionalDylib(NULL, 0));
+    assert(!DeckOptionalDylib(&image, image.dylib_count));
     assert(!DeckAbsentDylib(&image, NULL, &missing, 2));
+    assert(!DeckAbsentDylib(&image, hosts, NULL, 2));
     for (int ordinal = -3; ordinal <= 0; ++ordinal)
         assert(!DeckAbsentDylib(&image, hosts, &missing, ordinal));
     assert(!DeckAbsentDylib(&image, hosts, &missing, 10));
     hosts[1] = NULL;
+    assert(!DeckAbsentDylib(&image, hosts, NULL, 2));
     assert(!DeckAbsentDylib(&image, hosts, &missing, 2));
 }
 

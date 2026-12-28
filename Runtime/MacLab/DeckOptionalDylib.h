@@ -25,6 +25,6 @@ static inline bool DeckOptionalDylib(const GuestImage *image, size_t index) {
 // hooks, other images, system symbols or generic stubs answer for it.
 static inline bool DeckAbsentDylib(const GuestImage *image, void *const *hosts,
                                    const void *absent, int ordinal) {
-    if (!image || !hosts || ordinal < 1 || (size_t)ordinal > image->dylib_count) return false;
+    if (!image || !hosts || !absent || ordinal < 1 || (size_t)ordinal > image->dylib_count) return false;
     return hosts[ordinal - 1] == absent && DeckOptionalDylib(image, (size_t)ordinal - 1);
 }
