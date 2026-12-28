@@ -6,6 +6,7 @@ import XCTest
 @MainActor final class FileFilterTests: XCTestCase {
     private let app = XCUIApplication(bundleIdentifier: "local.ideck.preview")
     private let language = "@LANGUAGE@"
+    private var navigationBar: XCUIElement { app.navigationBars[text("游戏文件", "Game Files")] }
     private var field: XCUIElement { app.textFields.firstMatch }
     private var folder: XCUIElement { app.buttons["AAA_Directory"] }
     private var clear: XCUIElement { app.buttons[text("清空筛选", "Clear Filter")] }
@@ -41,7 +42,7 @@ import XCTest
                                "-BCDOrientation", "portrait", "-DeckOpenID", "steam.2358720", "-DeckFiles", "YES"]
         app.launch()
         XCUIDevice.shared.orientation = .portrait
-        expect(app.navigationBars[text("游戏文件", "Game Files")])
+        expect(navigationBar)
         expect(folder)
         XCTAssertEqual(field.placeholderValue, text("筛选当前目录", "Filter this folder"))
         field.tap()
@@ -98,7 +99,9 @@ import XCTest
     func testScrollDismissesKeyboard() {
         openFilter()
         expect(app.keyboards.firstMatch)
-        let originalY = field.frame.midY
+        // On iPad the sheet recenters when the keyboard closes. Measure
+        // the pinned filter relative to its navigation bar in both states.
+        let originalY = field.frame.midY - navigationBar.frame.maxY
         // On a small phone the second row can be under the keyboard's
         // suggestion bar. Start the same swipe on the first, visible row.
         XCTAssertTrue(folder.isHittable)
@@ -106,7 +109,9 @@ import XCTest
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertFalse(folder.exists && folder.isHittable)
         XCTAssertTrue(field.isHittable)
-        XCTAssertLessThan(field.frame.midY, originalY)
+        let pinnedY = field.frame.midY - navigationBar.frame.maxY
+        XCTAssertGreaterThanOrEqual(pinnedY, 0)
+        XCTAssertLessThan(pinnedY, originalY)
     }
 
     func testOrderWhileFiltered() {
@@ -120,7 +125,7 @@ import XCTest
         expect(row("Item00010.dat"))
 
         func choose(_ option: String, _ first: String) {
-            menu.tap()
+            tapAfterTyping(menu)
             let choice = app.buttons[option]
             expect(choice)
             choice.tap()
