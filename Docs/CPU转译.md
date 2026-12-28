@@ -16,7 +16,7 @@
 | `--research-fex CHECKOUT --variant scalar-rip` | 单独锁定的标量与寻址候选 | 默认尝试标量，RIP 等其余项关闭 | 与标准候选相同 |
 | `--research-fex CHECKOUT --variant scalar-mask` | 本地标量比较研究输入 | 七项默认关闭 | 与标准候选相同 |
 | `--research-fex CHECKOUT --variant integer` | 本地整数研究输入 | 十项默认关闭 | 与标准候选相同 |
-| `--research-fex CHECKOUT --variant vector` | 本地向量研究输入 | 默认尝试 MOVMSKPS 与 BLENDV 掩码，其余关闭 | 与标准候选相同 |
+| `--research-fex CHECKOUT --variant vector` | 本地向量研究输入 | 默认尝试标量、MOVMSKPS 与 BLENDV 掩码，其余关闭 | 与标准候选相同 |
 | `--research-fex CHECKOUT --variant wow64-absolute` | 本地 32 位寻址研究输入 | 七项默认关闭 | 与标准候选相同 |
 
 [更换转译器源码的旧提案](https://github.com/GeekerwanLab/GLaDiOS/pull/95)保留为草稿。低电量真机复验中，标准候选在不同输入上出现相反的冷转译结果，暂不将该下游源码设为默认。个人下游的[标准候选归档](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/3)与应用原审查提交 `6290717` 使用相同的转译器输入，清单 SHA-256 为 `ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6`。历史测量只适用于原受测版本。将候选改为默认值前，须由维护者按[组织贡献规范第 4 节](https://github.com/GeekerwanLab/.github/blob/main/CONTRIBUTING.md#4-cross-repository-change-workflow)完成依赖评审和合入、带校验和的版本发布、主应用依赖锁和声明更新，再重新验收。本次接入不自动下载个人仓库，也不修改发行依赖或上游项目。
@@ -114,7 +114,9 @@ python3 -B Tools/Build/device.py --build fexint01 --research-fex "$RESEARCH_FEX"
 
 `scalar-rip` 在 64 位程序中另提供 `env.GLADIOS_FEX_RIP_LOADS`。相邻浮点或向量读取可以共用同一基本块里的基址。每次读取仍单独执行，宽度、顺序和故障位置保持不变。遇到分段、地址长度覆盖、重定位、可修补位移、向量 TSO、调试或完整自修改检查时保留原路径。该项独立于 LEA 开关。寄存器压力及代码布局变化可能导致回退。
 
-`vector` 在两种架构下各新增两个独立开关。`env.GLADIOS_FEX_MOVMSKPS` 用整数向量运算提取四个单精度数的符号位。`env.GLADIOS_FEX_BLEND_MASK` 在完整的向量比较结果符合选择宽度时省去掩码移位。两项均可独立于旧的 SIMD 和标量设置启用。`wow64-absolute` 只给 32 位程序增加 `env.GLADIOS_FEX_WOW64_ABSOLUTE_LOADS`，在同一基本块内为相邻读取复用基址，仍分别执行每次读取。部分游戏会变慢，首次转译也可能更久。
+`vector` 同时请求已有的跨块标量优化与两个向量开关。硬件 AFP 开启时，模块会跳过标量优化，两个向量开关仍各自判断。只想保留向量请求时，在全局或单游戏配置中写入 `env.GLADIOS_FEX_SCALAR = 0` 并完整重启。`env.GLADIOS_FEX_MOVMSKPS` 用整数向量运算提取四个单精度数的符号位。`env.GLADIOS_FEX_BLEND_MASK` 在完整的向量比较结果符合选择宽度时省去掩码移位。旧的 SIMD 开关仍独立，默认关闭。
+
+`wow64-absolute` 只给 32 位程序增加 `env.GLADIOS_FEX_WOW64_ABSOLUTE_LOADS`，在同一基本块内为相邻读取复用基址，仍分别执行每次读取。部分游戏会变慢，首次转译也可能更久。
 
 `vector` 与 `wow64-absolute` 都不含 RIP 相对加载开关。调试、逐条自修改检查、持久缓存、代码映射或重定位路径会跳过新增优化。启动日志反映模块请求状态，实际应用范围还受每次编译的限制。手动调优仍只接受标准候选的六项。下方的标量与寻址历史结果不适用于其他候选。
 
