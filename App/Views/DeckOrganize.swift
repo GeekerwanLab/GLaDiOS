@@ -98,7 +98,8 @@ struct DeckFilterSheet: View {
         }
     }
     private var order: [String] {
-        DeckOrder.allCases.map { "sort." + $0.rawValue } + ["32bit","source.all"] +
+        let installed = hub.query.canFilterInstalled ? ["installed"] : []
+        return DeckOrder.allCases.map { "sort." + $0.rawValue } + installed + ["32bit","source.all"] +
             providers.map { "source." + $0.rawValue } + (hub.query.hasFilters ? ["clear"] : [])
     }
     var body: some View {
@@ -113,6 +114,10 @@ struct DeckFilterSheet: View {
                 }
             }
             DeckSheetGroup(title:"筛选") {
+                if hub.query.canFilterInstalled {
+                    Toggle(DeckLibrary.installedOnlyTitle,isOn:$hub.query.installedOnly)
+                        .deckFocus(prefix+"installed") { hub.query.installedOnly.toggle() }
+                }
                 Toggle("隐藏 32 位游戏",isOn:$hub.query.hide32Bit)
                     .deckFocus(prefix+"32bit") { hub.query.hide32Bit.toggle() }
                 choice("所有来源","source.all",selected:hub.query.source == nil) { hub.query.source=nil }
