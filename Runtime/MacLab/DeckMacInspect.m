@@ -8,6 +8,7 @@
 #import <string.h>
 #import <sys/stat.h>
 #import "GuestLink.h"
+#import "DeckOptionalDylib.h"
 
 static const size_t limit = 512UL << 20;
 
@@ -16,6 +17,7 @@ static bool usable(const GuestImage *image, const GuestLinkSet *set, const char 
     for (size_t i = 0; i < image->dylib_count; i++) {
         const char *name = image->dylibs[i];
         if (gl_carried(set, image, file, name)) continue;
+        if (DeckOptionalDylib(image, i)) continue;
         // No guessed substitute for a missing carried image or a desktop
         // package-manager installation. Platform libraries use the adapters.
         if (strncmp(name, "/System/Library/", 16) && strncmp(name, "/usr/lib/", 9)) return false;

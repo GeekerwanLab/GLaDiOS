@@ -141,6 +141,13 @@ def adapt(runtime: Path, *, distribution=False) -> None:
     # library (no entry point), never as a standalone executable.
     change(runtime / "GuestImage.c", "|| mh.filetype != file_type)",
            "|| (mh.filetype != file_type && !(file_type == MH_DYLIB && mh.filetype == MH_BUNDLE)))")
+    # Preserve LC_LOAD_WEAK_DYLIB per ordinal for both the read-only
+    # preflight and the guest loader. Symbol-level weakness is independent.
+    change(runtime / "GuestImage.h", "    char *dylibs[GI_MAX_DYLIBS];",
+           "    bool dylib_weak[GI_MAX_DYLIBS];\n    char *dylibs[GI_MAX_DYLIBS];")
+    change(runtime / "GuestImage.c", "            image->dylibs[image->dylib_count++] = name;",
+           """            image->dylib_weak[image->dylib_count] = lc.cmd == LC_LOAD_WEAK_DYLIB;
+            image->dylibs[image->dylib_count++] = name;""")
     # A number of Mac Unity players end their ARM64 slice with a short,
     # read-only __LINKEDIT. The iOS guest mapper needs whole 16 KiB pages.
     # Keep the original file bounds, protections and overlap checks.
