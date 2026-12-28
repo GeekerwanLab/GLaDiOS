@@ -874,6 +874,12 @@ replace('SteamOwnedLibrary', '''        if localized {
         request.writeBool(fieldNumber: 9, value: true)         // include licensed family titles''')
 replace('BCDJIT', 'GLaDiOS 在运行时实时转译 Windows 游戏，iOS 要求开启 JIT 才能转译。',
         '运行 Windows 游戏和使用内置 Mac 运行环境的游戏需要 JIT，点「开始游戏」时会自动尝试启用。')
+# Older generation-1 plans could select the wrong depot. Their identity omits
+# the selection algorithm, so rebuild updates and repairs on resume.
+# The queue reuses the journal when the rebuilt plan has the same identity.
+replace('BCDGOG/BCDGOG', '        if let stored, stored.version == build.id, let info = pending(id),',
+        '''        if build.generation != 1 || kind == .install,
+           let stored, stored.version == build.id, let info = pending(id),''')
 import mac_games
 mac_games.integrate(replace, read)
 import touch_controls
