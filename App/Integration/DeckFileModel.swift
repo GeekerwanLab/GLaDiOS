@@ -39,17 +39,24 @@ import Combine
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    private func work<T: Sendable>(_ label: String, finishingWrite: Bool = false,
+    private enum WorkKind { case operation, listing, writeRefresh }
+
+    private func work<T: Sendable>(_ label: String, kind: WorkKind = .operation,
                                    _ operation: @escaping @Sendable () throws -> T,
                                    then: @escaping (T) -> Void) {
         guard !busy else { return }
         let worker = Task.detached(priority: .userInitiated) { try operation() }
         busy = true
-        if !finishingWrite { cancelWorker = { worker.cancel() } }
+        if kind != .writeRefresh { cancelWorker = { worker.cancel() } }
         progress = label
         feedback = nil
         Task {
-            let result = await worker.result
+            var result = await worker.result
+            // Stop may reach the main actor after a reader returns its snapshot.
+            // Completed writes must still publish their receipts.
+            if kind == .listing, worker.isCancelled, case .success = result {
+                result = .failure(CancellationError())
+            }
             cancelWorker = nil
             busy = false
             progress = nil
@@ -58,7 +65,7 @@ import Combine
             case .failure(let error):
                 self.stageID = nil
                 self.completion = nil
-                if self.root == nil || finishingWrite {
+                if self.root == nil || kind == .writeRefresh {
                     self.problem = DeckFileError.text(error)
                 } else if error is CancellationError { self.feedback = "已取消" }
                 else { self.notice = DeckFileError.text(error) }
@@ -85,9 +92,11 @@ import Combine
             return
         }
         // Once a write succeeds, finish publishing its listing and receipt together.
-        work("正在读取文件", finishingWrite: afterCommit, {
+        work("正在读取文件", kind: afterCommit ? .writeRefresh : .listing, {
             let listing = try location.list(to)
+            try Task.checkCancellation()
             let receipt = Result { try DeckFilePlan.latest(location) }
+            try Task.checkCancellation()
             let snapshot = DeckFileFilter.Snapshot(listing.items, at: to)
             return (listing, snapshot, receipt)
         }) { [self] listing, snapshot, receipt in
