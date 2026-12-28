@@ -81,6 +81,35 @@ class DefaultBuildTests(unittest.TestCase):
                          'output': f'obj/FEXCore_object.dir/{i}.obj'})
         return rows
 
+    def test_lifetime_trial_reuses_feedback_but_never_the_ordinary_module_pin(self):
+        with patch.object(fex.LinkLifetimeKit, '_load'):
+            trial = fex.LinkLifetimeKit(self.root)
+        self.assertNotIn(trial.profile, fex.options.fex_profiles()[1])
+        self.assertEqual(trial.recipe.counts, self.plan.counts)
+        self.assertEqual(trial.recipe.sources, self.plan.sources)
+        self.assertEqual(trial.recipe.targets, self.plan.targets)
+        self.assertEqual(set(trial.modules), set(fex.MODULES))
+        for kind in fex.MODULES:
+            self.assertNotEqual(trial.modules[kind], self.plan.targets[kind]['module'])
+            build = self.root / kind / 'out'
+            build.mkdir(parents=True)
+            rows = self.commands(build, kind)
+            table = build / 'compile_commands.json'
+            table.write_text(json.dumps(rows))
+            data = b'trial ' + kind.encode()
+            ordinary = b'ordinary ' + kind.encode()
+            self.plan.targets[kind]['module'] = hashlib.sha256(ordinary).hexdigest()
+            with patch.dict(trial.modules, {kind: hashlib.sha256(data).hexdigest()}):
+                trial.check(build, kind, data)
+                self.plan.check(build, kind, ordinary)
+                with self.assertRaisesRegex(ValueError, 'block link lifetime'):
+                    trial.check(build, kind, ordinary)
+                with self.assertRaisesRegex(ValueError, 'optimized translator'):
+                    self.plan.check(build, kind, data)
+                table.write_text(json.dumps(rows[1:]))
+                with self.assertRaises(ValueError):
+                    trial.check(build, kind, data)
+
     def test_only_expected_sources_receive_feedback_and_only_exact_dll_is_accepted(self):
         for kind in fex.MODULES:
             build = self.root / kind / 'out'

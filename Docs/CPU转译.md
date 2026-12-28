@@ -9,6 +9,7 @@
 | --- | --- | --- | --- |
 | 省略 FEX 参数 | 1023 原始源码与[编译配置](../Tools/Build/FEX/build.json) | 构建时优化，不提供研究开关 | 原版 |
 | `--template-fex` | 原 iv 模板 | 隐藏这些设置 | 原版 |
+| `--fex-link-lifetime CHECKOUT` | 原始 1023 与[块链接页回收清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/f1e64bf5b7815bd1a5eb8ec9cd0da82039dbefa4/GLaDiOS/1023/research/block-links-lifetime/series.json) | 普通编译配置，另测最终回收，不提供指令开关 | 原版 |
 | `--standard-fex CHECKOUT` | [标准候选清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/series.json) | 默认关闭，可独立开启 | 保留原版文件名、版本与失效逻辑 |
 | `--standard-fex CHECKOUT --fex-apple-tune` | 同一标准候选，试用 Apple M1 指令排程 | 六项默认关闭，仅支持配置文件和高级设置 | 与标准候选相同 |
 | `--source-fex CHECKOUT` | [第二轮实验清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/series.json)或[第一轮](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8a49c630d35a2340189f13acae5cb1fb4287aefe/GLaDiOS/1023/series.json) | 条件满足时默认开启，可独立关闭 | 使用独立进程键与 FXCC 版本 |
@@ -31,6 +32,25 @@ python3 -B Tools/Build/device.py --build fexiv02 --template-fex
 两种架构各有 60 个核心编译单元使用 `-mtune=apple-m1`，保留现有目标 CPU、ARMv8-A 和 CRC。只给译码、寄存器分配、标志消除、指令分派和 ARM64 发射五个单元增加 [Clang 分支计数](../Tools/Build/FEX/README.md)。构建器校验计数、编译选项、模块摘要、Wine 标记和导入导出，再写入临时应用。校验失败会停止，使用新构建号与 `--template-fex` 可直接回退。
 
 本配置只改变转译器本身的编译方式。应用不会采集游戏数据，不改变客体代码缓存的格式或失效规则。旧版 IPA 仍使用原来打包的转译器。要试用新的客体指令改写或逐游戏手选，需要另选对应的源码构建。
+
+### 共享表关闭时回收块链接页
+
+这是单独的构建选项。只有在最后一份共享表引用释放时，才销毁当前块链接表并归还它独占的资源页。退出单个线程后，其他线程仍可能持有同一张表。这里不改变运行中的清空和查找路径，也不降低资源在使用过程中的峰值。
+
+先准备[新 Mac 构建环境](Mac构建.md)，然后在应用项目运行以下命令。锁定的[个人研究输入](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/7)单独检出，不能叠加其他 FEX 构建参数。去掉 `--fex-link-lifetime` 及其路径、换一个构建号即可回到普通优化版。
+
+~~~sh
+LINK_FEX="$(mktemp -d)/fex"
+git init -q "$LINK_FEX"
+git -C "$LINK_FEX" fetch --depth=1 https://github.com/Yunfei-Geekerwan/GLaDiOS-fex.git f1e64bf5b7815bd1a5eb8ec9cd0da82039dbefa4
+git -C "$LINK_FEX" checkout --detach FETCH_HEAD
+python3 -B Tests/Runtime/Translation/check_compiler.py --fex-link-lifetime "$LINK_FEX"
+python3 -B Tools/Build/device.py --build links01 --fex-link-lifetime "$LINK_FEX"
+~~~
+
+主机检查使用空表和 256 个无回调的整数节点。分别放下两个持有者，核对各次分配仅在最后一份引用消失时释放。两种架构另按原有入口核对译码、生成字节与地址映射。主机构建不运行 Windows 模块。
+
+回收会增加关闭时间。在独立的 Mac 表操作中，空表额外约 0.86 微秒，32,768 个节点按顺序和乱序插入时分别额外约 92 和 208 微秒。实际游戏是否走到最终析构、目标系统是否成功回收和并发换代行为仍需验证。没有真机内存或帧率结论。
 
 ## 选择构建方式
 
@@ -145,7 +165,7 @@ python3 -B Tests/Runtime/Translation/check.py --research-fex "$RESEARCH_FEX" --v
 
 构建器检查补丁的目标文件、模板 DLL 摘要、架构、Wine 内置标志、混合架构元数据和导入导出。两个目标都通过后才写入临时应用目录。封包阶段核对三份模块的 SHA-256。安装模板、引擎缓存、`engine.lock.json`、签名身份与依赖版本保持原样。
 
-在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 区分 `optimized`、`standard`、`standard-apple-m1`、`experimental` 和各个 `research-*` 构建，`GLaDiOSFEXSeries` 记录所用清单的 SHA-256。普通构建使用编译配置清单的 SHA-256。两种标准候选的清单摘要相同。`--template-fex` 不写这两个字段。
+在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 区分 `optimized`、`block-links-lifetime`、`standard`、`standard-apple-m1`、`experimental` 和各个 `research-*` 构建，`GLaDiOSFEXSeries` 记录所用清单的 SHA-256。普通构建使用编译配置清单的 SHA-256。回收试验使用独立清单和成品摘要。两种标准候选的清单摘要相同。`--template-fex` 不写这两个字段。
 
 ## 运行时开关
 

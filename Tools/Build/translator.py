@@ -97,6 +97,9 @@ class SourceKit:
         else:
             self.profile = 'experimental'
             pins = (SERIES_SHA256, PREVIOUS_SERIES_SHA256)
+        self._load(directory, pins)
+
+    def _load(self, directory, pins):
         raw = self._read(directory / 'series.json', *pins)
         self.series_sha256 = hashlib.sha256(raw).hexdigest()
         data = json.loads(raw)
@@ -218,7 +221,7 @@ class DefaultBuild:
                        cwd=build, env=env, check=True)
         fetch_inputs._verify(profile, self.targets[kind]['profile'])
 
-    def check(self, build, kind, data):
+    def check_commands(self, build, kind):
         selected = set()
         expected = ['-fprofile-instr-use=' + str(build / 'cold.profdata'),
                     '-Werror=profile-instr-out-of-date', '-Werror=profile-instr-unprofiled']
@@ -234,8 +237,34 @@ class DefaultBuild:
             selected.add(source)
         if selected != self.sources:
             raise ValueError(f'Missing profiled FEX sources for {kind}')
+
+    def check(self, build, kind, data):
+        self.check_commands(build, kind)
         if hashlib.sha256(data).hexdigest() != self.targets[kind]['module']:
             raise ValueError(f'Unexpected optimized translator for {kind}. Use --template-fex for the original build.')
+
+
+class LinkLifetimeKit(SourceKit):
+    """Separate teardown experiment on the optimized build. No runtime switches."""
+
+    profile = 'block-links-lifetime'
+    manifest = '9beed3de9e659efcafa42924fae3a44af3fd997575b94d538289ce2da3a910e6'
+    modules = {
+        'arm64ec': '64224d2770fbdab339fc10971ea98f91719b1dc3ac4f48d90bb3d3fde18ca7de',
+        'wow64': 'afa4d07eb1b183604c2833f8f1a49fdaec48acc1e0cd023fa3efd898aba8a014',
+    }
+
+    def __init__(self, checkout):
+        self._load(checkout.resolve() / 'GLaDiOS/1023/research' / self.profile, (self.manifest,))
+        self.recipe = DefaultBuild()
+
+    def prepare(self, build, kind, mingw, env):
+        self.recipe.prepare(build, kind, mingw, env)
+
+    def check(self, build, kind, data):
+        self.recipe.check_commands(build, kind)
+        if hashlib.sha256(data).hexdigest() != self.modules[kind]:
+            raise ValueError(f'Unexpected block link lifetime translator for {kind}')
 
 
 def prepare_apple_tune(build):
@@ -281,18 +310,18 @@ def stage(work, app, cache, kit):
                JOBS=str(min(8, os.cpu_count() or 1)), PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
                GIT_CEILING_DIRECTORIES=str(folder), SOURCE_DATE_EPOCH='0')
     products = {}
-    default = isinstance(kit, DefaultBuild)
+    feedback = isinstance(kit, (DefaultBuild, LinkLifetimeKit))
     apple_tune = kit.profile == APPLE_TUNE_PROFILE
     for kind, paths in MODULES.items():
         print('从源码编译 Windows 转译器', kind, flush=True)
         root = folder / kind
         source_tree(work / 'native', work / 'bcd-0.1.1023', root, kind)
         build = root / 'out'
-        if default:
-            # The default uses the verified 1023 sources without a downstream overlay.
-            kit.prepare(build, kind, mingw, env)
-        else:
+        # Only the ordinary build uses unmodified 1023 sources.
+        if not isinstance(kit, DefaultBuild):
             kit.apply(root, kind)
+        if feedback:
+            kit.prepare(build, kind, mingw, env)
         if apple_tune:
             prepare_apple_tune(build)
         subprocess.run(['bash', BASE / 'fex-make.sh', kind], cwd=root,
@@ -304,7 +333,7 @@ def stage(work, app, cache, kit):
         data = dll.read_bytes()
         if any(os.fsencode(p) in data for p in (work, Path.home())):
             raise ValueError(f'Local build path in {dll.name}')
-        if default:
+        if feedback:
             kit.check(build, kind, data)
         else:
             markers = (b'GLaDiOS: scalar fold=', b'GLaDiOS: branch moves=') if kind == 'arm64ec' else (b'GLaDiOS: WoW64 bitfields=',)

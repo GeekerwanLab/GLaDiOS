@@ -89,6 +89,12 @@ class BuildInputTests(unittest.TestCase):
                          ['--standard-fex', folder, '--mac-steam-usb', '--windows-kit'],
                          ['--source-fex', folder, '--template-fex'], ['--standard-fex', folder, '--template-fex'],
                          ['--fex-apple-tune'], ['--template-fex', '--fex-apple-tune'],
+                         ['--fex-link-lifetime'], ['--fex-link-lifetime', folder, '--template-fex'],
+                         ['--fex-link-lifetime', folder, '--standard-fex', folder],
+                         ['--fex-link-lifetime', folder, '--source-fex', folder],
+                         ['--fex-link-lifetime', folder, '--fex-apple-tune'],
+                         ['--fex-link-lifetime', folder, '--variant', 'scalar'],
+                         ['--fex-link-lifetime', folder, '--research-fex', folder, '--variant', 'scalar'],
                          ['--source-fex', folder, '--fex-apple-tune'],
                          ['--research-fex', folder, '--variant', 'scalar', '--fex-apple-tune'],
                          ['--standard-fex', folder, '--fex-apple-tune=native'],
@@ -156,6 +162,11 @@ class BuildInputTests(unittest.TestCase):
             with patch.object(sys, 'argv', [*args, '--template-fex']):
                 device.main()
                 kit.assert_not_called()
+            with patch.object(sys, 'argv', [*args, '--fex-link-lifetime', 'checkout']), \
+                 patch.object(device.translator, 'LinkLifetimeKit') as lifetime:
+                device.main()
+                kit.assert_not_called()
+                lifetime.assert_called_once_with(Path('checkout'))
             with patch.object(sys, 'argv', [*args, '--source-fex', 'checkout']):
                 device.main()
                 kit.assert_called_once_with(Path('checkout'))

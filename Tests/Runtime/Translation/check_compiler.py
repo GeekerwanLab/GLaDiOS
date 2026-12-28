@@ -103,6 +103,10 @@ def prepare(root, args, kits):
             # Only the experimental modules enable instruction rewrites by default.
             check_scalar.build(build, root / prefix, version in ('previous', 'candidate'),
                                source=Path(__file__).with_suffix('.cpp').resolve())
+            if isinstance(kits.get(version), translator.LinkLifetimeKit):
+                lifetime = root / (prefix + '-teardown')
+                check_scalar.build(build, lifetime, False, source=Path(__file__).with_name('check_links.cpp').resolve())
+                check.run(lifetime)
     return inputs
 
 
@@ -173,6 +177,8 @@ def main():
     fex = parser.add_mutually_exclusive_group(required=True)
     fex.add_argument('--standard-fex', type=Path, metavar='CHECKOUT', help='Compare iv and the standard candidate')
     fex.add_argument('--source-fex', type=Path, metavar='CHECKOUT', help='Compare iv and both experimental versions')
+    fex.add_argument('--fex-link-lifetime', type=Path, metavar='CHECKOUT',
+                     help='Verify the isolated block link lifetime kit and check its final page releases')
     translator.add_research_options(parser, fex)
     parser.add_argument('--previous-fex', type=Path, help='Earlier experimental kit, required with --source-fex')
     parser.add_argument('--cache', type=Path, default=fetch_inputs.CACHE)
@@ -194,6 +200,9 @@ def main():
         if (kits['previous'].series_sha256 != translator.PREVIOUS_SERIES_SHA256 or
                 kits['candidate'].series_sha256 != translator.SERIES_SHA256):
             parser.error('Provide the previous and candidate source kits in their respective roles')
+    elif args.fex_link_lifetime:
+        kit = translator.LinkLifetimeKit(args.fex_link_lifetime)
+        kits = {kit.profile: kit}
     elif research is not None:
         kits = {research.profile: research}
     else:
