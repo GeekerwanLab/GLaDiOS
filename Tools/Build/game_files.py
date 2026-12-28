@@ -223,6 +223,7 @@ def _integrate_library_batch(replace):
     anchor = '    func remove(_ id: UUID) {'
     replace('Library', anchor, '''
     private var pendingScanIDs = Set<UUID>()
+    private var pendingMenuFPS: (id: UUID, path: String, mode: Int)?
 
     private func sameScanFields(_ a: LibraryEntry, _ b: LibraryEntry) -> Bool {
         // Assigning even the same resolution can disable automatic panel matching.

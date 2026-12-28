@@ -718,7 +718,7 @@ struct LogStore {
             BCDDuoFeatures.active = duo
             for pending in [false, true] {
                 for edit in ["none", "default60", "fps", "fill", "both", "back60", "backFit", "backBoth",
-                             "refused", "readOnly"] {
+                             "refused", "readOnly", "failed40", "readOnly40", "failedBoth", "modelOnly"] {
                     entries = []
                     prefs.values = [:]
                     profile.text = ""
@@ -735,8 +735,21 @@ struct LogStore {
                     displayMode = backFit ? .fill : .fit
                     close()
                     if ["back60", "backBoth", "refused", "readOnly"].contains(edit) { choose("fps", "4") }
+                    if ["failed40", "readOnly40", "failedBoth"].contains(edit) {
+                        let original = try Data(contentsOf: url)
+                        readOnly = edit == "readOnly40"
+                        fail = !readOnly
+                        writes = 0; publications = 0; error = nil
+                        choose("fps", "4")
+                        let denied = try Data(contentsOf: url)
+                        check("first cap refused \(edit) duo=\(duo) pending=\(pending)", fpsMode == 4
+                              && entries.first?.fpsMode == 1 && denied == original && error != nil
+                              && writes == (readOnly ? 0 : 1) && publications == 0)
+                    }
+                    // A model value alone does not prove a previous choice in this session.
+                    if edit == "modelOnly" { fpsMode = 4 }
                     let before = try Data(contentsOf: url)
-                    fail = edit == "refused"
+                    fail = edit == "refused" || edit == "failedBoth"
                     readOnly = edit == "readOnly"
                     writes = 0; publications = 0; error = nil
                     if fill { choose("scale", "fill") }
@@ -763,7 +776,8 @@ struct LogStore {
                     try reopen()
                     try reopen()
                     let saved = try disk()
-                    let fps = ["both": 4, "fps": 0, "none": 3, "default60": 3, "backFit": 3, "fill": 3][edit] ?? 1
+                    let fps = ["both": 4, "fps": 0, "none": 3, "default60": 3, "backFit": 3, "fill": 3,
+                               "modelOnly": 3][edit] ?? 1
                     let scale = fill ? "fill" : (backFit ? "fit" : "stretch")
                     check("menu upgrade \(edit) duo=\(duo) pending=\(pending)", accepted && held && stable
                           && !transient && chosen.first?.fpsMode == fpsMode && chosen.first?.display == displayMode.rawValue
