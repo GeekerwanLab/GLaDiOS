@@ -25,6 +25,7 @@ struct DeckFilePanel: View {
     @State private var restoring: DeckFilePlan?
     @State private var inspecting: DeckFilePlan?
     @State private var copied: String?
+    @FocusState private var editingFilter: Bool
 
     init(_ game: BCDGame, submit: @escaping (DeckToolRun) -> Void) {
         _files = StateObject(wrappedValue: DeckFileModel(game))
@@ -143,6 +144,18 @@ struct DeckFilePanel: View {
     }
 
     private var content: some View {
+        ScrollViewReader { list in
+            fileList.onChange(of: editingFilter) { _, focused in
+                // The editor is an overlay, so List cannot scroll it clear of
+                // the keyboard when Dynamic Type pushes the header down.
+                if focused, typeSize.isAccessibilitySize {
+                    list.scrollTo("game.files.listing", anchor: .top)
+                }
+            }
+        }
+    }
+
+    private var fileList: some View {
         List {
             Section {
                 if compact {
@@ -196,7 +209,7 @@ struct DeckFilePanel: View {
                 }
                 if let clip = files.clipboard { paste(clip) }
             }
-            if files.problem == nil { listing }
+            if files.problem == nil { listing.id("game.files.listing") }
         }
         .listStyle(.plain)
         .listSectionSpacing(.compact)
@@ -208,8 +221,8 @@ struct DeckFilePanel: View {
             if let bounds {
                 GeometryReader { proxy in
                     let frame = proxy[bounds]
-                    FilterField(filter: files.filter)
-                        .font(.headline)
+                    FilterField(filter: files.filter, focused: $editingFilter)
+                        .font(typeSize.isAccessibilitySize ? .caption : .headline)
                         .frame(width: frame.width)
                         .position(x: frame.midX, y: frame.midY)
                 }
@@ -233,11 +246,14 @@ struct DeckFilePanel: View {
             let stacked = typeSize.isAccessibilitySize
             let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
             layout {
-                Text(verbatim: files.game.title).font(.headline).lineLimit(stacked ? nil : 2)
+                Text(verbatim: files.game.title).font(.headline)
+                    .lineLimit(stacked ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
                 if !stacked { Spacer() }
                 if let free = files.free {
                     Text(deckText("可用 \(DeckFileModel.size(free))", "\(DeckFileModel.size(free)) available"))
                         .font(.caption).foregroundStyle(DeckInk.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if files.root != nil {
@@ -248,8 +264,10 @@ struct DeckFilePanel: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(verbatim: files.windows).font(.footnote.monospaced()).multilineTextAlignment(.leading)
                             .lineLimit(compact ? 2 : nil).truncationMode(.middle)
-                        Spacer()
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
                         Image(systemName: copied == files.windows ? "checkmark" : "doc.on.doc")
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
@@ -289,6 +307,8 @@ struct DeckFilePanel: View {
             HStack(spacing: 5) {
                 Image(systemName: icon).foregroundStyle(DeckInk.active)
                 Text(verbatim: title)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(minHeight: 44)
             .contentShape(Rectangle())
@@ -381,10 +401,19 @@ struct DeckFilePanel: View {
                 }
             }
         } header: {
-            HStack {
-                Text(deckText("\(items.count) 项", "Items: \(items.count)"))
-                Spacer(minLength: 0)
-                    .anchorPreference(key: FilterBounds.self, value: .bounds) { items.isEmpty ? nil : $0 }
+            let stacked = typeSize.isAccessibilitySize
+            let count = items.count.formatted(.number.locale(DeckLanguage.current.locale))
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+            layout {
+                Text(deckText("\(count) 项", "Items: \(count)"))
+                    .font(stacked ? .caption.bold() : .headline)
+                if !items.isEmpty {
+                    // Reserve a separate line for the pinned editor at large
+                    // sizes, including room for its clear button.
+                    Color.clear
+                        .frame(maxWidth: .infinity, minHeight: stacked ? 52 : 0)
+                        .anchorPreference(key: FilterBounds.self, value: .bounds) { $0 }
+                }
             }
         } footer: {
             VStack(alignment: .leading, spacing: 5) {
@@ -407,13 +436,21 @@ struct DeckFilePanel: View {
 
     private struct FilterField: View {
         @Bindable var filter: DeckFileFilter
+        @FocusState.Binding var focused: Bool
+        @Environment(\.dynamicTypeSize) private var typeSize
 
         var body: some View {
-            HStack {
+            let stacked = typeSize.isAccessibilitySize
+            HStack(spacing: 8) {
+                if stacked {
+                    Image(systemName: "magnifyingglass").font(.system(size: 20))
+                        .foregroundStyle(DeckInk.muted).accessibilityHidden(true)
+                }
                 let label = deckText("筛选当前目录", "Filter this folder")
                 TextField(label, text: $filter.query, prompt: Text(verbatim: label).foregroundStyle(DeckInk.dim))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .multilineTextAlignment(.trailing).textCase(nil)
+                    .multilineTextAlignment(stacked ? .leading : .trailing).textCase(nil)
+                    .focused($focused)
                 if !filter.query.isEmpty {
                     Button { filter.query = "" } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -423,6 +460,10 @@ struct DeckFilePanel: View {
                     .buttonStyle(.borderless)
                     .accessibilityLabel(deckText("清空筛选", "Clear Filter"))
                 }
+            }
+            .padding(.horizontal, stacked ? 8 : 0)
+            .background {
+                if stacked { RoundedRectangle(cornerRadius: 12).fill(DeckInk.panel) }
             }
         }
     }
@@ -437,9 +478,12 @@ struct DeckFilePanel: View {
                 else { files.hash(item) }
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: icon(item)).font(.title3).foregroundStyle(.tint).frame(width: 25)
+                    Image(systemName: icon(item)).font(.title3).foregroundStyle(.tint)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: typeSize.isAccessibilitySize ? 36 : 25)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: item.name).lineLimit(3).multilineTextAlignment(.leading).foregroundStyle(.primary)
+                        Text(verbatim: item.name)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                            .foregroundStyle(.primary)
                         if !item.folder {
                             if files.filter.order == .newest {
                                 let date = Date(timeIntervalSince1970: TimeInterval(item.stamp.seconds))
@@ -449,13 +493,18 @@ struct DeckFilePanel: View {
                             Text(detail(item)).font(.caption).foregroundStyle(DeckInk.muted)
                         }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
-                    if item.folder { Image(systemName: "chevron.right").font(.caption).foregroundStyle(DeckInk.muted) }
+                    if item.folder && !typeSize.isAccessibilitySize {
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(DeckInk.muted)
+                    }
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             Menu { operations(item) } label: {
-                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                Image(systemName: "ellipsis.circle").dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.borderless).accessibilityLabel(deckText("\(item.name) 的操作", "Actions for \(item.name)"))
         }

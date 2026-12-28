@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 GeekerwanLab
 // Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+import UIKit
 import XCTest
 
 @MainActor final class FileFilterTests: XCTestCase {
@@ -36,16 +37,50 @@ import XCTest
         button.tap()
     }
 
-    private func openFilter() {
+    private func openFiles(largeText: Bool = false) {
         continueAfterFailure = false
         app.launchArguments = ["-BCDTab", "home", "-AppleLanguages", "(\(language))", "-AppleLocale", text("zh_CN", "en_US"),
                                "-BCDOrientation", "portrait", "-DeckOpenID", "steam.2358720", "-DeckFiles", "YES"]
+        if largeText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName",
+                                    UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue]
+        }
         app.launch()
         XCUIDevice.shared.orientation = .portrait
         expect(navigationBar)
+    }
+
+    private func openFilter() {
+        openFiles()
         expect(folder)
         XCTAssertEqual(field.placeholderValue, text("筛选当前目录", "Filter this folder"))
         field.tap()
+    }
+
+    func testFilterAtLargestTextSize() {
+        openFiles(largeText: true)
+        // A short phone needs to scroll past the game, path and import actions.
+        for _ in 0..<5 {
+            if field.exists && field.isHittable && app.frame.contains(field.frame) { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(field.isHittable)
+        XCTAssertGreaterThan(field.frame.height, 35)
+        field.tap()
+        expect(app.keyboards.firstMatch)
+        field.typeText("0001")
+        let first = row("Item00001.dat")
+        expect(first)
+        expect(clear)
+        expect(app.keyboards.firstMatch)
+        XCTAssertEqual(field.value as? String, "0001")
+        XCTAssertGreaterThan(field.frame.width, navigationBar.frame.width / 2)
+        XCTAssertLessThanOrEqual(field.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        XCTAssertTrue(first.isHittable)
+        XCTAssertGreaterThanOrEqual(clear.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(clear.frame.width, 44)
+        tapAfterTyping(clear)
+        XCTAssertFalse(clear.exists)
     }
 
     func testSplitTyping() {
