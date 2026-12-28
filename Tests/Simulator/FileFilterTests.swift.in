@@ -41,7 +41,7 @@ import XCTest
                                "-BCDOrientation", "portrait", "-DeckOpenID", "steam.2358720", "-DeckFiles", "YES"]
         app.launch()
         XCUIDevice.shared.orientation = .portrait
-        expect(app.navigationBars[text("管理游戏文件", "Manage Game Files")])
+        expect(app.navigationBars[text("游戏文件", "Game Files")])
         expect(folder)
         XCTAssertEqual(field.placeholderValue, text("筛选当前目录", "Filter this folder"))
         field.tap()

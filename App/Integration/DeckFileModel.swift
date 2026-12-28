@@ -35,8 +35,9 @@ import Combine
     var writable: Bool { root != nil && !busy && history?.interrupted != true && pending == nil && problem == nil }
     var windows: String { root?.windowsPath(path) ?? "" }
 
-    static func size(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    static func size(_ bytes: Int64, in language: DeckLanguage = .current) -> String {
+        ByteCountFormatStyle(style: .file, allowedUnits: bytes < 1_000 ? .bytes : .all,
+                             spellsOutZero: false, locale: language.locale).format(bytes)
     }
 
     private enum WorkKind { case operation, listing, writeRefresh }

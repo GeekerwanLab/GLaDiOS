@@ -34,7 +34,7 @@ struct DeckFilePanel: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle(deckText("管理游戏文件", "Manage Game Files"))
+                .navigationTitle(deckText("游戏文件", "Game Files"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
