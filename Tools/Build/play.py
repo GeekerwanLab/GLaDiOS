@@ -302,6 +302,7 @@ def integrate(read, files, replace, section):
     # non-library branch otherwise places a live toolbar over the library.
     replace('Library', '        current = nil; activeEntry = nil; menu = false; sessionMessage = ""',
             '''        current = nil; activeEntry = nil; menu = false; sessionMessage = ""
+        pendingMenuFPS = nil
         controls.deckBarRect = .zero
         controls.deckPicking = false
         controls.sessionPanel = false
@@ -472,6 +473,7 @@ def integrate(read, files, replace, section):
             '    @Published var current: UUID?\n    @Published var deckBar = DeckPlayVisibility()\n')
     replace('Library', '        activeEntry = entry; current = entry.id;',
             '''        menuButtonRect = .zero
+        pendingMenuFPS = nil
         deckBar = DeckPlayVisibility(fallback: entry.desktop == true || DeckPlayVisibility.global,
                                      override: entry.deckPlayBar)
         activeEntry = entry; current = entry.id;''')
@@ -479,7 +481,35 @@ def integrate(read, files, replace, section):
     # Keep explicit saves byte-preserving, even for canonically equivalent renames.
     model = 'final class LibraryModel: ObservableObject {'
     replace('Library', model, 'extension LibraryEntry: Equatable {}\n\n' + model)
-    replace('Library', 'entry.fpsMode = fpsMode;', 'entry.selectFPS(fpsMode);')
+    # A failed save can leave the session at 40 and its library entry at 60.
+    # Remember only a change made by this menu in this session, never a native pacing override.
+    anchor = '    func setFPS(_ mode: Int) {'
+    replace('Library', anchor, anchor + '''
+        if mode != fpsMode {
+            let prior = pendingMenuFPS
+            pendingMenuFPS = nil
+            if deckTool == nil, let current, let row = entries.first(where: { $0.id == current }),
+               row.desktop != true, row.fpsMode == 1,
+               fpsMode == 1 || (prior?.id == current && prior?.path == row.relativePath && prior?.mode == fpsMode) {
+                pendingMenuFPS = (current, row.relativePath, mode)
+            }
+        }''')
+    replace('Library', '            entry.fpsMode = fpsMode; entry.performance = performance',
+            '''            entry.selectFPS(fpsMode)
+            if let choice = pendingMenuFPS, choice.id == id, choice.path == entry.relativePath,
+               choice.mode == 1, fpsMode == 1 {
+                var edits = entry.iDeckStandardEdits ?? .init()
+                edits.fps = true
+                entry.iDeckStandardEdits = edits
+            }
+            // Keep the pending choice for another save only when the row has not caught up.
+            defer {
+                if pendingMenuFPS != nil, entries.indices.contains(i),
+                   entries[i].fpsMode != 1 || entries[i].iDeckStandardEdits?.fps == true {
+                    pendingMenuFPS = nil
+                }
+            }
+            entry.performance = performance''')
     replace('Library', '        if let id = current, var entry = entries.first(where: { $0.id == id }) {',
             '''        var next = entries
         if let id = current, let i = next.firstIndex(where: { $0.id == id }) {

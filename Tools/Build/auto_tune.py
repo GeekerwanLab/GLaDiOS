@@ -285,10 +285,9 @@ def integrate(replace, section, read):
     replace("BCDMenuMore", '        case "mm.performance.sampling":',
             """        case "mm.tune.scene": DeckTuneSampler.shared.start()
         case "mm.performance.sampling":""")
-    replace("Library", "    func setFPS(_ mode: Int) {\n        fpsMode = mode",
-            """    func setFPS(_ mode: Int) {
-        if AutoTune.enabled && fpsMode != mode { BCDSessionRecorder.deckSettingChanged() }
-        fpsMode = mode""")
+    anchor = "    func setFPS(_ mode: Int) {"
+    replace("Library", anchor, anchor + """
+        if AutoTune.enabled && fpsMode != mode { BCDSessionRecorder.deckSettingChanged() }""")
     anchor = '''        case "shot.photos": BCDScreenshotLive.toPhotos = on
         case "look.noscroll": input.disableLookScroll = on
         case "eco":'''
