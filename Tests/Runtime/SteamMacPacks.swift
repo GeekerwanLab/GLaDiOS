@@ -206,6 +206,62 @@ extension SteamMacCheck {
         precondition(wrong.supply(0, offset: missing, length: 1) == EIO)
         precondition(startup.supply(0, offset: missing, length: 1) == 0)
         precondition(offline.supply(0, offset: missing, length: 1) == 0)
-        print("Steam packs: sparse install, startup, cancel, concurrent native reads, timeout, digest, local reuse, offline and bad chunks passed")
+
+        // External exclusive flock must not stall either a 200 ms custom
+        // deadline or the default 16 s main-thread deadline in supply().
+        let lockDir = root.appendingPathComponent("common/packs-lock")
+        let lockJournal = root.appendingPathComponent("downloading/lock-\(build.appID)")
+        try fm.createDirectory(at: lockDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: lockJournal, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: lockDir)
+            try? fm.removeItem(at: lockJournal)
+        }
+        _ = try prepare([manifest], root: lockDir, journal: lockJournal, onDemand: true)
+        let lockPath = lockDir.appendingPathComponent(manifest.files[0].filename)
+        let lockStream = try DeckMacStream(root: lockDir, manifest: manifest) { _, _ in block }
+        let locked = DispatchSemaphore(value: 0)
+        let releaseLock = DispatchSemaphore(value: 0)
+        let lockerDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let holder = open(lockPath.path, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
+            precondition(holder >= 0)
+            precondition(flock(holder, LOCK_EX | LOCK_NB) == 0)
+            locked.signal()
+            _ = releaseLock.wait(timeout: .now() + .seconds(2))
+            precondition(flock(holder, LOCK_UN) == 0)
+            close(holder)
+            lockerDone.signal()
+        }
+        locked.wait()
+        defer {
+            releaseLock.signal()
+            lockerDone.wait()
+        }
+        let customStart = DispatchTime.now()
+        let customStatus: Int32 = DispatchQueue.global(qos: .userInitiated).sync {
+            lockStream.supply(0, offset: UInt64(block.count), length: 1, deadline: customStart + .milliseconds(200))
+        }
+        let customElapsed = DispatchTime.now().uptimeNanoseconds - customStart.uptimeNanoseconds
+        precondition(customStatus == 0 && customElapsed < 200_000_000,
+                     "supply(200ms) blocked on external flock: status=\(customStatus) ns=\(customElapsed)")
+
+        precondition(Thread.isMainThread)
+        let mainStart = DispatchTime.now()
+        let mainStatus = lockStream.supply(0, offset: UInt64(block.count * 2), length: 1)
+        let mainElapsed = DispatchTime.now().uptimeNanoseconds - mainStart.uptimeNanoseconds
+        precondition(mainStatus == 0 && mainElapsed < 1_000_000_000,
+                     "main-thread supply blocked on external flock: status=\(mainStatus) ns=\(mainElapsed)")
+
+        let checkFD = open(lockPath.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        precondition(checkFD >= 0)
+        defer { close(checkFD) }
+        var verifyBuf = Data(count: block.count * 2)
+        let readCount = verifyBuf.withUnsafeMutableBytes { raw in
+            pread(checkFD, raw.baseAddress!, raw.count, off_t(block.count))
+        }
+        precondition(readCount == block.count * 2 && verifyBuf == block + block)
+
+        print("Steam packs: sparse install, startup, cancel, concurrent native reads, timeout, digest, local reuse, offline, flock deadlines and bad chunks passed")
     }
 }

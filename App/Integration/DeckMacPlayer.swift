@@ -195,11 +195,50 @@ import os
                 LogStore.shared.log("[mac] verified app=\(record.appID) build=\(record.buildID) files=\(verified.hashes.count) managed=\(verified.managed.count)")
                 return Prepared(space: space, packs: nil, trial: verified, cover: state)
             }
-            guard let profile = install.match.profile, let space = DeckMacCodeSpace(imageBytes: profile.imageBytes),
-                  await Task.detached(priority: .userInitiated, operation: {
-                    profile.verify(in: root, onDemand: onDemand)
-                  }).value else {
-                throw SteamFileError.invalid(deckText("Mac 程序、动态库或资源与已适配版本不符。请在游戏选项中校验文件。", "The Mac executable, libraries or resources don’t match a supported build. Verify files in Game Options."))
+            guard let profile = install.match.profile, let space = DeckMacCodeSpace(imageBytes: profile.imageBytes) else {
+                throw SteamFileError.invalid(DeckMacSparse.Message.mismatch())
+            }
+            let verification = await Task.detached(priority: .userInitiated) {
+                profile.verifyDetailed(in: root, onDemand: onDemand)
+            }.value
+            switch verification {
+            case .ok:
+                break
+            case .invalid:
+                throw SteamFileError.invalid(DeckMacSparse.Message.mismatch())
+            case .sparse(let sparseFiles):
+                LogStore.shared.log("[mac] sparse check app=\(profile.rawValue) files=\(sparseFiles.count) holes=\(sparseFiles.reduce(0) { $0 + $1.holes.count })")
+                try Task.checkCancellation()
+                guard libraryEntryPending(install) else { throw CancellationError() }
+                state.advance(.checking, DeckMacSparse.Message.verifying())
+                let manifests: [DepotManifest]
+                do {
+                    manifests = try await DeckMacTrial.lookup {
+                        state.message = DeckMacSparse.Message.retrying()
+                        try await Task.sleep(nanoseconds: 1_500_000_000)
+                        guard scene.activationState == .foregroundActive, try install.current() else {
+                            throw DeckMacTrial.Failure.changed
+                        }
+                    } request: {
+                        try await SteamOwnedLibrary.shared.deckProfileManifests(profile, owner: install.owner)
+                    }
+                } catch DeckMacTrial.Failure.connection {
+                    throw SteamFileError.invalid(DeckMacSparse.Message.connection())
+                } catch DeckMacTrial.Failure.rateLimit {
+                    throw SteamFileError.invalid(DeckMacSparse.Message.rateLimit())
+                }
+                try Task.checkCancellation()
+                let check = Task.detached(priority: .userInitiated) {
+                    try DeckMacSparse.verify(sparseFiles, expectedDepots: profile.depots,
+                                             manifests: manifests, in: root)
+                }
+                let verified = try await withTaskCancellationHandler(operation: { try await check.value },
+                                                                     onCancel: { check.cancel() })
+                guard verified else {
+                    LogStore.shared.log("[mac] sparse rejected app=\(profile.rawValue)")
+                    throw SteamFileError.invalid(DeckMacSparse.Message.mismatch())
+                }
+                LogStore.shared.log("[mac] sparse verified app=\(profile.rawValue)")
             }
             try Task.checkCancellation()
             guard libraryEntryPending(install) else { throw CancellationError() }
