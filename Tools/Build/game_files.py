@@ -442,6 +442,23 @@ def integrate(replace):
             'if deckTool == nil, sawProcess, SteamStartHint.applies(')
     replace('Library', '    func saveCurrentProfile() {', '''    func saveCurrentProfile() {
         guard deckTool == nil else { return }''')
+    # Retry the original play time on the next profile save if the previous value is unchanged.
+    anchor = '    func remove(_ id: UUID) {'
+    replace('Library', anchor, '    private var sessionPlay: (id: UUID, previous: Date?, at: Date)?\n\n' + anchor)
+    replace('Library', '        if remember { var played = entry; played.lastPlayed = Date(); save(played) }',
+            """        if remember { var played = entry; let at = Date()
+            sessionPlay = (entry.id, entry.lastPlayed, at)
+            played.lastPlayed = at
+            save(played)
+        } else { sessionPlay = nil }""")
+    anchor = '            let controlsChanged = '
+    replace('Library', anchor, """            if let play = sessionPlay, play.id == id, entry.lastPlayed == play.previous,
+               play.at > (entry.lastPlayed ?? .distantPast) {
+                entry.lastPlayed = play.at
+            }
+""" + anchor)
+    anchor = '        current = nil; activeEntry = nil; menu = false; sessionMessage = ""'
+    replace('Library', anchor, anchor + '\n        sessionPlay = nil')
     replace('Library', '        deckEALogin = nil\n        current = nil;',
             '        deckEALogin = nil\n        if deckTool != nil { unsetenv("IDECK_FILE_TOOL_SESSION") }\n'
             '        DeckFEXOptions.restoreEnvironment()\n        deckTool = nil\n        current = nil;')
