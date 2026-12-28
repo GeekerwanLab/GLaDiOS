@@ -58,6 +58,15 @@ final class GameFilesTests: XCTestCase {
         XCTAssertFalse(mapped.matches(root))
     }
 
+    func testPathFoldMatchesPOSIXBytes() {
+        let ascii = String(decoding: UInt8(0)...127, as: UTF8.self)
+        for name in ["", ascii, "Game/DATA_01.INI", "Iİıi", "Cafe\u{301}/Straße.Σ", "CAFÉ/汉化.PAK"] {
+            let expected = name.precomposedStringWithCanonicalMapping.folding(
+                options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            XCTAssertEqual(Array(DeckFilePath.fold(name).utf8), Array(expected.utf8), name.debugDescription)
+        }
+    }
+
     func testNestedExclusionsRespectFoldedComponentBoundaries() throws {
         let exclusions = try [DeckFilePath("Données/Sub/Game"), DeckFilePath("Other")]
         let guarded = try DeckFileRoot(base: base, relative: DeckFilePath(game.lastPathComponent),
@@ -205,6 +214,12 @@ final class GameFilesTests: XCTestCase {
         let task = try batch()
         try task.copy(file, to: DeckFilePath("测试/É.txt"))
         XCTAssertThrowsError(try task.copy(file, to: DeckFilePath("测试/e\u{301}.TXT")))
+        try task.copy(file, to: DeckFilePath("Assets/STRASSE.INI"))
+        for alias in ["assets/strasse.ini", "ASSETS/Straße.ini"] {
+            XCTAssertThrowsError(try task.copy(file, to: DeckFilePath(alias))) {
+                XCTAssertEqual($0 as? DeckFileError, .duplicate)
+            }
+        }
         XCTAssertThrowsError(try task.file(DeckFilePath("oversize"), size: Int64.max) { _ in XCTFail() })
         XCTAssertThrowsError(try task.file(DeckFilePath("short"), size: 999) { _ in })
         try task.finish().discard()
