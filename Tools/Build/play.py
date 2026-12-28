@@ -119,16 +119,6 @@ def integrate(read, files, replace, section):
                     guard DockInstallers.restartDue() else { offered = false; continue }''')
     replace('MadeiraDockModel', 'the session still runs 45 s after the installs ended (a program they started); the restart is offered now',
             'the installer session is ready for a restart')
-    # Keep the original store art when available. Local games without
-    # artwork use the same fallback on both platforms.
-    replace(start, '        BCDGameArt(game: info.game, kind: .hero, showTitle: false)',
-            """        Group {
-            if info.game.heroArt.isEmpty && info.game.headerArt.isEmpty && info.game.coverArt.isEmpty {
-                DeckLaunchBackdrop(wide: wide)
-            } else {
-                BCDGameArt(game: info.game, kind: .hero, showTitle: false)
-            }
-        }""")
     # The Mac launch owns its own cancellation, with no Windows session.
     replace(start, '    var canSkip = false', '''    var canSkip = false
     var preparationButton: String?
@@ -166,7 +156,7 @@ def integrate(read, files, replace, section):
     replace(start, 'let any = info.canClose ||',
             'let any = info.preparationButton != nil || info.canRestartInstall || info.canClose ||')
     replace(start, '        BCDLogLines(lines: info.logLines, size: 9)',
-            """        Group {
+            """        VStack(alignment: .leading, spacing: 0) {
             if info.logLines.isEmpty {
                 Text(verbatim: deckText("暂无日志", "No log entries yet."))
                     .font(.footnote).foregroundStyle(DeckInk.muted)
@@ -174,7 +164,10 @@ def integrate(read, files, replace, section):
                 BCDLogLines(lines: info.logLines, size: 9)
             }
         }""")
-    replace(start, '.accessibilityLabel("Live log")', '.accessibilityLabel(Text(verbatim: deckText("实时日志", "Live log")))')
+    # Keep the log title separate from each line and the empty state.
+    replace(start, '.accessibilityLabel("Live log")',
+            '''.accessibilityElement(children: .contain)
+            .accessibilityLabel(Text(verbatim: deckText("实时日志", "Live log")))''')
     replace(start, '            pill(info.logShown ? "Hide log" : "Live log", "text.alignleft", on: info.logShown) { act(.toggleLog) }',
             """            pill(info.logShown ? deckText("隐藏日志", "Hide log") : deckText("实时日志", "Live log"),
                  "text.alignleft", on: info.logShown) { act(.toggleLog) }

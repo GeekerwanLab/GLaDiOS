@@ -174,6 +174,7 @@ import XCTest
         let back = button("start.library", "返回游戏库")
         snapshot("failure")
         button("start.log", "实时日志").tap()
+        XCTAssertTrue(app.staticTexts["暂无日志"].waitForExistence(timeout: 3))
         button("start.log", "隐藏日志").tap()
         XCTAssertFalse(app.buttons["start.cancel"].exists)
         back.tap()
