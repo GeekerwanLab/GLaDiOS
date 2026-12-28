@@ -184,6 +184,32 @@ class TranslationTests(unittest.TestCase):
                 fex.SourceKit(self.root, standard=True)
             build.assert_not_called()
 
+    def test_lifetime_trial_is_separate_from_instruction_kits(self):
+        manifest, diff, source = self.kit()
+        for kind in (fex.LinkLifetimeKit.profile, '../block-links-lifetime'):
+            with self.assertRaisesRegex(ValueError, 'research variant'):
+                fex.SourceKit(self.root, research=kind)
+        with self.assertRaisesRegex(ValueError, 'regular file'):
+            fex.LinkLifetimeKit(self.root)
+        target = manifest.parent / 'research/block-links-lifetime'
+        target.mkdir(parents=True)
+        shutil.copyfile(manifest, target / manifest.name)
+        patchfile = target / diff.name
+        shutil.copyfile(diff, patchfile)
+        with self.assertRaisesRegex(ValueError, 'SHA-256.*series.json'):
+            fex.LinkLifetimeKit(self.root)
+        digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        with patch.object(fex.LinkLifetimeKit, 'manifest', digest):
+            kit = fex.LinkLifetimeKit(self.root)
+            self.assertEqual((kit.profile, kit.series_sha256), ('block-links-lifetime', digest))
+            patchfile.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'SHA-256.*edit.patch'):
+                fex.LinkLifetimeKit(self.root)
+            kit.apply(self.root / 'tree', 'arm64ec')
+            self.assertEqual(source.read_bytes(), b'new\n')
+            with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                kit.apply(self.root / 'tree', 'arm64ec')
+
     def test_previous_series_is_pinned_and_reported(self):
         manifest, diff, source = self.kit()
         digest = hashlib.sha256(manifest.read_bytes()).hexdigest()

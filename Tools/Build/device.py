@@ -342,6 +342,8 @@ def main():
     fex = parser.add_mutually_exclusive_group()
     fex.add_argument('--template-fex', action='store_true',
                      help='Keep the original iv Windows translators instead of the optimized 1023 build.')
+    fex.add_argument('--fex-link-lifetime', type=Path, metavar='CHECKOUT',
+                     help='Test releasing block link pages at final teardown with the pinned local kit.')
     fex.add_argument('--standard-fex', type=Path, metavar='CHECKOUT',
                      help='Build the standard candidate using a verified local GLaDiOS-fex review checkout.')
     fex.add_argument('--source-fex', type=Path, metavar='CHECKOUT',
@@ -377,7 +379,9 @@ def main():
     if args.fex_apple_tune and args.standard_fex is None:
         parser.error('--fex-apple-tune requires --standard-fex CHECKOUT')
     kit = translator.research_kit(parser, args)
-    if args.standard_fex:
+    if args.fex_link_lifetime:
+        kit = translator.LinkLifetimeKit(args.fex_link_lifetime)
+    elif args.standard_fex:
         kit = translator.SourceKit(args.standard_fex, standard=True, apple_tune=args.fex_apple_tune)
     elif args.source_fex:
         kit = translator.SourceKit(args.source_fex)
