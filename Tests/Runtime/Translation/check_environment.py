@@ -56,7 +56,7 @@ def controls(kit):
     rows = profiles[kit.profile][1] if kit else {}
     def mask(kind):
         return sum(1 << bit for bit, key in enumerate(NAMES) if rows.get(key) in ('both', kind))
-    requests = {'research-scalar': 1, 'research-scalar-rip': 1, 'research-vector': 384}
+    requests = {'research-scalar': 1, 'research-scalar-rip': 1, 'research-vector': 385}
     lines = ['static constexpr const char *names[] = {', *(f'    "{name}",' for name in NAMES), '};',
              f'static constexpr unsigned requests = {requests.get(kit.profile, 0) if kit else 0};',
              'static constexpr unsigned inputs[] = {' + ','.join(map(str, input_masks(profiles))) + '};',

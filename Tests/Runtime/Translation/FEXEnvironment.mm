@@ -133,6 +133,39 @@ int main() {
         assert(ec({.SupportsAFP=true}) == (requests & ~1u));
         assert(wow({.SupportsAFP=true}) == (requests & ~1u));
         endSession();
+        if (requests == (1u | 128u | 256u)) {
+            // Every scalar, MOVMSKPS and BLENDV override can be missing,
+            // explicitly off or explicitly on in either settings file.
+            struct Overrides {
+                unsigned keys{}, enabled{};
+                explicit Overrides(unsigned state) {
+                    for (unsigned bit : {1u, 128u, 256u}) {
+                        if (state % 3 != 0) keys |= bit;
+                        if (state % 3 == 2) enabled |= bit;
+                        state /= 3;
+                    }
+                }
+                unsigned apply(unsigned inherited) const { return (inherited & ~keys) | enabled; }
+            };
+            for (unsigned i = 0; i < 27; ++i) {
+                const Overrides global(i);
+                writeSettings("bcd.cfg", global.enabled, global.keys);
+                for (unsigned j = 0; j < 27; ++j) {
+                    const Overrides game(j);
+                    writeSettings("game.cfg", game.enabled, game.keys);
+                    setenv("MADEIRA_CFG_GAME", "game.cfg", 1);
+                    loadSettings();
+                    const unsigned selected = game.apply(global.apply(requests));
+                    assert(ec() == selected && wow() == selected);
+                    assert(ec({.SupportsAFP=true}) == (selected & ~1u));
+                    assert(wow({.SupportsAFP=true}) == (selected & ~1u));
+                    unsetenv("MADEIRA_CFG_GAME");
+                    endSession();
+                }
+            }
+            assert(!remove("game.cfg") && !remove("bcd.cfg"));
+            puts("PASS 729 scalar and vector settings combinations with and without AFP");
+        }
         assert(!mkdir("bcd.cfg", 0700));
         loadSettings();
         assert(!ec() && !wow());

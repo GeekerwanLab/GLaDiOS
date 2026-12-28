@@ -68,7 +68,7 @@ enum DeckFEXOptions {
     static let automatic: [String: (series: String, controls: Set<Control>)] = [
         "research-scalar": ("4bc5ac134dadffa367aea6ee4e9a2a49658d60d45f779041a1d7ef79c4a766a4", [.scalar]),
         "research-scalar-rip": ("1abb4540946f7cd0e2cb1d23e164bce6bab6e29e7c837f2b515ed512c9c87e42", [.scalar]),
-        "research-vector": ("5a9cf216fc90035a5a1cbe631eaf31dd8a8fb1469d98632aac01930439c9c263", [.movmskps, .blendMask])
+        "research-vector": ("5a9cf216fc90035a5a1cbe631eaf31dd8a8fb1469d98632aac01930439c9c263", [.scalar, .movmskps, .blendMask])
     ]
 
     static func defaults(profile: String?, series: String?) -> Set<Control> {

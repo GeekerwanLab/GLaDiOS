@@ -49,7 +49,7 @@ private extension DeckOptionGuide {
             let page = DeckOptionGuide()
             let rule = DeckFEXOptions.automatic[profile]
             let enabled = ["research-scalar": [controls[0]], "research-scalar-rip": [controls[0]],
-                           "research-vector": vector][profile] ?? []
+                           "research-vector": [controls[0]] + vector][profile] ?? []
             precondition(DeckFEXOptions.defaults(profile:profile, series:nil).isEmpty)
             precondition(DeckFEXOptions.defaults(profile:profile, series:"other").isEmpty)
             let rows = DeckOptionGuide.translationEntries(profile:profile, series:rule?.series)
