@@ -31,7 +31,7 @@ def extract(app, out):
                                     .replace("// WINDOW_HIT", hit).replace("// POINTER_METHODS", pointer))
 
 
-def project(folder, app):
+def project(folder, app, *, mac_session=False):
     controls.prepare(folder, folder)
     extract(app, folder)
     files = controls.swift_files(folder) + [folder / "Probe.swift", app / "BCDTouchAcceleration.swift"]
@@ -76,7 +76,8 @@ def project(folder, app):
                    buildRules=[], productReference=ref)
 
     host = target("ControlProbe", files)
-    tests = target("ControlTests", [Path(__file__).resolve().with_name("Gestures.swift")], host)
+    suite = "MacSessionGestures.swift" if mac_session else "Gestures.swift"
+    tests = target("ControlTests", [Path(__file__).resolve().with_name(suite)], host)
     settings = config(SDKROOT="iphonesimulator", SUPPORTED_PLATFORMS="iphonesimulator",
                       IPHONEOS_DEPLOYMENT_TARGET="18.0", CLANG_ENABLE_MODULES="YES", CLANG_ENABLE_OBJC_ARC="YES",
                       ONLY_ACTIVE_ARCH="YES", COMPILER_INDEX_STORE_ENABLE="NO")
@@ -95,6 +96,7 @@ if __name__ == "__main__":
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--device", required=True, help="Booted iOS simulator only")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--mac-preview", type=Path, help="Test the integrated Mac overlay in an offline --mac-session preview")
     args = parser.parse_args()
     devices = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "booted", "-j"]))["devices"]
     if not any(d["udid"] == args.device and d["state"] == "Booted" for rows in devices.values() for d in rows):
@@ -103,7 +105,12 @@ if __name__ == "__main__":
         directory = (args.out or Path(temp)).resolve()
         if args.out:
             directory.mkdir(mode=0o700)
-        path = project(directory, args.engine.resolve() / "app/Madeira")
+        if args.mac_preview:
+            info = plistlib.loads((args.mac_preview / "Info.plist").read_bytes())
+            if info["CFBundleIdentifier"] != "local.ideck.preview":
+                parser.error("Expected the offline simulator preview")
+            subprocess.run(["xcrun", "simctl", "install", args.device, args.mac_preview], check=True)
+        path = project(directory, args.engine.resolve() / "app/Madeira", mac_session=bool(args.mac_preview))
         subprocess.run(["xcodebuild", "-quiet", "-project", path, "-scheme", "ControlProbe",
                         "-destination", "platform=iOS Simulator,id=" + args.device, "-derivedDataPath", directory / "Build",
                         "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never", "test"],
