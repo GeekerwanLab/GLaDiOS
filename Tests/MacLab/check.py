@@ -31,7 +31,7 @@ def main():
         subprocess.run(common + [str(ROOT / "Tests/MacLab/GLBuffer.c"), "-o", "gl-buffer"], cwd=source, check=True)
         execute("gl-buffer")
         for test in ("tests/test_fixups.c", str(ROOT / "Tests/MacLab/ClassicRebases.c"),
-                     str(ROOT / "Tests/MacLab/BundleImage.c")):
+                     str(ROOT / "Tests/MacLab/BundleImage.c"), str(ROOT / "Tests/MacLab/DebugImage.c")):
             subprocess.run(common + ["runtime/GuestMemory.c", "runtime/GuestImage.c",
                            "runtime/GuestFixups.c", test, "-o", "relocations"], cwd=source, check=True)
             execute("relocations")
