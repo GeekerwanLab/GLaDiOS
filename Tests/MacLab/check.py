@@ -125,6 +125,10 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
         subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "CoreGraphics",
                        str(ROOT / "Tests/MacLab/WindowViews.m"), "-o", "views"], cwd=source, check=True)
         execute("views")
+        subprocess.run(common + ["-fobjc-arc", "-I.", "-Itranslation/AppKit", "-framework", "Foundation",
+                       "-framework", "CoreGraphics", str(ROOT / "Tests/MacLab/DesktopImports.m"),
+                       "-o", "desktop-imports"], cwd=source, check=True)
+        execute("desktop-imports")
         cocoa = (source / "translation/AppKit/DeckCocoa.m").read_text()
         (source / "PlayerMenu.inc").write_text(cocoa[cocoa.index("static BOOL playerMenu("):
                                                      cocoa.index("int DeckApplicationMain(")])
