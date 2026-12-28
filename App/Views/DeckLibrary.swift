@@ -429,17 +429,20 @@ struct DeckLibrary: View {
         if focus.focused=="library.source" { focus.focused=nav.search ? "library.search" : "library.filter" }
     }
     private var blank: some View {
-        VStack(spacing:18) {
+        // On a short search viewport, keep the recovery button above the tab bar.
+        let compact = nav.search && m.height < 500
+        return VStack(spacing:compact ? 10 : 18) {
             if hub.query.installedOnly {
                 DeckBlank(title:deckText("没有匹配的已安装游戏", "No matching installed games"),
                           note:deckText("关闭后会保留搜索词和其他筛选条件。", "Your search and other filters will stay in place."),
-                          symbol:"line.3.horizontal.decrease")
+                          symbol:"line.3.horizontal.decrease",compact:compact)
             } else if hub.query.scope == .nativeMac && hub.query.text.isEmpty && !hub.query.hasFilters {
-                DeckBlank(title:Self.macEmpty,note:deckText("登录商店账号后，下拉刷新游戏库以更新平台信息。", "Sign in to your store account, then pull down to refresh platform information."),symbol:"desktopcomputer")
+                DeckBlank(title:Self.macEmpty,note:deckText("登录商店账号后，下拉刷新游戏库以更新平台信息。", "Sign in to your store account, then pull down to refresh platform information."),
+                          symbol:"desktopcomputer",compact:compact)
             } else {
                 DeckBlank(title:hub.query.text.isEmpty ? deckText("这里还没有游戏", "No games yet") : deckText("没有匹配的游戏", "No matching games"),
                           note:collection == nil ? deckText("可以切换筛选条件，或刷新已连接的商店。", "Change your filters or refresh connected stores.") : deckText("长按游戏封面，在菜单里选择「管理合集」。", "Press and hold a game cover and choose Manage Collections."),
-                          symbol:"rectangle.stack")
+                          symbol:"rectangle.stack",compact:compact)
             }
             if hub.query.isRestricted {
                 let installedOnly = hub.query.installedOnly
@@ -456,7 +459,7 @@ struct DeckLibrary: View {
                 DeckAction(name:deckText("导入本地游戏", "Import Local Game"),symbol:"folder.badge.plus") { store.actions?.addGameFromFiles() }
                     .bcdFocusable("library.empty") { store.actions?.addGameFromFiles() }
             }
-        }.padding(.vertical,42)
+        }.padding(.vertical,compact ? 4 : 42)
     }
 }
 

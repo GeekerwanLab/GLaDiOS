@@ -103,6 +103,8 @@ def menus(add):
         "-BCDEmpty YES","library.scope.type.nativeMac",portrait=True)
     add("library-sort","library.filter","a wait down a "+"down "*4+"a "+"down "*12+"a wait",
         "library",end="deck.filter.sort.title")
+    add("library-search-empty","library.scope.type.pinned","a wait","library",
+        "-DeckSearch nomatch12345","library.scope.type.pinned",portrait=True)
     add("library-installed-only","library.scope.type.pinned",
         "a wait up a wait "+"down "*5+"a wait "+"down "*10+"wait b wait down down a wait up up a wait",
         "library","-DeckSearch nomatch12345","deck.filter.sort.recent",portrait=True)
@@ -245,6 +247,16 @@ def check_menu(name,report,ids):
         verify("deck.tools.launcher.battlenet" in ids and "library.launcher.install" in ids,ids)
     elif name=="library-sort":
         verify("deck.filter.clear" in ids and "deck.filter.clear" not in actions,ids)
+    elif name=="library-search-empty":
+        # The keyboard can move the tabs well above the screen's bottom edge.
+        frames=report["frames"]
+        verify({"library.empty","library.filter","library.search"} <= actions,actions)
+        _,top,_,height=frames["library.search"]
+        _,y,w,h=frames["library.empty"]
+        footer=frames["deck.header.tab.library"][1]
+        if report["viewport"][2]<500 or footer>top:
+            verify(top+height<=y and w>=44 and h>=44 and y+h<=footer,
+                   ("recovery action",frames["library.empty"],footer))
     elif name=="library-installed-only":
         waits=[s for s in report["steps"] if s["key"]=="wait"]
         verify([s["id"] for s in waits]==["library.scope.type.pinned","deck.filter.sort.recent",

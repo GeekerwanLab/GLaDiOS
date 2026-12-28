@@ -115,6 +115,8 @@ extension View {
         } message: {
             Text(verbatim: message)
         }
+        // System glass can be light even when the library underneath is dark.
+        .tint(Color(uiColor: .label))
     }
 }
 

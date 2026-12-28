@@ -236,14 +236,17 @@ struct DeckBlank: View {
     let symbol: String
     var symbolInk = DeckInk.active
     var secondaryInk = DeckInk.muted
+    var compact = false
     var body: some View {
-        VStack(spacing:10) {
-            Image(systemName:symbol).font(.system(size:38,weight:.light)).foregroundStyle(symbolInk).accessibilityHidden(true)
-                .padding(.bottom,6)
+        VStack(spacing:compact ? 6 : 10) {
+            if !compact {
+                Image(systemName:symbol).font(.system(size:38,weight:.light)).foregroundStyle(symbolInk).accessibilityHidden(true)
+                    .padding(.bottom,6)
+            }
             Text(verbatim:title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
             Text(verbatim:note).font(.callout).foregroundStyle(secondaryInk)
                 .multilineTextAlignment(.center).frame(maxWidth:430)
-        }.padding(.horizontal,20).frame(maxWidth:.infinity)
+        }.padding(.horizontal,compact ? 0 : 20).frame(maxWidth:.infinity)
     }
 }
 
