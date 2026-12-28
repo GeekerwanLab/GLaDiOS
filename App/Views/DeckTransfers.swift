@@ -224,10 +224,14 @@ private struct DeckTransferRow: View {
         }.padding(17).background(.white.opacity(0.055),in:RoundedRectangle(cornerRadius:14))
     }
     private func ask() {
-        menu?.confirm(.init(title:"停止下载「\(job.title)」？",
+        guard let menu,
+              let job = store.downloads.first(where: { $0.id == self.job.id && $0.store == self.job.store }),
+              let request = DeckTransferQueue.StopRequest(job) else { return }
+        menu.confirm(.init(title:"停止下载「\(job.title)」？",
                             message:"新装会清除已下载内容，更新会保留原版本。",
-                            confirm:"停止下载",destructive:true,defaultCancel:true)) {
-            guard store.downloads.contains(where: { $0.id == job.id }) else { return }
+                            confirm:"停止下载",destructive:true,defaultCancel:true)) { [weak store] in
+            guard let store, request.isCurrent,
+                  store.downloads.contains(where: { $0.id == job.id && $0.store == job.store }) else { return }
             store.actions?.cancelDownload(job.id)
         }
     }
