@@ -107,6 +107,141 @@ def integrate(read, files, replace, section):
     for name in (archive, 'BCDMods/BCDModImport', 'BCDMods/BCDAspectRatioInstaller'):
         files[name] = read(name).replace('ItchArchive', 'DeckModArchive')
 
+    # Only update or repair has previous defaults to compare with the user's current choices.
+    gog = 'BCDGOG/BCDGOG'
+    # Stop removes the queue job before a detached update has finished publishing its entry.
+    requested = '    private var requested: [String: BCDGOGJobKind] = [:]'
+    replace(gog, requested, requested + '''
+    private var finishingUpdates = Set<String>()
+
+    // The library may have moved ahead of the installation receipt, or vice versa.
+    private func entryBaseline(_ record: BCDGOGInstallRecord, _ entry: LibraryEntry) -> BCDGOGPlayTask? {
+        guard record.entryID == entry.id, let saved = entry.gogDefaults,
+              saved.productID == record.productID, saved.previousBuildID == record.entryBuildID else {
+            return record.pendingEntryPlay ?? record.play
+        }
+        return .init(path: saved.path, arguments: saved.arguments,
+                     workingDirectory: saved.workingDirectory, category: saved.category)
+    }
+
+    // A recovered entry is usable if applying the same per-field merge would leave it unchanged.
+    private func entryIsCurrent(_ entry: LibraryEntry, for record: BCDGOGInstallRecord) -> Bool {
+        guard let task = record.play, let old = entryBaseline(record, entry),
+              let folder = record.hostFolder else { return false }
+        let before = BCDGOGInstall.launch(record, play: old, program: old.path, working: old.workingDirectory)
+        let now = BCDGOGInstall.launch(record, play: task, program: task.path, working: task.workingDirectory)
+        return entry.relativePath == now.relativePath &&
+            (entry.arguments != before.arguments || entry.arguments == now.arguments) &&
+            (entry.workingDirectory != before.workingDirectory || entry.workingDirectory == now.workingDirectory) &&
+            (entry.launchMode != before.launchMode || entry.launchMode == now.launchMode) &&
+            FileManager.default.fileExists(atPath: folder.appendingPathComponent(task.path).path)
+    }''')
+    replace(gog, '        if let job = queue.job(key(id)), job.state == .active, job.progress.phase == .finishing {',
+            '''        let job = queue.job(key(id))
+        if finishingUpdates.contains(id) || (job?.state == .active && job?.progress.phase == .finishing) {''')
+    # If the library write fails, the installed files advance but the entry's defaults don't.
+    play = '    var play: BCDGOGPlayTask?'
+    replace('BCDGOG/BCDGOGInstall', play, play + '''
+    var pendingEntryPlay: BCDGOGPlayTask?
+    var pendingEntryBuildID: String?
+    var entryBuildID: String { pendingEntryPlay == nil ? buildID : (pendingEntryBuildID ?? buildID) }''')
+    # If only the install record write fails, the library knows which defaults replaced that build.
+    entry = 'struct LibraryEntry: Codable, Identifiable {'
+    replace('Library', entry, entry + '''
+    final class GOGDefaults: Codable, Sendable, Equatable {
+        let productID, previousBuildID, path, arguments, workingDirectory, category: String
+        init(productID: String, previousBuildID: String, path: String, arguments: String,
+             workingDirectory: String, category: String) {
+            self.productID = productID
+            self.previousBuildID = previousBuildID
+            self.path = path
+            self.arguments = arguments
+            self.workingDirectory = workingDirectory
+            self.category = category
+        }
+
+        static func == (lhs: GOGDefaults, rhs: GOGDefaults) -> Bool {
+            if lhs === rhs { return true }
+            return lhs.productID.utf8.elementsEqual(rhs.productID.utf8) &&
+                lhs.previousBuildID.utf8.elementsEqual(rhs.previousBuildID.utf8) &&
+                lhs.path.utf8.elementsEqual(rhs.path.utf8) &&
+                lhs.arguments.utf8.elementsEqual(rhs.arguments.utf8) &&
+                lhs.workingDirectory.utf8.elementsEqual(rhs.workingDirectory.utf8) &&
+                lhs.category.utf8.elementsEqual(rhs.category.utf8)
+        }
+    }
+    var gogDefaults: GOGDefaults?''')
+    update = '''            var record = try await Task.detached(priority: .utility) {
+                try BCDGOGInstall.finishUpdate(plan, info: info, stage: stage, record: old).record
+            }.value
+'''
+    replace(gog, update + '            makeEntry(&record)', '''            finishingUpdates.insert(id)
+            defer { finishingUpdates.remove(id) }
+''' + update + '''            var baseline = old
+            var pending = old.entryID == nil ? nil : (old.pendingEntryPlay ?? old.play)
+            var linkedID = old.entryID
+            let task = record.play
+            makeEntry(&record, prepare: { entry in
+                baseline.play = entryBaseline(old, entry)
+                if let task {
+                    entry.gogDefaults = .init(productID: old.productID, previousBuildID: old.entryBuildID,
+                                              path: task.path, arguments: task.arguments,
+                                              workingDirectory: task.workingDirectory, category: task.category)
+                }
+                return baseline
+            }) { target in
+                guard let saved = LibraryModel.shared.entries.first(where: { $0.id == target.id }) else { return }
+                linkedID = saved.id
+                let applied = saved.relativePath == target.relativePath && saved.arguments == target.arguments &&
+                              saved.workingDirectory == target.workingDirectory && saved.launchMode == target.launchMode
+                pending = old.entryID == saved.id && !applied ? baseline.play : nil
+            }
+            record.entryID = linkedID
+            record.pendingEntryPlay = pending
+            record.pendingEntryBuildID = pending == nil ? nil : old.entryBuildID''')
+    # A failed rebuild must not publish a temporary UUID or discard the pending defaults.
+    replace(gog, '''        if record.entryID.flatMap({ id in LibraryModel.shared.entries.first { $0.id == id } }) == nil {
+            makeEntry(&record)
+            try? BCDGOGInstall.save(record, base: Self.folder)
+            installs[id] = record
+        }
+        guard let entry = record.entryID.flatMap({ id in LibraryModel.shared.entries.first { $0.id == id } }) else {''',
+            '''        var entry = record.entryID.flatMap { id in LibraryModel.shared.entries.first { $0.id == id } }
+        if entry == nil || record.pendingEntryPlay != nil {
+            if let current = entry {
+                if !entryIsCurrent(current, for: record) { entry = nil }
+            } else {
+                makeEntry(&record)
+                entry = record.entryID.flatMap { id in LibraryModel.shared.entries.first { $0.id == id } }
+            }
+            if entry != nil {
+                record.pendingEntryPlay = nil
+                record.pendingEntryBuildID = nil
+                try? BCDGOGInstall.save(record, base: Self.folder)
+                installs[id] = record
+            }
+        }
+        guard let entry else {''')
+    replace(gog, 'private func makeEntry(_ record: inout BCDGOGInstallRecord) {',
+            '''private func makeEntry(_ record: inout BCDGOGInstallRecord,
+                           prepare: (inout LibraryEntry) -> BCDGOGInstallRecord? = { _ in nil },
+                           afterSave: (LibraryEntry) -> Void = { _ in }) {''')
+    save = '        LibraryModel.shared.save(entry)'
+    replace(gog, save, save + '\n        afterSave(entry)')
+    replace(gog, '''        entry.arguments = launch.arguments
+        entry.workingDirectory = launch.workingDirectory
+        if entry.launchMode == nil { entry.launchMode = launch.launchMode }''',
+            '''        if let previous = prepare(&entry), previous.entryID == entry.id, let old = previous.play {
+            let defaults = BCDGOGInstall.launch(previous, play: old, program: old.path, working: old.workingDirectory)
+            if entry.arguments == defaults.arguments { entry.arguments = launch.arguments }
+            if entry.workingDirectory == defaults.workingDirectory { entry.workingDirectory = launch.workingDirectory }
+            if entry.launchMode == defaults.launchMode { entry.launchMode = launch.launchMode }
+        } else {
+            entry.arguments = launch.arguments
+            entry.workingDirectory = launch.workingDirectory
+            if entry.launchMode == nil { entry.launchMode = launch.launchMode }
+        }''')
+
 
 def finish_staging(app):
     """Only called on restore's new, validated staging tree."""
