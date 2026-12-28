@@ -1,5 +1,16 @@
 """Wire the same monitor policy into the picker, new entries and the Steam desktop."""
 def integrate(replace, section):
+    # Changing a fixed camera side to either side need not rotate the
+    # session. Re-requesting both sides on a stationary iPad can flip it.
+    request = '            if let mask = new.mask ?? (old.locked ? device.orientation.interfaceMask : nil) {'
+    replace('BCDOrientation', request, '''            if old.locked, new == .landscape, scene.interfaceOrientation.isLandscape {
+                let held = device.orientation
+                if !held.isLandscape || held.interfaceMask?.rawValue == 1 << scene.interfaceOrientation.rawValue {
+                    continue
+                }
+            }
+''' + request)
+
     guest = 'GuestDisplay'
     replace(guest, 'import Foundation\n', 'import Foundation\n#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n')
     section(guest, '/// ml1172: the Resolution choices', 'enum ResolutionChoices {',
