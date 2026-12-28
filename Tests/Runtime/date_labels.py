@@ -24,12 +24,15 @@ func check(_ actual: String, _ expected: String) {
 
 let day = 86400.0
 let start = Date(timeIntervalSince1970: 1709164800)
+// Library and undo journals use the default Codable date representation.
+// Even a finite JSON number can be outside the calendar's supported range.
+let decoded = try JSONDecoder().decode([Date].self, from: Data("[-1e14,1e14]".utf8))
 
 // Leap day, New Year, Pacific spring gap and fall overlap, including the
 // last fraction of a second that BCD's millisecond timestamps would round up.
 let boundaries = [1709164800.0, 1709251200, 1735689600, 1710064800, 1730624400]
 let instants = boundaries.flatMap { [$0 - 0.0004, $0] } + (0..<24).map { 1709165220 + 3600 * Double($0) }
-    + [1709165227, 1709165259.9996, 1725325447]
+    + [0, 1709165227, 1709165259.9996, 1725325447]
 let gregorian = Calendar(identifier: .gregorian)
 
 func checkSince(english: Bool) {
@@ -64,11 +67,20 @@ func checkDates(_ labels: DeckDateLabels, against locale: Locale) {
         let whole = Date(timeIntervalSince1970: seconds.rounded(.down))
         check(labels.finished(date, in: .current), clock.string(from: whole))
     }
-    for interval in [Double.nan, .infinity, -.infinity, 1e14, -1e14] {
-        let invalid = Date(timeIntervalSince1970: interval)
+    let invalidSeconds = [Double.nan, .infinity, -.infinity, 1e14, -1e14, 1e13, -1e13]
+    for invalid in decoded + invalidSeconds.map(Date.init(timeIntervalSince1970:)) {
+        check(DeckInk.since(invalid, now: start), "—")
+        check(DeckInk.since(start, now: invalid), "—")
+        check(labels.record(invalid), "—")
+        check(labels.record(invalid, includeTime: false), "—")
+        check(labels.finished(invalid, in: .current), "—")
         check(labels.tune(invalid, seconds: false), "—")
         check(labels.tune(invalid, seconds: true), "—")
     }
+    // An offset must neither rescue an invalid timestamp nor expose civil's midnight fallback.
+    let east = TimeZone(secondsFromGMT: 3600)!
+    check(labels.finished(Date(timeIntervalSince1970: -1e13), in: east), "—")
+    check(labels.finished(Date(timeIntervalSince1970: 1e13 - 1), in: east), "—")
     clock.timeZone = .gmt
     check(labels.finished(start, in: .gmt), clock.string(from: start))
 }
