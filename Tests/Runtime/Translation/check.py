@@ -55,8 +55,8 @@ def main():
     parser.add_argument('--link-rounds', type=int, default=4, help='Number of 1024-link rewrite cycles per process')
     parser.add_argument('--results', type=Path, help='Write both sets of paired raw results to a new JSON file')
     args = parser.parse_args()
-    # Do not silently skip the only module affected by the WoW64 candidate.
-    include_wow = args.wow64 or args.variant in ('vector', 'wow64-absolute')
+    # Always cover the 32-bit module for experiments with WoW64-specific or shared controls.
+    include_wow = args.wow64 or args.variant in ('vector', 'wow64-absolute', 'scalar-mask', 'integer')
     if not 1 <= args.link_rounds <= 4096:
         parser.error('--link-rounds requires 1 through 4096 rounds')
     if args.pairs < 0:

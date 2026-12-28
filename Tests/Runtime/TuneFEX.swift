@@ -13,7 +13,9 @@ extension SessionTrial {
             "GLADIOS_FEX_SCALAR": "0", "GLADIOS_FEX_SIMD": "", "GLADIOS_FEX_BITFIELDS": "01",
             "GLADIOS_FEX_LEA": "1", "gladios_fex_Lea": "+0", "gLaDios_fex_setcc": "false",
             "GLADIOS_FEX_BRANCH_MOVES_EXTRA": "1", "GLADIOS_FEX_RIP_LOADS": "0",
-            "GLADIOS_FEX_MOVMSKPS": "1", "GLADIOS_FEX_BLEND_MASK": "", "GLADIOS_FEX_WOW64_ABSOLUTE_LOADS": "01"
+            "GLADIOS_FEX_MOVMSKPS": "1", "GLADIOS_FEX_BLEND_MASK": "", "GLADIOS_FEX_WOW64_ABSOLUTE_LOADS": "01",
+            "GLADIOS_FEX_SCALAR_MASK": "1", "GLADIOS_FEX_NARROW_COMPARE": "", "GLADIOS_FEX_MOVZX_SHR": "01",
+            "GLADIOS_FEX_SHIFT_ALU": "0", "GLADIOS_FEX_PRODUCT_ALU": "1"
         ]
         for (name, value) in supplied { setenv(name, value, 1) }
         DeckFEXOptions.captureInheritedEnvironment()
@@ -25,7 +27,7 @@ extension SessionTrial {
         ]
         let manual = Set(DeckTuneFEX.allCases.map(\.key))
         precondition(manual == standard && standard.isSubset(of: DeckFEXOptions.keys))
-        let research = ["RIP_LOADS", "MOVMSKPS", "BLEND_MASK", "WOW64_ABSOLUTE_LOADS"].map { "env.GLADIOS_FEX_" + $0 }
+        let research = DeckFEXOptions.keys.subtracting(standard)
         precondition(manual.isDisjoint(with: research))
         let available = DeckTuneLive.fexChoices(entry)!
         for key in research {
@@ -89,7 +91,7 @@ extension SessionTrial {
         precondition(DeckTuneLive.fexChoices(entry) == nil)
         fexSeries = series
         for profile in ["experimental", "standard-apple-m1", "research-scalar", "research-scalar-rip",
-                        "research-vector", "research-wow64-absolute"] {
+                        "research-vector", "research-wow64-absolute", "research-scalar-mask", "research-integer"] {
             fexBuild = profile
             precondition(DeckTuneLive.fexChoices(entry) == nil)
             // Even a matching standard digest cannot authorize a different build.
@@ -166,7 +168,8 @@ extension SessionTrial {
         let saved = try Data(contentsOf: file.url)
         let global = MadeiraConfig.url!
         let originalBuild = fexBuild, originalSeries = fexSeries
-        let names = ["GLADIOS_FEX_MOVMSKPS", "GLADIOS_FEX_BLEND_MASK", "GLADIOS_FEX_WOW64_ABSOLUTE_LOADS"]
+        let manual = Set(DeckTuneFEX.allCases.map(\.key))
+        let names = DeckFEXOptions.controls.map(\.name).filter { !manual.contains("env." + $0) }
         DeckFEXOptions.captureInheritedEnvironment()
         DeckFEXOptions.restoreEnvironment()
         let initialEnvironment = names.map { DeckFEXOptions.inheritedSetting($0) }
@@ -178,7 +181,7 @@ extension SessionTrial {
             try! saved.write(to: file.url, options: .atomic)
         }
         precondition(!MadeiraConfig.present && !initial.wins.isEmpty)
-        for profile in ["standard-apple-m1", "research-vector", "research-wow64-absolute"] {
+        for profile in ["standard-apple-m1", "research-vector", "research-wow64-absolute", "research-scalar-mask", "research-integer"] {
             for approved in [false, true] {
                 fexBuild = originalBuild
                 fexSeries = originalSeries

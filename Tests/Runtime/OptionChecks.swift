@@ -28,9 +28,13 @@ private extension DeckOptionGuide {
         let rip = ["env.GLADIOS_FEX_RIP_LOADS"]
         let vector = ["env.GLADIOS_FEX_MOVMSKPS", "env.GLADIOS_FEX_BLEND_MASK"]
         let wow = ["env.GLADIOS_FEX_WOW64_ABSOLUTE_LOADS"]
-        let known = Set(controls + rip + vector + wow)
+        let mask = ["env.GLADIOS_FEX_SCALAR_MASK"]
+        let integer = ["NARROW_COMPARE", "MOVZX_SHR", "SHIFT_ALU", "PRODUCT_ALU"].map { "env.GLADIOS_FEX_" + $0 }
+        let known = Set([controls, rip, vector, wow, mask, integer].joined())
+        precondition(Set(DeckFEXOptions.automatic.keys) == ["research-scalar", "research-scalar-rip", "research-vector"])
         precondition(DeckOptionGuide.translationEntries(profile:nil).isEmpty)
-        for profile in ["unsupported", "template", "optimized", "research", "vector", "research-vector-rip"] {
+        for profile in ["unsupported", "template", "optimized", "research", "vector",
+                        "research-vector-rip", "research-scalar-mask-integer"] {
             precondition(DeckOptionGuide.translationEntries(profile:profile).isEmpty)
             for rule in DeckFEXOptions.automatic.values {
                 precondition(DeckFEXOptions.defaults(profile:profile, series:rule.series).isEmpty)
@@ -40,7 +44,8 @@ private extension DeckOptionGuide {
         for (profile, value, extra) in [("standard", "0", [String]()), ("experimental", "1", []),
                                         ("standard-apple-m1", "0", []),
                                         ("research-scalar", "0", []), ("research-scalar-rip", "0", rip),
-                                        ("research-vector", "0", vector), ("research-wow64-absolute", "0", wow)] {
+                                        ("research-vector", "0", vector), ("research-wow64-absolute", "0", wow),
+                                        ("research-scalar-mask", "0", mask), ("research-integer", "0", integer)] {
             let page = DeckOptionGuide()
             let rule = DeckFEXOptions.automatic[profile]
             let enabled = ["research-scalar": [controls[0]], "research-scalar-rip": [controls[0]],
@@ -74,6 +79,11 @@ private extension DeckOptionGuide {
                 precondition(display.note.contains("首次转译耗时") == researchScalar)
                 precondition(page.matches(row,term:"首次转译耗时") == researchScalar)
                 if scalar { precondition(page.matches(row,term:"高位为零")) }
+                if mask.contains(row.key) {
+                    precondition(display.note.contains("标量运算") && display.note.contains("AFP 关闭"))
+                    precondition(display.note.contains("不会自动开启") && technical.note.contains("AFP is off"))
+                    precondition(page.matches(row,term:"BLENDVPS"))
+                }
                 if wow.contains(row.key) {
                     precondition(display.note.contains("32 位") && display.note.contains("变慢"))
                 }

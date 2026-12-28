@@ -404,7 +404,8 @@ def write_cases(folder, programs, reference, text_sizes=None, iterations=1 << 20
     (folder / 'scalar_cases.h').write_text('\n'.join(header) + '\n')
 
 
-def build(directory, target, candidate, *, rip_loads=False, vector=False, absolute=False, source=Path(__file__).with_suffix('.cpp').resolve()):
+def build(directory, target, candidate, *, rip_loads=False, vector=False, absolute=False,
+          scalar_mask=False, integer=False, source=Path(__file__).with_suffix('.cpp').resolve()):
     # Take definitions and include paths from the actual build, including unity builds.
     commands = json.loads((directory / 'compile_commands.json').read_bytes())
     row = next(row for row in commands if 'FEXCore_object.dir/' in row['command'])
@@ -417,6 +418,10 @@ def build(directory, target, candidate, *, rip_loads=False, vector=False, absolu
             flags.append('-DCHECK_VECTOR_MASKS=1')
         if absolute:
             flags.append('-DCHECK_WOW_ABSOLUTE=1')
+        if scalar_mask:
+            flags.append('-DCHECK_SCALAR_MASK=1')
+        if integer:
+            flags.append('-DCHECK_INTEGER_FOLDS=1')
     archives = ['FEXCore', 'FEXCore_Base', 'JemallocLibs', 'fmt', 'cephes_128bit', 'softfloat_3e', 'xxhash']
     libs = [next(directory.rglob(f'lib{name}.a')) for name in archives]
     subprocess.run(['xcrun', 'clang++', '-std=gnu++20', '-O2', '-fno-exceptions', '-arch', 'arm64',
@@ -634,6 +639,10 @@ def main():
         elif a.pairs or a.wow64:
             import benchmark
             kernels, reference = benchmark.compile_kernels(folder, a.mingw_bin.resolve(), a.bcdec, wow64=a.wow64)
+        individual = not windows and a.variant in ('scalar-mask', 'integer')
+        if individual:
+            import check_later
+            kernels.update(check_later.programs(assemble_fixture, folder, a.mingw_bin.resolve(), a.variant, a.wow64))
         if windows:
             write_cases(folder, kernels, reference, text_sizes, count)
         elif a.wow64:
@@ -652,7 +661,10 @@ def main():
         tools = folder / 'before', folder / 'after'
         build(a.baseline.resolve(), tools[0], False)
         build(a.candidate.resolve(), tools[1], True, rip_loads=a.variant == 'scalar-rip' and not a.wow64,
-              vector=a.variant == 'vector', absolute=a.variant == 'wow64-absolute' and a.wow64)
+              vector=a.variant == 'vector', absolute=a.variant == 'wow64-absolute' and a.wow64,
+              scalar_mask=a.variant == 'scalar-mask', integer=a.variant == 'integer')
+        if individual:
+            check_later.verify(tools[1], a.variant, a.wow64)
         if a.standard:
             tools += (folder / 'standard',)
             build(a.candidate.resolve(), tools[2], False)

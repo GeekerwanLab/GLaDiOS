@@ -18,11 +18,16 @@ enum DeckFEXOptions {
         case movmskps = "GLADIOS_FEX_MOVMSKPS"
         case blendMask = "GLADIOS_FEX_BLEND_MASK"
         case absolute = "GLADIOS_FEX_WOW64_ABSOLUTE_LOADS"
+        case scalarMask = "GLADIOS_FEX_SCALAR_MASK"
+        case narrowCompare = "GLADIOS_FEX_NARROW_COMPARE"
+        case movzxShift = "GLADIOS_FEX_MOVZX_SHR"
+        case shiftALU = "GLADIOS_FEX_SHIFT_ALU"
+        case productALU = "GLADIOS_FEX_PRODUCT_ALU"
 
         var name: String { rawValue }
     }
     enum Target { case both, arm64ec, wow64 }
-    enum Group { case common, rip, vector, absolute }
+    enum Group { case common, rip, vector, absolute, scalarMask, integer }
 
     // Tools/Build/options.py reads the same literal entries for host checks.
     // Targets describe module support. The settings page lists the union.
@@ -36,7 +41,12 @@ enum DeckFEXOptions {
         (.ripLoads, .arm64ec, .rip, "RIP-relative vector loads", "Only in 64-bit games. Reuse a nearby base address for scalar and vector reads."),
         (.movmskps, .both, .vector, "MOVMSKPS sign bits", "Extract four sign bits with integer vector operations. May increase translation time."),
         (.blendMask, .both, .vector, "BLENDV comparison masks", "Reuse fully defined comparison masks. The effect depends on the instruction sequence."),
-        (.absolute, .wow64, .absolute, "WoW64 absolute loads", "Only in 32-bit games. Reuse a nearby address for independent reads. Some workloads run slower.")
+        (.absolute, .wow64, .absolute, "WoW64 absolute loads", "Only in 32-bit games. Reuse a nearby address for independent reads. Some workloads run slower."),
+        (.scalarMask, .both, .scalarMask, "Scalar comparison masks", "Reuse a scalar comparison mask for BLENDVPS only when scalar arithmetic is active and AFP is off. Does not enable scalar arithmetic."),
+        (.narrowCompare, .both, .integer, "Narrow integer comparisons", "Use an immediate operand for eligible 8-bit and 16-bit comparisons."),
+        (.movzxShift, .both, .integer, "MOVZX followed by SHR", "Simplify a redundant extract or insert after a zero-extended load and a logical right shift."),
+        (.shiftALU, .both, .integer, "Shifted integer operands", "Combine a shift with an eligible ADD, AND, OR or XOR. Some workloads run slower."),
+        (.productALU, .both, .integer, "Integer multiply-add", "Combine a low integer product and an addition into MADD. Some workloads run slower.")
     ]
     static let profiles: [String: (fallback: String, group: Group)] = [
         "standard": ("0", .common),
@@ -45,7 +55,9 @@ enum DeckFEXOptions {
         "research-scalar": ("0", .common),
         "research-scalar-rip": ("0", .rip),
         "research-vector": ("0", .vector),
-        "research-wow64-absolute": ("0", .absolute)
+        "research-wow64-absolute": ("0", .absolute),
+        "research-scalar-mask": ("0", .scalarMask),
+        "research-integer": ("0", .integer)
     ]
 
     static let controls = Control.allCases

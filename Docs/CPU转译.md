@@ -15,6 +15,8 @@
 | `--source-fex CHECKOUT` | [第二轮实验清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/series.json)或[第一轮](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8a49c630d35a2340189f13acae5cb1fb4287aefe/GLaDiOS/1023/series.json) | 条件满足时默认开启，可独立关闭 | 使用独立进程键与 FXCC 版本 |
 | `--research-fex CHECKOUT --variant scalar` | 单独锁定的跨基本块标量候选 | 默认尝试标量，其余关闭 | 与标准候选相同 |
 | `--research-fex CHECKOUT --variant scalar-rip` | 单独锁定的标量与寻址候选 | 默认尝试标量，RIP 等其余项关闭 | 与标准候选相同 |
+| `--research-fex CHECKOUT --variant scalar-mask` | 本地标量比较研究输入 | 七项默认关闭 | 与标准候选相同 |
+| `--research-fex CHECKOUT --variant integer` | 本地整数研究输入 | 十项默认关闭 | 与标准候选相同 |
 | `--research-fex CHECKOUT --variant vector` | 本地向量研究输入 | 默认尝试 MOVMSKPS 与 BLENDV 掩码，其余关闭 | 与标准候选相同 |
 | `--research-fex CHECKOUT --variant wow64-absolute` | 本地 32 位寻址研究输入 | 七项默认关闭 | 与标准候选相同 |
 
@@ -99,14 +101,16 @@ python3 -B Tools/Build/device.py --build fextune01 --standard-fex "$STANDARD_FEX
 | `scalar-rip` | [`GLaDiOS/1023/research/scalar-rip/series.json`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/f4fca07e87911a38bb17d78875772986f24dcfc4/GLaDiOS/1023/research/scalar-rip/series.json) | `1abb4540946f7cd0e2cb1d23e164bce6bab6e29e7c837f2b515ed512c9c87e42` |
 | `vector` | [`GLaDiOS/1023/research/vector/series.json`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/b223758490228e01948b58929e78e09e9245a9a9/GLaDiOS/1023/research/vector/series.json) | `5a9cf216fc90035a5a1cbe631eaf31dd8a8fb1469d98632aac01930439c9c263` |
 | `wow64-absolute` | [`GLaDiOS/1023/research/wow64-absolute/series.json`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/b223758490228e01948b58929e78e09e9245a9a9/GLaDiOS/1023/research/wow64-absolute/series.json) | `fc387b79a4415d5020b205266e367ab2a0d25dc303230b83db009657f09f32d0` |
+| `scalar-mask` | [`GLaDiOS/1023/research/scalar-mask/series.json`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/7727fc5a32772081a978938f5aa45ae1300b8d26/GLaDiOS/1023/research/scalar-mask/series.json) | `6fb84013fa63c60fb30b9da69584d2eb0d4b68ec81199b997ef82ee49139fcad` |
+| `integer` | [`GLaDiOS/1023/research/integer/series.json`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/7727fc5a32772081a978938f5aa45ae1300b8d26/GLaDiOS/1023/research/integer/series.json) | `22a136495f9f0237310d967f1ea758ba3c72312dd8747847f77e7156e738bf8f` |
 
 `vector` 和 `wow64-absolute` 来自[个人下游归档评审 #5](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/5)的[固定提交 `b223758490228e01948b58929e78e09e9245a9a9`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/tree/b223758490228e01948b58929e78e09e9245a9a9/GLaDiOS/1023/research)。该版本也保留原始的标量和 RIP 目录，四种选择都可用。旧的 `f4fca07e` 只含前两种研究输入。
 
-首次复核可取以下固定提交，选一种构建命令并使用未占用的构建号。已有这份检出时，将 `RESEARCH_FEX` 设置为其根目录即可。
+`scalar-mask` 和 `integer` 来自[个人下游归档评审 #6](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/6)的[固定提交 `7727fc5a32772081a978938f5aa45ae1300b8d26`](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/tree/7727fc5a32772081a978938f5aa45ae1300b8d26/GLaDiOS/1023/research)。该提交包含全部六种研究输入。已有这份检出时，将 `RESEARCH_FEX` 设置为其根目录即可。以下构建命令任选一条，使用未占用的构建号。
 
 ~~~sh
 RESEARCH_FEX="$(mktemp -d)/fex"
-RESEARCH_REV=b223758490228e01948b58929e78e09e9245a9a9
+RESEARCH_REV=7727fc5a32772081a978938f5aa45ae1300b8d26
 git init -q "$RESEARCH_FEX"
 git -C "$RESEARCH_FEX" fetch --depth=1 https://github.com/Yunfei-Geekerwan/GLaDiOS-fex.git "$RESEARCH_REV"
 git -C "$RESEARCH_FEX" checkout --detach FETCH_HEAD
@@ -116,9 +120,11 @@ python3 -B Tools/Build/device.py --build fexs01 --research-fex "$RESEARCH_FEX" -
 python3 -B Tools/Build/device.py --build fexr01 --research-fex "$RESEARCH_FEX" --variant scalar-rip
 python3 -B Tools/Build/device.py --build fexv01 --research-fex "$RESEARCH_FEX" --variant vector
 python3 -B Tools/Build/device.py --build fexw01 --research-fex "$RESEARCH_FEX" --variant wow64-absolute
+python3 -B Tools/Build/device.py --build fexmask01 --research-fex "$RESEARCH_FEX" --variant scalar-mask
+python3 -B Tools/Build/device.py --build fexint01 --research-fex "$RESEARCH_FEX" --variant integer
 ~~~
 
-**默认尝试只针对表中指定的研究构建和匹配的清单摘要。** Wine 依次读取全局配置和最终的单游戏配置后，应用才为仍缺失的键设置本次启动的请求。继承值、配置锁和显式的 `0`、空值或其他值都优先于自动请求。请求不会写入文件。会话结束、失败或重试时恢复进程初始值。应用识别到调试、单步或完整自修改检查时不追加请求。临时工具、安装脚本及可检测到的配置读写失败也不自动开启，既有显式设置仍按模块原规则判断。
+**只有 `scalar`、`scalar-rip` 和 `vector` 在清单摘要匹配时会默认尝试表中的选项。** Wine 依次读取全局配置和最终的单游戏配置后，应用才为仍缺失的键设置本次启动的请求。继承值、配置锁和显式的 `0`、空值或其他值都优先于自动请求。请求不会写入文件。会话结束、失败或重试时恢复进程初始值。应用识别到调试、单步或完整自修改检查时不追加请求。临时工具、安装脚本及可检测到的配置读写失败也不自动开启，既有显式设置仍按模块原规则判断。
 
 「默认尝试」与「请求开启」说明本次配置意图。模块仍会检查 AFP、SVE、架构及缓存条件，启动日志中的 `scalar fold=`、`WoW64 bitfields=` 行里的 `scalar=`、`MOVMSKPS=` 与 `BLENDV masks=` 可核对模块许可。具体指令还需满足匹配条件。研究构建不进入标准版的手选调优，也不沿用此前的手选批准。
 
@@ -130,7 +136,27 @@ python3 -B Tools/Build/device.py --build fexw01 --research-fex "$RESEARCH_FEX" -
 
 `vector` 在两种架构下各新增两个独立开关。`env.GLADIOS_FEX_MOVMSKPS` 用整数向量运算提取四个单精度数的符号位。`env.GLADIOS_FEX_BLEND_MASK` 在完整的向量比较结果符合选择宽度时省去掩码移位。两项均可独立于旧的 SIMD 和标量设置启用。`wow64-absolute` 只给 32 位程序增加 `env.GLADIOS_FEX_WOW64_ABSOLUTE_LOADS`，在同一基本块内为相邻读取复用基址，仍分别执行每次读取。部分游戏会变慢，首次转译也可能更久。
 
-新增的两种构建都不含 RIP 相对加载开关。调试、逐条自修改检查、持久缓存、代码映射或重定位路径会跳过新增优化。启动日志反映模块请求状态，实际应用范围还受每次编译的限制。手动调优仍只接受标准候选的六项。下方的历史结果不适用于本地候选。
+`vector` 与 `wow64-absolute` 都不含 RIP 相对加载开关。调试、逐条自修改检查、持久缓存、代码映射或重定位路径会跳过新增优化。启动日志反映模块请求状态，实际应用范围还受每次编译的限制。手动调优仍只接受标准候选的六项。下方的标量与寻址历史结果不适用于其他候选。
+
+### 标量比较和整数指令
+
+`scalar-mask` 和 `integer` 都保留六项基本设置，其中三项适用于 32 位程序。两种构建的所有选项均默认关闭，已有的全局、单游戏和继承值仍然生效。新增的五项分别出现在对应构建中，均支持 ARM64EC 与 WoW64。修改后完整退出并重新打开应用。模块日志只能确认启动条件，实际改写还取决于目标指令。
+
+- `scalar-mask` 要求 AFP 关闭且标量运算已经生效。只打开掩码不会开启标量运算。对照时保持 `env.GLADIOS_FEX_SCALAR = 1`，只切换 `env.GLADIOS_FEX_SCALAR_MASK` 的 0 与 1。查看模块日志中的 `scalar compare masks=`。
+- `integer` 提供窄整数比较、零扩展后右移、移位与算术运算合并、整数乘加四项。可分别开启，日志中的 `narrow cmp=`、`movzx shr=`、`shift ALU=` 和 `product ALU=` 按此顺序列出。
+
+**整数候选保留原有的异常恢复差异。** [归档的主机对照](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/7727fc5a32772081a978938f5aa45ae1300b8d26/GLaDiOS/1023/research/integer/README.md#正确性边界)中，普通整数读取触发异常后，部分已定义的算术标志与手工计算不符。原 `scalar`、整数候选四项全关、相关选项单开以及四项全开各有 64/240 次出现差异，输入相同。关闭四项无法消除这一差异。
+
+要撤回某项，将它显式设为 0 后重启。删除单游戏配置行会恢复继承全局设置。要恢复原始 iv 模板，请在重新构建时指定 `--template-fex`。其他构建隐藏不支持的键并保留原有配置，切回时仍可能重新生效。
+
+[逐项检查](../Tests/Runtime/Translation/check_later.py)由运行检查调用，覆盖两种架构。用同一候选分别检查关闭、单开、再关闭时的代码和结果，核对标志、输入、输出、来宾入口及页面登记。应命中的样例检查目标指令数量的变化，应回退的样例逐字节比较代码与映射。标量掩码还检查单独开启时是否保留原路径。此检查不衡量游戏性能，也不涵盖上面提到的异常恢复差异。
+
+~~~sh
+python3 -B Tests/Runtime/Translation/check.py --research-fex "$RESEARCH_FEX" --variant scalar-mask
+python3 -B Tests/Runtime/Translation/check.py --research-fex "$RESEARCH_FEX" --variant integer
+~~~
+
+### 标量与寻址候选的主机检查
 
 主机测试可用下列命令，指定其他缓存时分别加上 `--cache`。第一项直接检查关闭各项时两种架构的解码、JIT 和映射，不经过应用的启动请求。第二项还核对启用时的分支汇合、循环回边、混合宽度、YMM 高位、同址重读及保护页故障。验证纯标量候选时改用 `--variant scalar`，跳过仅适用于额外寻址开关的检查。
 
@@ -189,6 +215,11 @@ python3 -B Tests/Runtime/Translation/check.py --research-fex "$RESEARCH_FEX" --v
 | `env.GLADIOS_FEX_MOVMSKPS = 1` | `vector` 的单精度符号位提取 | 双精度或 256 位操作 |
 | `env.GLADIOS_FEX_BLEND_MASK = 1` | `vector` 的向量比较掩码复用 | 掩码被覆盖、比较宽度不足、跨基本块 |
 | `env.GLADIOS_FEX_WOW64_ABSOLUTE_LOADS = 1` | `wow64-absolute` 的相邻绝对地址读取 | 64 位程序、分段、变址、16 位寻址、可修补位移 |
+| `env.GLADIOS_FEX_SCALAR_MASK = 1` | `scalar-mask` 的标量比较掩码复用 | 标量运算未生效、AFP 开启、掩码被改写 |
+| `env.GLADIOS_FEX_NARROW_COMPARE = 1` | `integer` 的 8 位或 16 位整数与常量比较 | 常量不适用或仍需保留 |
+| `env.GLADIOS_FEX_MOVZX_SHR = 1` | `integer` 的零扩展读取后逻辑右移 | 中间存在部分写入或寄存器改写 |
+| `env.GLADIOS_FEX_SHIFT_ALU = 1` | `integer` 的移位与加法、按位与、或、异或合并 | 宽度不同或移位结果还有其他用途 |
+| `env.GLADIOS_FEX_PRODUCT_ALU = 1` | `integer` 的低位整数乘积和加法合并 | 减法或需要保留中间乘积 |
 
 当 LEA 的基址、索引和目标是三个不同的寄存器时，只对同一基本块内已有移位加法结果的算式做简化。保留部分原指令可避免混合分支负载中实测到的布局回退。
 
@@ -243,7 +274,7 @@ echo "$OUT"
 - 编译检查在两种架构上分别构建原始和标准 FEXCore。按地址和五种乱序逐字节比较解码、JIT、入口及页面登记。计时轮数须为偶数，每两轮各执行一次正序和反序。省略 `--rounds` 只检查一致性。
 - 运行检查同时验证标准指令路径与显式开启全部可用指令优化的路径。性能计时只比较原始和标准配置。两版必须共享进程缓存键，FXCC 文件逐字节相同，并能双向完整或局部重定位。
 - [故障位置测试](../Tests/Runtime/Translation/check_scalar.py)用两条远距离奇偶分支和 4,500 条加载指令触发重试。原版可能将保护页上的第一条加载误报为来宾偏移 `+19`。标准候选在默认配置和开启全部可用优化时都必须恢复到 `+16`。[解码测试](../Tests/Runtime/Translation/check_invalidation.cpp)还会在已缓存的区间内分别对操作码和立即数字段设置断点，检查跨界字段、区间重置及过长指令。
-- [配置测试](../Tests/Runtime/Translation/check_environment.py)使用还原的应用配置读取器、Wine 过滤逻辑和本仓库的 Swift 会话清理入口，覆盖十个已知键的 1,024 种输入组合，分别核对每种构建和架构实际支持的键。还原后运行 `bash Tools/Build/check.sh "$T/src" --standard-fex "$STANDARD_FEX"`，可额外从已校验的标准输入提取两个目标实际使用的 CPU 与调试状态条件。省略此参数时，组件检查仍验证应用设置、默认值、会话清理和中文检索。
+- [配置测试](../Tests/Runtime/Translation/check_environment.py)使用还原的应用配置读取器、Wine 过滤逻辑和本仓库的 Swift 会话清理入口。保留原十键的 1,024 种组合，按各构建支持的键分别穷举，并检查跨组键对单独开启或关闭，去重后共 2,193 种输入。还原后运行 `bash Tools/Build/check.sh "$T/src" --standard-fex "$STANDARD_FEX"`，可从标准输入提取两个目标的实际 CPU 与调试状态条件。改用 `--research-fex "$RESEARCH_FEX" --variant scalar-mask` 或 `--research-fex "$RESEARCH_FEX" --variant integer` 可分别检查对应输入。冷转译对照在关闭所有运行时开关时进行。
 
 界面预览可按[构建说明](构建.md)运行 `Tools/Build/simulator.py`，再用 `--fex-profile` 指定上文的构建类型，查看对应选项。不传参数时预览模板设置。界面预览不包含 Wine，也不能用来评价转译性能。
 
