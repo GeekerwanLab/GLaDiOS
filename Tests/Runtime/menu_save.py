@@ -70,6 +70,7 @@ struct LibraryController { static let shared = Self(); func configure(enabled: B
     var writes = 0, readOnly = false, fail = false
     var file: URL { writes += 1; return fail ? url.appendingPathComponent("child") : url }
 """ + span(library, "    private struct Document:", "\n") + "\n"
+swift += "".join(line + "\n" for line in library.splitlines() if line.startswith("    private var savedMenu"))
 swift += method(session, "private func closeMenuModel(save:")
 swift += method(library, "func saveCurrentProfile()")
 swift += span(library, "    func save(_ entry: LibraryEntry)", "    func remove(_ id: UUID)")
