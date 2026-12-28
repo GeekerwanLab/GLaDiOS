@@ -18,9 +18,11 @@ final class NSCache<Key: AnyObject, Value: AnyObject> {
     let cache = Foundation.NSCache<Key, Value>()
     var totalCostLimit = 0 { didSet { cache.totalCostLimit = totalCostLimit } }
     var evict = false
+    var lastCost = 0
     func object(forKey key: Key) -> Value? { cache.object(forKey: key) }
     func removeAllObjects() { cache.removeAllObjects() }
     func setObject(_ object: Value, forKey key: Key, cost: Int) {
+        lastCost = cost
         cache.setObject(object, forKey: key, cost: cost)
         if evict { removeAllObjects() }
     }
@@ -138,8 +140,12 @@ extension BCDArt {
         let cancelled = await owner.value, left = await follower.value
         precondition(cancelled == nil && left == nil)
         await IO.reply(cover)
-        let kept = await survivor.value
-        precondition(kept != nil)
+        let kept = await survivor.value!
+        let evicted = backing(for: kept.image, urls: [cover]) { image in
+            self.purge()
+            return image
+        }
+        precondition(evicted === kept.image && cached([cover], glow: false) == nil)
         check(1, [48])
 
         for clear in [false, true] {
@@ -168,6 +174,23 @@ extension BCDArt {
         await IO.reply(header)
         let original = await fallback.value!, hit = await load(192, urls, shape: 0.5).value!
         precondition(hit.image === original.image && original.glow != nil && hit.glow == nil)
+
+        // Each returning tile requests a backdrop again. Reuse only a successful render.
+        var draws = [UIImage]()
+        func draw(_ image: UIImage) -> UIImage {
+            draws.append(image)
+            let rect = CGRect(x: 0, y: 0, width: 7, height: 5)
+            return UIImage(cgImage: image.cgImage!.cropping(to: rect)!)
+        }
+        let cost = memory.lastCost
+        precondition(backing(for: original.image, urls: urls) { _ in nil } == nil)
+        let first = backing(for: original.image, urls: urls, make: draw)!
+        precondition(memory.lastCost == cost + first.cgImage!.bytesPerRow * first.cgImage!.height)
+        for _ in 0..<16 {
+            precondition(backing(for: hit.image, urls: urls, make: draw) === first)
+        }
+        precondition(draws.count == 1 && draws.first === original.image)
+
         var later: TimeInterval { ProcessInfo.processInfo.systemUptime + DeckArtRetry.delay + 1 }
         precondition(missing.candidates(urls, now: later) == [header])
         missing.reset() // Simulate expiry without waiting an hour.
@@ -175,6 +198,15 @@ extension BCDArt {
         await IO.reply(cover)
         let recovered = await preferred.value!
         precondition(recovered.image !== original.image && cached(urls, glow: true)?.glow == nil)
+        // A late fallback tile must neither borrow nor overwrite the preferred image's backdrop.
+        let second = backing(for: recovered.image, urls: urls, make: draw)!
+        precondition(second !== first && draws.last === recovered.image)
+        let late = backing(for: original.image, urls: urls, make: draw)!
+        precondition(late !== second && draws.last === original.image)
+        precondition(backing(for: recovered.image, urls: urls, make: draw) === second && draws.count == 3)
+        purge()
+        precondition(backing(for: recovered.image, urls: urls, make: draw) !== second && draws.count == 4)
+        precondition(cached(urls, glow: false) == nil)
         check(3, [192, 48])
 
         purge()
@@ -192,6 +224,6 @@ extension BCDArt {
     static func main() async {
         alarm(25)
         await BCDArt.shared.exercise()
-        print("Artwork coalescing, resize, eviction, cancellation, purge and retry OK")
+        print("Artwork coalescing, resize, eviction, cancellation, purge, retry and backdrop reuse OK")
     }
 }

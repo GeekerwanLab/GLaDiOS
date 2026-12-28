@@ -38,7 +38,8 @@ def adapt(read,files,replace,section):
                 guard !urls.isEmpty, pixels.width >= 1, pixels.height >= 1 else { return }''')
     replace(art,'''                if !Task.isCancelled { loaded = result }''','''                guard !Task.isCancelled, let result else { return }
                 if loaded?.image !== result.image || backing == nil {
-                    backing = wrongShape(result.image) ? DeckLetterbox.make(result.image) : nil
+                    backing = wrongShape(result.image)
+                        ? BCDArt.shared.backing(for: result.image, urls: urls, make: DeckLetterbox.make) : nil
                 }
                 loaded = result''')
     replace(art,'if let image = loaded?.image {','if loadedURLs == urls, let image = loaded?.image {')
@@ -59,7 +60,9 @@ def adapt(read,files,replace,section):
     # Retain lower-priority art while higher-priority URLs recover. Keep the
     # short transient backoff separate from 404 and 410 responses.
     def change(a,b): replace(art,a,b)
-    change("        let full: Bool\n        var glow:", "        let full: Bool\n        let source: URL\n        var glow:")
+    change("        let full: Bool\n        var glow:", "        let full: Bool\n        let source: URL\n        var backing: UIImage?\n        var glow:")
+    change("            return picture + light", """            let background = backing?.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+            return picture + light + background""")
     change("init(image: UIImage, full: Bool, glow: BCDGlow?) {","init(image: UIImage, full: Bool, glow: BCDGlow?, source: URL) {\n            self.source = source")
     section(art, "        /// Whether this copy shows sharp", "    private var generation =", """        func covers(_ frame: Frame) -> Bool {
             full || frame.scale(in: image.size) <= 1.001
@@ -208,6 +211,21 @@ def adapt(read,files,replace,section):
         }
         memory.setObject(box, forKey: key as NSString, cost: box.cost)
         return box
+    }
+
+    // A suspended view may resume after eviction, a resize or a preferred source replacing a fallback.
+    // Share the tiny backdrop only with the exact decoded picture that produced it.
+    func backing(for image: UIImage, urls: [URL], make: (UIImage) -> UIImage?) -> UIImage? {
+        let key = Self.key(urls) as NSString
+        guard let box = memory.object(forKey: key), box.image === image else { return make(image) }
+        if let backing = box.backing { return backing }
+        guard let backing = make(image) else { return nil }
+        // Never reinsert an entry evicted during the draw.
+        if memory.object(forKey: key) === box {
+            box.backing = backing
+            memory.setObject(box, forKey: key, cost: box.cost)
+        }
+        return backing
     }
 
     private func loaded(_ box: Box, key: String, glow: Bool) -> Loaded {
