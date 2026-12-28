@@ -281,11 +281,84 @@ def integrate(read, files, replace, section):
 
 def game_config_draft(patch, replace):
     # Keep Back and Cancel in sync with the last edit, even before SwiftUI renders it.
-    patch('    @State private var loaded = false', '    @State private var savedConfig: String?')
+    patch('    @State private var loaded = false', '''    @State private var savedConfig: String?
+    @State private var editID = UUID()''')
+    patch('    var configDraft: String?', '''    var configDraft: String?
+    var configSource: BCDConfigSource?
+    var configConflict: BCDConfigConflict?
+    var configReloadFailed = false
+    var configEditID: UUID?
+    @Published private(set) var configReloadID = UUID()
+
+    func beginConfig(_ game: BCDGame) -> String {
+        if configDraft == nil {
+            configConflict = nil
+            configReloadFailed = false
+            configSource = backend?.configSource(for: game)
+        }
+        return configSource?.text ?? backend?.configText(for: game) ?? ""
+    }
+
+    func reloadConfig(_ id: UUID, for game: BCDGame) {
+        guard let conflict = configConflict, conflict.id == id, configDraft != nil else { return }
+        // The file or the selected library entry can change again during confirmation.
+        guard let latest = backend?.configSource(for: game), latest != .unreadable else {
+            configReloadFailed = true
+            messages["configError"] = BCDGameText.configReadFailure
+            return
+        }
+        configReloadFailed = false
+        guard latest == conflict.latest else {
+            configConflict = BCDConfigConflict(latest: latest)
+            messages["configError"] = BCDGameText.configChanged
+            return
+        }
+        configDraft = nil
+        configConflict = nil
+        configSource = latest
+        messages["configError"] = nil
+        configEditID = nil
+        configReloadID = UUID()
+    }''')
+    patch('    case saveConfig(String)', '''    case saveConfig(String)
+    case reloadConfig(UUID, request: UUID)''')
+    patch('        case .uninstall:\n            var frees', '''        case .reloadConfig: return BCDGameText.configReloadQuestion
+        case .uninstall:
+            var frees''')
+    patch('        if let question = action.question(for: game, details: details) {', '''        if case .reloadConfig(let id, _) = action {
+            guard pending == nil, configConflict?.id == id, configDraft != nil else { return }
+        }
+        if let question = action.question(for: game, details: details) {''')
+    patch('        case .saveConfig(let text):', '''        case .reloadConfig(let id, _):
+            reloadConfig(id, for: game)
+        case .saveConfig(let text):''')
+    patch('    var action: BCDGameAction\n    var question: BCDGameQuestion', '''    var action: BCDGameAction
+    var question: BCDGameQuestion
+    var reloadRequest: UUID? {
+        if case .reloadConfig(_, let request) = action { return request }
+        return nil
+    }
+    var displayQuestion: BCDGameQuestion {
+        reloadRequest == nil ? question : BCDGameText.configReloadQuestion
+    }''')
+    patch('BCDGameQuestionView(question: asked.question, answerAlternative: { model.answerAlternative() }) { model.answer($0) }',
+          '''BCDGameQuestionView(question: asked.displayQuestion, answerAlternative: { model.answerAlternative() }) { yes in
+                        guard model.pending?.reloadRequest == asked.reloadRequest else { return }
+                        model.answer(yes)
+                    }.id(asked.reloadRequest)''')
+    patch('                focus.closeLayer(Self.askLayer)', '''                focus.closeLayer(Self.askLayer)
+                if case .reloadConfig? = old?.action, options == .config, model.configConflict == nil {
+                    focus.focused = "game.panel.save"
+                }''')
+    patch('''            BCDGameConfigPage(game: game, model: model, done: {
+                if let back=page.back(model.details,game:game) { show(back.page,back.focus) }
+            })''', '''            BCDGameConfigPage(game: game, model: model, done: {
+                if let back=page.back(model.details,game:game) { show(back.page,back.focus) }
+            }).id(model.configReloadID)''')
     patch('TextEditor(text: $draft)', '''TextEditor(text: Binding(get: { draft }, set: { text in
-                guard let savedConfig else { return }
+                guard let savedConfig, editID == model.configEditID, model.pending == nil else { return }
                 draft = text
-                model.configDraft = model.messages["configError"] == nil && text == savedConfig ? nil : text
+                model.configDraft = model.messages["configError"] == nil && text.utf8.elementsEqual(savedConfig.utf8) ? nil : text
             }))''')
     patch('''
                 .onChange(of: draft) { _, text in
@@ -294,20 +367,54 @@ def game_config_draft(patch, replace):
     patch('guard !loaded else { return }', 'guard savedConfig == nil else { return }')
     patch('''            draft = model.configDraft ?? model.backend?.configText(for: game) ?? ""
             loaded = true''',
-          '''            let saved = model.backend?.configText(for: game) ?? ""
+          '''            model.configEditID = editID
+            let saved = model.beginConfig(game)
             savedConfig = saved
-            if model.messages["configError"] == nil && model.configDraft == saved { model.configDraft = nil }
+            if model.messages["configError"] == nil && model.configDraft?.utf8.elementsEqual(saved.utf8) == true {
+                model.configDraft = nil
+            }
             draft = model.configDraft ?? saved''')
 
     # The standalone editor uses Chinese. The bilingual app provides the
     # concrete deckText overload, which observes the current app language.
     anchor = "/// Small words the page uses in several places."
-    patch(anchor, '''private func deckText<Text: StringProtocol>(_ chinese: Text, _ english: Text) -> String {
+    patch(anchor, r'''enum BCDConfigSource: Equatable, Sendable {
+    case unreadable
+    case file(URL, path: Data, owner: String?, bytes: Data?)
+
+    var text: String {
+        guard case .file(_, _, _, let bytes?) = self else { return "" }
+        let bom = "\u{FEFF}".utf8
+        return String(decoding: bytes.dropFirst(bytes.starts(with: bom) ? bom.count : 0), as: UTF8.self)
+    }
+}
+
+struct BCDConfigConflict: Error {
+    let id = UUID()
+    let latest: BCDConfigSource
+}
+
+private func deckText<Text: StringProtocol>(_ chinese: Text, _ english: Text) -> String {
     String(chinese)
 }
 
 ''' + anchor)
     patch('enum BCDGameText {', '''enum BCDGameText {
+    static var configReadFailure: String {
+        deckText("无法读取当前配置。草稿已保留，请重试。",
+                 "Couldn’t read the current configuration. Your draft is still here. Please try again.")
+    }
+    static var configChanged: String {
+        deckText("配置已在别处更改。草稿已保留。请先复制要保留的内容，再重新载入或取消编辑。",
+                 "The configuration changed elsewhere. Your draft is still here. Copy your edits before reloading or cancelling.")
+    }
+    static var configReload: String { deckText("重新载入…", "Reload…") }
+    static var configReloadQuestion: BCDGameQuestion {
+        BCDGameQuestion(title: deckText("放弃草稿并重新载入？", "Discard your draft and reload?"),
+                        message: deckText("这会读取当前配置。取消可继续编辑草稿。",
+                                          "This loads the current configuration. Cancel to keep editing your draft."),
+                        confirm: deckText("放弃草稿", "Discard Draft"), destructive: true)
+    }
     static var configSaveFailure: String {
         deckText("配置保存失败。草稿已保留，请重试。",
                  "Couldn’t save the configuration. Your draft is still here. Please try again.")
@@ -316,52 +423,80 @@ def game_config_draft(patch, replace):
     # The preview keeps its in-memory save. The live editor verifies the exact
     # file, distinguishing a successful deletion from a failed read.
     save = '    func saveConfig(_ text: String, for game: BCDGame)'
-    checked = '    func saveConfigChecked(_ text: String, for game: BCDGame) throws'
-    patch(save, save + '\n' + checked)
+    snapshot = '    func configSource(for game: BCDGame) -> BCDConfigSource?'
+    checked = '    func saveConfigChecked(_ text: String, for game: BCDGame, source: inout BCDConfigSource?) throws'
+    patch(save, save + '\n' + snapshot + '\n' + checked)
     patch('extension BCDGameDetailBackend {', 'extension BCDGameDetailBackend {\n' +
-          checked + ' { saveConfig(text, for: game) }')
+          snapshot + ' { nil }\n' + checked + ' { saveConfig(text, for: game) }')
     replace('BCDGamePageLive', save + ''' {
         guard let entry = entry(for: game) else { return }
         let profile = GameProfile(windowsPath: entry.windowsPath)
         if profile.text != text { profile.text = text }''', save + ''' {
-        try? saveConfigChecked(text, for: game)
+        var source = configSource(for: game)
+        try? saveConfigChecked(text, for: game, source: &source)
+    }
+
+''' + snapshot + ''' {
+        guard let entry = entry(for: game), let url = GameProfile(windowsPath: entry.windowsPath).url else { return .unreadable }
+        return configSource(url, entry: entry)
+    }
+
+    // Steam can synthesize a fresh UUID for each lookup before the first library save.
+    private func configSource(_ url: URL, entry: LibraryEntry) -> BCDConfigSource {
+        let known = LibraryModel.shared.entries.contains { $0.id == entry.id }
+        let bytes: Data?
+        do { bytes = try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { bytes = nil }
+        catch { return .unreadable }
+        if let bytes, String(data: bytes, encoding: .utf8) == nil { return .unreadable }
+        return .file(url, path: Data(entry.windowsPath.utf8),
+                     owner: known ? String(describing: entry.id) : nil, bytes: bytes)
     }
 
 ''' + checked + r''' {
         guard let entry = entry(for: game) else { throw CocoaError(.fileNoSuchFile) }
         let profile = GameProfile(windowsPath: entry.windowsPath)
         guard let url = profile.url else { throw CocoaError(.fileWriteUnknown) }
-        func contents() throws -> Data? {
-            do { return try Data(contentsOf: url) }
-            catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
-        }
+        let current = configSource(url, entry: entry)
+        guard case .file(_, let path, let owner, let previous) = current else { throw CocoaError(.fileReadUnknown) }
+        guard source == current else { throw BCDConfigConflict(latest: current) }
         let clear = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let expected: Data? = clear ? nil : Data((text.hasSuffix("\n") ? text : text + "\n").utf8)
-        let previous = try contents()
-        if let previous, String(data: previous, encoding: .utf8) == nil {
-            throw CocoaError(.fileReadInapplicableStringEncoding)
-        }
-        // String(contentsOf:encoding:) hides one leading UTF-8 BOM from the editor.
-        let bom = "\u{FEFF}".utf8
-        let unchanged = previous.map { data in
-            data.dropFirst(data.starts(with: bom) ? bom.count : 0).elementsEqual(text.utf8)
-        } ?? false
-        if previous != expected && (clear || !unchanged) {
+        if previous != expected && (clear || !current.text.utf8.elementsEqual(text.utf8)) {
             profile.text = text
-            guard try contents() == expected else { throw CocoaError(.fileWriteUnknown) }
+            let written = BCDConfigSource.file(url, path: path, owner: owner, bytes: expected)
+            guard configSource(url, entry: entry) == written else { throw CocoaError(.fileWriteUnknown) }
+            // A later library save can fail after the file itself was written.
+            source = written
         }''')
     patch('            backend?.saveConfig(text, for: game)', '''            do {
                 guard let backend else { throw CocoaError(.fileWriteUnknown) }
-                try backend.saveConfigChecked(text, for: game)
+                var source = configSource
+                defer { configSource = source }
+                try backend.saveConfigChecked(text, for: game, source: &source)
             } catch {
+                configReloadFailed = false
+                configConflict = error as? BCDConfigConflict
                 configDraft = text
                 messages["config"] = nil
-                messages["configError"] = BCDGameText.configSaveFailure
+                messages["configError"] = configConflict == nil ? BCDGameText.configSaveFailure : BCDGameText.configChanged
                 return
             }
+            configConflict = nil
             configDraft = nil
             messages["configError"] = nil''')
-    patch('            if buttonsOnTop { buttons }', '''            if model.messages["configError"] != nil {
+    patch('            if buttonsOnTop { buttons }', '''            if model.configConflict != nil {
+                Text(verbatim: model.configReloadFailed ? BCDGameText.configReadFailure : BCDGameText.configChanged).font(BCDStyle.body(13)).foregroundStyle(BCDGameColors.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                let reload = {
+                    // The controller retains the first action until the button disappears.
+                    guard editID == model.configEditID, let conflict = model.configConflict else { return }
+                    model.request(.reloadConfig(conflict.id, request: UUID()))
+                }
+                Button(action: reload) { Text(verbatim: BCDGameText.configReload) }
+                    .buttonStyle(BCDOutlineButtonStyle())
+                    .bcdFocusable("game.panel.config.reload", cornerRadius: 25, action: reload)
+            } else if model.messages["configError"] != nil {
                 // Resolve again if the language changes while the draft stays open.
                 Text(verbatim: BCDGameText.configSaveFailure).font(BCDStyle.body(13)).foregroundStyle(BCDGameColors.amber)
                     .fixedSize(horizontal: false, vertical: true)
@@ -369,32 +504,48 @@ def game_config_draft(patch, replace):
             if buttonsOnTop { buttons }''')
     patch('''        model.request(.saveConfig(draft))
         model.configDraft = nil
-        done()''', '''        // The file may have changed since opening. Compare bytes so a change in
+        done()''', '''        guard editID == model.configEditID, model.pending == nil else { return }
+        // The file may have changed since opening. Compare bytes so a change in
         // Unicode spelling still saves, and keep failed drafts eligible for retry.
         if model.configDraft == nil,
            draft.utf8.elementsEqual((savedConfig ?? "").utf8) || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            model.configEditID = nil
             done()
             return
         }
-        model.request(.saveConfig(draft))
+        model.request(.saveConfig(model.configDraft ?? draft))
         guard model.configDraft == nil else { return }
+        model.configEditID = nil
         done()''')
     patch('''    private func cancel() {
         model.configDraft = nil''', '''    private func cancel() {
+        guard editID == model.configEditID, model.pending == nil else { return }
+        model.configEditID = nil
+        model.configConflict = nil
         model.messages["configError"] = nil
         model.configDraft = nil''')
     patch('''        if let draft = model.configDraft { model.request(.saveConfig(draft)) }
-        model.configDraft = nil''', '''        if let draft = model.configDraft { model.request(.saveConfig(draft)) }''')
+        model.configDraft = nil''', '''        guard model.pending == nil else { return }
+        if let draft = model.configDraft { model.request(.saveConfig(draft)) }
+        if model.configDraft == nil {
+            model.configEditID = nil
+            model.configSource = nil
+        }''')
     patch('        if options == .config && page != .config { keepConfigDraft() }',
           '''        if options == .config && page != .config {
             keepConfigDraft()
             guard model.configDraft == nil else { return }
         }''')
     patch('        if options == .config { keepConfigDraft() } else { model.configDraft = nil }',
-          '''        if options == .config, model.game != nil {
-            keepConfigDraft()
-            if visible && model.configDraft != nil { return }
-        } else { model.configDraft = nil }''')
+          '''        if options == .config {
+            if model.game != nil {
+                keepConfigDraft()
+                if visible && model.configDraft != nil { return }
+            }
+            // A temporarily missing game closes its panel, not the draft in this model.
+            if model.pending?.reloadRequest != nil { model.answer(false) }
+            model.configEditID = nil
+        }''')
 
 
 def controller_details(replace,section):
