@@ -462,6 +462,120 @@ def integrate(replace, read):
             }
         }''')
     replace(download, 'if SteamLANSetting.enabled, !work.allSatisfy', 'if !onDemand, SteamLANSetting.enabled, !work.allSatisfy')
+    # A sparse hole can overlap a chunk that is only partly allocated (for
+    # example, leading bytes written by a neighboring chunk) or hold a valid
+    # all-zero chunk. Reject every chunk touching any APFS hole so full
+    # installs and repairs always fetch and pwrite real physical blocks.
+    replace(download, '''        #if canImport(Darwin)
+        // ftruncate makes sparse files for new depots. On a resume, skip disk
+        // reads and repeated hashing for whole holes. Never accept a hole as
+        // a completed chunk unless its manifest digest matches that many zero
+        // bytes. An unsupported SEEK_DATA falls back to the full verification.
+        var attributes = stat()
+        var sparse = fstat(fd, &attributes) == 0 && attributes.st_size > 0
+            && attributes.st_blocks >= 0 && attributes.st_blocks < (attributes.st_size / 512)
+        var nextData: UInt64 = 0
+        var zeroes: [Int: Data] = [:]
+        #endif
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA1_DIGEST_LENGTH))
+        for (i, chunk) in chunks.enumerated() {
+            if i % 16 == 0 { try Task.checkCancellation() }
+            let length = Int(chunk.uncompressedSize)
+            guard chunk.sha.count == Int(CC_SHA1_DIGEST_LENGTH), length > 0, length <= blockSize else { continue }
+            guard chunk.offset <= UInt64(Int64.max) - UInt64(length) else { continue }
+            #if canImport(Darwin)
+            if sparse && chunk.offset + UInt64(length) <= UInt64(attributes.st_size) {
+                if chunk.offset >= nextData && chunk.offset >= blockStart + UInt64(blockLength) {
+                    let result = lseek(fd, off_t(chunk.offset), SEEK_DATA)
+                    if result >= 0 { nextData = UInt64(result) }
+                    else if errno == ENXIO { nextData = UInt64(attributes.st_size) }
+                    else { sparse = false; nextData = 0 }
+                }
+                if chunk.offset + UInt64(length) <= nextData {
+                    if let zero = zeroes[length] {
+                        results[i] = zero == chunk.sha
+                    } else {
+                        let zero = ChunkDigestCheck.sha1(Data(count: length))
+                        if zeroes.count < 16 { zeroes[length] = zero }
+                        results[i] = zero == chunk.sha
+                    }
+                    continue
+                }
+            }
+            #endif''', '''        #if canImport(Darwin)
+        // ftruncate creates sparse holes. Reject any chunk overlapping an
+        // APFS hole (whether wholly inside or only partly allocated at its
+        // edges) so resume and repair materialize real physical blocks for
+        // every Steam game, including legitimate all-zero chunks.
+        var attributes = stat()
+        let fileSize = fstat(fd, &attributes) == 0 && attributes.st_size > 0 ? UInt64(attributes.st_size) : 0
+        let firstHole = fileSize > 0 ? lseek(fd, 0, SEEK_HOLE) : -1
+        var sparse = firstHole >= 0 && UInt64(firstHole) < fileSize
+        var holeStart = sparse ? UInt64(firstHole) : fileSize
+        var holeEnd: UInt64 = 0
+        var lastOffset: UInt64 = 0
+        #endif
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA1_DIGEST_LENGTH))
+        for (i, chunk) in chunks.enumerated() {
+            if i % 16 == 0 { try Task.checkCancellation() }
+            let length = Int(chunk.uncompressedSize)
+            guard chunk.sha.count == Int(CC_SHA1_DIGEST_LENGTH), length > 0, length <= blockSize else { continue }
+            guard chunk.offset <= UInt64(Int64.max) - UInt64(length) else { continue }
+            #if canImport(Darwin)
+            let chunkEnd = chunk.offset + UInt64(length)
+            if fileSize > 0 && chunkEnd > fileSize { continue }
+            if sparse {
+                if chunk.offset < lastOffset {
+                    let reset = lseek(fd, off_t(chunk.offset), SEEK_HOLE)
+                    if reset >= off_t(chunk.offset) {
+                        holeStart = UInt64(reset)
+                        holeEnd = 0
+                    } else {
+                        sparse = false
+                    }
+                }
+                lastOffset = chunk.offset
+                var overlapsHole = false
+                while sparse {
+                    if chunkEnd <= holeStart { break }
+                    if holeEnd <= holeStart {
+                        let data = lseek(fd, off_t(holeStart), SEEK_DATA)
+                        if data > off_t(holeStart) {
+                            holeEnd = min(UInt64(data), fileSize)
+                        } else if data == off_t(holeStart) {
+                            let next = lseek(fd, off_t(holeStart), SEEK_HOLE)
+                            if next > off_t(holeStart) && UInt64(next) < fileSize {
+                                holeStart = UInt64(next)
+                                holeEnd = 0
+                                continue
+                            }
+                            holeStart = fileSize
+                            holeEnd = fileSize
+                            break
+                        } else if errno == ENXIO {
+                            holeEnd = fileSize
+                        } else {
+                            sparse = false
+                            break
+                        }
+                    }
+                    if chunk.offset >= holeEnd {
+                        let next = lseek(fd, off_t(chunk.offset), SEEK_HOLE)
+                        if next >= off_t(chunk.offset) && UInt64(next) < fileSize {
+                            holeStart = UInt64(next)
+                            holeEnd = 0
+                            continue
+                        }
+                        holeStart = fileSize
+                        holeEnd = fileSize
+                        break
+                    }
+                    overlapsHole = true
+                    break
+                }
+                if overlapsHole { continue }
+            }
+            #endif''')
     replace(download, 'lastOwner[Self.overlapKey(file.filename)] = index', 'lastOwner[key(file.filename)] = index')
     replace(download, 'let owner = lastOwner[Self.overlapKey(file.filename)]', 'let owner = lastOwner[key(file.filename)]')
     replace(download, 'let relative = SteamInstallFiles.safeRelativePath(file.filename, folded:',
@@ -814,6 +928,29 @@ def integrate_pack_source(replace, owned, download):
         }
         try checkAccount()
         return (source, result)
+    }
+
+    func deckProfileManifests(_ profile: DeckMacJIT, owner: String) async throws -> [DepotManifest] {
+        let app = profile.rawValue
+        func checkAccount() throws {
+            try Task.checkCancellation()
+            guard sameLibrary(owner), game(Int(app)) != nil, downloads[Int(app)] == nil else {
+                throw DeckMacTrial.Failure.changed
+            }
+        }
+        try checkAccount()
+        let servers = try await downloader.contentServers(appID: app).filter { $0.hasPrefix("https://") }
+        guard !servers.isEmpty else { throw DeckMacTrial.Failure.source }
+        var result = [DepotManifest]()
+        for (id, gid) in profile.depots.sorted(by: { $0.key < $1.key }) {
+            try checkAccount()
+            let key = try await downloader.depotKey(depotID: id, appID: app, refresh: true)
+            try checkAccount()
+            result.append(try await downloader.fetchManifest(depotID: id, appID: app, manifestGID: gid,
+                                                             key: key, hosts: servers))
+        }
+        try checkAccount()
+        return result
     }
 
     func deckPackSource() async throws -> DepotDownloader.DepotPlan {

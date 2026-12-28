@@ -165,6 +165,7 @@ enum MadeiraConfig {
         try testLibrary(in: root)
         try testJIT(in: root)
         try await testPacks(in: root)
+        try testSparse(in: root)
         let journal = root.appendingPathComponent("downloading/42")
         try fm.createDirectory(at: journal, withIntermediateDirectories: true)
         func choose(_ info: SteamAppInfo = product()) throws -> DeckMacChannel? {
