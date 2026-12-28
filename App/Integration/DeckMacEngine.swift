@@ -161,6 +161,12 @@ import Darwin
                     }
                     result.resume(returning: status)
                 } else {
+                    DeckMacSession.issueHandler = { kind, code in
+                        if kind == 3 {
+                            LogStore.shared.log("[mac] initialized data pages=\(code)")
+                        }
+                    }
+                    defer { DeckMacSession.issueHandler = nil }
                     result.resume(returning: run(id, path, pool.rx, pool.rw, pool.length, mode, compact ? 1 : 0))
                 }
             }

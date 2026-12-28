@@ -7,6 +7,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "Tools/MacLab"))
 import prepare
+import product
 from run import WORK
 
 
@@ -154,6 +155,21 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
         subprocess.run(common + ["runtime/GuestMemory.c", "runtime/GuestImage.c", "runtime/GuestFixups.c",
                        str(ROOT / "Tests/MacLab/PackedRebases.c"), "-o", "packed"], cwd=source, check=True)
         execute("packed")
+
+        product_src = folder / "product_src"
+        prepare.sources(WORK / "archives", product_src, distribution=True)
+        product.configure(product_src)
+        native_guest = (product_src / "runtime/NativeGuest.m").read_text()
+        assert "if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-guest.base), &cleared)) goto done;" in native_guest
+        assert "if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-base+library_offset[k][i])," in native_guest
+        assert "generic && !DeckZeroFill" not in native_guest
+        assert "if (generic) DeckMacRuntimeIssue(3" not in native_guest
+        subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios18.0",
+                        "-fsyntax-only", "-fobjc-arc", "-std=gnu11",
+                        "-DTOLKARA_INTEGRATED_AUTH=0", "-DDECK_BG3=0", "-DIDECK_RELEASE=1",
+                        "-Iruntime", "-I" + str(prepare.LAB), "-Itranslation/Metal",
+                        "runtime/NativeGuest.m"], cwd=product_src, check=True)
+        print("PASS: product Mac runtime zero-fills unstaged data pages for all profiles")
 
 
 if __name__ == "__main__":
