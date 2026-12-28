@@ -234,6 +234,14 @@ enum MadeiraConfig {
         mixed.launches.append(app.launches[1])
         precondition(mixed.deckTrialEntry == .application("Test.app"))
         precondition(DeckMacInstall.preferred(ambiguous, steamApps: root) == .windows)
+        var markerCase = app
+        markerCase.launches[1].executable = #"Test.app\contents\MacOS\Test"#
+        precondition(markerCase.deckTrialEntry == .application("Test.app"))
+        precondition(markerCase.deckMacBuild([build]) == build)
+        markerCase.launches.append(app.launches[1])
+        markerCase.launches[1].executable = #"Other.app\contents\MacOS\Test"#
+        precondition(markerCase.deckTrialEntry == nil)
+
         var standalone = app
         standalone.launches[1].executable = "./test"
         precondition(standalone.deckTrialEntry == .standalone("test") && standalone.deckMacCPU == .appleSilicon)
