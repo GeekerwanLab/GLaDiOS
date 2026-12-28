@@ -271,6 +271,20 @@ def game_config_draft(patch, replace):
             if model.messages["configError"] == nil && model.configDraft == saved { model.configDraft = nil }
             draft = model.configDraft ?? saved''')
 
+    # The standalone editor uses Chinese. The bilingual app provides the
+    # concrete deckText overload, which observes the current app language.
+    anchor = "/// Small words the page uses in several places."
+    patch(anchor, '''private func deckText<Text: StringProtocol>(_ chinese: Text, _ english: Text) -> String {
+    String(chinese)
+}
+
+''' + anchor)
+    patch('enum BCDGameText {', '''enum BCDGameText {
+    static var configSaveFailure: String {
+        deckText("配置保存失败。草稿已保留，请重试。",
+                 "Couldn’t save the configuration. Your draft is still here. Please try again.")
+    }''')
+
     # The preview keeps its in-memory save. The live editor verifies the exact
     # file, distinguishing a successful deletion from a failed read.
     save = '    func saveConfig(_ text: String, for game: BCDGame)'
@@ -314,13 +328,14 @@ def game_config_draft(patch, replace):
             } catch {
                 configDraft = text
                 messages["config"] = nil
-                messages["configError"] = error.localizedDescription
+                messages["configError"] = BCDGameText.configSaveFailure
                 return
             }
             configDraft = nil
             messages["configError"] = nil''')
-    patch('            if buttonsOnTop { buttons }', '''            if let error = model.messages["configError"] {
-                Text(error).font(BCDStyle.body(13)).foregroundStyle(BCDGameColors.amber)
+    patch('            if buttonsOnTop { buttons }', '''            if model.messages["configError"] != nil {
+                // Resolve again if the language changes while the draft stays open.
+                Text(verbatim: BCDGameText.configSaveFailure).font(BCDStyle.body(13)).foregroundStyle(BCDGameColors.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if buttonsOnTop { buttons }''')

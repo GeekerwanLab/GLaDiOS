@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 GeekerwanLab
 # Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
-"""Exercise the restored game config editor in memory and with a temporary profile."""
+"""Test a restored editor. Optionally pass DeckLanguage.swift after the restored root."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -37,12 +38,14 @@ if ".onChange(of: draft)" in editor:
 # Keep the real config accessors, blocking just the write/delete for a failed attempt.
 profile = span(profiles, "    var text: String {", "    /// key -> value")
 profile = profile.replace("nonmutating set {", "nonmutating set {\n            Self.writes += 1\n            if Self.reject { return }")
+if "Text(verbatim: BCDGameText.configSaveFailure)" not in editor:
+    raise AssertionError("An open failure must follow the app language")
 fixture = """
 import Foundation
 typealias BCDGame = Int
 enum Action { case saveConfig(String) }
-enum BCDGameText {
-""" + span(page, "    static func settings(_ count:", "    static func storeLine(") + \
+""" + span(page, "private func deckText<", "    static func saves(") + \
+    span(page, "    static func settings(_ count:", "    static func storeLine(") + \
     span(page, "    static func configCount(_ text:", "\n    }") + """
     }
 }
@@ -164,6 +167,12 @@ precondition(restored.text == "B" && model.configDraft == nil)
 restored.keepConfigDraft()
 precondition(model.writes.isEmpty && model.reads == 2)
 """ + r"""
+#if CONFIG_LANGUAGE
+let system = DeckLanguage.Preference.system.resolve(Locale.preferredLanguages)
+let change = CommandLine.arguments.contains("--switch")
+if change { DeckLanguage.select(.system) }
+precondition((DeckLanguage.current == system) == change)
+#endif
 let file = GameProfile(windowsPath: Entry().windowsPath)
 let old = "key = old\n"
 for save in [true, false] {
@@ -176,7 +185,18 @@ for save in [true, false] {
         GameProfile.reject = true
         if save { view.save() } else { view.keepConfigDraft() }
         precondition(view.exits == 0 && file.text == old && m.configDraft == text)
-        precondition(m.messages["config"] == nil && m.messages["configError"]?.isEmpty == false)
+        let notice = BCDGameText.configSaveFailure
+        precondition(m.messages["config"] == nil && m.messages["configError"] == notice)
+        #if CONFIG_LANGUAGE
+        precondition(notice.contains("草稿") == DeckLanguage.isChinese)
+        if change && DeckLanguage.preference == .system {
+            DeckLanguage.select(system == .english ? .chinese : .english)
+            precondition(BCDGameText.configSaveFailure != notice && m.configDraft == text)
+            _ = UserDefaults.standard.synchronize()
+        }
+        #else
+        precondition(notice == "配置保存失败。草稿已保留，请重试。")
+        #endif
         let retry = Editor(m)
         precondition(retry.text == text)
         GameProfile.reject = false
@@ -240,6 +260,11 @@ for mode in ["untouched", "modified", "recovered"] {
 with tempfile.TemporaryDirectory(prefix="game-config-") as tmp:
     source, exe = Path(tmp) / "main.swift", Path(tmp) / "config"
     source.write_text(fixture)
+    language = ["-D", "CONFIG_LANGUAGE", sys.argv[2]] if len(sys.argv) > 2 else []
     subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-j1", "-num-threads", "1",
-                    source, "-o", exe], check=True)
-    subprocess.run([exe, tmp], check=True, timeout=30)
+                    source, *language, "-o", exe], check=True)
+    env = dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp)
+    for tag in (["en", "zh-Hans"] if language else [None]):
+        for mode in (["--switch", "--reopen"] if tag else [None]):
+            args = [mode, "-AppleLanguages", f"({tag})"] if tag else []
+            subprocess.run([exe, tmp, *args], env=env, check=True, timeout=30)
