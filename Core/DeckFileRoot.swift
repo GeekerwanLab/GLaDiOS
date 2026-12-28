@@ -55,8 +55,11 @@ struct DeckFilePath: Hashable, Sendable {
     private init(valid: [String] = []) { parts = valid }
 
     static func fold(_ text: String) -> String {
-        text.precomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive],
-                                                           locale: Locale(identifier: "en_US_POSIX"))
+        // ASCII is already normalized and its POSIX case fold equals locale-independent lowercasing.
+        let ascii = text.utf8.withContiguousStorageIfAvailable { bytes in bytes.allSatisfy { $0 < 128 } }
+        if ascii == true { return text.lowercased() }
+        return text.precomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive],
+                                                                  locale: Locale(identifier: "en_US_POSIX"))
     }
 
     static func component(_ raw: String) throws -> String {
