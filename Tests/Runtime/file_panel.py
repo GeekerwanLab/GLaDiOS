@@ -14,7 +14,9 @@ def panel_source():
     start = panel.index("        .task")
     lifecycle = panel[start:panel.index("        .tint(DeckInk.active)", start)]
     fixture = Path(__file__).with_name("FilePanel.swift.in").read_text()
-    return fixture.replace("        // APPEARANCE\n", lifecycle)
+    start = panel.index("private struct FileCount {")
+    count = panel[start:panel.index("\n}", start) + 2]
+    return fixture.replace("        // APPEARANCE\n", lifecycle) + "\n" + count + "\n"
 
 
 def check(trace):
@@ -40,7 +42,9 @@ def main():
         files += [ROOT / "App/Integration" / f"DeckFile{kind}.swift" for kind in ("Inbox", "Model")]
         subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-j1",
                         "-whole-module-optimization", *files, ROOT / "Core/DeckLanguage.swift", source, "-o", out / "probe"], check=True)
-        check(subprocess.check_output([out / "probe", out], text=True, timeout=90))
+        for language in ("zh-Hans", "en"):
+            check(subprocess.check_output([out / "probe", out, "-GLaDiOS.interfaceLanguage", language],
+                                          text=True, timeout=90))
 
 
 if __name__ == "__main__":

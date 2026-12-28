@@ -402,16 +402,25 @@ struct DeckFilePanel: View {
             }
         } header: {
             let stacked = typeSize.isAccessibilitySize
-            let count = items.count.formatted(.number.locale(DeckLanguage.current.locale))
-            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+            let count = FileCount(filter)
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
-                Text(deckText("\(count) 项", "Items: \(count)"))
-                    .font(stacked ? .caption.bold() : .headline)
+                // Size the pinned header for both labels so a search result never moves the editor.
+                ZStack(alignment: .leading) {
+                    Text(verbatim: count.all).hidden()
+                    Text(verbatim: "\(count.total) / \(count.total)").hidden()
+                    Text(verbatim: count.text)
+                }
+                .font(stacked ? .caption.bold() : .headline)
+                .textCase(nil).monospacedDigit().lineLimit(1, reservesSpace: true).minimumScaleFactor(0.6)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: count.spoken))
+                .accessibilityIdentifier("game.files.count")
                 if !items.isEmpty {
                     // Reserve a separate line for the pinned editor at large
                     // sizes, including room for its clear button.
                     Color.clear
-                        .frame(maxWidth: .infinity, minHeight: stacked ? 52 : 0)
+                        .frame(minWidth: 128, maxWidth: .infinity, minHeight: stacked ? 52 : 0)
                         .anchorPreference(key: FilterBounds.self, value: .bounds) { $0 }
                 }
             }
@@ -597,6 +606,28 @@ private extension DeckFileFilter.Order {
         case .name: "arrow.up.arrow.down"
         case .newest: "clock"
         case .largest: "chart.bar.fill"
+        }
+    }
+}
+
+private struct FileCount {
+    let total, all, text, spoken: String
+
+    @MainActor init(_ filter: DeckFileFilter) {
+        let size = filter.snapshot.items.count
+        let format = IntegerFormatStyle<Int>.number.locale(DeckLanguage.current.locale)
+        total = size.formatted(format)
+        all = size == 1 ? deckText("1 项", "1 item") : deckText("\(total) 项", "\(total) items")
+        if filter.query.isEmpty || size == 0 {
+            text = all
+            spoken = all
+        } else if filter.requestID != nil {
+            text = "… / \(total)"
+            spoken = deckText("正在筛选，共 \(total) 项", "Filtering \(total) items")
+        } else {
+            let matches = filter.rows.count.formatted(format)
+            text = "\(matches) / \(total)"
+            spoken = deckText("共 \(total) 项，匹配 \(matches) 项", "\(matches) of \(total) matched")
         }
     }
 }

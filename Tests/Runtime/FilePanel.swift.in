@@ -50,6 +50,7 @@ struct Session:View {
             precondition(zh.filter { !$0.isWhitespace } == "\(size)字节")
             precondition(en.filter { !$0.isWhitespace } == "\(size)" + (size == 1 ? "byte" : "bytes"))
         }
+        precondition(DeckLanguage.current.rawValue == CommandLine.arguments.last)
         _=NSApplication.shared.setActivationPolicy(.prohibited)
         let fm=FileManager.default
         let base=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true).appendingPathComponent(UUID().uuidString)
@@ -111,6 +112,29 @@ struct Session:View {
             precondition(model.path.string=="child" && model.history?.id==receipt.id)
             precondition(model.clipboard?.item.stamp==item.stamp && DeckGameFiles.opens==3)
         }
+        let filter = model.filter
+        func count(_ expected: String, _ voice: String) {
+            let label = FileCount(filter)
+            precondition(label.text == expected && label.spoken == voice)
+        }
+        count("1 / 1", deckText("共 1 项，匹配 1 项", "1 of 1 matched"))
+        let other = try (0..<128).map { i in
+            DeckFileItem(path: try model.path.child("other\(i)"), stamp: item.stamp)
+        }
+        filter.replace(.init(other + [item], at: model.path))
+        count("… / 129", deckText("正在筛选，共 129 项", "Filtering 129 items"))
+        drain { filter.requestID == nil }
+        count("1 / 129", deckText("共 129 项，匹配 1 项", "1 of 129 matched"))
+        filter.query = "missing"
+        count("… / 129", deckText("正在筛选，共 129 项", "Filtering 129 items"))
+        drain { filter.requestID == nil }
+        count("0 / 129", deckText("共 129 项，匹配 0 项", "0 of 129 matched"))
+        filter.replace(.init(other, at: model.path))
+        count("0 / 128", deckText("共 128 项，匹配 0 项", "0 of 128 matched"))
+        let rootItem = DeckFileItem(path: try DeckFilePath("root.dat"), stamp: item.stamp)
+        filter.replace(.init([rootItem]))
+        let single = deckText("1 项", "1 item")
+        count(single, single)
         print("completed",DeckGameFiles.opens)
     }
     private static func tryData(_ url:URL)->Data? {try? Data(contentsOf:url)}

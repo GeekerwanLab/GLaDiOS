@@ -28,6 +28,11 @@ import XCTest
         XCTAssertTrue(element.waitForExistence(timeout: 15), file: file, line: line)
     }
 
+    private func expectCount(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+        let count = app.descendants(matching: .any)["game.files.count"]
+        XCTAssertTrue(count.wait(for: \.label, toEqual: label, timeout: 5), file: file, line: line)
+    }
+
     private func tapAfterTyping(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         // On iPad the sheet moves when the software keyboard returns after typeText.
         // A matching row can already exist while its controls are still moving.
@@ -37,13 +42,12 @@ import XCTest
         button.tap()
     }
 
-    private func openFiles(largeText: Bool = false) {
+    private func openFiles(largeText: UIContentSizeCategory? = nil) {
         continueAfterFailure = false
         app.launchArguments = ["-BCDTab", "home", "-AppleLanguages", "(\(language))", "-AppleLocale", text("zh_CN", "en_US"),
                                "-BCDOrientation", "portrait", "-DeckOpenID", "steam.2358720", "-DeckFiles", "YES"]
-        if largeText {
-            app.launchArguments += ["-UIPreferredContentSizeCategoryName",
-                                    UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue]
+        if let largeText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", largeText.rawValue]
         }
         app.launch()
         XCUIDevice.shared.orientation = .portrait
@@ -57,14 +61,18 @@ import XCTest
         field.tap()
     }
 
-    func testFilterAtLargestTextSize() {
-        openFiles(largeText: true)
+    private func openLargeFilter(_ size: UIContentSizeCategory) {
+        openFiles(largeText: size)
         // A short phone needs to scroll past the game, path and import actions.
         for _ in 0..<5 {
             if field.exists && field.isHittable && app.frame.contains(field.frame) { break }
             app.swipeUp()
         }
         XCTAssertTrue(field.isHittable)
+    }
+
+    func testFilterAtLargestTextSize() {
+        openLargeFilter(.accessibilityExtraExtraExtraLarge)
         XCTAssertGreaterThan(field.frame.height, 35)
         field.tap()
         expect(app.keyboards.firstMatch)
@@ -77,10 +85,33 @@ import XCTest
         XCTAssertGreaterThan(field.frame.width, navigationBar.frame.width / 2)
         XCTAssertLessThanOrEqual(field.frame.maxY, app.keyboards.firstMatch.frame.minY)
         XCTAssertTrue(first.isHittable)
-        XCTAssertGreaterThanOrEqual(clear.frame.height, 44)
-        XCTAssertGreaterThanOrEqual(clear.frame.width, 44)
+        // XCUITest derives dimensions by subtracting rounded screen coordinates.
+        let bounds = app.frame
+        let tolerance = max(bounds.width, bounds.height).ulp
+        let target = clear.frame
+        XCTAssertGreaterThanOrEqual(target.height, 44 - tolerance)
+        XCTAssertGreaterThanOrEqual(target.width, 44 - tolerance)
         tapAfterTyping(clear)
         XCTAssertFalse(clear.exists)
+    }
+
+    func testLargeTextFilterStaysAboveKeyboard() {
+        openLargeFilter(.accessibilityExtraExtraLarge)
+        field.tap()
+        let keyboard = app.keyboards.firstMatch
+        expect(keyboard)
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        field.typeText("needle42")
+        expectCount(text("共 4,097 项，匹配 1 项", "1 of 4,097 matched"))
+        XCTAssertTrue(clear.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        field.typeText("q")
+        expectCount(text("共 4,097 项，匹配 0 项", "0 of 4,097 matched"))
+        XCTAssertTrue(field.isHittable)
+        tapAfterTyping(clear)
+        expectCount(text("4,097 项", "4,097 items"))
+        field.typeText("n")
+        expectCount(text("共 4,097 项，匹配 1 项", "1 of 4,097 matched"))
+        XCTAssertEqual(field.value as? String, "n")
     }
 
     func testSplitTyping() {
@@ -99,10 +130,13 @@ import XCTest
 
     func testClearAndChangeDirectory() {
         openFilter()
+        expectCount(text("4,097 项", "4,097 items"))
         field.typeText("nEeDlE42")
         expect(row("ZZ_Needle42.dat"))
+        expectCount(text("共 4,097 项，匹配 1 项", "1 of 4,097 matched"))
         field.typeText("q")
         expect(app.staticTexts[text("没有匹配项", "No Matches")])
+        expectCount(text("共 4,097 项，匹配 0 项", "0 of 4,097 matched"))
         XCTAssertFalse(row("ZZ_Needle42.dat").exists)
         field.typeText(XCUIKeyboardKey.delete.rawValue)
         XCTAssertEqual(field.value as? String, "nEeDlE42")
@@ -125,9 +159,11 @@ import XCTest
         XCTAssertFalse(row("Item00000.dat").exists)
         tapAfterTyping(folder)
         expect(row("NestedOnly.dat"))
+        expectCount(text("1 项", "1 item"))
         XCTAssertFalse(clear.exists)
         app.buttons[text("上一级", "Up One Level")].tap()
         expect(folder)
+        expectCount(text("4,097 项", "4,097 items"))
         XCTAssertFalse(row("NestedOnly.dat").exists)
     }
 
@@ -166,6 +202,7 @@ import XCTest
             choice.tap()
             let file = row(first)
             expect(file)
+            expectCount(text("共 4,097 项，匹配 10 项", "10 of 4,097 matched"))
             XCTAssertEqual(menu.value as? String, option)
             XCTAssertTrue(file.isHittable)
             XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Item0001'"))
