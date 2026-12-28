@@ -7,6 +7,15 @@
 NSString *const kCGDisplayShowDuplicateLowResolutionModes = @"kCGDisplayShowDuplicateLowResolutionModes";
 NSString *const kCGWindowOwnerName = @"kCGWindowOwnerName";
 
+// Like all-display capture in the single-screen adapter, these calls only
+// address the app's own surface. They never initiate a screen recording.
+CGError CGDisplayCapture(uint32_t display) {
+    return display == 1 ? kCGErrorSuccess : kCGErrorIllegalArgument;
+}
+CGError CGDisplayRelease(uint32_t display) {
+    return display == 1 ? kCGErrorSuccess : kCGErrorIllegalArgument;
+}
+
 int16_t Gestalt(uint32_t selector, int32_t *answer) {
     if (!answer) return -50;
     NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;

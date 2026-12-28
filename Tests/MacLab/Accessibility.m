@@ -12,6 +12,12 @@
 @end
 int main(void) {
     @autoreleasepool {
+        assert([NSAccessibilityLayoutAreaRole isEqual:@"AXLayoutArea"]);
+        assert([NSAccessibilityWindowRole isEqual:@"AXWindow"]);
+        assert([NSAccessibilityTextLinkSubrole isEqual:@"AXTextLink"]);
+        assert([NSAccessibilityRoleDescription(NSAccessibilityWindowRole, nil) isEqual:@"Window"]);
+        assert([NSAccessibilityRoleDescription(NSAccessibilityLinkRole, NSAccessibilityTextLinkSubrole) isEqual:@"TextLink"]);
+        assert([NSAccessibilityRoleDescription(NSAccessibilityButtonRole, @"AXUnknown") isEqual:@"Button"]);
         assert([NSAccessibilityLayoutChangedNotification isEqual:@"AXLayoutChanged"]);
         assert([NSAccessibilityUIElementsKey isEqual:@"AXUIElementsKey"]);
         assert([NSAccessibilityAnnouncementKey isEqual:@"AXAnnouncementKey"]);
