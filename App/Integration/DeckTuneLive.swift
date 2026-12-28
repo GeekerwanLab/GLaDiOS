@@ -93,7 +93,8 @@ enum DeckTuneLive {
 
     /// Use applyGame's writer, including the separator and both filenames.
     static func launchConfig(_ profile: String, at url: URL, launch: String?) -> String {
-        guard let launch, !MadeiraConfig.parse(launch).isEmpty else { return profile }
+        guard let launch = MadeiraConfig.launchText(launch, fexKeys: DeckFEXOptions.defaultKeys),
+              !MadeiraConfig.parse(launch).isEmpty else { return profile }
         return MadeiraConfig.mergedGame(launch, profile: profile, url: url)
     }
 

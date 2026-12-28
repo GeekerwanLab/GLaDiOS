@@ -51,6 +51,53 @@ enum DeckFEXOptions {
     static let controls = Control.allCases
     static let keys = Set(controls.map { "env." + $0.name })
 
+    // These are requests for a particular reviewed input. The Windows module
+    // still decides eligibility. Other profiles keep their compiled defaults.
+    static let automatic: [String: (series: String, controls: Set<Control>)] = [
+        "research-scalar": ("4bc5ac134dadffa367aea6ee4e9a2a49658d60d45f779041a1d7ef79c4a766a4", [.scalar]),
+        "research-scalar-rip": ("1abb4540946f7cd0e2cb1d23e164bce6bab6e29e7c837f2b515ed512c9c87e42", [.scalar]),
+        "research-vector": ("5a9cf216fc90035a5a1cbe631eaf31dd8a8fb1469d98632aac01930439c9c263", [.movmskps, .blendMask])
+    ]
+
+    static func defaults(profile: String?, series: String?) -> Set<Control> {
+        guard let profile, let rule = automatic[profile], rule.series == series else { return [] }
+        return rule.controls
+    }
+
+    static let bundledDefaults = defaults(
+        profile: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String,
+        series: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXSeries") as? String)
+    static let defaultKeys = Set(bundledDefaults.map { "env." + $0.name })
+
+    // Wine has already exported global and game settings, including empty
+    // values and late repairs. Never turn an explicit value into a default.
+    static func requestDefaults() {
+        guard !bundledDefaults.isEmpty else { return }
+        let env = ProcessInfo.processInfo.environment
+        for name in ["FEX_GDBSERVER", "FEX_GDBSYMBOLS", "FEX_SINGLESTEP", "MADEIRA_LAUNCHER_FULL_SMC"] {
+            if let value = env[name], !["", "0", "false", "off", "no"].contains(value.lowercased()) { return }
+        }
+        if let smc = env["FEX_SMCCHECKS"], !["", "none", "mtrack", "0", "1"].contains(smc.lowercased()) { return }
+        fillMissing("1", env: env)
+    }
+
+    // After the launch snapshot is restored, a failed game export must
+    // not look like an opt-in. Wine may still apply explicit settings.
+    static func skipDefaultsForLaunch() {
+        guard !bundledDefaults.isEmpty else { return }
+        fillMissing("0", env: ProcessInfo.processInfo.environment)
+    }
+
+    private static func fillMissing(_ value: String, env: [String: String]) {
+        let locked = (env["MADEIRA_ENV_LOCKED"] ?? "").split(separator: ",").map {
+            $0.trimmingCharacters(in: .whitespaces).uppercased()
+        }
+        let occupied = Set(env.keys.map { $0.uppercased() }).union(locked)
+        for control in bundledDefaults where !occupied.contains(control.name) {
+            _ = setenv(control.name, value, 0)
+        }
+    }
+
     // Capture the process defaults before the first Wine launch. The Wine
     // reader then applies bcd.cfg and the merged game file in that order.
     private static let inherited: [String: [CChar]] = {
@@ -112,4 +159,9 @@ enum DeckFEXOptions {
             }
         }
     }
+}
+
+@_cdecl("gladios_request_fex_defaults")
+public func gladiosRequestFEXDefaults() {
+    DeckFEXOptions.requestDefaults()
 }

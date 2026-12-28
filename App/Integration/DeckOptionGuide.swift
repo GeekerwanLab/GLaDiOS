@@ -24,19 +24,22 @@ final class DeckOptionGuide {
         return "研究构建沿用原有标量开关。跨基本块检查高位，可能增加首次转译耗时。仅在 AFP 关闭时使用。重启 GLaDiOS 后生效。"
     }
 
-    static func translationEntries(profile: String?) -> [BCDConfigEntry] {
+    static func translationEntries(profile: String?, series: String? = nil) -> [BCDConfigEntry] {
         guard let profile, let choice = DeckFEXOptions.profiles[profile] else { return [] }
+        let defaults = DeckFEXOptions.defaults(profile: profile, series: series)
         let research = profile.hasPrefix("research-")
         return DeckFEXOptions.rows.compactMap { row in
             guard row.group == .common || row.group == choice.group else { return nil }
             let title = research && row.key == .scalar ? scalarReview : row.title
             return BCDConfigEntry(key: "env." + row.key.name, title: title, kind: .toggle,
-                                  defaultValue: choice.fallback, category: "x86 emulation (FEX)", note: row.note, choices: [])
+                                  defaultValue: defaults.contains(row.key) ? "1" : choice.fallback,
+                                  category: "x86 emulation (FEX)", note: row.note, choices: [])
         }
     }
 
     private static let translation = translationEntries(
-        profile: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String)
+        profile: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String,
+        series: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXSeries") as? String)
 
     func entries(_ catalog: [BCDConfigEntry], matching term: Data) -> [BCDConfigEntry] {
         let original = term.isEmpty ? catalog : catalog.filter { matches($0, term: term) }

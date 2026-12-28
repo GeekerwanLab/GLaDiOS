@@ -359,3 +359,8 @@ class TranslationTests(unittest.TestCase):
     def test_manual_trials_review_the_pinned_standard_series(self):
         source = Path(__file__).resolve().parents[2] / 'Core/DeckTuneFEX.swift'
         self.assertIn(f'static let reviewedSeries = "{fex.STANDARD_SHA256}"', source.read_text())
+
+    def test_research_defaults_are_bound_to_reviewed_inputs(self):
+        source = Path(__file__).resolve().parents[2] / 'App/Integration/DeckFEXOptions.swift'
+        for name in ('scalar', 'scalar-rip', 'vector'):
+            self.assertIn(f'"research-{name}": ("{fex.RESEARCH_SHA256[name]}",', source.read_text())

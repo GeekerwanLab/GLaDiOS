@@ -267,6 +267,9 @@ info={
 }
 if opt.fex_profile != 'template':
     info['GLaDiOSFEXProfile'] = opt.fex_profile
+    if opt.fex_profile.startswith('research-'):
+        from translator import RESEARCH_SHA256
+        info['GLaDiOSFEXSeries'] = RESEARCH_SHA256[opt.fex_profile.removeprefix('research-')]
 info['UISupportedInterfaceOrientations~ipad']=info['UISupportedInterfaceOrientations']+['UIInterfaceOrientationPortraitUpsideDown']
 import game_files
 game_files.documents(info)

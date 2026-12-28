@@ -30,22 +30,32 @@ private extension DeckOptionGuide {
         let wow = ["env.GLADIOS_FEX_WOW64_ABSOLUTE_LOADS"]
         let known = Set(controls + rip + vector + wow)
         precondition(DeckOptionGuide.translationEntries(profile:nil).isEmpty)
-        for profile in ["unsupported", "template", "research", "vector", "research-vector-rip"] {
+        for profile in ["unsupported", "template", "optimized", "research", "vector", "research-vector-rip"] {
             precondition(DeckOptionGuide.translationEntries(profile:profile).isEmpty)
+            for rule in DeckFEXOptions.automatic.values {
+                precondition(DeckFEXOptions.defaults(profile:profile, series:rule.series).isEmpty)
+                precondition(DeckOptionGuide.translationEntries(profile:profile, series:rule.series).isEmpty)
+            }
         }
         for (profile, value, extra) in [("standard", "0", [String]()), ("experimental", "1", []),
                                         ("standard-apple-m1", "0", []),
                                         ("research-scalar", "0", []), ("research-scalar-rip", "0", rip),
                                         ("research-vector", "0", vector), ("research-wow64-absolute", "0", wow)] {
             let page = DeckOptionGuide()
-            let rows = DeckOptionGuide.translationEntries(profile:profile)
+            let rule = DeckFEXOptions.automatic[profile]
+            let enabled = ["research-scalar": [controls[0]], "research-scalar-rip": [controls[0]],
+                           "research-vector": vector][profile] ?? []
+            precondition(DeckFEXOptions.defaults(profile:profile, series:nil).isEmpty)
+            precondition(DeckFEXOptions.defaults(profile:profile, series:"other").isEmpty)
+            let rows = DeckOptionGuide.translationEntries(profile:profile, series:rule?.series)
             precondition(rows.map(\.key) == controls + extra)
             for row in rows {
-                precondition(row.kind == .toggle && row.defaultValue == value && row.category == "x86 emulation (FEX)")
+                let expected = enabled.contains(row.key) ? "1" : value
+                precondition(row.kind == .toggle && row.defaultValue == expected && row.category == "x86 emulation (FEX)")
                 let display = page.display(row,technical:false)
                 let technical = page.display(row,technical:true)
                 precondition(display.title.contains("实验") && display.note.contains("重启 GLaDiOS"))
-                precondition(display.key == row.key && display.kind == .toggle && display.defaultValue == value)
+                precondition(display.key == row.key && display.kind == .toggle && display.defaultValue == expected)
                 precondition(page.matches(row,term:"gladios_fex") && page.matches(row,term:display.title))
                 precondition(page.matches(row,term:display.note), "Missing visible note for \(profile) \(row.key)")
                 precondition(technical.note == row.note && page.matches(row,term:technical.note))

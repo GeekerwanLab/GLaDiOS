@@ -7,11 +7,14 @@
 #include <cassert>
 #include <cstring>
 #include <initializer_list>
+#include <sys/stat.h>
 
 #include "filter.inc"
 #include "locked.inc"
 
 #include "controls.inc"
+
+extern "C" void gladios_request_fex_defaults();
 
 static void loadSettings() {
     NSString *docs = NSFileManager.defaultManager.currentDirectoryPath;
@@ -31,6 +34,7 @@ static void loadSettings() {
 }
 
 extern "C" void gl_test_restore_fex_environment();
+extern "C" void gl_test_game_overrides(void (*load)());
 
 static void endSession() {
     gl_test_restore_fex_environment();
@@ -106,7 +110,73 @@ int main() {
         endSession();
         loadSettings();
 #ifdef CHECK_STANDARD_FEX
+        assert(ec() == requests && wow() == requests);
+        assert(ec({.SupportsAFP=true}) == (requests & ~1u));
+        assert(wow({.SupportsAFP=true}) == (requests & ~1u));
+        endSession();
+        assert(!mkdir("bcd.cfg", 0700));
+        loadSettings();
         assert(!ec() && !wow());
+        endSession();
+        assert(!remove("bcd.cfg"));
+        setenv("MADEIRA_CFG_GAME", "missing.cfg", 1);
+        loadSettings();
+        assert(!ec() && !wow());
+        endSession();
+        unsetenv("MADEIRA_CFG_GAME");
+        // The file itself may assign the same environment variable which
+        // identified it. No earlier getenv pointer may outlive that write.
+        FILE *redirect = fopen("redirect.cfg", "w");
+        assert(redirect && fprintf(redirect, "env.MADEIRA_CFG_GAME = new-name.cfg\n") > 0);
+        assert(!fclose(redirect));
+        setenv("MADEIRA_CFG_GAME", "redirect.cfg", 1);
+        loadSettings();
+        assert(ec() == requests && wow() == requests);
+        assert(!strcmp(getenv("MADEIRA_CFG_GAME"), "new-name.cfg"));
+        unsetenv("MADEIRA_CFG_GAME");
+        assert(!remove("redirect.cfg"));
+        endSession();
+        for (auto flag : {"FEX_SINGLESTEP", "FEX_GDBSERVER", "FEX_GDBSYMBOLS", "FEX_SMCCHECKS"}) {
+            setenv(flag, !strcmp(flag, "FEX_SMCCHECKS") ? "full" : "1", 1);
+            loadSettings();
+            assert(!ec() && !wow());
+            unsetenv(flag);
+            endSession();
+        }
+        unsigned bit = 1;
+        for (auto name : names) {
+            if (bit & requests) {
+                for (auto value : {"0", "", "01", "off"}) {
+                    setenv(name, value, 1);
+                    loadSettings();
+                    assert(ec() == (requests ^ bit) && wow() == (requests ^ bit));
+                    assert(!strcmp(getenv(name), value));
+                    endSession();
+                }
+                setenv("MADEIRA_ENV_LOCKED", name, 1);
+                loadSettings();
+                assert(!getenv(name));
+                unsetenv("MADEIRA_ENV_LOCKED");
+                endSession();
+                // The final explicit value wins, even across a standalone CR.
+                FILE *file = fopen("bcd.cfg", "w");
+                assert(file && fprintf(file, "# test\renv.%s = 1\renv.%s = 0\n", name, name) > 0);
+                assert(!fclose(file));
+                loadSettings();
+                assert(ec() == (requests ^ bit) && wow() == (requests ^ bit));
+                endSession();
+                writeSettings("game.cfg", bit, bit);
+                setenv("MADEIRA_CFG_GAME", "game.cfg", 1);
+                loadSettings();
+                assert(ec() == requests && wow() == requests);
+                endSession();
+                unsetenv("MADEIRA_CFG_GAME");
+                assert(!remove("bcd.cfg") && !remove("game.cfg"));
+            }
+            bit <<= 1;
+        }
+        loadSettings();
+        assert(ec() == requests && wow() == requests);
 #endif
         for (auto name : names) {
             setenv(name, "01", 1);
@@ -116,6 +186,7 @@ int main() {
         assert(!ec() && !wow());
 #endif
         endSession();
+        gl_test_game_overrides(loadSettings);
         constexpr unsigned count = 1u << (sizeof(names) / sizeof(*names));
         constexpr unsigned alternate = 0x2aa;
         for (unsigned mask = 0; mask < count; ++mask) {
