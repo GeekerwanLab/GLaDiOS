@@ -65,7 +65,7 @@ extension BCDGame {
         }
     }
     var deckSteamID: Int? { store == .steam ? DeckTransferIndex.steamID(id) : nil }
-    var deckSource: String { isWindowsDesktop ? "Windows" : (store == .local ? "本地" : store.title) }
+    var deckSource: String { isWindowsDesktop ? "Windows" : (store == .local ? deckText("本地", "Local") : store.title) }
     func record(steamID: Int?, conflict: Bool) -> DeckRecord {
         var aliases = searchAliases
         if let appID = steamID.map(String.init), !aliases.contains(appID) { aliases.append(appID) }
@@ -81,7 +81,10 @@ extension BCDGame {
     @ObservationIgnored private var byID: [String: DeckItem] = [:]
     @ObservationIgnored private var steamIndex = DeckTransferIndex()
     @ObservationIgnored private let preferences: UserDefaults
-    @ObservationIgnored private let key = "ideck.collections.v1"
+    private static let collectionKey = "ideck.collections.v1"
+    enum CollectionEditor { case library, details, organize }
+    enum CollectionFailure { case unreadable, changed, unconfirmed }
+    var collectionFailure: (editor: CollectionEditor, reason: CollectionFailure)?
     private(set) var collections: DeckCollections
     private(set) var paused = false
     private(set) var conflicts: Set<String> = []
@@ -107,7 +110,18 @@ extension BCDGame {
 
     init(preferences: UserDefaults = .standard) {
         self.preferences = preferences
-        collections = preferences.data(forKey: key).flatMap { try? JSONDecoder().decode(DeckCollections.self, from: $0) } ?? DeckCollections()
+        collections = Self.readCollections(preferences) ?? DeckCollections()
+    }
+
+    // Only an absent preference means no favorites or folders. The empty
+    // display fallback for unreadable data must never overwrite that data.
+    private static func readCollections(_ preferences: UserDefaults) -> DeckCollections? {
+        guard let object = preferences.object(forKey: collectionKey) else { return DeckCollections() }
+        guard let data = object as? Data,
+              let value = try? JSONDecoder().decode(DeckCollections.self, from: data) else { return nil }
+        var ids = Set<String>()
+        guard value.folders.allSatisfy({ !$0.id.isEmpty && ids.insert($0.id).inserted }) else { return nil }
+        return value
     }
 
     func item(_ id: String?) -> DeckItem? {
@@ -229,12 +243,36 @@ extension BCDGame {
         results = ids.compactMap { byID[$0] }
     }
     private func refreshFavorites() { favorites = items(.init(scope: .pinned), limit: 18) }
-    func changeCollections(_ change: (inout DeckCollections) -> Void) {
-        var next = collections
+
+    func changeCollections(from editor: CollectionEditor = .library, expecting folder: DeckCollections.Folder? = nil,
+                           _ change: (inout DeckCollections) -> Void) {
+        guard let current = Self.readCollections(preferences) else {
+            collectionFailure = (editor, .unreadable)
+            return
+        }
+        // Replaying a toggle or confirmed removal against a newer record can
+        // reverse another edit. Refresh first and let the player review it.
+        guard current == collections, folder.map(current.folders.contains) ?? true else {
+            if current != collections { publishCollections(current) }
+            collectionFailure = (editor, .changed)
+            return
+        }
+        collectionFailure = nil
+        var next = current
         change(&next)
-        guard next != collections, let saved = try? JSONEncoder().encode(next) else { return }
+        guard next != current else { return }
+        if let data = try? JSONEncoder().encode(next) {
+            preferences.set(data, forKey: Self.collectionKey)
+            if preferences.data(forKey: Self.collectionKey) == data {
+                publishCollections(next)
+                return
+            }
+        }
+        collectionFailure = (editor, .unconfirmed)
+    }
+
+    private func publishCollections(_ next: DeckCollections) {
         collections = next
-        preferences.set(saved, forKey: key)
         if let folder = query.collection, !next.folders.contains(where: { $0.id == folder }) {
             query.collection = nil
         }

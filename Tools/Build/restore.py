@@ -87,6 +87,7 @@ def apply_graphics_opts(native, env):
         (winemetal, 'DeckPipelineArchive.h'),
         (winemetal, 'DeckMetal4Backend.h'),
         (pe, 'DeckResetWait.h'),
+        (pe, 'DeckM4Lifetime.h'),
     ):
         header = rt / 'Graphics' / name
         target = dst_dir / name

@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--device", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--screens", action="store_true")
+    parser.add_argument("--system-language", choices=("zh-Hans","en"), default="zh-Hans")
     args = parser.parse_args()
     device = args.device
     booted = json.loads(sim("list", "devices", "booted", "-j"))["devices"]
@@ -30,7 +31,7 @@ def main():
         file.unlink(missing_ok=True)
         sim("launch", "--terminate-running-process", device, APP_ID,
             "-BCDTab", "ingame-menu" + ("-" + tab if tab else ""),
-            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-AppleLanguages", f"({args.system_language})", "-AppleLocale", "en_US" if args.system_language=="en" else "zh_CN",
             "-BCDOrientation", "portrait" if portrait else "landscape",
             "-DeckPreviewMedia", "YES" if name.startswith("media-") else "NO",
             "-DeckSessionPad", "YES", "-DeckSessionWalk", ",".join(keys.split()),
@@ -51,6 +52,24 @@ def main():
         print(name, "→", events[-1]["id"], flush=True)
         verify(events[-1]["active"], (name, "controller lost"))
         return events
+
+    # Exercise both landscape sides explicitly. The shipping default is
+    # unlocked, and unlocking alone never asks UIKit to rotate back.
+    turns = walk("orientation", "orientation=landscape wait request-portrait wait "
+                 "orientation=landscape-camera-left wait orientation=landscape-camera-right wait "
+                 "orientation=landscape wait orientation=off request-portrait wait", "display", portrait=True)
+    initial, playing, rejected, left, right, either, released = [
+        e for e in turns if e["key"] in {"initial", "wait"}]
+    for event in (initial, released):
+        width, height = event["window"]
+        verify(event["lock"] == "off" and width < height, ("free portrait window", event))
+    for event in (playing, rejected, left, right, either):
+        width, height = event["window"]
+        verify(width > height, ("landscape game window", event))
+    verify(playing["lock"] == rejected["lock"] == "landscape", "landscape lock must resist portrait")
+    verify(left["orientation"] != right["orientation"], "fixed sides must face opposite ways")
+    verify(either["lock"] == "landscape" and either["orientation"] == right["orientation"],
+           "allowing both sides must not flip a stationary landscape window")
 
     bar = walk("bar", "focus=menu.row.deckBar a wait a wait")
     state = [e["playBar"] for e in bar if e["key"] in {"initial", "wait"}]

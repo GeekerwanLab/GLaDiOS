@@ -12,7 +12,7 @@ enum SteamLANChecks {
         let on = BCDSteamLAN.detail(on: true)
         precondition(off != on)
         for text in [off, on] {
-            precondition(text.contains("「\(name)」"))
+            precondition(text.contains(DeckLanguage.isChinese ? "「\(name)」" : "\"\(name)\""))
         }
         for text in [BCDSteamLAN.title, off, on, BCDSteamLAN.note] {
             precondition(!text.contains("BCD"))

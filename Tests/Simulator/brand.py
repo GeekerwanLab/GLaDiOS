@@ -55,8 +55,8 @@ def capture(args, app, trace, checker, name, flags):
         return seconds
 
     try:
-        sim('launch', '--terminate-running-process', args.device, app, '-AppleLanguages', '(zh-Hans)',
-            '-AppleLocale', 'zh_CN', '-BCDOrientation', 'portrait', '-BCDTab', 'setup',
+        sim('launch', '--terminate-running-process', args.device, app, '-AppleLanguages', f'({args.system_language})',
+            '-AppleLocale', 'en_US' if args.system_language == 'en' else 'zh_CN', '-BCDOrientation', 'portrait', '-BCDTab', 'setup',
             '-DeckWalk', token, *flags)
         # simctl can spend most of a cold launch waiting for SpringBoard.
         # Allow the full rendering budget after the process has started.
@@ -96,6 +96,7 @@ def main():
     parser.add_argument('--app', type=Path, required=True)
     parser.add_argument('--device', required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument("--system-language", choices=("zh-Hans","en"), default="zh-Hans")
     args = parser.parse_args()
     info = plistlib.loads((args.app / 'Info.plist').read_bytes())
     app = info['CFBundleIdentifier']

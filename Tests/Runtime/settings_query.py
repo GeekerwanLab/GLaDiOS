@@ -28,19 +28,24 @@ header = header.replace(span(header, ".font(BCDStyle.body(layout", ".fixedSize("
 header = header.replace(span(header, "BCDSettingsGroup {", "            if let resetResult"), 'Text("Reset")\n')
 header = header.replace(span(header, "            if let resetResult", "\n"), "")
 search = span(page, "    // MARK: Search", "    // MARK: A line")
-field = span(search, "TextField(", "\n")
 search = search[:search.index("        .bcdArcadeGlass")] + "    }\n"
 search = search.replace(".textInputAutocapitalization(.never)", "")
 search = search.replace("BCDStyle.textSoft", "Color.gray").replace("BCDStyle.body(16)", ".body").replace("BCDStyle.label(13)", ".caption")
+field = span(search, "TextField(", "\n")
 search = search.replace(field, field + "\n                .onAppear { model.mounts += 1 }")
 source = page[:page.index("import SwiftUI")] + Template("""
 import SwiftUI
 import AppKit
 
+extension EnvironmentValues {
+    @Entry var deckFullOptionNotes = true
+}
+
 @MainActor final class Model: ObservableObject {
     $request
     var appeared = 0, left = 0, mounts = 0
     var input: Binding<String>!
+    var scope: Binding<Bool>!
     var clear: (() -> Void)!
     func refresh() { appeared += 1 }
 }
@@ -48,13 +53,14 @@ import AppKit
 struct Search: View {
     @EnvironmentObject private var model: Model
     private var backend: Model { model }
+    @State private var technicalNotes = false
     $state
     $focus
     $search
     var body: some View {
         let input: Binding<String> = $binding
         let clear = { $clear }
-        let _ = (model.input = input, model.clear = clear)
+        let _ = (model.input = input, model.clear = clear, model.scope = $scope)
         let term = query, shown = [String](), unlisted = [String]()
 $header        }
         $events
@@ -155,6 +161,21 @@ $header        }
                 failed = true
                 print(split ? "split" : "stacked", "Search field mounts", mounted, "->", model.mounts)
             }
+            precondition(!model.scope.wrappedValue)
+            model.scope.wrappedValue = true
+            expect("show overrides", "Di")
+            model.clear()
+            expect("clear within overrides", "")
+            precondition(model.scope.wrappedValue)
+            model.input.wrappedValue = "Dx"
+            expect("type within overrides", "Dx")
+            model.scope.wrappedValue = false
+            expect("leave overrides", "Dx")
+            precondition(model.mounts == mounted)
+            model.scope.wrappedValue = true
+            reopen()
+            precondition(!model.scope.wrappedValue)
+            model.scope = nil
             model.input = nil
             model.clear = nil
             window.contentView = nil
@@ -166,11 +187,12 @@ $header        }
 }
 """).substitute(
     request=span(settings, "@Published var allQuery", "\n"),
-    state=span(page, "@State private var query", "\n"),
+    state=span(page, "@State private var query", "    @State private var guide"),
+    scope="$overridesOnly",
     focus=span(page, "@FocusState private var typing:", "    /// A line of the list"),
     header=header,
     search=search,
-    binding=field.split(", text: ", 1)[1].removesuffix(")"),
+    binding=field.split(", text: ", 1)[1].split(", prompt: ", 1)[0],
     clear=span(search, "Button {", "} label:").removeprefix("Button {"),
     events=span(page, "        .onAppear {\n            backend.refresh()", "\n    }"),
 )
@@ -179,5 +201,5 @@ with tempfile.TemporaryDirectory() as tmp:
     swift, binary = Path(tmp) / "Query.swift", Path(tmp) / "check"
     swift.write_text(source)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-j1",
-                    "-num-threads", "1", "-whole-module-optimization", swift, "-o", binary], check=True)
+                    "-num-threads", "1", "-whole-module-optimization", swift, Path(__file__).resolve().parents[2] / "Core/DeckLanguage.swift", "-o", binary], check=True)
     sys.exit(subprocess.run([binary], timeout=30).returncode)

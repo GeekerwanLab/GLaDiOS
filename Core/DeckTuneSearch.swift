@@ -28,14 +28,14 @@ struct DeckTuneEvent: Codable, Equatable, Identifiable {
         case recorded, baseline, pending, accepted, rejected, skipped, stopped, retained
         var title: String {
             switch self {
-            case .recorded: "已记录"
-            case .baseline: "基准"
-            case .pending: "待复测"
-            case .accepted: "已保留"
-            case .rejected: "已撤回"
-            case .skipped: "未计分"
-            case .stopped: "已停用"
-            case .retained: "已验证方案"
+            case .recorded: deckText("已记录", "Recorded")
+            case .baseline: deckText("基准", "Baseline")
+            case .pending: deckText("待复测", "Retest needed")
+            case .accepted: deckText("已保留", "Kept")
+            case .rejected: deckText("已撤回", "Reverted")
+            case .skipped: deckText("未计分", "Not scored")
+            case .stopped: deckText("已停用", "Disabled")
+            case .retained: deckText("已验证方案", "Verified settings")
             }
         }
     }
@@ -49,12 +49,13 @@ struct DeckTuneEvent: Codable, Equatable, Identifiable {
     let goal: DeckTuneGoal
     let result: Result
     let reason: String
+    var displayReason: String { DeckTuneReason.display(reason) }
     let sample: DeckTuneSample?
     let reference: DeckTuneSample?
 
     var fex: DeckTuneFEX.Request?
     var lines: [String] { applied.map(\.line) + (fex?.lines ?? []) }
-    var title: String { fex?.title ?? trial?.title ?? (applied.isEmpty ? "原配置" : "已验证组合") }
+    var title: String { fex?.title ?? trial?.title ?? (applied.isEmpty ? deckText("原配置", "Original settings") : deckText("已验证组合", "Verified settings")) }
     var delta: String? {
         guard let reference else { return nil }
         return sample?.difference(from: reference)
@@ -243,7 +244,7 @@ struct DeckTuneSearch: Codable, Equatable {
         var reason = blocked
         if activeRun != nil {
             abandonTrial()
-            reason = "上次性能试验未完成分析，已停用所有性能改动。"
+            reason = DeckTuneReason.unfinished.archived
         }
         let sameBackground: Bool
         if let old = profile, let previous = fex?.snapshot, let translator {
@@ -268,7 +269,7 @@ struct DeckTuneSearch: Codable, Equatable {
         if let plan = fex, !plan.valid(in: translator, search: self) {
             fex = nil
             hold = true
-            reason = "FEX 构建或设置已变化，已取消实验。"
+            reason = DeckTuneReason.differentBuild.archived
         } else if let translator {
             fex?.snapshot = translator.snapshot
         }
@@ -331,46 +332,46 @@ struct DeckTuneSearch: Codable, Equatable {
     private mutating func judge(_ run: DeckTuneRun, sample: DeckTuneSample?, played: Bool,
                                 compatible: Bool, verified: Bool) -> (DeckTuneEvent.Result, String) {
         if !run.applied.isEmpty && (!played || !compatible || run.rejectedByPlayer == true) {
-            let reason = run.rejectedByPlayer == true ? "你标记了运行异常" : "本次运行异常"
+            let reason = run.rejectedByPlayer == true ? DeckTuneReason.reported.archived : DeckTuneReason.problem.archived
             if let trial = run.trial {
                 tried.append(trial)
                 clearPlan()
                 hold = true
-                return (.rejected, reason + "，已撤回试验并暂停探索。下次使用此前配置。")
+                return (.rejected, reason + DeckTuneReason.revertTrial.archived)
             }
             resetSearch()
             enabled = false
-            return (.stopped, reason + "，已停用全部性能改动。")
+            return (.stopped, reason + DeckTuneReason.disableChanges.archived)
         }
         if let reason = run.blocked { return (.skipped, reason) }
         if run.repair || !compatible || !played {
-            return (.skipped, "优先处理兼容性问题，本次不参与性能对比。")
+            return (.skipped, DeckTuneReason.compatibility.archived)
         }
         if profile != run.profile {
             resetSearch()
             profile = run.profile
-            if !run.applied.isEmpty { return (.skipped, "图形路径已变化，下次用原配置重新测量。") }
+            if !run.applied.isEmpty { return (.skipped, DeckTuneReason.graphicsChanged.archived) }
         }
         if !verified {
             if let trial = run.trial {
                 tried.append(trial)
                 clearPlan()
-                return (.skipped, "未确认这项设置生效，已跳过。")
+                return (.skipped, DeckTuneReason.notApplied.archived)
             }
             resetSearch()
-            return (.skipped, "未确认原组合生效，下次重新建立基准。")
+            return (.skipped, DeckTuneReason.unverified.archived)
         }
         guard let sample, sample.source == source else {
-            return miss(run, source == .scene ? "请在游戏菜单中开始场景采样，并完成 45 秒测试。" : "本次没有可用的原生帧数据。")
+            return miss(run, source == .scene ? DeckTuneReason.recordScene.archived : DeckTuneReason.noFrames.archived)
         }
         if let why = sample.exclusion { return miss(run, why) }
         guard let base = reference, let option = run.trial else {
             if run.applied.isEmpty && (baseline == nil || (!enabled && wins.isEmpty && confirmation == nil)) {
                 baseline = sample
                 misses = 0
-                return (.baseline, "已记录原配置。请在同一场景、相同画质下对比。")
+                return (.baseline, DeckTuneReason.baseline.archived)
             }
-            return run.applied.isEmpty ? (.recorded, "本次未试用新设置。") : (.retained, "本次沿用已验证组合。")
+            return run.applied.isEmpty ? (.recorded, DeckTuneReason.noChange.archived) : (.retained, DeckTuneReason.kept.archived)
         }
         switch goal.compare(sample, to: base) {
         case .incomparable(let why):
@@ -384,12 +385,12 @@ struct DeckTuneSearch: Codable, Equatable {
             guard let confirmation, confirmation.option == option,
                   goal.compare(confirmation.sample, to: base) == .improved else {
                 confirmation = Win(option: option, sample: sample)
-                return (.pending, "首次达到目标。需要再测一次，两次都改善才保留。")
+                return (.pending, DeckTuneReason.confirm.archived)
             }
             wins.append(Win(option: option, sample: sample))
             tried.append(option)
             clearPlan()
-            return (.accepted, "连续两次达到目标，已加入本游戏的临时启动配置。")
+            return (.accepted, DeckTuneReason.accepted.archived)
         }
     }
 
@@ -400,7 +401,7 @@ struct DeckTuneSearch: Codable, Equatable {
         if misses >= 1 {
             hold = true
             clearPlan()
-            return (.skipped, reason + " 连续两次无法比较，已暂停探索。")
+            return (.skipped, reason + DeckTuneReason.paused.archived)
         }
         misses = 1
         return (.skipped, reason)

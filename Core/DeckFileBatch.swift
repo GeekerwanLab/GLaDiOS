@@ -54,7 +54,7 @@ final class DeckFileBatch {
     }
 
     func finish() throws -> DeckFilePlan {
-        guard !published, !changes.isEmpty else { throw DeckFileError.message("没有需要写入的文件。") }
+        guard !published, !changes.isEmpty else { throw DeckFileError.message(deckText("没有需要写入的文件。", "No files to write.")) }
         try Task.checkCancellation()
         published = true
         return plan

@@ -14,6 +14,20 @@ from pathlib import Path
 def compact(text):
     return ''.join(c for c in unicodedata.normalize('NFKC',text).casefold() if c.isalnum())
 
+# On compact screens Vision may drop underscores and read "= 0" as "- O".
+# Only recognize assignments to keys that actually exist in the catalog.
+_environment_keys = (
+    re.escape(key).replace("_", "[_ ]")
+    for key in json.loads(Path(__file__).with_name("Options.zh-Hans.json").read_text())
+    if key.startswith("env.BCD_")
+)
+_assignment = re.compile(r"\b(?:" + "|".join(_environment_keys) + r")(?=\s*(?:=|-\s*[01O]\b))", re.I)
+
+def old_product_label(line):
+    visible = _assignment.sub("", line)
+    visible = re.sub(r"(?i)\bbcd[.]cfg\b|\b(?:env[.])?BCD_[a-z0-9_]+\b", "", visible)
+    return bool(re.search(r'(?i)(?<![a-z0-9])(?:bcd|ideck)(?![a-z0-9])', visible))
+
 # Exclude licence notices, technical names and unmodified game titles. Match
 # distinctive fragments rather than full sentences, so wrapping and OCR
 # punctuation do not hide a regression.
@@ -29,16 +43,65 @@ phrases=(
     'BCD asks Steam whether','The purchase is checked again', 'January 2026',
     'It stays off until Desktop', 'Remote control', 'Desktop OpenGL',
     'Arcade Ink', 'Arcade Paper', 'BCD Violet', 'Frame generation with your copy',
+    'What GLaDiOS keeps', "GLaDiOS's log", 'This game uses them as they are',
+    'no list for this game exists yet', "GLaDiOS's tested settings for",
+    'This game has no recommended settings yet',
     'Use BCD Violet','Choose a color profile','Check my Steam purchase again',
     'Left stick','Right stick','Triggers','Left shoulder','Right shoulder','8 directions',
     'Move the view left','Move the view right','Show touch controls','Hide touch controls',
 )
+# Only the deliberate query typed by the tester can remain in Chinese.
+# Other user-supplied text (such as game artwork) needs a manual review.
+queries = {"library-mac-search": "星际探险", "directory-bar": "悬浮栏", "directory-zh": "内存与性能",
+           "tune-search": "自动优化"}
+english_terms = {
+    "options-confirm": ("Uninstall", "Cancel"),
+    "options-paper": ("Cloud", "Not checked"),
+    "options-confirm-paper": ("Uninstall Black Myth", "Cancel"),
+    "facts-download": ("Download size", "Size on this device", "About"),
+    "facts-custom": ("32-bit", "Your own"),
+    "facts-automatic": ("64-bit", "Auto-tune on"),
+    "start-memory": ("JIT pool",),
+    "end-graphics": ("OpenGL",),
+    "vertical-developer": ("Left stick", "Right stick", "Triggers"),
+    "cpu-left": ("Done",),
+    "cpu-touch": ("Done",),
+    "shop-timeout": ("Timed out",),
+    "language": ("Language", "System"),
+}
+
+
+def stock_theme_visible(rows, language):
+    titles = {
+        "en": ("Midnight Orange", "Porcelain Orange"),
+        "zh-Hans": ("深蓝橙眼", "瓷白橙眼"),
+    }
+    text = compact(" ".join(rows))
+    return any(compact(title) in text for title in titles[language])
+
+
+def inspect_english(page, rows, settings):
+    text = compact(" ".join(rows))
+    failures = []
+    if settings and len(re.findall("[a-z]", text)) < 20:
+        failures.append((page, "too little English text"))
+    for line in rows:
+        visible = compact(line).replace(queries.get(page, " "), "")
+        if re.search("[一-鿿]{2,}", visible):
+            failures.append((page, "review Chinese text: " + line[:100]))
+    for phrase in english_terms.get(page, ()):
+        if compact(phrase) not in text:
+            failures.append((page, "Missing " + phrase))
+    return failures
+
+
 def inspect(folder):
     words=json.loads((folder/'snapshot.ocr.json').read_text())
     reports={file.stem for file in folder.glob('*.json') if file.stem!='snapshot.ocr' and file.with_suffix('.png').is_file()}
     if not words or reports!=set(words):raise ValueError('Incomplete screen set')
     failures=[]
     settings=0
+    chinese={}
     for page,rows in sorted(words.items()):
         text=compact(' '.join(rows))
         if len(text)<8:failures.append((page,"no readable content"))
@@ -46,12 +109,25 @@ def inspect(folder):
         # credit. No other screen should present the old product labels.
         if not (page.endswith("-about") or page == "sidebar"):
             for line in rows:
-                if re.search(r'(?i)(?<![a-z0-9])(?:bcd|ideck)(?![a-z0-9])',line):
+                # Do not rename the actual config filename or environment keys.
+                if old_product_label(line):
                     failures.append((page, "old product name: "+line[:80]))
-        if page.startswith(('page-','end-','start-','vertical-')) or page in ('portrait','cpu','sidebar','edit','storage','cpu-touch','cpu-left','cpu-confirm','theme','advanced','auto','manual','conflict','unpaired'):
+        is_settings=page.startswith(('page-','end-','start-','vertical-')) or page in ('portrait','cpu','sidebar','edit','storage','cpu-touch','cpu-left','cpu-confirm','theme','advanced','auto','manual','conflict','unpaired')
+        if is_settings:
             settings+=1
-            if len(re.findall('[一-龥]',text))<9:
-                failures.append((page,"too little Chinese text"))
+        trace = json.loads((folder/(page+".json")).read_text())
+        language = (trace.get("steps") or [{}])[-1].get("language", "zh-Hans")
+        if page == "theme" and language in ("zh-Hans", "en") and not stock_theme_visible(rows, language):
+            failures.append((page, "Localized theme title not visible"))
+        if language == "en":
+            failures.extend(inspect_english(page, rows, is_settings))
+            continue
+        if language != "zh-Hans":
+            failures.append((page, "unexpected interface language " + str(language)))
+            continue
+        chinese[page] = rows
+        if is_settings and len(re.findall('[一-龥]',text))<9:
+            failures.append((page,"too little Chinese text"))
         for phrase in phrases:
             if compact(phrase) in text:failures.append((page,phrase))
         # Review new explanatory paragraphs. This matcher ignores Chinese
@@ -63,7 +139,11 @@ def inspect(folder):
                     continue
                 if len(re.findall(r"\b[a-zA-Z]{2,}\b",line))>=8:
                     failures.append((page,"review text: "+line[:100]))
+    total = len(words)
+    words = chinese
     for key,expected in {
+            'language': ('语言','跟随系统'),
+            'recommended-filter': ('条配置',),
             'options-confirm':('卸载','取消'),
             'options-paper':('云存档','尚未检'),
             'options-confirm-paper':('卸载黑神话','取消'),
@@ -81,8 +161,6 @@ def inspect(folder):
         text=compact(' '.join(words['vertical-developer']))
         for label in ('左摇杆','右摇杆','扳机'):
             if label not in text:failures.append(('vertical-developer','Missing '+label))
-    if 'theme' in words and not any('街机' in compact(t) for t in words['theme']):
-        failures.append(('theme','Localized theme title not visible'))
     # Switching to a controller keeps the same touch exit available.
     for page in ('cpu-left','cpu-touch'):
         if page in words and not any('完成' in compact(t) for t in words[page]):
@@ -94,7 +172,7 @@ def inspect(folder):
         failures.append(('end-graphics','OpenGL frame missing'))
     if 'shop-timeout' in words and '超时' not in compact(' '.join(words['shop-timeout'])):
         failures.append(('shop-timeout','Missing localized timeout'))
-    print(f"{folder.name}: {len(words)} screens, {settings} settings states, {len(failures)} findings.")
+    print(f"{folder.name}: {total} screens ({total-len(chinese)} en, {len(chinese)} zh-Hans), {settings} settings states, {len(failures)} findings.")
     for page,msg in failures[:24]:print(page,msg)
     return len(failures)
 if __name__=='__main__':

@@ -53,7 +53,7 @@ enum DeckEAInstallPath {
         return try register(game, drive: drive, prefix: prefix)
     }
 
-    static func register(_ game: DockGame, drive: URL, prefix: URL) throws -> Int {
+    static func register(_ game: DockGame, drive: URL, prefix: URL, registryLimit: Int = .max) throws -> Int {
         guard game.installed, let product = Product(game.id) else { return 0 }
         let folder = game.windowsInstallPath
         guard !game.installDir.contains("/"), !game.installDir.contains("\\"),
@@ -74,12 +74,14 @@ enum DeckEAInstallPath {
             return entry
         }
         let registry = prefix.appendingPathComponent("system.reg")
-        guard !paths.isEmpty, regular(registry, limit: 64 << 20) else { return 0 }
+        let limit = min(registryLimit, BCDRegistryEdit.maxFileBytes)
+        guard !paths.isEmpty, regular(registry, limit: limit) else { return 0 }
         let sourceText = try String(contentsOf: registry, encoding: .utf8)
         guard sourceText.hasPrefix("WINE REGISTRY Version 2\n") else { return 0 }
         let changes = SteamInstallRegistry.addMissing(paths, in: sourceText, now: Int(Date().timeIntervalSince1970),
                                                      exactViews: true)
-        guard !changes.written.isEmpty else { return 0 }
+        // Font setup reads the same hive. Check both views together before creating a backup.
+        guard !changes.written.isEmpty, changes.text.utf8.count <= limit else { return 0 }
         let backup = registry.appendingPathExtension("bcd-bak")
         if !FileManager.default.fileExists(atPath: backup.path) {
             try FileManager.default.copyItem(at: registry, to: backup)

@@ -105,12 +105,15 @@ struct DeckEAInstallProgress {
         }
         finishedAt = nil
         if age >= 180 {
-            return "EA app 安装状态已超过 3 分钟没有变化。请打开 Windows 桌面查看是否有提示。若安装中断，可在游戏详情的「首次安装」中选择下次重新运行。"
+            return deckText("EA app 安装状态已超过 3 分钟没有变化。请打开 Windows 桌面查看是否有提示。若安装中断，可在游戏详情的「首次安装」中选择下次重新运行。",
+                    "EA app setup hasn’t changed in over 3 minutes. Check the Windows desktop for prompts. If setup stopped, open First-Time Setup on the game page and choose to run it again next time.")
         }
         if let bytes = observed?.packageBytes, bytes > 0 {
-            return "EA app 正在下载或处理更新，当前安装包约 \(bytes / 1_000_000) MB。请保持 GLaDiOS 打开。"
+            return deckText("EA app 正在下载或处理更新，当前安装包约 \(bytes / 1_000_000) MB。请保持 GLaDiOS 打开。",
+                    "The EA app is downloading or installing an update (about \(bytes / 1_000_000) MB). Keep GLaDiOS open.")
         }
-        return "EA app 正在准备启动器和后台服务。完成更新前请保持 GLaDiOS 打开。"
+        return deckText("EA app 正在准备启动器和后台服务。完成更新前请保持 GLaDiOS 打开。",
+                "The EA app is preparing the launcher and background services. Keep GLaDiOS open until the update finishes.")
     }
 }
 #endif

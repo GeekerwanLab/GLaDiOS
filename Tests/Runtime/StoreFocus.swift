@@ -5,8 +5,7 @@ import AppKit
 
 typealias BCDGame = Game
 extension DeckHub { func item(_ key:String)->DeckItem? { nil } }
-extension DeckMetrics { var accessibility:Bool { false }; var narrow:Bool { false } }
-extension DeckInk { static let base=Color.black, line=Color.gray, inset=Color.black }
+extension DeckMetrics { var narrow:Bool { false } }
 struct DeckAction: View {
     enum Tone { case primary, subdued }
     let name:String, symbol:String
@@ -309,6 +308,23 @@ extension DeckStore {
             expect(view.web == .product(1),"Changing a quote left A without a product")
             dismiss()
         }
+        let original = DeckLanguage.preference
+        step {
+            view.term = "unsent"
+            DeckLanguage.select(DeckLanguage.isChinese ? .english : .chinese)
+        }
+        expect(view.term == "unsent" && view.submitted == "prices", "Language change submitted a draft")
+        expect(view.loading && view.matches == nil && Replies.pending.count == 1, "Stale language results")
+        let retry = Task { await view.fetch(view.revision, true) }
+        step()
+        guard Replies.pending.count == 2 else { print("Missing overlapping request"); exit(1) }
+        step { retry.cancel(); Replies.send([12], index: 1) }
+        step { Replies.send([10]) }
+        expect(view.interruptedSearch && f.hasControl("store.retry"), "Lost retry after changing language")
+        step { DeckLanguage.select(original) }
+        guard Replies.pending.count == 1 else { print("Missing restored-language request"); exit(1) }
+        step { Replies.send([11]) }
+        expect(view.games.map(\.id) == [11], "Returned to the wrong results")
         if failures>0 { exit(1) }
         print("Store controller focus checks passed")
     }

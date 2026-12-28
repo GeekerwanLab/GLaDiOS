@@ -8,12 +8,12 @@ import QuartzCore
 struct DeckMediaLive: View {
     static var audio: String? {
         let status = ideck_audio_status()
-        let source = "\(status.inputChannels) 声道"
+        let source = deckText("\(status.inputChannels) 声道", "\(status.inputChannels) channels")
         switch status.output {
-        case DeckAudioSpatial: return "\(source) → 空间音频"
-        case DeckAudioDiscrete: return "\(source) → 5.1 环绕声"
-        case DeckAudioDownmix: return "\(source) → 立体声混音"
-        case DeckAudioStereo: return status.inputChannels == 1 ? "单声道 → 立体声" : "立体声"
+        case DeckAudioSpatial: return deckText("\(source) → 空间音频", "\(source) → Spatial Audio")
+        case DeckAudioDiscrete: return deckText("\(source) → 5.1 环绕声", "\(source) → 5.1 Surround")
+        case DeckAudioDownmix: return deckText("\(source) → 立体声混音", "\(source) → Stereo Mix")
+        case DeckAudioStereo: return status.inputChannels == 1 ? deckText("单声道 → 立体声", "Mono → Stereo") : deckText("立体声", "Stereo")
         default: return nil
         }
     }
@@ -56,8 +56,8 @@ struct DeckMediaStatus: View {
             }
             .font(.subheadline.weight(.medium))
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(Text(verbatim: "当前输出"))
-            .accessibilityValue(Text(verbatim: [hdr ? "HDR10" : nil, audio].compactMap { $0 }.joined(separator: "，")))
+            .accessibilityLabel(Text(verbatim: deckText("当前输出", "Current Output")))
+            .accessibilityValue(Text(verbatim: [hdr ? "HDR10" : nil, audio].compactMap { $0 }.joined(separator: deckText("，", ", "))))
         }
     }
 }

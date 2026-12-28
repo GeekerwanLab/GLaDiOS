@@ -30,7 +30,7 @@ final class MetalBackendTests: XCTestCase {
 
     func testEffectivePrecedenceAndSummary() {
         XCTAssertFalse(DeckMetalBackend.effectiveEnabled(values: [:]))
-        XCTAssertEqual(DeckMetalBackend.effectiveSummary(values: [:]), "当前配置：已优化的 Metal 3（默认）")
+        XCTAssertEqual(DeckMetalBackend.effectiveSummary(values: [:]), DeckLanguage.isChinese ? "当前配置：已优化的 Metal 3（默认）" : "Active backend · Optimized Metal 3 (default)")
 
         XCTAssertTrue(DeckMetalBackend.effectiveEnabled(values: ["mtl4-backend": "auto"]))
         XCTAssertTrue(DeckMetalBackend.effectiveSummary(values: ["mtl4-backend": "auto"]).contains("mtl4-backend"))
@@ -47,11 +47,11 @@ final class MetalBackendTests: XCTestCase {
 
     func testWarningCopyCommunicatesMetal3DefaultAndDevOnlyStatus() {
         XCTAssertEqual(DeckMetalBackend.key, "mtl4-backend")
-        XCTAssertTrue(DeckMetalBackend.title.contains("实验性"))
+        XCTAssertTrue(DeckMetalBackend.title.contains(DeckLanguage.isChinese ? "实验性" : "Experimental"))
         for text in [DeckMetalBackend.warning, DeckMetalBackend.confirmMessage] {
             XCTAssertTrue(text.contains("Metal 3"))
-            XCTAssertTrue(text.contains("初级阶段"))
-            XCTAssertTrue(text.contains("仅供开发"))
+            XCTAssertTrue(text.contains(DeckLanguage.isChinese ? "初级阶段" : "early development"))
+            XCTAssertTrue(text.contains(DeckLanguage.isChinese ? "仅供开发" : "only for development"))
         }
     }
 }

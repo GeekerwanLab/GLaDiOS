@@ -21,13 +21,14 @@ struct DeckDeltaPanel: View {
         NavigationStack {
             List {
                 if loading {
-                    ProgressView("正在检查补丁并匹配原文件")
+                    ProgressView(deckText("正在检查补丁并匹配原文件", "Checking patches and matching originals…"))
                 } else if let problem {
-                    Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(DeckInk.warning)
                 } else if let plan = package {
                     Section {
                         Text(verbatim: files.game.title).font(.headline)
-                        Text("只自动匹配 SHA-256 唯一一致的原文件。请核对游戏版本和每个目标。")
+                        Text(deckText("只自动匹配 SHA-256 唯一一致的原文件。请核对游戏版本和每个目标。",
+                                "Only unique SHA-256 matches are selected automatically. Check the game version and each destination."))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     ForEach(plan.mappings.indices, id: \.self) { i in
@@ -35,32 +36,35 @@ struct DeckDeltaPanel: View {
                     }
                     if !plan.assets.isEmpty {
                         Section {
-                            Toggle("同时安装附加资源", isOn: Binding(get: { package?.includeAssets == true },
+                            Toggle(deckText("同时安装附加资源", "Include Additional Resources"), isOn: Binding(get: { package?.includeAssets == true },
                                                               set: { package?.includeAssets = $0 }))
-                            DisclosureGroup("预览 \(plan.assets.count) 个目标文件") {
+                            DisclosureGroup(deckText("预览 \(plan.assets.count) 个目标文件", "Preview Targets (\(plan.assets.count))")) {
                                 ForEach(plan.assets) { asset in
                                     Text(verbatim: asset.destination.string).font(.footnote.monospaced())
                                 }
                             }
                         } footer: {
-                            Text("勾选后将按补丁文件夹的相对路径写入游戏根目录。仅对专门解压出的补丁文件夹使用。")
+                            Text(deckText("勾选后将按补丁文件夹的相对路径写入游戏根目录。仅对专门解压出的补丁文件夹使用。",
+                                    "Files will be installed in the game folder using paths relative to the patch folder. Only use a folder created specifically to extract this patch."))
                         }
                     }
                     if plan.ignored > 0 {
-                        Text("跳过了 \(plan.ignored) 个特殊文件、程序、存档或备份等项目。").font(.footnote)
+                        Text(deckText("跳过了 \(plan.ignored) 个特殊文件、程序、存档或备份等项目。", "Skipped \(plan.ignored) entries, including special files, executables, saves and backups.")).font(.footnote)
                     }
                     Section {
                         Button { confirm = true } label: {
-                            Label("校验并准备安装", systemImage: "checkmark.shield")
+                            Label(deckText("校验并准备安装", "Verify & Prepare"), systemImage: "checkmark.shield")
                         }.disabled(!plan.ready)
                     } footer: {
-                        Text("完成校验后将列出全部冲突文件，确认覆盖前不会改动原件。若任一补丁报错，整批取消。")
+                        Text(deckText("完成校验后将列出全部冲突文件，确认覆盖前不会改动原件。若任一补丁报错，整批取消。",
+                                "After verification, you’ll see all conflicts. Originals stay unchanged until you confirm. If any patch fails, the entire batch is canceled."))
                     }
                 }
             }
-            .navigationTitle(selection.single == nil ? "批量应用差分补丁" : "应用差分补丁")
+            .deckToolList()
+            .navigationTitle(selection.single == nil ? deckText("批量应用差分补丁", "Apply Multiple Delta Patches") : deckText("应用差分补丁", "Apply Delta Patch"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(deckText("返回", "Back")) { dismiss() } } }
             .task { await read() }
             .sheet(item: $target) { row in
                 if let root = package?.root {
@@ -71,11 +75,12 @@ struct DeckDeltaPanel: View {
                     }
                 }
             }
-            .alert("使用这些文件作为目标？", isPresented: $confirm) {
-                Button("取消", role: .cancel) {}
-                Button("继续校验") { if let package { submit(package) } }
+            .alert(deckText("使用这些文件作为目标？", "Use these target files?"), isPresented: $confirm) {
+                Button(deckText("取消", "Cancel"), role: .cancel) {}
+                Button(deckText("继续校验", "Continue Verification")) { if let package { submit(package) } }
             } message: {
-                Text("请仅使用可信补丁。若补丁未提供原件哈希，请核对发布者提供的校验值。")
+                Text(deckText("请仅使用可信补丁。若补丁未提供原件哈希，请核对发布者提供的校验值。",
+                        "Only use trusted patches. If a patch omits the original hash, check the publisher’s checksum."))
             }
         }
     }
@@ -86,7 +91,7 @@ struct DeckDeltaPanel: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(verbatim: mapping.patch.path.string).font(.subheadline).foregroundStyle(.primary)
-                        Label(mapping.target?.path.string ?? "选择游戏原文件", systemImage: "arrow.turn.down.right")
+                        Label(mapping.target?.path.string ?? deckText("选择游戏原文件", "Select Original Game File"), systemImage: "arrow.turn.down.right")
                             .font(.subheadline)
                     }
                     Spacer()
@@ -94,14 +99,14 @@ struct DeckDeltaPanel: View {
                 }
             }
             if let expected = mapping.header.original {
-                DisclosureGroup("补丁指定的原件 SHA-256") {
+                DisclosureGroup(deckText("补丁指定的原件 SHA-256", "Original SHA-256 from patch")) {
                     Text(verbatim: expected).font(.caption.monospaced()).textSelection(.enabled)
                 }
             } else {
-                TextField("可粘贴原件 SHA-256", text: Binding(get: { package?.mappings[index].expected ?? "" },
+                TextField(deckTitle: deckText("可粘贴原件 SHA-256", "Paste original SHA-256 (optional)"), text: Binding(get: { package?.mappings[index].expected ?? "" },
                                                        set: { package?.mappings[index].expected = $0.trimmingCharacters(in: .whitespacesAndNewlines) }))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                Text("未提供原件校验值时，必须通过补丁的输出校验。").font(.footnote).foregroundStyle(.orange)
+                Text(deckText("未提供原件校验值时，必须通过补丁的输出校验。", "Without an original checksum, the output must pass the patch’s verification.")).font(.footnote).foregroundStyle(DeckInk.warning)
             }
         }
     }
@@ -128,8 +133,8 @@ private struct DeckPatchPicker: View {
         NavigationStack {
             List {
                 Text(verbatim: root.windowsPath(path)).font(.footnote.monospaced())
-                if !path.isRoot { Button("上一级") { path = path.parent } }
-                if let problem { Text(problem).foregroundStyle(.orange) }
+                if !path.isRoot { Button(deckText("上一级", "Up One Level")) { path = path.parent } }
+                if let problem { Text(problem).foregroundStyle(DeckInk.danger) }
                 ForEach(items.filter { !$0.patch && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }) { item in
                     Button {
                         if item.folder { path = item.path }
@@ -139,9 +144,10 @@ private struct DeckPatchPicker: View {
                     }
                 }
             }
-            .navigationTitle("选择原文件").navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "筛选当前目录")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .deckToolList()
+            .navigationTitle(deckText("选择原文件", "Select Original")).navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: deckText("筛选当前目录", "Filter this folder"))
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(deckText("取消", "Cancel")) { dismiss() } } }
             .task(id: path) {
                 let folder = path, location = root
                 query = ""

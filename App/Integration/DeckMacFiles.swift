@@ -18,7 +18,8 @@ struct DeckMacFiles: Sendable {
     private let bundles: [String: [String]]
     private let programs: Set<String>
     private static var invalid: SteamFileError {
-        .invalid("Mac 版清单中存在无效的文件路径或链接。请检查安装目录和磁盘格式。")
+        .invalid(deckText("Mac 版清单中存在无效的文件路径或链接。请检查安装目录和磁盘格式。",
+                "The Mac manifest contains an invalid path or link. Check the installation folder and drive format."))
     }
 
     private static func parts(_ name: String, target: Bool = false) throws -> [String] {

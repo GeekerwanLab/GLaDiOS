@@ -39,6 +39,10 @@ def layer(code):
     func floatingPadSurface(control: UUID, name: String, diameter: CGFloat, follow: Bool,
                             changed: @escaping (CGSize, Bool) -> Void, landed: @escaping (CGSize?) -> Void) -> AnyView
 """)
+    default = '.foregroundStyle(Color.white.opacity(0.95 * opacity))'
+    if code.count(default) != 1:
+        raise ValueError("Unexpected stick label")
+    code = code.replace(default, '.foregroundStyle((down ? paint.pressedLabel : DeckInk.shell).opacity(0.95 * opacity))')
     return code.replace(body, """    @ObservedObject private var deckSticks = DeckStickPreferences.shared
 
     var body: some View {
@@ -47,9 +51,21 @@ def layer(code):
             if editing, arranging != nil {""")
 
 
+def paint(code):
+    # The empty stored value (.violet) follows the active profile. Its fill
+    # may be bright amber, dark violet or a color chosen by the player.
+    default = 'case .glow, .solid: return onLight ? Color(red: 0.1, green: 0.1, blue: 0.14) : Color.white'
+    if code.count(default) != 2:
+        raise ValueError("Unexpected pressed label and rim")
+    return code.replace(default, '''case .glow, .solid:
+            if look.accent == .violet { return BCDStyle.onAccent }
+            return onLight || look.accent == .amber ? DeckInk.base : DeckInk.shell''')
+
+
 def integrate(read, files, replace, section):
     files["TouchGamepad"] = pad_state(read("TouchGamepad"))
     files["BCDTouchControls"] = layer(read("BCDTouchControls"))
+    files["BCDTouchLookViews"] = paint(read("BCDTouchLookViews"))
     replace("BCDSessionFeelLive", "        self.entry = entry\n        orientationAtStart =",
             '''        self.entry = entry
         DeckStickPreferences.shared.select("win." + (entry.steamAppID.map(String.init) ?? entry.id.uuidString))

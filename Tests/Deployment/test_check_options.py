@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from Tests.Deployment.check_options import BATCH_SIZE, batched_catalog, catalog_for_check
+from Tools.Build.option_catalog import preview_settings
 
 
 class OptionCatalogTests(unittest.TestCase):
@@ -79,3 +80,47 @@ class OptionCatalogTests(unittest.TestCase):
             self.assertEqual(copy, scratch / source.name)
             self.assertEqual(copy.read_bytes(), batched_catalog(large).encode())
             self.assertEqual(source.read_bytes(), large.encode())
+
+
+class PreviewCatalogTests(unittest.TestCase):
+    sample = '''class BCDPreviewAllSettings: Backend {
+    let entries: [BCDConfigEntry] = []
+    var catalogKeys: Set<String> { [] }
+    @Published private(set) var values: [String: String] = ["custom": "keep"]
+    func resetToDefaults() { values = values.filter { $0.key == "pool" } }
+}
+'''
+    live = '''class BCDAllSettingsLive: Backend {
+    let entries: [BCDConfigEntry] = ConfigCatalog.generated
+        .filter { !RuntimeMemorySyncSettings.featuredKeys.contains($0.key) }
+        .map(BCDAllSettingsLive.entry)
+    let categories = ConfigCatalog.categories
+    let catalogKeys = ConfigCatalog.keys
+    @Published private(set) var values = MadeiraConfig.all()
+    private static func entry(_ option: ConfigOption) -> BCDConfigEntry { convert(option) }
+    func set(_ key: String) {}
+}
+'''
+    library = '''enum RuntimeMemorySyncSettings {
+    static let featuredKeys: Set<String> = ["first",
+                                           "second"]
+    static let choices = [1, 2]
+}
+'''
+
+    def test_preview_hides_memory_rows_without_treating_them_as_custom(self):
+        result = preview_settings(self.sample, self.live, self.library)
+        self.assertIn('"second"]', result)
+        self.assertIn('!BCDPreviewAllSettings.featuredKeys.contains($0.key)', result)
+        self.assertIn('.map(BCDPreviewAllSettings.entry)', result)
+        self.assertIn('let catalogKeys = ConfigCatalog.keys', result)
+        self.assertIn('["custom": "keep"]', result)
+        self.assertIn('values.filter { Self.featuredKeys.contains($0.key) }', result)
+        for omitted in ('MadeiraConfig', 'choices', 'pool'):
+            self.assertNotIn(omitted, result)
+
+    def test_no_fallback_to_a_stale_memory_list(self):
+        with self.assertRaises(ValueError):
+            preview_settings(self.sample, self.live, self.library.replace('featuredKeys', 'renamedKeys'))
+        with self.assertRaises(ValueError):
+            preview_settings(self.sample.replace('pool', 'first'), self.live, self.library)

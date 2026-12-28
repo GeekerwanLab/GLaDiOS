@@ -364,6 +364,7 @@
   "\"Off in this session.\"": "\"本次会话已关闭。\""
  },
  "BCDWorkshop": {
+  "\"Its files stay on this device.\"": "\"相关文件将保留在本机。\"",
   "\" beside the game.\"": "\"到游戏目录旁。\"",
   "\"BCD deletes \\\"\\(item.title)\\\" from this device. Your Steam account's subscriptions stay as they are.\"": "\"GLaDiOS 将从这台设备删除「\\(item.title)」，Steam 账户的订阅保持不变。\"",
   "\"BCD deletes its files from this device.\"": "\"GLaDiOS 会删除这台设备上的相关文件。\"",

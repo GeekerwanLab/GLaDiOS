@@ -27,36 +27,39 @@ struct DeckLaunchProfile: Equatable, Sendable {
     var message: String? {
         switch image {
         case .absent: nil
-        case .busy: stackOverlap ? "系统线程栈与游戏地址重叠 · 需重开" : "固定地址被占用 · 需重开"
-        case .measuring: "正在检查启动条件"
+        case .busy: stackOverlap ? deckText("系统线程栈与游戏地址重叠 · 需重开", "System stack overlaps game memory · Reopen app") : deckText("固定地址被占用 · 需重开", "Fixed address in use · Reopen app")
+        case .measuring: deckText("正在检查启动条件", "Checking launch requirements…")
         case .clear:
             switch pool {
-            case .waiting: "正在确认代码区"
-            case .reduced: shortMain ? "主池连续空间偏小 · 建议重开" : "固定地址可用 · 代码区偏小"
-            case .reserved: phantom && split ? "主池分段已预留 · 大段在后" :
-                    phantom ? "固定地址可用 · 代码区已预留" :
-                    leased ? (split ? "启动空间已预留 · 分段主池" : "启动空间已预留") : "启动空间可用"
-            case .unmeasured: "固定地址可用 · 代码区未确认"
+            case .waiting: deckText("正在确认代码区", "Checking code space…")
+            case .reduced: shortMain ? deckText("主池连续空间偏小 · 建议重开", "Limited contiguous space · Reopen app") : deckText("固定地址可用 · 代码区偏小", "Fixed address available · Limited code space")
+            case .reserved: phantom && split ? deckText("主池分段已预留 · 大段在后", "Split main pool reserved · Larger block last") :
+                    phantom ? deckText("固定地址可用 · 代码区已预留", "Fixed address available · Code space reserved") :
+                    leased ? (split ? deckText("启动空间已预留 · 分段主池", "Launch space reserved · Split main pool") : deckText("启动空间已预留", "Launch space reserved")) : deckText("启动空间可用", "Launch space available")
+            case .unmeasured: deckText("固定地址可用 · 代码区未确认", "Fixed address available · Code space unconfirmed")
             }
         }
     }
     var detail: String {
-        func size(_ value: Int?) -> String { value.map { "\($0) MiB" } ?? "未确认" }
+        func size(_ value: Int?) -> String { value.map { "\($0) MiB" } ?? deckText("未确认", "Unconfirmed") }
         if image == .busy {
             let required = phantom ? DeckPoolLayout.phantomWindow : DeckPoolLayout.window
-            return "游戏需要连续的 \(required) MiB。请从多任务界面退出 GLaDiOS 后重开，调大内存上限无效。"
+            return deckText("游戏需要连续的 \(required) MiB。请从多任务界面退出 GLaDiOS 后重开，调大内存上限无效。",
+                    "The game needs \(required) MiB of contiguous space. Close GLaDiOS in the app switcher and reopen it. Raising the memory limit won’t help.")
         }
         if phantom, image == .clear {
             if split {
-                return "游戏 \(size(window))  ·  主池 \(DeckPoolLayout.phantomSmall) + \(DeckPoolLayout.phantomLarge) MiB  ·  预留代码区 \(size(codeMiB))"
+                return deckText("游戏 \(size(window))  ·  主池 \(DeckPoolLayout.phantomSmall) + \(DeckPoolLayout.phantomLarge) MiB  ·  预留代码区 \(size(codeMiB))",
+                        "Game \(size(window))  ·  Main pool \(DeckPoolLayout.phantomSmall) + \(DeckPoolLayout.phantomLarge) MiB  ·  Reserved code space \(size(codeMiB))")
             }
-            return "游戏 \(size(window))  ·  首段可用 \(size(leadMiB))  ·  预留代码区 \(size(codeMiB))"
+            return deckText("游戏 \(size(window))  ·  首段可用 \(size(leadMiB))  ·  预留代码区 \(size(codeMiB))",
+                    "Game \(size(window))  ·  First block available \(size(leadMiB))  ·  Reserved code space \(size(codeMiB))")
         }
         if leased, image == .clear, let mainMiB, let codeMiB {
             let layout = split ? "\(DeckPoolLayout.prefix) + \(DeckPoolLayout.suffix) MiB" : size(mainMiB)
-            return "游戏 \(size(window))  ·  主池 \(layout)  ·  预留代码区 \(size(codeMiB))"
+            return deckText("游戏 \(size(window))  ·  主池 \(layout)  ·  预留代码区 \(size(codeMiB))", "Game \(size(window))  ·  Main pool \(layout)  ·  Reserved code space \(size(codeMiB))")
         }
-        return "固定区域 \(size(window))  ·  上部 \(size(upper))  ·  下部 \(size(lower))"
+        return deckText("固定区域 \(size(window))  ·  上部 \(size(upper))  ·  下部 \(size(lower))", "Fixed region \(size(window))  ·  Upper \(size(upper))  ·  Lower \(size(lower))")
     }
     init() {}
     init(_ contents: String, steamID: Int = 2358720) {

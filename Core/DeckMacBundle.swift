@@ -39,9 +39,9 @@ enum DeckMacBundle {
 
         var reason: String? {
             switch self {
-            case .intel64: "Mac 启动程序只有 Intel 版（x86_64）。本机需要 Apple 芯片版（ARM64），修复文件无法改变架构。"
-            case .intel32: "Mac 启动程序只有 32 位 Intel 版（i386）。本机需要 Apple 芯片版（ARM64），修复文件无法改变架构。"
-            case .script: "Mac 版使用启动脚本。当前本机运行环境需要可直接加载的 ARM64 主程序，暂不执行桌面脚本。"
+            case .intel64: deckText("Mac 启动程序只有 Intel 版（x86_64）。本机需要 Apple 芯片版（ARM64），修复文件无法改变架构。", "The Mac launcher is Intel only (x86_64). This device needs an Apple silicon (ARM64) build. Repairing files won’t change the architecture.")
+            case .intel32: deckText("Mac 启动程序只有 32 位 Intel 版（i386）。本机需要 Apple 芯片版（ARM64），修复文件无法改变架构。", "The Mac launcher is 32-bit Intel only (i386). This device needs an Apple silicon (ARM64) build. Repairing files won’t change the architecture.")
+            case .script: deckText("Mac 版使用启动脚本。当前本机运行环境需要可直接加载的 ARM64 主程序，暂不执行桌面脚本。", "The Mac version uses a launch script. This runtime needs an ARM64 executable it can load directly. Desktop scripts aren’t supported.")
             case .apple, .unknown: nil
             }
         }

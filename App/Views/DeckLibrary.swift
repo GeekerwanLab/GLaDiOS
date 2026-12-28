@@ -1,8 +1,10 @@
 import SwiftUI
 
 struct DeckLibrary: View {
-    static let macNote = "包含仅支持 Intel 的游戏。Steam 双平台游戏可在详情页选择 Mac 版或 Windows 版，其他商店仅下载 Windows 版。"
-    static let macEmpty = "暂未找到提供 Mac 版的游戏"
+    static var installedOnlyTitle: String { deckText("仅看已安装", "Installed Only") }
+    static var macNote: String { deckText("包含仅支持 Intel 的游戏。Steam 双平台游戏可在详情页选择 Mac 版或 Windows 版，其他商店仅下载 Windows 版。",
+            "Includes Intel-only games. For games on Steam with both versions, select Mac or Windows on the game page. Other stores only download the Windows version.") }
+    static var macEmpty: String { deckText("暂未找到提供 Mac 版的游戏", "No games with a Mac version found") }
     @Environment(\.deck) private var m
     @Environment(DeckNavigation.self) private var nav
     @Environment(\.bcdMenu) private var menu
@@ -22,6 +24,7 @@ struct DeckLibrary: View {
     @State private var renaming:DeckCollections.Folder?
     @State private var scopePosition=ScrollPosition(idType:String.self)
     @State private var previousLastFolder:String?
+    @ScaledMetric(relativeTo: .caption) private var captionHeight: CGFloat = 60
     @AppStorage("ideck.library.list") private var list = false
     @AppStorage("ideck.library.sparse") private var roomy = false
     // The keyboard can briefly leave less than 500 pt of height on a tablet.
@@ -32,8 +35,11 @@ struct DeckLibrary: View {
         guard !list && !largeRows else {return 1}
         let preferred=max(2,m.columns-(roomy ? 1 : 0))
         guard m.compact && !m.accessibility else { return preferred }
-        let height=max(75,(m.height-m.bar-52-38-60)/1.5)
-        let fitting=Int(ceil((m.width-2*m.margin+m.gap)/(height+m.gap)))
+        // Leave room for the title and two lines of metadata above the
+        // controller hints. The first row also needs its top and focus inset.
+        let coverHeight = m.height - m.bar - 52 - 38 - captionHeight - 16
+        let coverWidth = max(75, coverHeight / 1.5)
+        let fitting = Int(ceil((m.width - 2 * m.margin + m.gap) / (coverWidth + m.gap)))
         return min(9,max(preferred,fitting))
     }
     private var visible: [DeckItem] { hub.results }
@@ -198,9 +204,13 @@ struct DeckLibrary: View {
         @Bindable var catalog=hub
         return HStack(spacing:7) {
             if nav.search {
+                if hub.query.canFilterInstalled { filterButton }
                 HStack(spacing:9) {
                     Image(systemName:"magnifyingglass").foregroundStyle(DeckInk.muted).accessibilityHidden(true)
-                    TextField(m.accessibility ? "搜索游戏" : "搜索中文名、原名或 App ID",text:$catalog.query.text)
+                    let prompt = m.accessibility || (m.upright && hub.query.canFilterInstalled)
+                        ? deckText("搜索游戏", "Search games")
+                        : deckText("搜索中文名、原名或 App ID", "Search by name or App ID")
+                    TextField(prompt, text: $catalog.query.text, prompt: Text(verbatim: prompt).foregroundColor(DeckInk.muted))
                         .frame(minHeight:44)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().focused($typing)
                         .submitLabel(.search)
@@ -209,17 +219,17 @@ struct DeckLibrary: View {
                         .onSubmit { typing=false }
                     if !hub.query.text.isEmpty {
                         Text("\(visible.count)").monospacedDigit().font(.footnote).foregroundStyle(DeckInk.muted)
-                        DeckIcon(symbol:"xmark.circle.fill",label:"清空搜索",size:44) { hub.query.text="" }
+                        DeckIcon(symbol:"xmark.circle.fill",label:deckText("清空搜索", "Clear Search"),size:44) { hub.query.text="" }
                             .bcdFocusable("library.clear",cornerRadius:16) { hub.query.text="";focus.focused="library.search" }
                     }
                 }
                 .padding(.leading,13).padding(.trailing,5).frame(minHeight:44)
                 .background(.white.opacity(0.085),in:RoundedRectangle(cornerRadius:11))
                 .overlay(RoundedRectangle(cornerRadius:11).stroke(DeckInk.active.opacity(typing ? 0.7 : 0.22)))
-                Button("取消") { nav.find(hub) }.frame(minWidth:44,minHeight:44).bcdFocusable("library.cancel") { nav.find(hub) }
+                Button(deckText("取消", "Cancel")) { nav.find(hub) }.frame(minWidth:44,minHeight:44).bcdFocusable("library.cancel") { nav.find(hub) }
             } else {
                 if !m.compact || !m.accessibility {
-                    Text(verbatim:collection?.name ?? "游戏库")
+                    Text(verbatim:collection?.name ?? deckText("游戏库", "Library"))
                         .font(m.compact ? .headline : .title.bold()).lineLimit(1).minimumScaleFactor(0.72)
                         .frame(maxWidth:m.compact ? (collection == nil ? 56 : 90) : nil,alignment:.leading)
                         .accessibilityAddTraits(.isHeader)
@@ -230,7 +240,7 @@ struct DeckLibrary: View {
                 if inlineScopes {
                     filters
                 } else { Spacer(minLength:3) }
-                DeckIcon(symbol:list ? "square.grid.3x3" : "list.bullet",label:list ? "切换为封面视图" : "切换为列表视图",size:44) { list.toggle() }
+                DeckIcon(symbol:list ? "square.grid.3x3" : "list.bullet",label:list ? deckText("切换为封面视图", "Switch to Grid") : deckText("切换为列表视图", "Switch to List"),size:44) { list.toggle() }
                     .bcdFocusable("library.view",cornerRadius:22) { list.toggle() }
                 filterButton
                 tools
@@ -238,26 +248,32 @@ struct DeckLibrary: View {
         }.padding(.horizontal,m.margin)
         .frame(minHeight:m.compact ? 52 : m.upright ? 64 : 76)
     }
+    private func showFilters() {
+        typing=false
+        filtering=true
+    }
     private var filterButton: some View {
-        Button { filtering=true } label: {
+        Button(action:showFilters) {
             HStack(spacing:6) {
                 Image(systemName:"line.3.horizontal.decrease").font(.system(size:19,weight:.medium))
-                if !m.narrow && !m.compact {
-                    Text("筛选与排序 · \(hub.query.order.title)").font(.subheadline.weight(.medium))
+                if !nav.search && !m.narrow && !m.compact {
+                    Text(deckText("筛选与排序 · \(hub.query.order.title)", "Filter & Sort · \(hub.query.order.title)")).font(.subheadline.weight(.medium))
                 }
             }
             .padding(.horizontal,m.narrow || m.compact ? 0 : 13)
             .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
-            .foregroundStyle(hub.query.hasFilters ? DeckInk.active : Color.white)
+            .foregroundStyle(hub.query.hasFilters ? DeckInk.active : DeckInk.shell)
             .background(.white.opacity(hub.query.hasFilters ? 0.15 : 0.065),in:Capsule())
             .overlay(alignment:.topTrailing) {
                 if hub.query.hasFilters { Circle().fill(DeckInk.active).frame(width:9,height:9).padding(2) }
             }
         }
         .buttonStyle(DeckPress())
-        .bcdFocusable("library.filter",cornerRadius:22) { filtering=true }
-        .accessibilityLabel("筛选与排序")
-        .accessibilityValue(Text(verbatim:(hub.query.hasFilters ? "已筛选，" : "")+hub.query.order.title))
+        .bcdFocusable("library.filter",cornerRadius:22,action:showFilters)
+        .accessibilityLabel(deckText("筛选与排序", "Filter & Sort"))
+        .accessibilityValue(Text(verbatim:hub.query.installedOnly
+            ? deckText("仅看已安装，按\(hub.query.order.title)排序", "Installed only, sorted by \(hub.query.order.title)")
+            : (hub.query.hasFilters ? deckText("已筛选，", "Filtered, ") : "")+hub.query.order.title))
     }
     private struct Command:Identifiable {
         let id:String
@@ -273,18 +289,18 @@ struct DeckLibrary: View {
     // including the normal confirmation before removing a collection.
     private var commands:[Command] {
         var items:[Command]=[
-            .init("import","导入本地游戏","folder.badge.plus") {store.actions?.addGameFromFiles()},
-            .init("refresh","刷新游戏库","arrow.clockwise") {store.actions?.refreshLibrary()},
-            .init("accounts","管理商店账号","person.crop.circle") {nav.open(.accounts)}
+            .init("import",deckText("导入本地游戏", "Import Local Game"),"folder.badge.plus") {store.actions?.addGameFromFiles()},
+            .init("refresh",deckText("刷新游戏库", "Refresh Library"),"arrow.clockwise") {store.actions?.refreshLibrary()},
+            .init("accounts",deckText("管理商店账号", "Manage Store Accounts"),"person.crop.circle") {nav.open(.accounts)}
         ]
         if !list && !largeRows {
-            items.append(.init("size",roomy ? "紧凑封面" : "放大封面","arrow.up.left.and.arrow.down.right") {roomy.toggle()})
+            items.append(.init("size",roomy ? deckText("紧凑封面", "Smaller Covers") : deckText("放大封面", "Larger Covers"),"arrow.up.left.and.arrow.down.right") {roomy.toggle()})
         }
         return items
     }
     private var extras:[Command] {
         var items:[Command]=[]
-        if workshopAvailable {items.append(.init("workshop","Steam 创意工坊","hammer") {workshop = .area})}
+        if workshopAvailable {items.append(.init("workshop",deckText("Steam 创意工坊", "Steam Workshop"),"hammer") {workshop = .area})}
         if BCDLauncherModel.shared.available {
             for app in BCDLauncherSpec.shown {
                 items.append(.init("launcher."+app.id,app.title,"macwindow") {launcher=app})
@@ -294,20 +310,20 @@ struct DeckLibrary: View {
     }
     private var organization:[Command] {
         var items:[Command]=[]
-        items.append(.init("new","新建合集","rectangle.stack.badge.plus") {
+        items.append(.init("new",deckText("新建合集", "New Collection"),"rectangle.stack.badge.plus") {
             renaming=nil
             previousLastFolder=hub.collections.folders.last?.id
             editingCollection=true
         })
         if let collection {
-            items.append(.init("rename","重命名合集","pencil") {
+            items.append(.init("rename",deckText("重命名合集", "Rename Collection"),"pencil") {
                 renaming=collection
                 editingCollection=true
             })
-            items.append(.init("remove","移除合集","trash") {
-                menu?.confirm(.init(title:"移除合集「\(collection.name)」？",message:"游戏和存档都会保留。",
-                                    confirm:"移除合集",destructive:true,defaultCancel:true)) {
-                    hub.changeCollections { $0.remove(collection.id) }
+            items.append(.init("remove",deckText("移除合集", "Remove Collection"),"trash") {
+                menu?.confirm(.init(title:deckText("移除合集「\(collection.name)」？", "Remove “\(collection.name)”?"),message:deckText("游戏和存档都会保留。", "Your games and saves will be kept."),
+                                    confirm:deckText("移除合集", "Remove Collection"),destructive:true,defaultCancel:true)) {
+                    hub.changeCollections(expecting: collection) { $0.remove(collection.id) }
                 }
             })
         }
@@ -318,19 +334,19 @@ struct DeckLibrary: View {
             let run={pendingMenu=command.perform;showingTools=false}
             Button(role:command.role,action:run) { Label(command.title,systemImage:command.icon) }
                 .deckFocus("deck.tools."+command.id,action:run)
-                .accessibilityLabel(Text(verbatim:command.id=="launcher.battlenet" ? "暴雪战网" : command.title))
+                .accessibilityLabel(Text(verbatim:command.id=="launcher.battlenet" ? deckText("暴雪战网", "Battle.net") : command.title))
         }
     }
     private var menuSheet: some View {
         let library=commands, folders=organization, more=extras
-        return DeckMenuSheet(title:"游戏库工具",prefix:"deck.tools.",order:(library+folders+more).map(\.id),done:"取消") {
+        return DeckMenuSheet(title:deckText("游戏库工具", "Library Tools"),prefix:"deck.tools.",order:(library+folders+more).map(\.id),done:deckText("取消", "Cancel")) {
             DeckSheetGroup { commandRows(library) }
-            DeckSheetGroup(title:"合集") { commandRows(folders) }
-            if !more.isEmpty { DeckSheetGroup(title:"扩展") { commandRows(more) } }
+            DeckSheetGroup(title:deckText("合集", "Collections")) { commandRows(folders) }
+            if !more.isEmpty { DeckSheetGroup(title:deckText("扩展", "More")) { commandRows(more) } }
         }
     }
     private var tools: some View {
-        DeckIcon(symbol:"ellipsis",label:"游戏库工具",size:44,outlined:true) { showingTools=true }
+        DeckIcon(symbol:"ellipsis",label:deckText("游戏库工具", "Library Tools"),size:44,outlined:true) { showingTools=true }
             .bcdFocusable("library.tools",cornerRadius:22) { showingTools=true }
     }
     private var filters: some View {
@@ -357,19 +373,25 @@ struct DeckLibrary: View {
         .onChange(of:hub.query.scopeKey) { _,key in
             scopePosition.scrollTo(id:key,anchor:.center)
         }
-        .onChange(of:focus.focused){ _,id in
-            guard let id,id.hasPrefix("library.scope."),focus.controllerActive else {return}
-            withAnimation(reduce ? nil : DeckInk.quick) {scopePosition.scrollTo(id:id,anchor:.center)}
+        .onChange(of:focus.focused, initial:true) { _,id in
+            guard let id, id.hasPrefix("library.scope."), focus.controllerActive else { return }
+            // During a quick repeat a previous centering animation can still
+            // be running. Anchor the ends to the rail, including their inset.
+            let controls = focus.visibleControls("library.scope.")
+            if id == controls.first {
+                scopePosition.scrollTo(edge: .leading)
+            } else if id == controls.last {
+                scopePosition.scrollTo(edge: .trailing)
+            } else {
+                withAnimation(reduce ? nil : .easeOut(duration: 0.14)) {
+                    scopePosition.scrollTo(id: id, anchor: .center)
+                }
+            }
         }
     }
     private func chip(_ title:String, selected:Bool,id:String,action:@escaping ()->Void) -> some View {
         Button(action:action) {
-            Text(verbatim:title).font(.subheadline.weight(selected ? .bold : .medium)).lineLimit(1)
-                .foregroundStyle(selected ? DeckInk.base : Color.white.opacity(0.86))
-                .padding(.horizontal,m.compact ? 11 : 15)
-                .padding(.vertical,m.accessibility ? 5 : 0).frame(minHeight:36)
-                .background(selected ? Color.white : .white.opacity(0.084),in:Capsule())
-                .frame(minHeight:44).contentShape(Rectangle())
+            DeckFilterLabel(title: title, selected: selected, inset: m.compact ? 11 : 15)
         }.buttonStyle(DeckPress()).bcdFocusable("library.scope."+id,cornerRadius:19,action:action)
         .id("library.scope."+id)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
@@ -383,20 +405,20 @@ struct DeckLibrary: View {
             Button(action:removeSource) {
                 Label(store.title,systemImage:"xmark.circle").frame(minHeight:44)
             }
-            .accessibilityLabel("取消来源筛选，\(store.title)")
+            .accessibilityLabel(deckText("取消来源筛选，\(store.title)", "Clear source filter, \(store.title)"))
             .bcdFocusable("library.source",action:removeSource)
         }
         if hub.showsSteamNotices {
             if let steam=store.accounts.first(where:{$0.store == .steam && $0.available}),steam.name==nil {
-                DeckAction(name:"登录 Steam",symbol:"person.crop.circle",small:true){ store.actions?.signIn(.steam) }
+                DeckAction(name:deckText("登录 Steam", "Sign In to Steam"),symbol:"person.crop.circle",small:true){ store.actions?.signIn(.steam) }
                     .bcdFocusable("library.signin"){ store.actions?.signIn(.steam) }
             }
             ForEach(hub.conflictNotices,id:\.self) { id in
                 if let item=hub.item(id) {
                     let activate=gameAction(id)
                     Button(action:activate) {
-                        Label("\(item.game.title) 的本地存档和 Steam 云存档不同，点此检查",systemImage:"exclamationmark.icloud")
-                            .foregroundStyle(.orange).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
+                        Label(deckText("\(item.game.title) 的本地存档和 Steam 云存档不同，点此检查", "Local and Steam Cloud saves for \(item.game.title) differ. Tap to review."),systemImage:"exclamationmark.icloud")
+                            .foregroundStyle(DeckInk.warning).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
                     }.bcdFocusable("library.conflict."+id,action:activate)
                 }
             }
@@ -407,22 +429,37 @@ struct DeckLibrary: View {
         if focus.focused=="library.source" { focus.focused=nav.search ? "library.search" : "library.filter" }
     }
     private var blank: some View {
-        VStack(spacing:18) {
-            if hub.query.scope == .nativeMac && hub.query.text.isEmpty && !hub.query.hasFilters {
-                DeckBlank(title:Self.macEmpty,note:"登录商店账号后，下拉刷新游戏库以更新平台信息。",symbol:"desktopcomputer")
+        // On a short search viewport, keep the recovery button above the tab bar.
+        let compact = nav.search && m.height < 500
+        return VStack(spacing:compact ? 10 : 18) {
+            if hub.query.installedOnly {
+                DeckBlank(title:deckText("没有匹配的已安装游戏", "No matching installed games"),
+                          note:deckText("关闭后会保留搜索词和其他筛选条件。", "Your search and other filters will stay in place."),
+                          symbol:"line.3.horizontal.decrease",compact:compact)
+            } else if hub.query.scope == .nativeMac && hub.query.text.isEmpty && !hub.query.hasFilters {
+                DeckBlank(title:Self.macEmpty,note:deckText("登录商店账号后，下拉刷新游戏库以更新平台信息。", "Sign in to your store account, then pull down to refresh platform information."),
+                          symbol:"desktopcomputer",compact:compact)
             } else {
-                DeckBlank(title:hub.query.text.isEmpty ? "这里还没有游戏" : "没有匹配的游戏",
-                          note:collection == nil ? "可以切换筛选条件，或刷新已连接的商店。" : "长按游戏封面，在菜单里选择「管理合集」。",
-                          symbol:"rectangle.stack")
+                DeckBlank(title:hub.query.text.isEmpty ? deckText("这里还没有游戏", "No games yet") : deckText("没有匹配的游戏", "No matching games"),
+                          note:collection == nil ? deckText("可以切换筛选条件，或刷新已连接的商店。", "Change your filters or refresh connected stores.") : deckText("长按游戏封面，在菜单里选择「管理合集」。", "Press and hold a game cover and choose Manage Collections."),
+                          symbol:"rectangle.stack",compact:compact)
             }
             if hub.query.isRestricted {
-                DeckAction(name:"查看全部游戏",symbol:"books.vertical",tone:.subdued) { nav.library(hub) }
-                    .bcdFocusable("library.empty") { nav.library(hub) }
+                let installedOnly = hub.query.installedOnly
+                // The same control can stay mounted while the filter changes.
+                let clear = {
+                    guard hub.results.isEmpty else { return }
+                    if hub.query.installedOnly { hub.query.installedOnly = false }
+                    else { nav.library(hub) }
+                }
+                DeckAction(name:installedOnly ? deckText("取消「仅看已安装」", "Turn Off Installed Only") : deckText("查看全部游戏", "See All Games"),
+                           symbol:installedOnly ? "xmark.circle" : "books.vertical",tone:.subdued,action:clear)
+                    .bcdFocusable("library.empty",action:clear)
             } else {
-                DeckAction(name:"导入本地游戏",symbol:"folder.badge.plus") { store.actions?.addGameFromFiles() }
+                DeckAction(name:deckText("导入本地游戏", "Import Local Game"),symbol:"folder.badge.plus") { store.actions?.addGameFromFiles() }
                     .bcdFocusable("library.empty") { store.actions?.addGameFromFiles() }
             }
-        }.padding(.vertical,42)
+        }.padding(.vertical,compact ? 4 : 42)
     }
 }
 
@@ -439,7 +476,7 @@ private struct DeckLauncherSheet: View {
     }
 
     var body:some View {
-        DeckMenuSheet(title:"游戏启动器",prefix:BCDLauncherPanel.prefix,order:order) {
+        DeckMenuSheet(title:deckText("游戏启动器", "Launchers"),prefix:BCDLauncherPanel.prefix,order:order) {
             BCDLauncherPanel(spec:spec,model:model)
                 .frame(maxWidth:.infinity)
         }

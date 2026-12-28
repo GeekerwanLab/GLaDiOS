@@ -23,7 +23,7 @@ final class DeckToolStage {
         try request.revalidate()
         let bytes = try Data(contentsOf: binary)
         guard (256...512_000).contains(bytes.count), bytes.starts(with: [77,90]) else {
-            throw DeckFileError.message("临时程序组件缺失。请重新安装完整版 GLaDiOS。")
+            throw DeckFileError.message(deckText("临时程序组件缺失。请重新安装完整版 GLaDiOS。", "The temporary program component is missing. Reinstall the full version of GLaDiOS."))
         }
         let name = "GLaDiOS-" + request.id.uuidString
         let base = Darwin.open(drive.path, DeckFileRoot.directoryFlags)
@@ -107,7 +107,7 @@ final class DeckToolStage {
 
     func summary(quit: Bool) -> String {
         let status = result()
-        let requested = "已要求结束临时程序。请检查安装是否完成。"
+        let requested = deckText("已要求结束临时程序。请检查安装是否完成。", "Requested termination of the temporary program. Check whether installation finished.")
         let prefix: String
         if let status, status.finished {
             prefix = status.message
@@ -116,8 +116,8 @@ final class DeckToolStage {
         } else if quit {
             prefix = requested
         } else {
-            prefix = "临时程序未返回退出码。请检查安装文件、运行库和剩余空间。"
+            prefix = deckText("临时程序未返回退出码。请检查安装文件、运行库和剩余空间。", "The temporary program didn’t return an exit code. Check installation files, runtimes and free space.")
         }
-        return prefix + "\n游戏入口已保留。请完全退出并重新打开 GLaDiOS，再启动游戏。"
+        return prefix + deckText("\n游戏入口已保留。请完全退出并重新打开 GLaDiOS，再启动游戏。", "\nYour game entry was kept. Close GLaDiOS in the app switcher and reopen it before playing.")
     }
 }

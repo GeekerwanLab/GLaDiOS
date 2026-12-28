@@ -11,7 +11,20 @@ struct CopySegment: Encodable {
     let length: Int
 }
 
+let interfaceOnly = CommandLine.arguments.dropFirst().first == "--interface"
+
+struct StoredCopy: Encodable {
+    let offset: Int
+    let end: Int
+    let value: Int
+    let name: String
+    let type: String?
+}
+
 struct CopyLine: Encodable {
+    let stored: StoredCopy?
+    let pair: Int?
+    let argument: Int?
     let file: String
     let line: Int
     let offset: Int
@@ -59,7 +72,37 @@ final class CopyVisitor: SyntaxVisitor {
             }
             parts.append(last)
         }
-        if !parts.contains(where:{ !$0.isEmpty }) || parts.count != args.count+1 { return .visitChildren }
+        // An empty literal is meaningful to the bilingual checks. It must
+        // not make one half of a deckText pair disappear from the scan.
+        if parts.count != args.count + 1 { return .visitChildren }
+        if interfaceOnly {
+            // The Dock uses compact numeric dates in Chinese and abbreviated
+            // month names in English. Some alerts contain only title marks.
+            let month = file == "BCDDock.swift" && parts.count == 1
+                && parts[0].range(of: #"^[0-9]{4}\.[0-9]{2}$"#, options: .regularExpression) != nil
+            if !month && !parts.contains(where: { $0.contains(where: { $0 >= "一" && $0 <= "鿿" || "，。：！？；、（）「」《》".contains($0) }) }) {
+                return .visitChildren
+            }
+        }
+        var stored: StoredCopy?
+        if interfaceOnly {
+            var ancestor = node.parent
+            while let current = ancestor {
+                if current.is(FunctionDeclSyntax.self) || current.is(AccessorBlockSyntax.self) { break }
+                if let binding = current.as(PatternBindingSyntax.self),
+                   let decl = current.parent?.parent?.as(VariableDeclSyntax.self),
+                   decl.modifiers.contains(where: { $0.name.text == "static" }),
+                   decl.bindingSpecifier.text == "let", let value = binding.initializer?.value {
+                    stored = StoredCopy(offset: decl.bindingSpecifier.positionAfterSkippingLeadingTrivia.utf8Offset,
+                                        end: value.endPositionBeforeTrailingTrivia.utf8Offset,
+                                        value: value.positionAfterSkippingLeadingTrivia.utf8Offset,
+                                        name: binding.pattern.trimmedDescription,
+                                        type: binding.typeAnnotation?.type.trimmedDescription)
+                    break
+                }
+                ancestor = current.parent
+            }
+        }
         var parent=node.parent, label="", call="", context=""
         for _ in 0..<12 {
             guard let p=parent else { break }
@@ -80,8 +123,15 @@ final class CopyVisitor: SyntaxVisitor {
             if p.is(CodeBlockItemListSyntax.self) && !call.isEmpty { break }
             parent=p.parent
         }
+        var pair: Int?, argument: Int?
+        if let expression = node.parent?.as(LabeledExprSyntax.self),
+           let invocation = expression.parent?.parent?.as(FunctionCallExprSyntax.self),
+           invocation.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "deckText" {
+            pair = invocation.positionAfterSkippingLeadingTrivia.utf8Offset
+            argument = invocation.arguments.first?.id == expression.id ? 0 : 1
+        }
         let pos=node.positionAfterSkippingLeadingTrivia
-        rows.append(CopyLine(file:file,line:lookup.location(for:pos).line,offset:pos.utf8Offset,
+        rows.append(CopyLine(stored:stored,pair:pair,argument:argument,file:file,line:lookup.location(for:pos).line,offset:pos.utf8Offset,
                              length:node.endPositionBeforeTrailingTrivia.utf8Offset-pos.utf8Offset,
                              call:call,label:label,context:context,
                              parts:parts,arguments:args,literal:node.trimmedDescription,segments:segments))
@@ -91,7 +141,7 @@ final class CopyVisitor: SyntaxVisitor {
 
 let encoder=JSONEncoder()
 encoder.outputFormatting = [.withoutEscapingSlashes]
-for directory in CommandLine.arguments.dropFirst(productOnly ? 2 : 1) {
+for directory in CommandLine.arguments.dropFirst((productOnly || interfaceOnly) ? 2 : 1) {
     let base = URL(fileURLWithPath:directory,isDirectory:true).standardizedFileURL
     let names = FileManager.default.enumerator(atPath:base.path)!.compactMap { $0 as? String }
         .filter { $0.hasSuffix(".swift") && (!productOnly || !$0.hasSuffix(".generated.swift")) }.sorted()

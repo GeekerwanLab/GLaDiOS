@@ -6,6 +6,7 @@
 import argparse
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
 import plistlib
 import subprocess
@@ -88,6 +89,12 @@ def main():
                      *(root / f"Item{i:05}.dat" for i in range(4095))]:
             file.touch(exist_ok=False)
             cleanup.callback(file.unlink)
+        # Keep these in the existing 4,097 entries and make the metadata
+        # unambiguous even on a filesystem with coarse timestamps.
+        (root / "Item00011.dat").write_bytes(b"large")
+        (root / "Item00012.dat").write_bytes(b"s")
+        later = (root / "Item00012.dat").stat().st_mtime + 60
+        os.utime(root / "Item00013.dat", (later, later))
         subprocess.run(["xcodebuild", "-project", path, "-scheme", path.stem, "-jobs", "1",
                         "-destination", "platform=iOS Simulator,id=" + args.device, "-derivedDataPath", out / "Build",
                         "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never", "test"],

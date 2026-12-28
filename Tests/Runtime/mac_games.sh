@@ -4,7 +4,7 @@ set -euo pipefail
 app=$1
 out=$2
 mkdir -p "$out"
-xcrun swiftc -parse-as-library -swift-version 5 \
+xcrun swiftc Core/DeckLanguage.swift -parse-as-library -swift-version 5 \
     "$app"/BCDContent/BCDContent{Plan,Codec,Journal,Fetch,Engine,Queue,Secrets}.swift \
     "$app"/BCDGOG/BCDGOG{Auth,Catalog}.swift "$app"/BCDEpic/BCDEpic{Log,Auth,Session,Catalog}.swift \
     Tests/Runtime/StoreMacLibrary.swift -o "$out/stores"
@@ -28,7 +28,7 @@ xcrun swiftc -parse-as-library -swift-version 5 \
             /^struct BCDGameQuestion:/,/^}/p' "$app/BCDGamePage.swift"
     sed -n '/^extension DeckMacPorts {/,/^    @MainActor static func details(/p
             /^    @MainActor static func details(/,/^    }/ { /^    @MainActor static func details(/!p; }
-            /^    private static let signIn = /p' App/Integration/DeckMacPort.swift
+            /^    private static var signIn: String /p' App/Integration/DeckMacPort.swift
     echo '}'
 } >"$out/SteamFiles.swift"
 xcrun clang -fobjc-arc -DIDECK_RELEASE=1 -c Runtime/MacLab/DeckSteamPacks.m -o "$out/packs.o"
@@ -38,7 +38,7 @@ xcrun clang -fobjc-arc -DIDECK_RELEASE=1 -IRuntime/MacLab -framework Foundation 
 xcrun clang -fobjc-arc -IRuntime/MacLab -framework Foundation -framework Security \
     Runtime/MacLab/DeckPacks.m Tests/Runtime/MacPackRollback.m -o "$out/pack-rollback"
 "$out/pack-rollback"
-xcrun swiftc -O -whole-module-optimization -parse-as-library Core/DeckMac{Game,Bundle,JIT,Packs}.swift Core/DeckSteamRecovery.swift App/Integration/DeckMac{Catalog,Port,Files,Storage,Stream,Trial,Probe}.swift \
+xcrun swiftc Core/DeckLanguage.swift -O -whole-module-optimization -parse-as-library Core/DeckMac{Game,Bundle,JIT,Packs}.swift Core/DeckSteamRecovery.swift App/Integration/DeckMac{Catalog,Port,Files,Storage,Stream,Trial,Probe}.swift \
     "$app"/SwiftSteam/{Library/SteamAppInfo,Install/AppManifestWriter}.swift "$app/SteamKeyValues.swift" \
     "$app"/SwiftSteam/{Core/SteamError,Content/DepotManifest}.swift \
     "$out/SteamFiles.swift" "$out/packs.o" Tests/Runtime/SteamMac{,Files,Library,JIT,Packs,Trial,Probe}.swift \
@@ -59,7 +59,14 @@ xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 "$out/main.c" -o "$out/mo
 xcrun --sdk macosx clang -arch x86_64 -mmacosx-version-min=13 "$out/main.c" -o "$out/intel"
 xcrun --sdk macosx clang -arch x86_64 -mmacosx-version-min=10.13 "$out/main.c" -o "$out/legacy-intel"
 printf '#!/bin/sh\nexit 0\n' >"$out/launcher-script"
-"$out/check" "$out"
+# The suite creates additional games and caches next to the app fixture.
+for language in en zh-Hans; do
+    echo "Testing Mac game messages in $language"
+    fixtures="$out/fixtures-$language"
+    mkdir "$fixtures"
+    cp -R "$bundle" "$out"/{mobile,intel,legacy-intel,launcher-script} "$fixtures/"
+    "$out/check" "$fixtures" -GLaDiOS.interfaceLanguage "$language"
+done
 python3 -B Tools/Diagnostics/mac_game.py "$bundle" >"$out/report.json"
 python3 -B - "$out/report.json" <<'PY'
 import json
