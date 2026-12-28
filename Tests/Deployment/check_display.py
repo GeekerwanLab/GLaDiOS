@@ -26,6 +26,10 @@ def main():
         end=source.index("    static func eta(",start)
         part=root/"Format.swift"
         part.write_text("import Foundation\n"+source[start:end]+"\n}\n")
+        page=(b/"BCDGamePage.swift").read_text()
+        start=page.index("struct BCDGameQuestion: ")
+        question=root/"Question.swift"
+        question.write_text("import Foundation\n"+page[start:page.index("\n}",start)+2])
         hub=(b/"BCDControllerHub.swift").read_text()
         start=hub.index("enum BCDPadControl: ")
         end=hub.index("// MARK: - Input from GameController",start)
@@ -41,7 +45,7 @@ def main():
         binary=root/"Check"
         subprocess.run(["xcrun","swiftc","-swift-version","5","-parse-as-library",
             *(b/("BCD"+file+".swift") for file in ("ReadinessCore","GraphicsScan","ThemeCore","BackgroundCPU","PadAuto")),
-            part,controls,words,ROOT/"Runtime/Base/LocalChinese/ChineseInterface.swift",
+            b/"BCDWorkshop.swift",question,part,controls,words,ROOT/"Runtime/Base/LocalChinese/ChineseInterface.swift",
             ROOT/"Tests/Runtime/DisplayChecks.swift","-o",binary],check=True)
         for zone in ("Asia/Shanghai","America/Los_Angeles","Pacific/Auckland"):
             subprocess.run([binary,b/"BCDThemes.json"],env=dict(os.environ,TZ=zone),check=True)
