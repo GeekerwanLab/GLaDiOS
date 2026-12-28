@@ -29,6 +29,44 @@ static const char *AKGuestBundlePath(void) { return bundle; }
 #define TickCount GuestTickCount
 #import "DeckDesktopImports.inc"
 
+#import "DeckTextInput.inc"
+
+@interface FixtureClient : NSObject <DeckMarkedTextClient> @end
+@implementation FixtureClient
+- (NSArray<NSString *> *)validAttributesForMarkedText { return @[@"NSGlyphInfo"]; }
+@end
+
+static void input(void) {
+    assert(!NSTextInputContext.currentInputContext);
+    assert(![[NSTextInputContext alloc] initWithClient:nil]);
+    NSTextInputContext *context;
+    @autoreleasepool {
+        FixtureClient *client = [FixtureClient new];
+        context = [[NSTextInputContext alloc] initWithClient:client];
+        assert(context.client == client && context.acceptsGlyphInfo);
+        [context activate];
+        assert(NSTextInputContext.currentInputContext == context);
+        assert(![context handleEvent:[NSObject new]]);
+        [context discardMarkedText];
+        [context invalidateCharacterCoordinates];
+        NSMutableArray *locales = [NSMutableArray arrayWithObject:@"en"];
+        context.allowedInputSourceLocales = locales;
+        [locales removeAllObjects];
+        assert([context.allowedInputSourceLocales isEqual:@[@"en"]]);
+        context.selectedKeyboardInputSource = @"unsupported";
+        assert(!context.selectedKeyboardInputSource && !context.keyboardInputSources.count);
+        NSTextInputContext *next = [[NSTextInputContext alloc] initWithClient:client];
+        [next activate];
+        [context deactivate];
+        assert(NSTextInputContext.currentInputContext == next);
+        [next deactivate];
+        assert(!NSTextInputContext.currentInputContext);
+        [context activate];
+        assert(context.client == client);
+    }
+    assert(!context.client && !NSTextInputContext.currentInputContext);
+}
+
 static void names(void) {
 #define CHECK_NAME(symbol) assert([symbol isEqual:@#symbol])
     CHECK_NAME(NSApplicationWillTerminateNotification);
@@ -88,6 +126,7 @@ static void display(void) {
 int main(void) {
     @autoreleasepool {
         names();
+        input();
         display();
         uint64_t start = NSProcessInfo.processInfo.systemUptime * 60.0;
         uint32_t ticks = TickCount();
@@ -104,6 +143,6 @@ int main(void) {
             [dialog dismiss:nil];
         }
         assert(!dialog.parentWindow);
-        puts("PASS: desktop data imports, virtual window bounds, display refusal, ticks and dialog lifetime");
+        puts("PASS: desktop data imports, virtual window bounds, display refusal, ticks, text input and dialog lifetime");
     }
 }

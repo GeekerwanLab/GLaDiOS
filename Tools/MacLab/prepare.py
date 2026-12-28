@@ -346,6 +346,7 @@ def configure_bg3(source: Path) -> None:
            "                if (trace_guest || i < 4 || !(i % 4096) || i + 1 == guest.image.initializer_count)\n    " + anchor)
     kit = source / "translation/AppKit"
     shutil.copy(LAB / "Adapters/DeckDesktopImports.inc", kit)
+    shutil.copy(LAB / "Adapters/DeckTextInput.inc", kit)
     bg3_metal(kit.parent / "Metal")
     hardware = kit.parent / "CoreAudio/Hardware.m"
     shutil.copy(LAB / "Adapters/DeckAudioRoute.inc", hardware.parent)
