@@ -9,6 +9,26 @@ private extension BCDDownload {
 
 private extension Array where Element == BCDDownload {
     var rate: Double { reduce(0) { $0 + $1.activeRate } }
+
+    // Use the same snapshot and state precedence as the row buttons. Progress
+    // may include local verification, and zero speed does not imply a pause.
+    var queueSummary: String? {
+        guard count > 1 else { return nil }
+        var failed = 0, paused = 0
+        for job in self {
+            switch BCDDownloadButton(paused: job.paused, failed: job.failed != nil) {
+            case .tryAgain: failed += 1
+            case .resume: paused += 1
+            case .pause: break
+            }
+        }
+        switch (failed, paused) {
+        case (0, 0): return nil
+        case (0, _): return deckText("\(paused) 项已暂停", "\(paused) paused")
+        case (_, 0): return deckText("\(failed) 项失败", "\(failed) failed")
+        default: return deckText("\(failed) 项失败 · \(paused) 项已暂停", "\(failed) failed · \(paused) paused")
+        }
+    }
 }
 
 struct DeckDownloadShortcut: View {
@@ -47,11 +67,10 @@ struct DeckTransfers: View {
             ScrollView {
                 VStack(alignment:.leading,spacing:m.compact ? 13 : 22) {
                     HStack(spacing:10) {
-                        Text(deckText("下载", "Downloads")).font(.title.bold())
-                        if !store.downloads.isEmpty {
-                            Text("\(store.downloads.count)").font(.headline.monospacedDigit()).foregroundStyle(DeckInk.muted)
-                        }
-                        Spacer()
+                        heading
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(.isHeader)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         DeckIcon(symbol:"internaldrive",label:deckText("存储空间", "Storage"),size:44,outlined:true) { nav.open(.storage) }
                             .bcdFocusable("downloads.storage") { nav.open(.storage) }.id("downloads.storage")
                     }
@@ -98,6 +117,25 @@ struct DeckTransfers: View {
             meter.push(jobs.rate,at:Int(ProcessInfo.processInfo.systemUptime))
         }
     }
+
+    @ViewBuilder private var heading: some View {
+        let title = HStack(spacing: 10) {
+            Text(verbatim: deckText("下载", "Downloads")).font(.title.bold())
+            if !store.downloads.isEmpty {
+                Text("\(store.downloads.count)").font(.headline.monospacedDigit()).foregroundStyle(DeckInk.muted)
+            }
+        }
+        if let summary = store.downloads.queueSummary {
+            let detail = Text(verbatim: summary).font(.subheadline.monospacedDigit()).foregroundStyle(DeckInk.muted)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) { title; detail }
+                VStack(alignment: .leading, spacing: 2) { title; detail }
+            }
+        } else {
+            title
+        }
+    }
+
     private var graph: some View {
         // Leave room for the first task's Pause / Resume / Retry buttons
         // on a landscape phone, including an error line after a failed job.

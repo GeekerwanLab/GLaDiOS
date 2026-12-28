@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 GeekerwanLab
 # Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
-"""Run the download confirmation handlers with a deliberately stale panel and in-memory queues."""
+"""Check download summaries and confirmation handlers against in-memory queues."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -36,6 +37,7 @@ model += block("BCDEpic/BCDEpicRules", "    static func claimedApp(", "\n    }")
 model += "}\n"
 
 view = (root / "App/Views/DeckTransfers.swift").read_text()
+model += view[view.index("private extension BCDDownload {"):view.index("struct DeckDownloadShortcut:")]
 row = view[view.index("private struct DeckTransferRow:"):]
 command = next(line for line in row.splitlines() if "private var command:" in line)
 handlers = row[row.index("    private func ask()"):]
@@ -44,5 +46,11 @@ with tempfile.TemporaryDirectory(prefix="deck-resume-") as tmp:
     tests, exe = Path(tmp) / "Actions.swift", Path(tmp) / "resume"
     tests.write_text(model + fixture + "\nextension Row {\n" + command + "\n" + handlers)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-j1", tests,
-                    root / "Core/DeckLanguage.swift", root / "App/Integration/DeckTransferQueue.swift", "-o", exe], check=True)
-    subprocess.run([exe], check=True, timeout=30)
+                    root / "Core/DeckBandwidth.swift", root / "App/Integration/DeckTransferQueue.swift",
+                    root / "Core/DeckLanguage.swift", "-o", exe], check=True)
+    for system, selected in (("en", "zh-Hans"), ("zh-Hans", "en")):
+        with tempfile.TemporaryDirectory(dir=tmp) as home:
+            env = dict(os.environ, HOME=home, CFFIXED_USER_HOME=home)
+            for expected, mode in ((system, "switch"), (selected, "reopen")):
+                subprocess.run([exe, expected, mode, "-AppleLanguages", f"({system})"],
+                               env=env, check=True, timeout=30)
