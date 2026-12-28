@@ -1037,6 +1037,7 @@ export = '            let dockTuned = exportDockLayer()'
 replace('ContentView', export, folder + export)
 import branding
 branding.integrate(read, files, replace)
+game_files.integrate_config_edits(read, replace)
 import auto_tune
 auto_tune.integrate(replace, section, read)
 emit()
