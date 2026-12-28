@@ -16,7 +16,8 @@ enum DeckMacStorage {
     }
 
     static var invalid: SteamFileError {
-        .invalid("按需安装与当前游戏版本或资源清单不匹配。请恢复已适配的公开版，或重新完整安装。")
+        .invalid(deckText("按需安装与当前游戏版本或资源清单不匹配。请恢复已适配的公开版，或重新完整安装。",
+                "The on-demand installation doesn’t match this version or manifest. Restore the supported public build or reinstall the full game."))
     }
 
     /// Only consider the normal installer's Steam directory selection.

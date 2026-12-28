@@ -40,7 +40,57 @@ enum MadeiraConfig {
         return SteamAppInfo.parse(appID: id, from: Data(text.utf8))!
     }
 
+    @MainActor static func checkCatalogLanguages() throws {
+        let fixture = #"""
+        "appinfo" {
+            "common" {
+                "name" "Original"
+                "name_localized" { "schinese" "测试游戏" "english" "English Title" }
+                "library_assets_full" {
+                    "library_capsule" {
+                        "image2x" { "schinese" "zh.jpg" "english" "../invalid" }
+                        "image" { "english" "en.jpg" }
+                    }
+                    "library_hero" { "image" { "schinese" "hero-zh.jpg" "english" "hero-en.jpg" } }
+                }
+                "header_image" { "schinese" "header.jpg" "english" "header.jpg" }
+            }
+            "config" { "installdir" "Stable Folder" }
+        }
+        """#
+        let product = SteamAppInfo.parse(appID: 456, from: Data(fixture.utf8))!
+        var item = SteamOwnedGame(product)
+        precondition(item.englishListing?.header == nil && item.libraryCapsule == "zh.jpg")
+        let defaults = UserDefaults.standard
+        let saved = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer {
+            defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+            defaults.setVolatileDomain(saved, forName: UserDefaults.argumentDomain)
+            DeckLanguage.refresh()
+        }
+        for language in DeckLanguage.allCases {
+            var values = saved
+            values[DeckLanguage.Preference.key] = language.rawValue
+            defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+            defaults.setVolatileDomain(values, forName: UserDefaults.argumentDomain)
+            DeckLanguage.refresh()
+            let zh = language == .chinese
+            precondition(item.catalogName == (zh ? "测试游戏" : "English Title"))
+            precondition(item.catalogCapsule == (zh ? "zh.jpg" : "en.jpg"))
+            precondition(item.catalogHero == (zh ? "hero-zh.jpg" : "hero-en.jpg"))
+            precondition(item.catalogHeader == "header.jpg")
+            precondition(item.name == "Original" && item.installDir == "Stable Folder")
+            let copy = try JSONDecoder().decode(SteamOwnedGame.self, from: JSONEncoder().encode(item))
+            precondition(copy.englishListing == item.englishListing)
+        }
+        item.englishListing = nil
+        let legacy = try JSONDecoder().decode(SteamOwnedGame.self, from: JSONEncoder().encode(item))
+        precondition(legacy.englishListing == nil && legacy.catalogCapsule == "zh.jpg")
+        print("PASS bilingual Steam metadata, assets, identity and legacy cache")
+    }
+
     @MainActor static func main() async throws {
+        try checkCatalogLanguages()
         let files = URL(fileURLWithPath: CommandLine.arguments[1])
         try DeckMacInstall.validate(build, at: files)
         try testTrial(in: files)

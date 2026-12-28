@@ -11,7 +11,9 @@ import zipfile
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'Tools/Build'))
+from bilingual import validate_table
 from branding import HELPERS, JIT_MESSAGES, check_assets, remaining
+from locale_resources import LANGUAGES, HELPERS_EN, PURPOSES
 
 
 def check_tunnel(info):
@@ -39,25 +41,51 @@ def check(files, get, daily):
             count+=1
             if remaining(word):
                 failures.append(name+' still uses the old brand in '+repr(word[:125]))
-            if info.get("IDeckSigningRequest") and 'GetMoreRam' in word and '付费开发者' in word:
+            if info.get("IDeckSigningRequest") and ('GetMoreRam' in word or 'paid developer account' in word):
                 failures.append(name+' still uses the obsolete signing instructions')
         stats[name]=count
     info=decode(get("Info.plist"))
     require(info.get("CFBundleDisplayName")==info.get("CFBundleName")=="GLaDiOS","Wrong application name")
     scenes=info.get("UIApplicationSceneManifest",{}).get("UISceneConfigurations",{})
     visible("scenes",(scene.get("UISceneConfigurationName") for group in scenes.values() for scene in group))
-    require(info.get("CFBundleDevelopmentRegion")=="zh-Hans"
-            and info.get("CFBundleLocalizations")==["zh-Hans"],"The host can fall back to another UI language")
-    require("en.lproj/Localizable.strings" not in files,"English fallback still present in the host")
-    usage=[v for k,v in info.items() if k.endswith('UsageDescription')]
-    require(len(usage)>=2 and all(re.search('[一-龥]',v)for v in usage),"Missing Chinese system prompt")
-    visible("privacy",usage)
-    require(get("Settings.bundle/Root.strings")==get("Settings.bundle/zh-Hans.lproj/Root.strings"),
-            "System preferences lack Chinese fallback")
+    def bilingual(metadata):
+        return (metadata.get("CFBundleDevelopmentRegion") == "en" and
+                metadata.get("CFBundleLocalizations") == list(LANGUAGES))
+
+    require(bilingual(info), "The host must support English and Simplified Chinese")
+    for table in ("Localizable.strings", "InfoPlist.strings", "Settings.bundle/Root.strings"):
+        directory = "Settings.bundle/" if table.startswith("Settings.bundle/") else ""
+        en, zh = (decode(get(directory+lang+".lproj/"+Path(table).name)) for lang in LANGUAGES)
+        try:
+            validate_table(en, zh)
+        except ValueError as reason:
+            require(False, table + ": " + str(reason))
+        if table == "Localizable.strings":
+            for month, number in (("Jan", 1), ("Sep", 9), ("Nov", 11)):
+                key = month + " 2026"
+                require(en.get(key) == key and zh.get(key) == f"2026 年 {number} 月",
+                        "Unpaired Steam client month: " + key)
+        if table == "InfoPlist.strings":
+            prompts = {k:v for k,v in info.items() if k.endswith("UsageDescription")}
+            require(prompts == PURPOSES, "Missing or unexpected purpose string")
+            for key,text in prompts.items():
+                require(en.get(key) == text and re.search("[一-鿿]", zh.get(key,"")),
+                        "Unpaired system prompt: "+key)
+    require(get("Settings.bundle/Root.strings")==get("Settings.bundle/en.lproj/Root.strings"),
+            "System preferences lack English fallback")
     for bundle,label in HELPERS.items():
-        helper=decode(get("PlugIns/"+bundle+".appex/Info.plist"))
-        require(helper.get("CFBundleDisplayName")==helper.get("CFBundleName")==label and helper.get("CFBundleExecutable")==bundle,
-                "Untranslated extension name: "+bundle)
+        base = "PlugIns/"+bundle+".appex/"
+        helper = decode(get(base+"Info.plist"))
+        if daily:
+            require(not any(key.startswith("UIRequiresFullScreen") for key in helper),
+                    "Unexpected game window setting in "+bundle)
+        require(bilingual(helper) and helper.get("CFBundleExecutable")==bundle and
+                helper.get("CFBundleDisplayName")==helper.get("CFBundleName")==HELPERS_EN[bundle],
+                "Invalid extension fallback: "+bundle)
+        for lang,title in zip(LANGUAGES,(HELPERS_EN[bundle],label)):
+            labels = decode(get(base+lang+".lproj/InfoPlist.strings"))
+            require(labels.get("CFBundleDisplayName")==labels.get("CFBundleName")==title,
+                    "Invalid extension title: "+bundle+" "+lang)
     tunnel="PlugIns/IDeckJITTunnel.appex/Info.plist"
     if tunnel in files:
         check_tunnel(decode(get(tunnel)))
@@ -101,10 +129,14 @@ def check(files, get, daily):
     for phrase in ["正在等待与 GLaDiOS 配对","GLaDiOS 配对码","请在本机「设置」中输入此配对码。",
                    "连接并开启 JIT","连接 VPN 并开启 JIT","查看配对步骤","检查 VPN 连接"]:
         require(phrase.encode() in host,"Missing in device executable: "+phrase)
+    # Swift may encode short ASCII labels in instructions. Check the longer
+    # descriptions in the executable and evaluate each compact label in
+    # DisplayChecks.swift against the same restored source.
     for phrase in ["附上最近一次游戏日志","测试本机的 Apple 插帧性能","GLaDiOS Dock 已正常退出",
                    "登录页面并非由 GLaDiOS 打开","连接 Steam 商店超时","与 Steam 商店的连接中断",
-                   "使用 OpenGL 的游戏","若使用 OpenGL 的游戏","Lossless Scaling 帧生成","2026.01",
-                   "通过「文件」导入或分享 GLaDiOS 配色方案","将切换到经典紫","配置已购买的 Lossless Scaling",
+                   "使用 OpenGL 的游戏","若使用 OpenGL 的游戏","Lossless Scaling 帧生成",
+                   "2026 年 1 月版通过了较长时间","2026 年 9 月版适合需要新版","2026 年 11 月版提供额外的",
+                   "通过「文件」导入或分享 GLaDiOS 配色方案","将恢复 GLaDiOS 默认配色","配置已购买的 Lossless Scaling",
                    "推荐先试 MetalFX 2×。","Lossless Scaling · 需单独购买",
                    "查看已打开的窗口并切换到前台","暂未找到适用的修复","导入原版 ZIP",
                    "手动修改配置后会暂停自动同步","无法确认当前分辨率，已保留配置",
@@ -115,25 +147,23 @@ def check(files, get, daily):
                    "已开启自动调优","截图保存失败","游戏已请求手柄","无法验证模组记录","达到 Steam 订阅数量上限",
                    "当前网络无法解析商店地址","GLaDiOS 由 GeekerwanLab 独立维护","Includes work from BCD by thebcd69"]:
         require(phrase.encode() in host,"Missing host text: "+phrase)
-    for phrase in ["Waiting to pair with GLaDiOS","Your GLaDiOS pairing code:","is your GLaDiOS pairing code",
-                   "Test Apple frame interpolation on this device","Finds out what iOS's frame interpolation does",
-                   "It goes with every bug report, cleaned on this device first",
-                   "The log goes too, with user names","Turning it on adds this device to your Steam",
-                   "What Windows has open: bring one to the front","no known fix fits this failure",
-                   "What happened to ","The next start runs the same settings once more",
-                   "Custom Layout 1","Jan 2026","OpenGL games","Games without a list of their own",
-                   "A game that draws with OpenGL","For frame generation with your own copy",
-                   "The purchase is checked again","BCD asks Steam whether","BCD Dock ended without errors.",
-                   "On: when this game has not asked for a controller","This game is not asking for a controller: yours",
-                   "Left stick   x %+.2f","Right stick  x %+.2f","Triggers     L %.2f",
-                   "The purchase is checked again once a week",
-                   "The picture could not be saved.","This ZIP contains duplicate paths.",
-                   "replaced without a backup. Verify game files in Steam first."]:
-        require(phrase.encode() not in host,"Untranslated host copy: "+phrase)
+    for phrase in ["GLaDiOS.interfaceLanguage", "GLaDiOS.interfaceLanguageChanged",
+                   "January 2026: the client", "September 2026: for games", "November 2026: Valve's current client",
+                   "Your GLaDiOS pairing code:", "Connect & Enable JIT", "Connect VPN & Enable JIT",
+                   "View Pairing Steps", "Check VPN Connection", "Memory & Performance",
+                   "Graphics & Display", "Stores & Accounts", "Advanced Settings",
+                   "Test Apple frame interpolation on this device", "Left stick   X %+.2f",
+                   "Right stick  X %+.2f", "Triggers     L %.2f", "Follow the device"]:
+        require(phrase.encode() in host, "Missing English host text: "+phrase)
     framework=get("Frameworks/BCDChinese.framework/BCDChinese")
+    require(b"GLaDiOS.interfaceLanguage" in framework and b"GLaDiOS.interfaceLanguageChanged" in framework,
+            "Launch framework does not follow manual language changes")
     for phrase in ["重开 BCD","关闭 BCD","Reopen BCD","BCD 下次将跳过","Swipe BCD","BCD 已自带"]:
         require(phrase.encode() not in framework,"Old startup message: "+phrase)
     if daily:
+        window_keys = {key for key in info if key.startswith("UIRequiresFullScreen")}
+        require(window_keys == {"UIRequiresFullScreen~ipad"} and info["UIRequiresFullScreen~ipad"] is True,
+                "Game orientation compatibility must be scoped to iPad")
         require(b'BCDLogo' not in host and b'iDeckLogo' not in host, "Former mark reference in UI")
         require(b'Includes work from BCD by thebcd69 (https://github.com/thebcd69/bcd-games)' in host,
                 "Required attribution missing")

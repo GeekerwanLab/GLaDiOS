@@ -37,7 +37,7 @@ end = partner.index("    /// Only inspect Steam's public Windows handoff")
 (out / "Partner.swift").write_text(partner[:end] + "}\n#endif\n")
 PY
 xcrun swiftc -parse-as-library -import-objc-header "$app/../../build/madeira_cfg.h" \
-    Core/DeckTune*.swift Core/{DeckPoolLayout,DeckProductText}.swift \
+    Core/DeckTune*.swift Core/{DeckLanguage,DeckPoolLayout,DeckProductText}.swift \
     "$app"/{AutoTuneCore,AutoTuneRules.generated,AutoTuneAsk}.swift \
     "$temp"/{AutoTune,MadeiraConfig,DeckTuneLive,Partner}.swift \
     App/Integration/{DeckFEXOptions,DeckTuneEvidence,DeckTuneSteam}.swift Tests/Runtime/{TuneSession,TuneLaunch,TuneFEX}.swift -o "$temp/trial"
@@ -55,6 +55,8 @@ for unit in BCDFrameRing BCDPauseGate; do
 done
 xcrun swiftc -parse-as-library -import-objc-header "$app/BCDFrameRing.h" \
     "$temp"/{BCDFrameRing,BCDPauseGate}.o "$app/BCDSessionCore.swift" \
-    Core/DeckTune*.swift App/Integration/DeckTuneSampler.swift Tests/Runtime/TuneSampler.swift \
+    Core/DeckLanguage.swift Core/DeckTune*.swift App/Integration/DeckTuneSampler.swift Tests/Runtime/TuneSampler.swift \
     -o "$temp/sampler"
-"$temp/sampler"
+for language in en zh-Hans; do
+    "$temp/sampler" -GLaDiOS.interfaceLanguage "$language"
+done

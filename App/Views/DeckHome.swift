@@ -29,7 +29,7 @@ struct DeckHome: View {
                         DeckHero(item:current)
                             .frame(minHeight:heroHeight + m.headerHeight,alignment:.bottom)
                             .id("deck.spotlight")
-                        DeckRail(title: hub.ready.isEmpty ? "我的游戏" : "继续游玩",
+                        DeckRail(title: hub.ready.isEmpty ? deckText("我的游戏", "My Games") : deckText("继续游玩", "Continue Playing"),
                                  games:hub.carousel,selected:current.id,featured:true)
                         DeckLibraryShortcut()
                             .padding(.horizontal,m.margin).padding(.top,17).padding(.bottom,10)
@@ -38,7 +38,7 @@ struct DeckHome: View {
                                 .padding(.top,18).padding(.horizontal,m.margin)
                         }
                         if !hub.favorites.isEmpty {
-                            DeckRail(title:"收藏",games:hub.favorites,more:showsAllFavorites ? { nav.library(hub,.pinned) } : nil)
+                            DeckRail(title:deckText("收藏", "Favorites"),games:hub.favorites,more:showsAllFavorites ? { nav.library(hub,.pinned) } : nil)
                                 .padding(.top,18)
                         }
                     }
@@ -116,17 +116,17 @@ private struct DeckHero: View {
         return false
     }
     var action: String {
-        if hub.conflicts.contains(game.id) { return "检查云存档" }
-        if case .notInstalled = game.state { return "查看游戏" }
-        if game.catalogAvailability == .queued { return "查看下载" }
+        if hub.conflicts.contains(game.id) { return deckText("检查云存档", "Check Cloud Saves") }
+        if case .notInstalled = game.state { return deckText("查看游戏", "View Game") }
+        if game.catalogAvailability == .queued { return deckText("查看下载", "View Download") }
         #if !IDECK_PREVIEW
         if canPlay,let id=game.deckSteamID,
            let installed=SteamGamesModel.shared.games.first(where:{ $0.id==id }),!installed.deckMacReady,
            DeckMacPorts.installed(installed,owned:SteamOwnedLibrary.shared.game(id)) {
-            return "尝试运行"
+            return deckText("尝试运行", "Try Running")
         }
         #endif
-        return canPlay ? (game.isWindowsDesktop ? "进入桌面" : "开始游戏") : "游戏详情"
+        return canPlay ? (game.isWindowsDesktop ? deckText("进入桌面", "Open Desktop") : deckText("开始游戏", "Play")) : deckText("游戏详情", "Game Details")
     }
     private func primary() {
         if game.catalogAvailability == .queued { nav.tab = .downloads }
@@ -146,7 +146,7 @@ private struct DeckHero: View {
                         Text(verbatim:game.deckState).foregroundStyle(game.deckStatusColor)
                     }
                     if hub.collections.favorites.contains(game.id) {
-                        Image(systemName:"star.fill").foregroundStyle(.yellow)
+                        Image(systemName:"star.fill").foregroundStyle(DeckInk.active)
                     }
                 }.font(.caption.weight(.bold))
             }
@@ -168,11 +168,11 @@ private struct DeckHero: View {
                     .accessibilityIdentifier("spotlight.primary")
                 HStack(spacing:m.upright ? 9 : 12) {
                     if canPlay {
-                        DeckAction(name:"详情",symbol:"info.circle",tone:.subdued,small:m.compact,fill:m.stackActions,floating:true) {
+                        DeckAction(name:deckText("详情", "Details"),symbol:"info.circle",tone:.subdued,small:m.compact,fill:m.stackActions,floating:true) {
                             nav.opened=game
                         }.bcdFocusable("home.details",cornerRadius:m.compact ? 19 : 24) { nav.opened=game }
                     }
-                    DeckIcon(symbol:"ellipsis",label:"游戏菜单",size:m.compact ? 44 : 48) {
+                    DeckIcon(symbol:"ellipsis",label:deckText("游戏菜单", "Game Menu"),size:m.compact ? 44 : 48) {
                         menu?.showCard(game.id)
                     }.deckControlGroup().bcdFocusable("home.more",cornerRadius:22) { menu?.showCard(game.id) }
                 }
@@ -219,11 +219,11 @@ private struct DeckHero: View {
                 Label(DeckInk.time(game.minutesPlayed),systemImage:"clock")
             }
             if let last = game.lastPlayed {
-                Text(verbatim: "上次游玩 " + DeckInk.since(last))
+                Text(verbatim: deckText("上次游玩 ", "Last played ") + DeckInk.since(last))
             } else if let size=game.size,size>0 {
                 Label(BCDFormat.bytes(size),systemImage:"internaldrive")
             } else if game.minutesPlayed==0 {
-                Text(verbatim:game.thirtyTwoBit ? "Windows · 32 位" : "Windows · 64 位")
+                Text(verbatim:game.thirtyTwoBit ? deckText("Windows · 32 位", "Windows · 32-bit") : deckText("Windows · 64 位", "Windows · 64-bit"))
             }
         }.lineLimit(m.accessibility ? nil : 1).font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.88))
             .fixedSize(horizontal:false,vertical:true)
@@ -249,11 +249,13 @@ private struct DeckRail: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:3) {
-            HStack {
+            let heading = m.accessibility ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+                                          : AnyLayout(HStackLayout())
+            heading {
                 DeckHeading(text:title)
                 if let more {
                     Button(action:more) {
-                        Label("查看全部收藏",systemImage:"star").font(.subheadline.weight(.medium))
+                        Label(deckText("查看全部收藏", "See All Favorites"),systemImage:"star").font(.subheadline.weight(.medium))
                             .padding(.horizontal,8).frame(minHeight:44)
                     }.bcdFocusable("home.allFavorites",action:more).id("home.allFavorites")
                 }
@@ -332,7 +334,7 @@ struct DeckPoster: View {
                     .overlay(alignment:.bottomLeading) { badge }
                     .overlay(alignment:.topTrailing) {
                         if starred {
-                            Image(systemName:"star.fill").font(.caption.weight(.bold)).foregroundStyle(.yellow)
+                            Image(systemName:"star.fill").font(.caption.weight(.bold)).foregroundStyle(DeckInk.active)
                                 .padding(6).background(.black.opacity(0.63),in:Circle()).padding(7)
                         }
                     }
@@ -350,8 +352,17 @@ struct DeckPoster: View {
                     VStack(alignment:.leading,spacing:4) {
                         DeckLongTitle(text:game.title,active:focus.controllerActive && focus.focused == identifier)
                             .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                        Text(verbatim: game.deckSource + "  ·  " + game.deckState)
-                            .font(.caption).lineLimit(1).foregroundStyle(DeckInk.muted)
+                        ViewThatFits(in: .horizontal) {
+                            Text(verbatim: game.deckSource + " · " + game.deckState)
+                                .fixedSize(horizontal: true, vertical: false)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(verbatim: game.deckSource)
+                                Text(verbatim: game.deckState)
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(DeckInk.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }.contentShape(Rectangle())
@@ -361,21 +372,21 @@ struct DeckPoster: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default) { activate() }
         .accessibilityLabel(Text(verbatim:game.title))
-        .accessibilityValue(Text(verbatim:game.deckState))
+        .accessibilityValue(Text(verbatim: game.deckSource + ", " + game.deckState))
         .accessibilityIdentifier(identifier)
-        .accessibilityAction(named:Text("游戏菜单")) { menu?.showCard(item.id) }
-        .accessibilityAction(named:Text(starred ? "取消收藏" : "加入收藏")) {
+        .accessibilityAction(named:Text(deckText("游戏菜单", "Game Menu"))) { menu?.showCard(item.id) }
+        .accessibilityAction(named:Text(starred ? deckText("取消收藏", "Remove from Favorites") : deckText("加入收藏", "Add to Favorites"))) {
             hub.changeCollections { $0.toggle(item.id) }
         }
-        .accessibilityAction(named:Text("管理合集")) { nav.arrange=game }
+        .accessibilityAction(named:Text(deckText("管理合集", "Manage Collections"))) { nav.arrange=game }
     }
     @ViewBuilder private var badge: some View {
         if hub.conflicts.contains(item.id) || game.catalogAvailability != .cloud {
             let differing=hub.conflicts.contains(item.id)
             Image(systemName:differing ? "icloud.slash.fill" : game.deckStatusSymbol)
                 .font(.system(size:13,weight:.semibold))
-                .foregroundStyle(differing ? .orange : game.deckStatusColor)
-                .padding(5).background(.black.opacity(0.69),in:Circle())
+                .foregroundStyle(differing ? DeckInk.warning : game.deckStatusColor)
+                .padding(5).background(DeckInk.base.opacity(0.86),in:Circle())
                 .padding(7)
         }
     }
@@ -388,10 +399,11 @@ private struct DeckWelcome: View {
         ScrollView {
             VStack(spacing:22) {
                 DeckMark().frame(width:70,height:70).accessibilityHidden(true)
-                DeckBlank(title:"从游戏库开始",note:"连接商店账号，同步已拥有的游戏。也可以从「文件」导入本地 Windows 游戏。",symbol:"gamecontroller")
-                DeckAction(name:"连接商店账号",symbol:"person.crop.circle") { nav.open(.accounts) }
+                DeckBlank(title:deckText("从游戏库开始", "Start Your Library"),note:deckText("连接商店账号，同步已拥有的游戏。也可以从「文件」导入本地 Windows 游戏。",
+                        "Connect a store account to sync games you own, or import a local Windows game from Files."),symbol:"gamecontroller")
+                DeckAction(name:deckText("连接商店账号", "Connect a Store Account"),symbol:"person.crop.circle") { nav.open(.accounts) }
                     .bcdFocusable("home.accounts"){nav.open(.accounts)}
-                DeckAction(name:"导入本地游戏",symbol:"folder",tone:.subdued) { store.actions?.addGameFromFiles() }
+                DeckAction(name:deckText("导入本地游戏", "Import Local Game"),symbol:"folder",tone:.subdued) { store.actions?.addGameFromFiles() }
                     .bcdFocusable("home.import"){store.actions?.addGameFromFiles()}
             }.frame(maxWidth:.infinity).padding(.vertical,42)
         }
@@ -408,9 +420,9 @@ private struct DeckLibraryShortcut: View {
                 Image(systemName:"books.vertical").font(.title2).foregroundStyle(DeckInk.active)
                 let layout=m.stackActions ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout())
                 layout {
-                    Text("全部游戏").font(.headline)
+                    Text(deckText("全部游戏", "All Games")).font(.headline)
                     if !m.stackActions { Spacer() }
-                    Text("\(hub.installed) 已安装 · \(hub.total) 款").font(.subheadline).foregroundStyle(DeckInk.muted)
+                    Text(deckText("\(hub.installed) 已安装 · \(hub.total) 款", "\(hub.installed) installed · \(hub.total) total")).font(.subheadline).foregroundStyle(DeckInk.muted)
                 }.frame(maxWidth:.infinity,alignment:.leading)
                 Image(systemName:"chevron.right").font(.footnote.bold())
             }.padding(17).background(DeckInk.inset,in:RoundedRectangle(cornerRadius:13))

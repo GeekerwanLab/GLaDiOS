@@ -36,22 +36,56 @@ struct Raster {
         4 * (clockwise ? (w - 1 - x) * h + y : y * w + x)
     }
 
-    // Locate the amber eye. Then independently check the shell, dark field
-    // and negative space on a grid. The navigation text is outside the crop.
-    func eye(reference: Bool) -> (x: Double, y: Double, pixels: Int)? {
-        var sx = 0, sy = 0, count = 0
-        for y in 0..<(reference ? h : h / 3) {
-            for x in 0..<(reference ? w : w / 2) {
+    typealias Eye = (x: Double, y: Double, pixels: Int)
+
+    // The welcome steps, buttons and progress now use the same hue as
+    // the eye. Keep separate regions separate, then verify the full mark
+    // around each possible eye, including the shell and negative space.
+    func eyes(reference: Bool) -> [Eye] {
+        let width = reference ? w : w / 2, height = reference ? h : h / 3
+        var mask = [Bool](repeating: false, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
                 let i = offset(x, y)
                 if bytes[i] > 230 && (69..<220).contains(bytes[i+1]) && bytes[i+2] < 100 {
-                    sx += x
-                    sy += y
-                    count += 1
+                    mask[y * width + x] = true
                 }
             }
         }
-        guard count >= 150 else { return nil }
-        return (Double(sx) / Double(count), Double(sy) / Double(count), count)
+        var result = [Eye]()
+        var stack = [Int]()
+        func visit(_ i: Int) {
+            guard mask[i] else { return }
+            mask[i] = false
+            stack.append(i)
+        }
+        for start in mask.indices where mask[start] {
+            var sx = 0, sy = 0, count = 0
+            var minX = width, minY = height, maxX = 0, maxY = 0
+            visit(start)
+            while let i = stack.popLast() {
+                let x = i % width, y = i / width
+                sx += x
+                sy += y
+                count += 1
+                minX = min(x, minX)
+                maxX = max(x, maxX)
+                minY = min(y, minY)
+                maxY = max(y, maxY)
+                if x > 0 { visit(i - 1) }
+                if x + 1 < width { visit(i + 1) }
+                if y > 0 { visit(i - width) }
+                if y + 1 < height { visit(i + width) }
+            }
+            guard count >= 150 else { continue }
+            let ratio = Double(maxX - minX + 1) / Double(maxY - minY + 1)
+            // The yellow highlight above the amber region is out of range,
+            // leaving a wider-than-tall segment in the approved gradient.
+            if (0.75...1.65).contains(ratio) {
+                result.append((Double(sx) / Double(count), Double(sy) / Double(count), count))
+            }
+        }
+        return result.sorted { $0.pixels > $1.pixels }
     }
 
     func matches(_ mark: Raster) -> Bool {
@@ -61,7 +95,11 @@ struct Raster {
     }
 
     private func matchesUpright(_ mark: Raster) -> Bool {
-        guard let a = mark.eye(reference: true), let b = eye(reference: false) else { return false }
+        guard let reference = mark.eyes(reference: true).first else { return false }
+        return eyes(reference: false).contains { matches(mark, reference: reference, candidate: $0) }
+    }
+
+    private func matches(_ mark: Raster, reference a: Eye, candidate b: Eye) -> Bool {
         let scale = sqrt(Double(b.pixels) / Double(a.pixels))
         var error = 0, n = 0
         for y in stride(from: 4, to: mark.h, by: 6) {
@@ -85,7 +123,7 @@ struct Raster {
     /// with the unmasked master, tolerating the OS rim and antialiasing.
     func systemIcon(_ master: Raster, side: Int) -> Bool {
         guard w == side, h == side, master.w == 1024, master.h == 1024,
-              let lens = eye(reference: true), let expected = master.eye(reference: true),
+              let lens = eyes(reference: true).first, let expected = master.eyes(reference: true).first,
               abs(lens.x / Double(w) - expected.x / Double(master.w)) < 0.04,
               abs(lens.y / Double(h) - expected.y / Double(master.h)) < 0.04 else { return false }
         var error = 0, n = 0
@@ -103,6 +141,50 @@ struct Raster {
         }
         return Double(error) / Double(n) < 19
     }
+
+    /// Only for the offline, artwork-free fixtures. A large orange play
+    /// button or an icon alone must never pass for the launch progress line.
+    func checkPalette(_ page: String) -> Bool {
+        let stopped = page == "stopped"
+        let launching = page == "launch" || stopped
+        var navy = 0, white = 0, orange = 0, foreign = 0
+        var rows = [Int](repeating: 0, count: h)
+        var columns = [Int](repeating: 0, count: w)
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = 4 * (y * w + x)
+                let r = Int(bytes[i]), g = Int(bytes[i+1]), b = Int(bytes[i+2])
+                if r < 49 && g < 76 && b < 104 && b > r + 10 { navy += 1 }
+                if min(r, g, b) > 217 { white += 1 }
+                let eye = r > 227 && (108...201).contains(g) && b < 91
+                if eye { orange += 1 }
+                // Count both axes because some simulators save native orientation.
+                if stopped ? (r > 227 && (120...173).contains(g) && (115...168).contains(b)) : eye {
+                    rows[y] += 1
+                    columns[x] += 1
+                }
+                if b > 143 && (min(r, b) > g + 29 || (b > g + 60 && b > r + 30)) { foreign += 1 }
+            }
+        }
+        let pixels = w * h
+        let light = page == "light"
+        let span = max(rows.max() ?? 0, columns.max() ?? 0)
+        print("\(page) \(w)×\(h) navy=\(navy) white=\(white) orange=\(orange) indigo/violet=\(foreign) line=\(span)")
+        return navy > (light ? pixels / 800 : pixels / 3)
+            && white > (light ? pixels / 3 : pixels / 1600)
+            // A white options panel beside the navy game view can still
+            // leave over one third navy. Reject that frame in dark mode.
+            && (page != "dark" || white < pixels / 4)
+            && orange > pixels / 4000 && foreign < max(20, pixels / 40_000)
+            && (!launching || span > max(w, h) / 6)
+    }
+}
+
+if CommandLine.arguments.dropFirst().first == "--palette" {
+    guard CommandLine.arguments.count == 4,
+          ["light", "dark", "launch", "stopped"].contains(CommandLine.arguments[2]) else { exit(2) }
+    let frame = try Raster(URL(fileURLWithPath: CommandLine.arguments[3]))
+    exit(frame.checkPalette(CommandLine.arguments[2]) ? 0 : 1)
 }
 
 if CommandLine.arguments.dropFirst().first == "--system-icons" {

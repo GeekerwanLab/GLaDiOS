@@ -63,6 +63,7 @@ def menus(add):
     add("tune-fex-cancel","game.tune",fex+"down "*6+"a wait down down a wait",
         flags=tune_flags+"tuningFEX32",end=tune+"enable")
     add("tune-search","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 自动优化",end="settings.list.logs")
+    add("tune-search-en","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery Auto-Tune",end="settings.list.logs")
     confirm="x wait "+"down "*10+"a wait"
     add("options-confirm","game.main",confirm,flags=game,end="game.ask.no",portrait=True)
     # Keep values readable on paper and the title visible on the dark confirmation card.
@@ -102,11 +103,20 @@ def menus(add):
         "-BCDEmpty YES","library.scope.type.nativeMac",portrait=True)
     add("library-sort","library.filter","a wait down a "+"down "*4+"a "+"down "*12+"a wait",
         "library",end="deck.filter.sort.title")
+    add("library-search-empty","library.scope.type.pinned","a wait","library",
+        "-DeckSearch nomatch12345","library.scope.type.pinned",portrait=True)
+    add("library-installed-only","library.scope.type.pinned",
+        "a wait up a wait "+"down "*5+"a wait "+"down "*10+"wait b wait down down a wait up up a wait",
+        "library","-DeckSearch nomatch12345","deck.filter.sort.recent",portrait=True)
     add("library-search","library.game."+GAME,"y wait b wait","library",end="library.scope.type.all")
     add("library-search-portrait","library.scope.type.installed","a y wait b wait down up","library",
         end="library.scope.type.installed",portrait=True)
     add("library-last","library.scope.type.all","right "*6+"wait","library",
         end="library.scope.type.needsAttention",portrait=True)
+    add("library-repeat","library.scope.type.all","right "*6+"wait","library",
+        end="library.scope.type.needsAttention",portrait=True,gap=95)
+    add("library-return-first","library.scope.type.all","right "*6+"wait "+"left "*6+"wait","library",
+        end="library.scope.type.all",portrait=True,gap=95)
     add("library-empty","library.search","down down a wait",flags="-DeckSearch nomatch12345",
         end="library.game."+GAME,portrait=True)
     add("library-portrait","library.game."+GAME,"up up right a wait b wait","library",end="library.filter",portrait=True)
@@ -116,6 +126,8 @@ def menus(add):
     add("download-cancel","downloads.storage","down right a wait b wait","downloads")
     add("directory","settings.list.memory","rb rb rb rb lb",section="memory",end="settings.list.logs")
     add("directory-vpn","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery ｖｐｎ",end="settings.list.jit")
+    add("directory-zh","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 内存与性能",end="settings.list.memory")
+    add("directory-en","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery Performance",end="settings.list.memory")
     add("directory-bar","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 悬浮栏",end="settings.list.controls")
     add("directory-empty","settings.directory.search","down wait",flags="-DeckSettings YES -DeckDirectoryQuery developer",
         end="settings.directory.advanced")
@@ -235,6 +247,24 @@ def check_menu(name,report,ids):
         verify("deck.tools.launcher.battlenet" in ids and "library.launcher.install" in ids,ids)
     elif name=="library-sort":
         verify("deck.filter.clear" in ids and "deck.filter.clear" not in actions,ids)
+    elif name=="library-search-empty":
+        # The keyboard can move the tabs well above the screen's bottom edge.
+        frames=report["frames"]
+        verify({"library.empty","library.filter","library.search"} <= actions,actions)
+        _,top,_,height=frames["library.search"]
+        _,y,w,h=frames["library.empty"]
+        footer=frames["deck.header.tab.library"][1]
+        if report["viewport"][2]<500 or footer>top:
+            verify(top+height<=y and w>=44 and h>=44 and y+h<=footer,
+                   ("recovery action",frames["library.empty"],footer))
+    elif name=="library-installed-only":
+        waits=[s for s in report["steps"] if s["key"]=="wait"]
+        verify([s["id"] for s in waits]==["library.scope.type.pinned","deck.filter.sort.recent",
+                "deck.filter.installed","deck.filter.clear","library.filter","library.empty","deck.filter.sort.recent"],ids)
+        verify("deck.filter.installed" in actions and "deck.filter.clear" not in actions,actions)
+        visible(report,step=waits[2])
+        visible(report,step=waits[3])
+        visible(report,step=waits[5])
     elif name=="library-mac":
         verify(ids[1]=="library.scope.type.nativeMac" and "game.main" in ids,ids)
         verify(ids[4]==ids[8]=="library.game.steam.620",ids)
@@ -302,7 +332,7 @@ def check_advanced(name,report,ids):
     keys+=["env.BCD_"+k for k in ("AMAZON EA EPIC EPIC_CDN EPIC_CLOUD EPIC_CLOUD_AUTO_UPLOAD "
           "EPIC_HOST EPIC_HOST_START EPIC_INSTALL EPIC_SERVICES EPIC_SERVICES_DESKTOP "
           "EPIC_SIGNIN EPIC_TREE GOG GOG_DLC").split()]
-    rows=["settings.all."+k for k in ("search","guide","reset-defaults")]
+    rows=["settings.all."+k for k in ("search","guide","overrides","reset-defaults")]
     rows+=["settings.all.key."+key for key in keys]
     path=report["steps"]
     for i,row in enumerate(rows,1):
@@ -400,10 +430,15 @@ def main():
     add("edit","settings.memory.background-cpu","a right b left",section="memory",end="settings.list.memory")
     add("storage","settings.list.storage","right down down",section="storage",end="settings.storage.external-add")
     add("sidebar","settings.list.memory","down "*18,section="memory",end="settings.list.about")
-    add("advanced","settings.list.all","right "+"down "*32,section="all")
+    add("advanced","settings.list.all","right "+"down "*33,section="all")
     add("portrait","current","right "+"down "*13,section="jit",portrait=True)
     prompts={"auto":("","连接并开启 JIT"),"manual":("-DeckManual YES","连接 VPN 并开启 JIT"),
              "unpaired":("-DeckUnpaired YES","查看配对步骤"),"conflict":("-DeckConflict YES","检查 VPN 连接")}
+    if args.system_language=="en":
+        titles=("Connect & Enable JIT","Connect VPN & Enable JIT","View Pairing Steps","Check VPN Connection")
+        prompts={key:(value[0],title) for (key,value),title in zip(prompts.items(),titles)}
+    add("language","settings.directory.search","up wait right wait right wait right wait down",
+        end="settings.directory.search",section="memory")
     for mode,(flag,_) in prompts.items():
         add(mode,"settings.jit.enable","noop",flags="-DeckJITOff YES -DeckConfigured YES "+flag,section="jit")
     add("cpu-left","settings.memory.background-cpu","left",section="memory",end="settings.list.memory")
@@ -433,8 +468,17 @@ def main():
         for page in PAGES:
             add("page-"+page,"settings.list."+page,"right "+"down "*10,section=page)
         # Hold at the controller's repeat rate, hand off to touch, wake and change pages.
-        add("advanced-return","settings.list.all","right "+"down "*32+"wait touch down "+"up "*32+
+        add("advanced-return","settings.list.all","right "+"down "*33+"wait touch down "+"up "*33+
             "b down right wait",section="all",gap=120)
+        add("advanced-overrides","settings.list.all","right down down a wait down wait up a wait down",
+            section="all",end="settings.all.reset-defaults",gap=255)
+        # With a saved value equal to its default, Y removes the last match.
+        # Reopening the full list must keep the original search intact.
+        for vertical in (False,True):
+            add("overrides-reset"+("-portrait" if vertical else ""), "settings.list.all",
+                "right down down a wait down wait y wait down wait a wait down",
+                flags="-DeckOptionQuery env.FEX_TSOENABLED", section="all", portrait=vertical,
+                end="settings.all.key.env.FEX_TSOENABLED", gap=255)
         add("recommended-return","settings.list.recommended",
             "right "+"down "*15+"wait a wait down wait down wait b wait "+"up "*15,section="recommended")
         add("recommended-filter","settings.list.recommended","right down down up a right touch down down down",
@@ -478,11 +522,17 @@ def main():
             if args.screens:
                 sim("io",device,"screenshot",args.out/(name+".png"))
             path=report["steps"]
+            verify(path[0]["language"] == args.system_language, (name, "unexpected preview language", path[0]["language"]))
             ids=[step["id"] for step in path]
             last=ids[-1]
             if end:verify(last==end,(end,ids))
             check_menu(name,report,ids)
-            if name=="memory-granted":
+            if name=="language":
+                changed=[(s["preference"],s["language"]) for s in path if s["key"]=="wait"]
+                verify(changed==[("system",args.system_language),("zh-Hans","zh-Hans"),
+                                ("en","en"),("system",args.system_language)],changed)
+                verify(all(s["id"]=="settings.directory.language" for s in path if s["key"]=="wait"),ids)
+            elif name=="memory-granted":
                 verify(not any(k.startswith("ideck.memory.") for k in report["actions"]),ids)
             elif name=="memory-back":
                 verify("ideck.memory.phone" in ids,ids)
@@ -498,10 +548,17 @@ def main():
                 verify(f[0][1]==f[1][1] and f[1][0]>f[0][0] and f[2][1]>f[1][1],f)
             elif name=="shop-timeout":
                 verify(ids[1]=="store.browser" and ids[2]=="store.retry",ids)
+                # At normal type sizes the compact error fits under the tabs.
+                # Focusing Retry must not scroll the search field behind them.
+                frames = report["frames"]
+                if 375 <= report["viewport"][3] < 500 and frames["store.category.top_sellers"][3] <= 44:
+                    header = frames["deck.header.tab.store"]
+                    search = frames["store.search"]
+                    verify(search[1] >= header[1] + header[3], ("covered store search", header, search))
             elif name=="collection":
                 n=[p["favorites"] for p in path[:3]]
                 verify(n[0]==n[2] and abs(n[0]-n[1])==1,n)
-                verify(any("收藏" in h for h in path[0]["hints"]),path[0])
+                verify(any(("收藏" in h if args.system_language=="zh-Hans" else "favorit" in h.lower()) for h in path[0]["hints"]),path[0])
                 verify(report["frames"]["game.back"][1]==report["initial"]["game.back"][1],"floating back moved")
             elif name=="cpu":
                 verify(ids[1:4]==["settings.memory.background-"+k for k in ("cpu","download","game")],ids)
@@ -523,6 +580,18 @@ def main():
                 verify(last.startswith("library.game.") and last!=seed and len(set(ids))>=4,ids)
             elif name in ("advanced","advanced-return"):
                 check_advanced(name,report,ids)
+            elif name=="advanced-overrides" or name.startswith("overrides-reset"):
+                scope="settings.all.overrides"
+                expected=["settings.list.all","settings.all.search","settings.all.guide",scope,scope,scope]
+                if name=="advanced-overrides":
+                    row="settings.all.key.env.MADEIRA_XINPUT"
+                    expected+=[row,row,scope,scope,scope,end,end]
+                else:
+                    expected+=[end,end,scope,scope,scope,scope,scope,scope,end,end]
+                    verify("settings.all.reset-defaults" not in report["actions"],report["actions"])
+                verify(ids==expected and all(step["active"] for step in path),ids)
+                for step in path:
+                    if step["key"]=="wait" and step["id"]==scope:visible(report,step=step)
             elif name in ("page-recommended","vertical-recommended","recommended-return","recommended-filter","recommended-empty"):
                 check_recommended(name,report,ids)
             elif name=="game-options":

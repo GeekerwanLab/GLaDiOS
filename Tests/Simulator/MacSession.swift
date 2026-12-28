@@ -16,7 +16,7 @@ import GameController
         let defaults = UserDefaults.standard
         guard let scenario = defaults.string(forKey: "DeckMacSample"), var game = store.games.first,
               launch == nil else { return }
-        game.title = "Mac 游戏演示"
+        game.title = deckText("Mac 游戏演示", "Mac Game Demo")
         game.coverArt = []
         game.heroArt = []
         game.logoArt = []
@@ -50,7 +50,7 @@ import GameController
                 cover.finish()
                 precondition(original === scene.keyWindow && UIApplication.shared.isIdleTimerDisabled == before)
             }
-            cover.advance(.connecting, "正在核对游戏版本与内容清单。")
+            cover.advance(.connecting, DeckMacLaunch.checkingVersion)
             if scenario == "cancel" { return }
             cover.resources(checked: 165 << 20, total: 256 << 20, received: 32 << 20)
             if scenario == "resources" { return }
@@ -58,13 +58,13 @@ import GameController
             for step in [BCDStartStep.preparing, .launching, .loading] {
                 try? await Task.sleep(for: .milliseconds(delay))
                 guard !cover.canceled else { return }
-                cover.advance(step, step == .loading ? "正在等待第一个游戏窗口…" : "")
+                cover.advance(step, step == .loading ? DeckMacLaunch.waitingForWindow : "")
                 precondition(curtain === scene.keyWindow && cover.active)
                 if scenario == "jit" && step == .preparing { return }
             }
             if scenario == "failure" {
-                cover.stopped("正在等待运行环境返回。")
-                precondition(cover.showFailure("游戏需要当前运行环境尚未支持的 macOS 接口。无需重新下载游戏。请完全退出 GLaDiOS 后再启动其他游戏。", dismiss: {
+                cover.stopped(deckText("正在等待运行环境返回。", "Waiting for the runtime to return."))
+                precondition(cover.showFailure(DeckMacLaunch.missingInterface("SampleDisplayInterface"), dismiss: {
                     precondition(original === scene.keyWindow && UIApplication.shared.isIdleTimerDisabled == before)
                 }))
                 return
@@ -92,7 +92,7 @@ import GameController
             precondition(DeckPlayerScenes().first === scene && DeckPlayerScenes().count == 1)
             _ = DeckMacSession.prepareGamepad(for: id)
             DeckMacSession.firstWindow = { cover.windowPresented() }
-            if scenario == "steam" || scenario == "notice" || scenario == "hud" { DeckMacSession.updateService("未找到运行中的桌面 Steam 客户端。", clientPrompt: true) }
+            if scenario == "steam" || scenario == "notice" || scenario == "hud" { DeckMacSession.updateService(deckText("未找到运行中的桌面 Steam 客户端。", "The Steam desktop client isn’t running."), clientPrompt: true) }
             DeckMacSession.attach(to: controller, input: target)
             let window = UIWindow(windowScene: scene)
             guest = window
@@ -141,7 +141,7 @@ private final class DeckMacSampleView: UIView, DeckInputTarget {
             trace.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
             addSubview(trace)
         }
-        trace.text = "离线操作测试\nEsc \(escape) · Tap \(taps) · Quit \(quits)"
+        trace.text = deckText("离线操作测试", "Offline input test") + "\nEsc \(escape) · Tap \(taps) · Quit \(quits)"
         trace.frame = bounds
         trace.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     }

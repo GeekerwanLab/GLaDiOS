@@ -13,7 +13,7 @@ struct DeckLaunchBackdrop: View {
             let center = UnitPoint(x: wide ? 0.76 : 0.55, y: wide ? 0.37 : 0.26)
             ZStack {
                 LinearGradient(colors: [DeckInk.base, DeckInk.inset], startPoint: .bottomLeading, endPoint: .topTrailing)
-                RadialGradient(colors: [DeckInk.blue.opacity(0.65), .clear], center: center,
+                RadialGradient(colors: [DeckInk.ember.opacity(0.22), .clear], center: center,
                                startRadius: 0, endRadius: span * 0.94)
                 DeckMark()
                     .frame(width: span * 0.54, height: span * 0.54)

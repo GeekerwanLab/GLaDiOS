@@ -76,6 +76,7 @@ extension SteamMacCheck {
             var page = BCDGameDetails()
             DeckMacPorts.details(installed, bytes: 123, into: &page)
             precondition(page.deckMacInstall && page.deckMacAttempt && page.deckMacNeedsJIT && page.blockers.isEmpty)
+            precondition(page.storeNote?.contains(deckText("悬浮栏的菜单按钮", "menu on the floating bar")) == true)
             precondition(page.canRepair == (game.deckMacOffer != nil))
         }
         for kind in [DeckMacBundle.Architecture.intel64, .intel32, .script] {
@@ -84,7 +85,7 @@ extension SteamMacCheck {
             local.deckMacArchitecture = kind
             DeckMacPorts.details(local, bytes: 123, into: &details)
             precondition(details.blockers.isEmpty && details.deckMacAttempt && details.storeNote?.hasPrefix(kind.reason!) == true)
-            precondition(details.storeNote?.contains("如何切换版本") == true)
+            precondition(details.storeNote?.contains(deckText("如何切换版本", "How to Switch Versions")) == true)
             precondition(details.storeNote?.isEmpty == false)
         }
         account.signedIn = false
@@ -98,14 +99,14 @@ extension SteamMacCheck {
         var details = BCDGameDetails()
         let automatic = DeckMacPorts.downloadInfo(cached, into: &details)
         precondition(automatic.downloadBytes == 73 && !details.deckMacInstall)
-        precondition(details.installWarning?.contains("未标明") == true && details.installWarning?.contains("Intel") == false)
+        precondition(details.installWarning?.contains(deckText("未标明", "doesn’t specify")) == true && details.installWarning?.contains("Intel") == false)
         let autoInstall = try DeckMacInstall.choose(info, steamApps: account.folder)
         precondition(autoInstall == nil)
         DeckMacPorts.setEdition("macos", appID: id)
         details = BCDGameDetails()
         let mac = DeckMacPorts.downloadInfo(cached, into: &details)
         precondition(details.deckMacInstall && DeckMacPorts.versionRow(cached)?.value == "macos")
-        precondition(mac.downloadBytes == 45 && details.installWarning?.contains("尝试运行") == true)
+        precondition(mac.downloadBytes == 45 && details.installWarning?.contains(deckText("尝试运行", "try running")) == true)
         let selected = try DeckMacInstall.choose(info, steamApps: account.folder)
         precondition(selected?.manifests == [44: 998, 45: 999])
         DeckMacPorts.setEdition("windows", appID: id)
@@ -119,11 +120,11 @@ extension SteamMacCheck {
         account.downloads[id] = true
         DeckMacPorts.setEdition("macos", appID: id)
         precondition(DeckMacPorts.versionRow(cached)?.choices.isEmpty == true && account.refreshes == [id,id])
-        precondition(DeckMacPorts.versionRow(cached)?.note?.contains("停止下载") == true)
+        precondition(DeckMacPorts.versionRow(cached)?.note?.contains(deckText("停止下载", "Stop Download")) == true)
         account.downloads.removeAll()
         SteamGamesModel.shared.games = [DockGame(id: id, deckDepotIDs: [44, 45])]
         let lock = DeckMacPorts.versionRow(cached)!
-        precondition(lock.value == "Mac 版" && lock.choices.isEmpty && lock.note?.contains("备份存档") == true)
+        precondition(lock.value == deckText("Mac 版", "Mac version") && lock.choices.isEmpty && lock.note?.contains(deckText("备份存档", "back up your saves")) == true)
         DeckMacPorts.setEdition("auto", appID: id)
         precondition(DeckMacInstall.windowsRequested(info.appID) == true)
         let imported = DeckMacPorts.downloadInfo(cached, into: &details)
@@ -152,12 +153,12 @@ extension SteamMacCheck {
                                          deckMacBuildID: pack.buildID, deckMacOnDemand: demand)
                     SteamGamesModel.shared.games = [local]
                     let row = DeckMacPorts.versionRow(game)!
-                    precondition(row.choices.isEmpty && row.value == (demand ? "Mac 版（按需下载）" : "Mac 版"))
+                    precondition(row.choices.isEmpty && row.value == (demand ? deckText("Mac 版（按需下载）", "Mac (on demand)") : deckText("Mac 版", "Mac version")))
                 }
             }
             // An unfinished record still follows the transfer choice.
             SteamGamesModel.shared.games = [DockGame(id: game.id, installed: false, deckMac: true, deckMacOnDemand: true)]
-            precondition(DeckMacPorts.versionRow(game)?.value == "Mac 版")
+            precondition(DeckMacPorts.versionRow(game)?.value == deckText("Mac 版", "Mac version"))
         }
         var cache = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         var oldOffer = cache["deckMacOffer"] as! [String: Any]
@@ -165,12 +166,12 @@ extension SteamMacCheck {
         cache["deckMacOffer"] = oldOffer
         let previous = try JSONDecoder().decode(SteamOwnedGame.self, from: JSONSerialization.data(withJSONObject: cache))
         precondition(previous.deckMacOffer != nil && previous.deckMacOffer?.cpu == nil)
-        precondition(DeckMacPorts.versionRow(previous)?.note?.contains("刷新") == true)
+        precondition(DeckMacPorts.versionRow(previous)?.note?.contains(deckText("刷新", "refresh")) == true)
         info.deckOSExtended = "macosapplesilicon"
         let silicon = SteamOwnedGame(info)
-        precondition(DeckMacPorts.versionRow(silicon)?.choices.first?.label.contains("Mac 版") == true)
+        precondition(DeckMacPorts.versionRow(silicon)?.choices.first?.label.contains(deckText("Mac 版", "Mac version")) == true)
         _ = DeckMacPorts.downloadInfo(silicon, into: &details)
-        precondition(details.deckMacInstall && details.installWarning?.contains("Apple 芯片") == true)
+        precondition(details.deckMacInstall && details.installWarning?.contains(deckText("Apple 芯片", "Apple silicon")) == true)
         // Recheck the label as well as the actual depot choice. An Intel
         // result must not be followed by a generic promise of local play.
         let hint = "gladios.steam.macCPU.\(info.appID)"
@@ -186,7 +187,7 @@ extension SteamMacCheck {
         _ = DeckMacPorts.downloadInfo(silicon, into: &details)
         let explicitMac = try DeckMacInstall.choose(info, steamApps: account.folder)
         precondition(details.deckMacInstall && explicitMac != nil)
-        precondition(details.installWarning?.contains("可在本机尝试运行") == false)
+        precondition(details.installWarning?.contains(deckText("可在本机尝试运行", "You can try running this game here")) == false)
         precondition(details.installWarning?.contains("Windows") == true)
         precondition(DeckMacPorts.versionRow(silicon)?.note?.contains("x86_64") == true)
         DeckMacPorts.setEdition(DeckMacInstall.automatic, appID: id)

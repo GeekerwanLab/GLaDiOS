@@ -66,10 +66,11 @@ import GameController
         active && layout?.touch.target?.window?.isKeyWindow == true && UIApplication.shared.applicationState == .active
     }
     private var canQuit: Bool { focused && layout?.touch.target?.canRequestQuit() == true }
-    var title: String { session?.title ?? "Mac 游戏" }
+    var title: String { session?.title ?? deckText("Mac 游戏", "Mac Game") }
     var subtitle: String {
         let elapsed = session.map { max(0, Int(ProcessInfo.processInfo.systemUptime - $0.started)) } ?? 0
-        return "Mac 版 · " + (elapsed < 60 ? "游戏中" : BCDFormat.playtime(elapsed / 60))
+        let status = elapsed < 60 ? deckText("游戏中", "Playing") : BCDFormat.playtime(elapsed / 60)
+        return deckText("Mac 版 · \(status)", "Mac · \(status)")
     }
     let tabs = BCDSessionTab.allCases
 
@@ -167,74 +168,81 @@ import GameController
         switch tab {
         case .game:
             var actions: [BCDMenuRow] = [
-                .init(id: "resume", title: "返回游戏", symbol: "play.fill", kind: .action(primary: true)),
-                .init(id: "escape", title: "发送 Esc 键", detail: "打开游戏自己的暂停菜单，或取消当前操作。",
+                .init(id: "resume", title: deckText("返回游戏", "Resume Game"), symbol: "play.fill", kind: .action(primary: true)),
+                .init(id: "escape", title: deckText("发送 Esc 键", "Send Esc"),
+                      detail: deckText("打开游戏自己的暂停菜单，或取消当前操作。", "Open the game’s pause menu or cancel the current action."),
                       symbol: "escape", kind: .action())
             ]
             if let note = layout.serviceNote {
                 actions.append(.init(id: "service", title: note, symbol: "info.circle", kind: .note(.warm)))
             }
             let quit = canQuit
-                ? BCDMenuRow(id: "quit", title: "请求退出游戏", detail: "请先保存进度。游戏可能要求再次确认。",
+                ? BCDMenuRow(id: "quit", title: deckText("请求退出游戏", "Request Quit"),
+                    detail: deckText("请先保存进度。游戏可能要求再次确认。", "Save first. The game may ask you to confirm again."),
                     symbol: "stop.circle", kind: .action(destructive: true),
-                    confirm: .init(title: "请求退出这款游戏？",
-                                   message: "未保存的进度可能丢失。游戏可以取消退出。退出后可能需要重新打开 GLaDiOS。",
-                                   answers: [.init(id: "quit", title: "请求退出", destructive: true)]))
-                : BCDMenuRow(id: "save", title: "请在游戏内保存并退出。退出后可能需要重新打开 GLaDiOS。",
+                    confirm: .init(title: deckText("请求退出这款游戏？", "Ask this game to quit?"),
+                                   message: deckText("未保存的进度可能丢失。游戏可以取消退出。退出后可能需要重新打开 GLaDiOS。", "Unsaved progress may be lost. The game can decline the request. You may need to reopen GLaDiOS after quitting."),
+                                   answers: [.init(id: "quit", title: deckText("请求退出", "Request Quit"), destructive: true)]))
+                : BCDMenuRow(id: "save", title: deckText("请在游戏内保存并退出。退出后可能需要重新打开 GLaDiOS。", "Save and quit in the game. You may need to reopen GLaDiOS afterward."),
                              symbol: "info.circle", kind: .note(.soft))
             return [.init(id: "game", rows: actions), .init(id: "quit", rows: [quit])]
         case .display:
             return hud.sections
         case .controls:
             var rows = [
-                BCDMenuRow(id: "deckBar", title: "显示游戏悬浮栏", detail: DeckPlayVisibility.hint,
+                BCDMenuRow(id: "deckBar", title: deckText("显示游戏悬浮栏", "Show Floating Bar"), detail: DeckPlayVisibility.hint,
                            symbol: "line.3.horizontal", kind: .toggle(layout.showsBar)),
-                BCDMenuRow(id: "pad", title: "显示虚拟手柄", symbol: "gamecontroller", kind: .toggle(layout.visible)),
-                BCDMenuRow(id: "layout", title: "选择布局", symbol: "square.grid.2x2",
-                           kind: .page("layout", value: layout.kind.rawValue)),
-                BCDMenuRow(id: "edit", title: "编辑虚拟手柄", symbol: "slider.horizontal.3", kind: .action())
+                BCDMenuRow(id: "pad", title: deckText("显示虚拟手柄", "Show Virtual Controller"), symbol: "gamecontroller", kind: .toggle(layout.visible)),
+                BCDMenuRow(id: "layout", title: deckText("选择布局", "Choose Layout"), symbol: "square.grid.2x2",
+                           kind: .page("layout", value: layout.kind.title)),
+                BCDMenuRow(id: "edit", title: deckText("编辑虚拟手柄", "Edit Virtual Controller"), symbol: "slider.horizontal.3", kind: .action())
             ]
             if layout.items.contains(where: { $0.action.padName == "RS" }) {
-                rows.append(.init(id: "stick", title: "右摇杆设置", symbol: "circle.dotted", kind: .action()))
+                rows.append(.init(id: "stick", title: deckText("右摇杆设置", "Right Stick Settings"), symbol: "circle.dotted", kind: .action()))
             }
-            rows.append(.init(id: "keyboard", title: "打开键盘", symbol: "keyboard", kind: .action()))
-            let route = DeckMacSession.mapsGamepad ? "外接手柄映射为键鼠" : "由游戏直接读取外接手柄"
+            rows.append(.init(id: "keyboard", title: deckText("打开键盘", "Show Keyboard"), symbol: "keyboard", kind: .action()))
+            let route = DeckMacSession.mapsGamepad
+                ? deckText("外接手柄映射为键鼠", "Controller Mapped to Keyboard and Mouse")
+                : deckText("由游戏直接读取外接手柄", "Native Controller Input")
             return [.init(id: "controls", rows: rows),
-                    .init(id: "input", rows: [.init(id: "native", title: route, detail: "可在游戏详情的「操控」中调整。",
+                    .init(id: "input", rows: [.init(id: "native", title: route,
+                                                    detail: deckText("可在游戏详情的「操控」中调整。", "Change this under Controls on the game page."),
                                                     symbol: "gamecontroller", kind: .note(.soft))])]
         case .tools:
             return [.init(id: "logs", rows: [
-                .init(id: "log", title: "查看实时日志", symbol: "text.alignleft", kind: .page("log", value: nil)),
-                .init(id: "showLog", title: "在游戏中显示日志", detail: "日志可能包含个人信息，分享画面前请先关闭。",
+                .init(id: "log", title: deckText("查看实时日志", "View Live Log"), symbol: "text.alignleft", kind: .page("log", value: nil)),
+                .init(id: "showLog", title: deckText("在游戏中显示日志", "Show Log in Game"),
+                      detail: deckText("日志可能包含个人信息，分享画面前请先关闭。",
+                                       "Logs may contain personal information. Hide them before sharing your screen."),
                       symbol: "rectangle.on.rectangle", kind: .toggle(showsLog))
             ]), .init(id: "help", rows: [
-                .init(id: "help", title: "Mac 游戏运行帮助", symbol: "questionmark.circle", kind: .page("help", value: nil))
+                .init(id: "help", title: deckText("Mac 游戏运行帮助", "Mac Game Help"), symbol: "questionmark.circle", kind: .page("help", value: nil))
             ])]
         }
     }
 
     func page(_ id: String) -> BCDMenuPage? {
         switch id {
-        case "log": return .init(id: id, title: "实时日志", kind: .log)
+        case "log": return .init(id: id, title: deckText("实时日志", "Live Log"), kind: .log)
         case "layout":
             var rows = DeckLayoutKind.allCases.map { kind in
-                BCDMenuRow(id: kind.storage, title: kind.rawValue, kind: .pick(selected: layout?.kind == kind))
+                BCDMenuRow(id: kind.storage, title: kind.title, kind: .pick(selected: layout?.kind == kind))
             }
             if layout?.items.contains(where: { $0.action.padName == "RS" }) == true {
-                rows.append(.init(id: "stick", title: "右摇杆设置", symbol: "circle.dotted", kind: .action()))
+                rows.append(.init(id: "stick", title: deckText("右摇杆设置", "Right Stick Settings"), symbol: "circle.dotted", kind: .action()))
             }
-            return .init(id: id, title: "选择布局", sections: [.init(id: id, rows: rows)])
+            return .init(id: id, title: deckText("选择布局", "Choose Layout"), sections: [.init(id: id, rows: rows)])
         case "help":
             var notes = [BCDMenuRow]()
             if let service = layout?.serviceNote {
                 notes.append(.init(id: "steam", title: service, kind: .note(.warm)))
             }
-            notes.append(.init(id: "touch", title: "隐藏虚拟手柄即可直接点按游戏。完整手柄的左摇杆发送 WASD，右摇杆移动指针。",
+            notes.append(.init(id: "touch", title: deckText("隐藏虚拟手柄即可直接点按游戏。完整手柄的左摇杆发送 WASD，右摇杆移动指针。", "Hide the virtual controller to tap the game directly. In Full Controller, the left stick sends WASD and the right stick moves the pointer."),
                                kind: .note(.normal)))
             notes.append(.init(id: "bar", title: DeckPlayVisibility.hint, kind: .note(.soft)))
-            notes.append(.init(id: "quit", title: "菜单不会暂停游戏。请先在游戏内保存，再退出。若停止响应，可从应用切换器关闭 GLaDiOS。",
+            notes.append(.init(id: "quit", title: deckText("菜单不会暂停游戏。请先在游戏内保存，再退出。若停止响应，可从应用切换器关闭 GLaDiOS。", "This menu doesn’t pause the game. Save in the game before quitting. If the game stops responding, close GLaDiOS in the app switcher."),
                                kind: .note(.soft)))
-            return .init(id: id, title: "Mac 游戏运行帮助", sections: [.init(id: id, rows: notes)])
+            return .init(id: id, title: deckText("Mac 游戏运行帮助", "Mac Game Help"), sections: [.init(id: id, rows: notes)])
         default: return nil
         }
     }
@@ -286,7 +294,7 @@ import GameController
     func slide(_ row: String, _ value: Double) {}
     func logLines() -> [BCDLogLine] {
         #if IDECK_PREVIEW
-        [.init(id: 0, text: "Mac 版 · 游戏窗口已显示")]
+        [.init(id: 0, text: deckText("Mac 版 · 游戏窗口已显示", "Mac · Game window opened"))]
         #else
         BCDLiveSessionLog.lines(120)
         #endif

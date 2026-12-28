@@ -25,11 +25,11 @@ struct DeckFXDraft: Equatable, Sendable {
     var ngx: Bool { source == "ngx" }
     var xess: Bool { source == "xess" }
     var bridged: Bool { ngx || xess }
-    var sourceTitle: String { xess ? "XeSS" : (ngx ? "DLSS" : "游戏时域") }
+    var sourceTitle: String { xess ? "XeSS" : (ngx ? "DLSS" : deckText("游戏时域", "In-Game Temporal")) }
     var friendly: String {
-        if !enabled { return "关闭" }
-        if automatic { return "自动" }
-        return FX.presets.first { $0.0 == mode }?.1 ?? (custom ? "自定义" : "请重新选择")
+        if !enabled { return deckText("关闭", "Off") }
+        if automatic { return deckText("自动", "Automatic") }
+        return FX.presets.first { $0.0 == mode }?.1 ?? (custom ? deckText("自定义", "Custom") : deckText("请重新选择", "Choose Again"))
     }
     var fields: [String:String] {
         func numeric(_ s: String) -> String {
@@ -70,11 +70,11 @@ enum DeckFXWriteError: Error, Equatable {
     case malformed, changed, unavailable, unsupported, invalid
     var message: String {
         switch self {
-        case .malformed: "配置文件格式异常。请先检查游戏的配置文件。"
-        case .changed: "另一个页面已经修改了超分设置。请重新打开本页确认。"
-        case .unavailable: "无法读写当前游戏的设置，请检查可用存储空间。"
-        case .unsupported: "此设备或当前程序不支持所选的超分方式。"
-        case .invalid: "请检查渲染分辨率和两段倍率。"
+        case .malformed: deckText("配置文件格式异常。请先检查游戏的配置文件。", "Invalid configuration format. Check the game’s configuration file.")
+        case .changed: deckText("另一个页面已经修改了超分设置。请重新打开本页确认。", "Upscaling settings changed on another page. Reopen this page to review them.")
+        case .unavailable: deckText("无法读写当前游戏的设置，请检查可用存储空间。", "Can’t read or write this game’s settings. Check available storage.")
+        case .unsupported: deckText("此设备或当前程序不支持所选的超分方式。", "This device or program doesn’t support the selected upscaler.")
+        case .invalid: deckText("请检查渲染分辨率和两段倍率。", "Check the render resolution and both scale factors.")
         }
     }
 }

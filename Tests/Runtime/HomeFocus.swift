@@ -13,13 +13,9 @@ struct DeckFocusReveal: View {
     let animate: Bool
     var body: some View { Color.clear }
 }
-enum DeckInk {
-    static let active=Color.orange, green=Color.green, muted=Color.gray
-    static let quick=Animation.linear(duration:0.01), spring=Animation.linear(duration:0.01)
-}
 struct DeckMetrics {
     let margin:CGFloat=12,bar:CGFloat=34,headerHeight:CGFloat=38,width:CGFloat=940,height:CGFloat=860,gap:CGFloat=6
-    let upright=false,compact=true,stackActions=false
+    let upright=false,compact=true,stackActions=false,accessibility=false
 }
 struct Game: Identifiable { let id: String }
 @MainActor @Observable final class DeckItem: Identifiable {
@@ -59,6 +55,7 @@ enum BCDTab: String { case home,library,store,downloads }
     var menu:String?
     var cpu:Int?
     var library=0
+    var focusChanges=0
     func showCard(_ id:String) { menu=id }
 }
 extension EnvironmentValues {
@@ -159,10 +156,11 @@ typealias BCDGame = Game
         func close() { step { f.closeLayer("game.") } }
         func edge(_ direction: BCDMove) {
             let previous = f.focused
-            var count = 0
-            let watch = f.$focused.dropFirst().sink { _ in count += 1 }
+            events.focusChanges = 0
+            let watch = f.$focused.dropFirst().sink { _ in events.focusChanges += 1 }
             step { for _ in 0..<8 { f.move(direction) } }
             watch.cancel()
+            let count = events.focusChanges
             expect("rail-edge", count == 0 && f.focused == previous, "Boundary moved or republished focus")
         }
         settle()

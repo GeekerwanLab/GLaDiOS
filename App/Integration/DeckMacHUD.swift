@@ -40,17 +40,19 @@ import QuartzCore
     var sections: [BCDMenuSection] {
         guard let session else { return [] }
         let current = session.setup.layout
-        let modes = Self.choices.map { BCDChoice(id: $0.rawValue, title: $0 == .off ? "关" : $0.title) }
-        var rows = [BCDMenuRow(id: "hud", title: "性能浮窗", detail: "1 帧率 · 2 概览 · 3 帧时间 · 4 详细。无可用的呈现时间时，帧率显示为横线。",
+        let modes = Self.choices.map { BCDChoice(id: $0.rawValue, title: $0 == .off ? deckText("关", "Off") : $0.title) }
+        let guide = deckText("1 帧率 · 2 概览 · 3 帧时间 · 4 详细。无可用的呈现时间时，帧率显示为横线。",
+                             "1 FPS · 2 Overview · 3 Frame Time · 4 Details. A dash means frame timing is unavailable.")
+        var rows = [BCDMenuRow(id: "hud", title: deckText("性能浮窗", "Performance HUD"), detail: guide,
                                symbol: "speedometer", kind: .choice(modes, selected: current.rawValue))]
         if current.shown {
-            rows.append(.init(id: "moveHUD", title: "移动性能浮窗", symbol: "arrow.up.and.down.and.arrow.left.and.right",
+            rows.append(.init(id: "moveHUD", title: deckText("移动性能浮窗", "Move Performance HUD"), symbol: "arrow.up.and.down.and.arrow.left.and.right",
                               kind: .action()))
         }
         let size = session.mode.replacingOccurrences(of: "x", with: " × ")
         return [.init(id: "performance", rows: rows),
-                .init(id: "mode", rows: [.init(id: "display", title: "Mac 桌面 · " + size,
-                    detail: "游戏内部渲染分辨率由游戏设置决定。", symbol: "display", kind: .note(.soft))])]
+                .init(id: "mode", rows: [.init(id: "display", title: deckText("Mac 桌面 · \(size)", "Mac Desktop · \(size)"),
+                    detail: deckText("游戏内部渲染分辨率由游戏设置决定。", "Change the rendering resolution in the game’s own settings."), symbol: "display", kind: .note(.soft))])]
     }
 
     func choose(_ mode: BCDHUDLayout) {

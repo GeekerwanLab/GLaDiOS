@@ -9,24 +9,25 @@ struct DeckGameOptions {
 
     static func macControls(_ game: UInt32) -> BCDGameSettingGroup {
         let required = DeckMacPad.requiresMapping(game)
-        let row = BCDGameSetting(id: "deckMacPadKeys", title: "外接手柄映射为键鼠",
+        let row = BCDGameSetting(id: "deckMacPadKeys", title: deckText("外接手柄映射为键鼠", "Map Controller to Keyboard and Mouse"),
             kind: required ? .info : .toggle,
-            value: required ? "已启用" : (DeckMacPad.mapsToKeys(game) ? "1" : "0"),
-            defaultValue: required ? "已启用" : "0",
-            note: (required ? "为避免这款游戏启动时崩溃，手柄通过键鼠操作游戏。" :
-                "默认由游戏直接读取手柄。游戏不支持手柄时可开启映射，下次启动生效。") +
-                "左摇杆控制 WASD，右摇杆移动鼠标，左右扳机分别为右键和左键，A 确认，B 返回。")
-        let bar = BCDGameSetting(id: "deckMacBar", title: "游戏悬浮栏", kind: .choice([
-            BCDGameChoice(value: "", label: DeckPlayVisibility.global ? "跟随默认（显示）" : "跟随默认（隐藏）"),
-            BCDGameChoice(value: "1", label: "显示"),
-            BCDGameChoice(value: "0", label: "隐藏")
+            value: required ? deckText("已启用", "Enabled") : (DeckMacPad.mapsToKeys(game) ? "1" : "0"),
+            defaultValue: required ? deckText("已启用", "Enabled") : "0",
+            note: (required ? deckText("为避免这款游戏启动时崩溃，手柄通过键鼠操作游戏。", "This game uses keyboard and mouse input from your controller to prevent a crash at startup. ") :
+                deckText("默认由游戏直接读取手柄。游戏不支持手柄时可开启映射，下次启动生效。", "Games read the controller directly by default. For games without controller support, turn on mapping and restart the game. ")) +
+                deckText("左摇杆控制 WASD，右摇杆移动鼠标，左右扳机分别为右键和左键，A 确认，B 返回。", "Use the left stick for WASD and the right stick to move the pointer. The left trigger right-clicks and the right trigger left-clicks. Press A to confirm or B to go back."))
+        let bar = BCDGameSetting(id: "deckMacBar", title: deckText("游戏悬浮栏", "Floating Bar"), kind: .choice([
+            BCDGameChoice(value: "", label: DeckPlayVisibility.global
+                          ? deckText("跟随默认（显示）", "Default (Shown)") : deckText("跟随默认（隐藏）", "Default (Hidden)")),
+            BCDGameChoice(value: "1", label: deckText("显示", "Show")),
+            BCDGameChoice(value: "0", label: deckText("隐藏", "Hide"))
         ]), value: DeckMacPad.barOverride(game).map { $0 ? "1" : "0" } ?? "", note: DeckPlayVisibility.hint)
-        return BCDGameSettingGroup(id: "controls", title: "操控", symbol: "gamecontroller", settings: [bar, row])
+        return BCDGameSettingGroup(id: "controls", title: deckText("操控", "Controls"), symbol: "gamecontroller", settings: [bar, row])
     }
 
     static func title(_ group:BCDGameSettingGroup,in details:BCDGameDetails) -> String {
-        if group.id=="launch" { return "启动方式与参数" }
-        if group.id=="start",details.groups.contains(where:{ $0.id=="launch" && $0.parent==nil }) { return "启动规则" }
+        if group.id=="launch" { return deckText("启动方式与参数", "Launch Method & Arguments") }
+        if group.id=="start",details.groups.contains(where:{ $0.id=="launch" && $0.parent==nil }) { return deckText("启动规则", "Launch Rules") }
         return group.title
     }
 
@@ -56,7 +57,7 @@ struct DeckGameOptions {
                 guard let folder=DeckGameFolder.allCases.first(where: { $0.id==key }) else { return nil }
                 let children=contents(folder)
                 return BCDGameRow(id:key,title:folder.title,symbol:folder.symbol,
-                    value:"\(children.count) 项",detail:folder.summary(of:children.map(\.id)),
+                    value:deckText("\(children.count) 项", "Options: \(children.count)"),detail:folder.summary(of:children.map(\.id)),
                     changed:children.contains(where:\.changed),chevron:true,
                     run:{ open(folder) })
             }

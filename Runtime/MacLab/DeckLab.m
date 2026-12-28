@@ -9,6 +9,16 @@
 #import "NativeGuest.h"
 #import "DeckInput.h"
 
+@interface DeckLabLanguage : NSObject
+@property(class, nonatomic, readonly) BOOL usesChinese;
+@property(class, nonatomic, readonly) UIColor *backgroundColor;
+@property(class, nonatomic, readonly) UIColor *textColor;
+@end
+
+static NSString *labText(NSString *chinese, NSString *english) {
+    return DeckLabLanguage.usesChinese ? chinese : english;
+}
+
 static FILE *report;
 static NSString *documents;
 static NSString *gameRoot;
@@ -20,6 +30,7 @@ static NSString *sha256File(NSString *path);
 static NSString *const mainPath = @"Cyberpunk2077.app/Contents/MacOS/Cyberpunk2077";
 static NSString *const gameFolder = @"Cyberpunk 2077";
 static NSString *const title = @"赛博朋克 2077";
+static NSString *const englishTitle = @"Cyberpunk 2077";
 static const char *profile = "cyberpunk-2077";
 #endif
 
@@ -164,15 +175,16 @@ static void heartbeat(void) {
                  options:(UISceneConnectionOptions *)opts {
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     UIViewController *vc = [UIViewController new];
-    vc.view.backgroundColor = [UIColor colorWithRed:.045 green:.066 blue:.086 alpha:1];
+    vc.view.backgroundColor = DeckLabLanguage.backgroundColor;
     self.window.rootViewController = vc;
     self.label = [[UILabel alloc] initWithFrame:vc.view.bounds];
     self.label.numberOfLines = 0;
-    self.label.textColor = UIColor.whiteColor;
+    self.label.textColor = DeckLabLanguage.textColor;
     self.label.font = [UIFont systemFontOfSize:19 weight:UIFontWeightMedium];
     self.label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.label.textAlignment = NSTextAlignmentCenter;
-    self.label.text = @"GLaDiOS  ·  Mac 游戏测试\n\n请从 Mac 启动本次真机调试";
+    self.label.text = labText(@"GLaDiOS  ·  Mac 游戏测试\n\n请从 Mac 启动本次真机调试",
+        @"GLaDiOS  ·  Mac Game Test\n\nStart the device test from your Mac.");
     [vc.view addSubview:self.label];
     [self.window makeKeyAndVisible];
     NSURL *dir = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
@@ -203,29 +215,35 @@ static void heartbeat(void) {
     if (!full && !run) return;
     if (full) unlink([[documents stringByAppendingPathComponent:@"Verified.json"] fileSystemRepresentation]);
     UIApplication.sharedApplication.idleTimerDisabled = YES;
-    self.label.text = @"GLaDiOS  ·  Mac 游戏测试\n\n正在核验本机游戏文件…";
+    self.label.text = labText(@"GLaDiOS  ·  Mac 游戏测试\n\n正在核验本机游戏文件…",
+        @"GLaDiOS  ·  Mac Game Test\n\nVerifying local game files…");
     fprintf(report, "[deck] start %.3f full=%d play=%d\n", NSDate.date.timeIntervalSince1970, full, run);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         BOOL valid = checkInstall(full, ^(NSUInteger completed, NSUInteger total) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.label.text =
-                    [NSString stringWithFormat:@"GLaDiOS  ·  Mac 游戏测试\n\n正在校验本机文件  %lu / %lu",
+                    [NSString stringWithFormat:labText(@"GLaDiOS  ·  Mac 游戏测试\n\n正在校验本机文件  %lu / %lu",
+                        @"GLaDiOS  ·  Mac Game Test\n\nVerifying local files  %lu / %lu"),
                                                (unsigned long)completed, (unsigned long)total];
             });
         });
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!valid || !run) {
 #if DECK_BG3
-                NSString *success = @"博德之门 3  ·  本机文件校验通过\n\n请保持 USB 连接，大型资源包将在读取时校验";
+                NSString *success = labText(@"博德之门 3  ·  本机文件校验通过\n\n请保持 USB 连接，大型资源包将在读取时校验",
+                    @"Baldur's Gate 3  ·  Local files verified\n\nKeep the USB cable connected. Large archives will be verified as they are read.");
 #else
-                NSString *success = @"文件校验通过";
+                NSString *success = labText(@"文件校验通过", @"Files verified.");
 #endif
-                self.label.text = valid ? success : @"游戏文件不完整或版本不符，已停止";
+                self.label.text = valid ? success : labText(@"游戏文件不完整或版本不符，已停止",
+                    @"Stopped because some files are missing or belong to a different version.");
                 UIApplication.sharedApplication.idleTimerDisabled = NO;
                 return;
             }
             self.label.text = [NSString stringWithFormat:
-                    @"GLaDiOS  ·  Mac 游戏测试\n\n正在为 Apple 芯片版《%@》准备运行环境…", title];
+                    labText(@"GLaDiOS  ·  Mac 游戏测试\n\n正在为 Apple 芯片版《%@》准备运行环境…",
+                        @"GLaDiOS  ·  Mac Game Test\n\nPreparing to run the Apple silicon version of %@…"),
+                    labText(title, englishTitle)];
             [self performSelector:@selector(startGame) withObject:nil afterDelay:0.05];
         });
     });
@@ -233,7 +251,7 @@ static void heartbeat(void) {
 
 - (void)startGame {
     if (chdir(gameRoot.fileSystemRepresentation) != 0) {
-        self.label.text = @"无法打开游戏目录";
+        self.label.text = labText(@"无法打开游戏目录", @"Couldn’t open the game folder.");
         UIApplication.sharedApplication.idleTimerDisabled = NO;
         fprintf(report, "[deck] working directory errno=%d\n", errno);
         return;
@@ -249,7 +267,7 @@ static void heartbeat(void) {
     if (stat(alias.fileSystemRepresentation, &a) || stat(source.fileSystemRepresentation, &b) ||
         a.st_dev != b.st_dev || a.st_ino != b.st_ino || !S_ISDIR(b.st_mode)) {
         UIApplication.sharedApplication.idleTimerDisabled = NO;
-        self.label.text = @"无法建立资源目录映射";
+        self.label.text = labText(@"无法建立资源目录映射", @"Couldn’t map the game’s resource folder.");
         return;
     }
 #endif
@@ -277,7 +295,7 @@ static void heartbeat(void) {
 #endif
     CGSize size = [bridge modeForPanel:panel pixelLimit:pixelLimit];
     if (!bridge || size.width <= 0 || size.height <= 0) {
-        self.label.text = @"无法初始化 GLaDiOS 游戏界面";
+        self.label.text = labText(@"无法初始化 GLaDiOS 游戏界面", @"Couldn’t initialize the GLaDiOS game window.");
         UIApplication.sharedApplication.idleTimerDisabled = NO;
         return;
     }
@@ -297,7 +315,8 @@ static void heartbeat(void) {
     DeckFinishPacks();
 #endif
     fprintf(report, "[deck] game returned ok=%d\n", ok);
-    self.label.text = ok ? @"游戏已退出" : @"启动中止，请查看本次真机报告";
+    self.label.text = ok ? labText(@"游戏已退出", @"Game closed.") : labText(@"启动中止，请查看本次真机报告",
+        @"Launch stopped. See the report for this device test.");
     UIApplication.sharedApplication.idleTimerDisabled = NO;
 }
 @end

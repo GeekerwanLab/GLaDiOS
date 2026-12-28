@@ -8,6 +8,17 @@ import UIKit
 /// Keep one opaque window underneath the guest, including the gap between
 /// dismissing its launcher and showing the main game window.
 @MainActor final class DeckMacLaunch {
+    static var checkingVersion: String {
+        deckText("正在核对游戏版本与内容清单。", "Checking the game version and file list.")
+    }
+    static var waitingForWindow: String {
+        deckText("正在等待第一个游戏窗口…", "Waiting for the first game window…")
+    }
+    static func missingInterface(_ name: String) -> String {
+        deckText("游戏需要当前运行环境尚未支持的 macOS 接口（\(name)）。无需重新下载游戏。请完全退出 GLaDiOS 后再启动其他游戏。",
+                 "This game needs an unsupported macOS interface (\(name)). No new download is needed. Close GLaDiOS in the app switcher before starting another game.")
+    }
+
     private let cover: UIWindow
     private weak var previous: UIWindow?
     private let feed: BCDStartingFeed
@@ -35,8 +46,9 @@ import UIKit
         cover.backgroundColor = .black
         var info = BCDStartingInfo(game: game)
         info.steps = Self.steps(connecting: connecting)
-        info.stepTitle = "正在准备 Mac 版"
-        info.tip = "轻点悬浮栏的菜单键，或按 Back + Start。隐藏后可在顶部双指按住半秒。"
+        info.stepTitle = deckText("正在准备 Mac 版", "Preparing the Mac Version")
+        info.tip = deckText("轻点悬浮栏的菜单键，或按 Back + Start。隐藏后可在顶部双指按住半秒。",
+                            "Tap Menu or press Back + Start. If the bar is hidden, hold two fingers at the top for half a second.")
         feed = BCDStartingFeed(info)
         let host = UIHostingController(rootView: DeckMacLaunchView(feed: feed) { [weak self] in self?.act($0) })
         host.view.backgroundColor = .black
@@ -99,7 +111,8 @@ import UIKit
     func resources(checked: UInt64, total: UInt64, received: UInt64) {
         guard total > 0 else { return }
         let progress = min(1, Double(checked) / Double(total))
-        let text = "启动资源 \(checked >> 20) / \(total >> 20) MiB · 已从 Steam 补齐 \(received >> 20) MiB"
+        let text = deckText("启动资源 \(checked >> 20) / \(total >> 20) MiB · 已从 Steam 补齐 \(received >> 20) MiB",
+                            "Launch files \(checked >> 20) / \(total >> 20) MiB · \(received >> 20) MiB from Steam")
         if text != detail || checked == total { advance(.checking, text, progress: progress) }
     }
 
@@ -128,36 +141,39 @@ import UIKit
         guard !ended, !presented, warning == nil else { return }
         var info = feed.info
         info.seconds = Int(max(0, ProcessInfo.processInfo.systemUptime - started))
-        info.preparationButton = dismissFailure != nil ? "返回游戏库" : (cancel != nil ? "取消启动" : nil)
+        info.preparationButton = dismissFailure != nil
+            ? deckText("返回游戏库", "Back to Library")
+            : (cancel != nil ? deckText("取消启动", "Cancel Launch") : nil)
         info.stepProgress = progress ?? (info.step == stage ? info.stepProgress : nil)
         info.step = stage
         var note = detail
         switch stage {
-        case .stopped: info.stepTitle = "启动中断"
-        case .starting: info.stepTitle = "正在准备 Mac 版"
-        case .connecting: info.stepTitle = "正在连接 Steam"
-        case .checking: info.stepTitle = "正在校验游戏"
+        case .stopped: info.stepTitle = deckText("启动中断", "Launch Stopped")
+        case .starting: info.stepTitle = deckText("正在准备 Mac 版", "Preparing the Mac Version")
+        case .connecting: info.stepTitle = deckText("正在连接 Steam", "Connecting to Steam")
+        case .checking: info.stepTitle = deckText("正在校验游戏", "Verifying Game Files")
         case .preparing:
-            info.stepTitle = "正在启用 JIT"
+            info.stepTitle = deckText("正在启用 JIT", "Enabling JIT")
             #if !IDECK_PREVIEW
             if let status = JITCoordinator.shared.status, !status.isEmpty { note = status }
             #endif
         case .launching:
-            info.stepTitle = "正在分配运行内存"
+            info.stepTitle = deckText("正在分配运行内存", "Allocating Memory")
             #if !IDECK_PREVIEW
             if let wait = LibraryModel.shared.poolWait { note = wait }
             #endif
-        case .loading: info.stepTitle = "正在加载游戏"
+        case .loading: info.stepTitle = deckText("正在加载游戏", "Loading Game")
         default: break
         }
         if canceled {
-            info.stepTitle = "正在取消启动…"
-            note = "已校验的文件会保留。"
+            info.stepTitle = deckText("正在取消启动…", "Canceling Launch…")
+            note = deckText("已校验的文件会保留。", "Verified files will be kept.")
         }
         info.notes = note.isEmpty ? [] : [.init(id: "mac", text: note)]
         if stage == .stopped { info.failure = failure }
         if stage == .loading, let loadingSince, ProcessInfo.processInfo.systemUptime - loadingSince >= 30 {
-            info.notes = [.init(id: "mac", text: "仍在等待游戏窗口。首次启动可能较慢，可查看实时日志。")]
+            info.notes = [.init(id: "mac", text: deckText("仍在等待游戏窗口。首次启动可能较慢，可查看实时日志。",
+                "Still waiting for the game window. The first launch can take longer. Check the live log for details."))]
         }
         #if !IDECK_PREVIEW
         info.logLines = info.logShown ? BCDLiveSessionLog.lines(60) : []
@@ -283,6 +299,7 @@ private struct DeckMacLaunchView: View {
                 .accessibilityIdentifier("mac.launch")
         }
         .ignoresSafeArea()
+        .environment(\.locale, DeckLanguage.current.locale)
         .preferredColorScheme(.dark)
     }
 }

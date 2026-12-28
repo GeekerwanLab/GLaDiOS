@@ -33,11 +33,26 @@ struct DeckShopRow: View {
     let key: String
     let show: () -> Void
     @Environment(\.deck) private var metrics
-    private var label:String { game.quote?.amount ?? (coming ? "即将推出" : "查看详情") }
-    private var cut: Int? { game.quote?.discount }
     private var radius:CGFloat { format == .feature ? 21 : 13 }
     var body: some View {
-        Button(action:show) {
+        // Keep the button and its focus registration mounted when a refresh
+        // adds or removes a deadline. A single past entry schedules no updates.
+        let dates: [Date] = if let expires=game.quote?.expires, expires < .distantFuture {
+            // SwiftUI uses the first entry immediately and can skip the final tick.
+            [.distantPast,expires,.distantFuture]
+        } else {
+            [.distantPast]
+        }
+        return TimelineView(.explicit(dates)) { tick in
+            let quote=game.quote
+            card(quote?.isExpired(at:max(.now,tick.date)) == true ? nil : quote)
+        }
+    }
+    private func card(_ quote:DeckQuote?) -> some View {
+        let label=quote?.amount ?? (coming ? deckText("即将推出", "Coming Soon") : deckText("查看详情", "View Details"))
+        let cut=quote?.discount
+        let price=priceLabel(label,cut:cut,muted:quote == nil)
+        return Button(action:show) {
             Group {
                 switch format {
                 case .feature:
@@ -72,8 +87,8 @@ struct DeckShopRow: View {
         }.buttonStyle(DeckPress())
         .bcdFocusable(key,cornerRadius:radius,action:show)
         .accessibilityElement(children:.ignore)
-        .accessibilityLabel(Text(verbatim:[game.title,owned ? "已在游戏库中":nil,cut.map{"优惠百分之\($0)"},label].compactMap{$0}.joined(separator:"，")))
-        .accessibilityHint("在 Steam 商店打开")
+        .accessibilityLabel(Text(verbatim:[game.title,owned ? deckText("已在游戏库中", "In Library"):nil,cut.map{deckText("优惠百分之\($0)", "\($0)% off")},label].compactMap{$0}.joined(separator:deckText("，", ", "))))
+        .accessibilityHint(deckText("在 Steam 商店打开", "Open in Steam Store"))
         .accessibilityIdentifier(key)
     }
     private var heading:some View {
@@ -92,7 +107,7 @@ struct DeckShopRow: View {
         }
         .overlay(alignment:.topLeading) {
             if owned {
-                Label("已入库",systemImage:"checkmark")
+                Label(deckText("已入库", "In Library"),systemImage:"checkmark")
                     .font(.caption2.weight(.semibold)).fixedSize()
                     .padding(.horizontal,7).padding(.vertical,4)
                     .foregroundStyle(.white)
@@ -101,18 +116,18 @@ struct DeckShopRow: View {
         }
         .clipped()
     }
-    private var price: some View {
+    private func priceLabel(_ label:String,cut:Int?,muted:Bool) -> some View {
         HStack(spacing:6) {
             if let cut {
                 Text(verbatim:"−\(cut)%")
                     .font(.caption.bold()).monospacedDigit()
-                    .foregroundStyle(Color(red:0.10,green:0.19,blue:0.02))
+                    .foregroundStyle(DeckInk.base)
                     .padding(.horizontal,6).padding(.vertical,3)
-                    .background(DeckInk.green,in:RoundedRectangle(cornerRadius:5))
+                    .background(DeckInk.success,in:RoundedRectangle(cornerRadius:5))
             }
             Text(verbatim:label)
                 .font(format == .feature ? .headline : .subheadline.weight(.medium))
-                .foregroundStyle(game.quote == nil ? DeckInk.muted : Color.white)
+                .foregroundStyle(muted ? DeckInk.muted : Color.white)
                 .lineLimit(1).minimumScaleFactor(0.7)
         }.frame(minHeight:22)
     }

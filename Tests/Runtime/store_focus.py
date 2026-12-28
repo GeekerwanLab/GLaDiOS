@@ -39,6 +39,11 @@ view = view.replace(".scrollDismissesKeyboard(.interactively)",
 assert "DeckShopClient" not in view
 view = view.replace(span(view, "        .bcdGamePage(", "        #if IDECK_PREVIEW"),
                     "        .onAppear { Self.live = self }\n")
+row = (base / "App/Views/DeckShopRow.swift").read_text()
+kit = (base / "App/Views/DeckKit.swift").read_text()
+for declaration in ("enum DeckInk {", "struct DeckFilterLabel: View {"):
+    view += span(kit, declaration, "\n}") + "\n}\n"
+view += row[row.index("struct DeckShopRow: View {"):]
 view += Path(__file__).with_name("StoreFocus.swift").read_text()
 
 with tempfile.TemporaryDirectory() as work:
@@ -50,6 +55,7 @@ with tempfile.TemporaryDirectory() as work:
         "xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-O",
         "-j", "1", "-num-threads", "1", "-whole-module-optimization",
         d / "Focus.swift", d / "Support.swift", d / "Store.swift", base / "Core/DeckFocusLayout.swift",
-        base / "App/Integration/DeckShellRoute.swift", base / "Core/DeckShop.swift", "-o", d / "check",
+        base / "App/Integration/DeckShellRoute.swift", base / "Core/DeckPalette.swift",
+        base / "Core/DeckLanguage.swift", base / "Core/DeckShop.swift", "-o", d / "check",
     ], check=True)
     sys.exit(subprocess.run([d / "check"]).returncode)

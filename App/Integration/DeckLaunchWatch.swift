@@ -15,7 +15,7 @@ struct DeckLaunchWatch: View {
             VStack(alignment:.leading,spacing:5) {
                 if let label=check.message, !compact || check.caution {
                     Label(label,systemImage: check.tested ? "checkmark.shield" : "exclamationmark.triangle")
-                        .foregroundStyle(check.tested ? DeckInk.green : Color.orange)
+                        .foregroundStyle(check.tested ? DeckInk.success : DeckInk.warning)
                         .font(.footnote.weight(.medium))
                     if expanded {
                         Text(verbatim: check.detail).font(.caption.monospacedDigit()).foregroundStyle(DeckInk.muted)

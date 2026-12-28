@@ -49,7 +49,7 @@ def compile_options(dist,catalog,preview=False):
     (dist/'DeckOptions.plist').write_bytes(plistlib.dumps(blob,fmt=plistlib.FMT_BINARY))
     print('Localized settings',len(rows),'of',len(keys),'keys,',len(categories),'groups,',len(choices),'distinct choices')
 
-def integrate(read,files,replace,section):
+def integrate(read,files,replace,section,pairs):
     # Match parse and resetOverrides: keep the UTF-8 BOM outside the editable lines.
     replace("MadeiraConfig",'''        var lines = data.split(separator: 0x0A, omittingEmptySubsequences: false).map { line -> Data in
             line.last == 0x0D ? Data(line.dropLast()) : Data(line)
@@ -69,10 +69,12 @@ def integrate(read,files,replace,section):
     unit="BCDSettingsAll"
     def edit(a,b):replace(unit,a,b)
     edit('    @State private var query = ""','''    @State private var query = ""
+    @State private var overridesOnly = false
     @State private var guide = DeckOptionGuide()
     @State private var technicalNotes = false''')
     edit('        let shown = backend.entries.filter { matches($0) }','''        let term = DeckOptionGuide.searchKey(query.trimmingCharacters(in:.whitespacesAndNewlines))
-        let shown = guide.entries(backend.entries, matching: term)''')
+        let shown = guide.entries(backend.entries, matching: term,
+                                  overrides: overridesOnly ? backend.values : nil)''')
     edit('            if !model.allQuery.isEmpty { query = model.allQuery }','''            if !model.allQuery.isEmpty { query = model.allQuery }
             #if IDECK_PREVIEW
             if let sample = UserDefaults.standard.string(forKey:"DeckOptionQuery") { query = sample }
@@ -86,7 +88,8 @@ def integrate(read,files,replace,section):
     }
 
     private func searchField(count: Int)''')
-    edit('text: $query)', 'text: Binding(get: { query }, set: { editQuery($0) }))')
+    edit('TextField("Find an option", text: $query)', """let hint = "Find an option"
+            TextField(hint, text: Binding(get: { query }, set: { editQuery($0) }), prompt: Text(verbatim: hint).foregroundStyle(BCDStyle.textSoft))""")
     edit('Button { query = "" }', 'Button { editQuery("") }')
     section(unit,'    private func matches(_ entry: BCDConfigEntry)','    private var unlistedKeys:', '')
     section(unit,'            Text("Every option BCD reads','                .font(BCDStyle.body', '''            Text("大部分选项在重开 GLaDiOS 后生效。选择默认值会移除对应配置，也可在手柄上按 Y 恢复。内存开关位于「内存与性能」。")
@@ -95,13 +98,11 @@ def integrate(read,files,replace,section):
     # twice, or as a stray text box when returning to the template.
     edit('!backend.catalogKeys.contains(key)',
          '!backend.catalogKeys.contains(key) && !DeckFEXOptions.keys.contains(key)')
-    edit('            searchField(count: shown.count)','''            searchField(count: shown.count)
-            BCDSettingsGroup {
-                BCDSettingsActionRow(id: BCDSettingsID.control(.all, "guide"),
-                    title: "选项说明", detail: technicalNotes ? "技术原文" : "简体中文",
-                    symbol: "character.bubble") { technicalNotes.toggle() }
-            }''')
     edit('BCDEyebrow(text: title)','BCDEyebrow(text: guide.category(title))')
+    # English technical notes range up to several thousand characters.
+    # Offer full descriptions in the same control as the Chinese guide.
+    edit('        .onChange(of: model.allQuery)', '        .environment(\\.deckFullOptionNotes, DeckLanguage.isChinese || technicalNotes)\n        .onChange(of: model.allQuery)')
+    edit('struct BCDConfigRow: View {', 'struct BCDConfigRow: View {\n    @Environment(\\.deckFullOptionNotes) private var fullNotes')
     edit('BCDConfigRow(entry: entry,','BCDConfigRow(entry: guide.display(entry,technical:technicalNotes),')
 
     # Share successful All settings edits with the other pages in this window.
@@ -165,13 +166,11 @@ def integrate(read,files,replace,section):
 
     fileprivate func applySettings(_ values: [String: String]) { self.values = values }''')
 
-    edit('BCDSettingsID.control(.all, "search"), BCDSettingsID.control(.all, "reset-defaults")',
-         'BCDSettingsID.control(.all, "search"), BCDSettingsID.control(.all, "guide"), BCDSettingsID.control(.all, "reset-defaults")')
     # Keep actual matches above the fold while filtering, particularly on phones.
     # The global reset affects invisible rows too. Only present it in the full list.
     edit('        let unlisted = unlistedKeys','''        let unlisted = unlistedKeys
         let results = lines(shown)
-        let filtering = !term.isEmpty''')
+        let filtering = overridesOnly || !term.isEmpty''')
     # Keep the same TextField mounted when typing or clearing the first character.
     edit('            Text("大部分选项', '''            if !filtering {
                 Text("大部分选项''')
@@ -183,16 +182,40 @@ def integrate(read,files,replace,section):
                         Image(systemName:"character.bubble")
                             .font(.system(size:20,weight:.medium))
                             .frame(width:46,height:46)
-                            .foregroundStyle(technicalNotes ? BCDStyle.surface : BCDStyle.textSoft)
-                            .background(technicalNotes ? Color.white : BCDStyle.surface,in:Circle())
+                            .foregroundStyle(technicalNotes ? BCDStyle.onAccent : BCDStyle.textSoft)
+                            .background(technicalNotes ? BCDStyle.violet : BCDStyle.surface,in:Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("选项说明")
-                    .accessibilityValue(technicalNotes ? "技术原文" : "简体中文")
+                    .accessibilityValue(technicalNotes ? deckText("技术原文", "Full") : deckText("简体中文", "Compact"))
                     .bcdSettingsControl(BCDSettingsID.control(.all, "guide"),cornerRadius:23) { technicalNotes.toggle() }
                 }
             }
+            if !filtering {
+                BCDSettingsGroup {
+                    BCDSettingsActionRow(id: BCDSettingsID.control(.all, "guide"),
+                        title: "选项说明", detail: technicalNotes ? deckText("技术原文", "Full") : deckText("简体中文", "Compact"),
+                        symbol: "character.bubble") { technicalNotes.toggle() }
+                }
+            }
+            BCDSettingsGroup {
+                BCDSettingsToggleRow(id: BCDSettingsID.control(.all, "overrides"),
+                                     title: DeckOptionGuide.overridesTitle,
+                                     isOn: overridesOnly) { overridesOnly = $0 }
+                    .accessibilityValue(Text(verbatim: DeckOptionGuide.overridesState(overridesOnly)))
+            }
             if !filtering {''')
+    # Keep the filter mounted while changing scope. Hide both whole-page
+    # reset and the add form (including their controller actions) in this mode.
+    edit('            addEntry', '            if !overridesOnly { addEntry }')
+    edit('            if shown.isEmpty && unlisted.isEmpty {', '''            if shown.isEmpty && unlisted.isEmpty {
+                if overridesOnly {
+                    Text(verbatim: term.isEmpty ? DeckOptionGuide.overridesEmpty : DeckOptionGuide.overridesUnmatched)
+                        .font(BCDStyle.body(15)).foregroundStyle(BCDStyle.textSoft)
+                } else {''')
+    edit('            if !unlisted.isEmpty {', '            }\n            if !unlisted.isEmpty {')
+    edit('            if !query.isEmpty {', '            if overridesOnly || !query.isEmpty {')
+    edit('                Button { editQuery("") }', '            }\n            if !query.isEmpty {\n                Button { editQuery("") }')
     edit('            if backend.changed', '            }\n            if backend.changed')
     edit('ForEach(lines(shown))','ForEach(results)')
     edit('order(shown, unlisted)','order(results, unlisted, filtering:filtering)')
@@ -200,16 +223,19 @@ def integrate(read,files,replace,section):
     edit('        var out: [Line] = []','''        let grouped = Dictionary(grouping:shown,by: { $0.category })
         var out: [Line] = []
         out.reserveCapacity(shown.count + grouped.count)''')
-    section(unit,'    private func order(_ shown:','            + unlisted.map(BCDConfigRow.focusID)', '''    private func order(_ results:[Line], _ unlisted:[String], filtering:Bool) -> [String] {
-        var first = [BCDSettingsID.control(.all, "search"), BCDSettingsID.control(.all, "guide")]
-        if !filtering { first.append(BCDSettingsID.control(.all, "reset-defaults")) }
-        let rows = results.compactMap { item -> String? in
-            if case .option(let entry, _, _) = item { return BCDConfigRow.focusID(entry.key) }
-            return nil
+    section(unit,'    private func order(_ shown:', '    // MARK: Search', '''    private func order(_ results:[Line], _ unlisted:[String], filtering:Bool) -> [String] {
+        var ids = ["search", "guide", "overrides"].map { BCDSettingsID.control(.all, $0) }
+        if !filtering { ids.append(BCDSettingsID.control(.all, "reset-defaults")) }
+        for case .option(let entry, _, _) in results { ids.append(BCDConfigRow.focusID(entry.key)) }
+        ids += unlisted.map(BCDConfigRow.focusID)
+        if !overridesOnly {
+            ids += ["new-key", "new-value", "add"].map { BCDSettingsID.control(.all, $0) }
         }
-        return first + rows
+        return ids
+    }
+
 ''')
-    edit('Text(BCDSettingsText.scrub(entry.note))','Text(verbatim:entry.note)')
+    edit('Text(BCDSettingsText.scrub(entry.note))','Text(verbatim:entry.note).lineLimit(fullNotes ? nil : 5)')
     replace('BCDSettingsLive','var schedHints = BCDSchedHints.mode(MadeiraConfig.get(BCDSchedHints.key)).rawValue',
             'var schedHints = ""')
     replace('BCDSettingsLive','        var out: [BCDMemoryKey: String] = [:]','''        let config = MadeiraConfig.all()
@@ -232,7 +258,7 @@ def integrate(read,files,replace,section):
         'Reset All Settings to Defaults?':'恢复此页所有选项的默认值？',
         'Restore Defaults':'恢复默认值','These settings already use their defaults.':'所有选项已是默认值。',
         'Default settings restored.':'已恢复默认设置。','BCD could not reset bcd.cfg. Check that the file is writable and try again.':'无法重置全局配置，请确认配置文件可写后重试。',
-        'Find an option':'搜索中文说明、英文或配置键','Clear the search':'清除搜索',
+        'Find an option':'搜索选项或配置键','Clear the search':'清除搜索',
         'Other lines in bcd.cfg':'其他全局配置','Add a line':'添加配置',
         'For an option the list does not have, such as env.FEX_TSOENABLED = 1. A key as this list shows it works too.':'可输入未列出的环境变量或配置键，也可使用上方显示的简写。请先确认兼容层支持该选项。',
         'key, or env.NAME':'配置键或 env.NAME','value':'值','Add to bcd.cfg':'写入全局配置',
@@ -241,6 +267,7 @@ def integrate(read,files,replace,section):
         'On':'开启','Off':'关闭',r'Yours: \(value)':r'自定义（\(value)）'
     }.items():
         token='"'+old+'"'
+        pairs[unit+".swift",'"'+localized+'"']=token
         s=read(unit)
         if token not in s:raise ValueError(('Settings wording changed',token))
         files[unit]=s.replace(token,'"'+localized+'"')

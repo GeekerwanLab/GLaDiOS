@@ -4,11 +4,19 @@ import UIKit
 import GameController
 
 #if IDECK_MAC_LAB
+// The standalone Objective-C test host uses the same preference as its Swift controls.
+@objc(DeckLabLanguage) final class DeckLabLanguage: NSObject {
+    @objc static var usesChinese: Bool { DeckLanguage.isChinese }
+    @objc static var backgroundColor: UIColor { UIColor(DeckInk.base) }
+    @objc static var textColor: UIColor { UIColor(DeckInk.shell) }
+}
+
 // Palette and haptic preferences read by the shared controls. This target
 // has no Windows library model, game dock or global controller singleton.
 enum BCDStyle {
-    static let ground = DeckInk.base, text = Color.white, lavender = DeckInk.muted
-    static let violet = DeckInk.blue, fuchsia = DeckInk.active, mint = DeckInk.green, alert = Color.red
+    static let ground = DeckInk.base, text = DeckInk.shell, lavender = DeckInk.muted
+    static let onAccent = DeckInk.onAccent
+    static let violet = DeckInk.active, fuchsia = DeckInk.ember, mint = DeckInk.success, alert = DeckInk.danger
 }
 
 enum BCDTouchFeel {
@@ -236,9 +244,19 @@ private final class DeckMacSurface: UIView {
 }
 
 enum DeckLayoutKind: String, CaseIterable {
+    // Legacy iDeck.pad.style stores these exact labels. Only the menu
+    // should use the active language.
     case xbox = "完整手柄"
     case pc = "键盘和鼠标"
     case arrows = "方向键 + Z / X / C"
+
+    var title: String {
+        switch self {
+        case .xbox: deckText(rawValue, "Full Controller")
+        case .pc: deckText(rawValue, "Keyboard & Mouse")
+        case .arrows: deckText(rawValue, "Arrows + Z / X / C")
+        }
+    }
 
     var storage: String {
         switch self {
@@ -422,10 +440,13 @@ private struct DeckMacControls: View {
         if let note = model.serviceNote { paragraphs.append(note) }
         offersQuit = model.serviceNote != nil && model.touch.target?.canRequestQuit() == true
         acknowledged = model.serviceNote
-        paragraphs.append("点悬浮栏的手柄图标可隐藏按键、直接触摸画面。点四格图标切换布局，点滑杆图标添加按键。")
+        paragraphs.append(deckText("点悬浮栏的手柄图标可隐藏按键、直接触摸画面。点四格图标切换布局，点滑杆图标添加按键。",
+                "Tap the controller on the floating bar to hide the buttons and use direct touch. Tap the grid to switch layouts or the sliders to add buttons."))
         paragraphs.append(offersQuit
-            ? "若一直卡在加载画面，可以请求游戏正常退出。游玩中请先保存进度。"
-            : "请先在游戏内保存再退出。若游戏无响应，可从应用切换器关闭 GLaDiOS，未保存的进度会丢失。")
+            ? deckText("若一直卡在加载画面，可以请求游戏正常退出。游玩中请先保存进度。",
+                    "If loading stalls, you can ask the game to quit normally. Save your progress first if you’re playing.")
+            : deckText("请先在游戏内保存再退出。若游戏无响应，可从应用切换器关闭 GLaDiOS，未保存的进度会丢失。",
+                    "Save in the game before quitting. If it stops responding, close GLaDiOS in the app switcher. Unsaved progress will be lost."))
         help = paragraphs.joined(separator: "\n\n")
         helping = true
         #endif
@@ -443,9 +464,9 @@ private struct DeckMacControls: View {
                 Color.black.opacity(0.55).ignoresSafeArea()
                 VStack(spacing: 8) {
                     HStack {
-                        Text("右摇杆").font(.headline)
+                        Text(deckText("右摇杆", "Right Stick")).font(.headline)
                         Spacer()
-                        Button("完成") { model.tuning = false }
+                        Button(deckText("完成", "Done")) { model.tuning = false }
                             .font(.headline).foregroundStyle(DeckInk.active).frame(minHeight: 44)
                     }
                     .padding(.horizontal, 14)
@@ -466,7 +487,7 @@ private struct DeckMacControls: View {
                                 changed: model.changed, add: { adding = true }, layouts: {},
                                 revert: model.revert, done: model.finish)
                     if model.selected != nil {
-                        Button("移除选中按键", role: .destructive, action: model.removeSelected)
+                        Button(deckText("移除选中按键", "Remove Selected Button"), role: .destructive, action: model.removeSelected)
                             .buttonStyle(.borderedProminent)
                     }
                     Spacer()
@@ -511,6 +532,7 @@ private struct DeckMacControls: View {
             #endif
         }
         .onChange(of: model.serviceNote) { _, _ in acknowledged = nil }
+        .environment(\.locale, DeckLanguage.current.locale)
         .environment(\.layoutDirection, .leftToRight)
     }
 
@@ -535,33 +557,35 @@ private struct DeckMacControls: View {
                               highlightHelp: needsHelp, noticeOnly: noticeOnly)
         #if IDECK_MAC_LAB
         return bar
-        .alert("Mac 游戏运行帮助", isPresented: $helping) {
+        .alert(deckText("Mac 游戏运行帮助", "Mac Game Help"), isPresented: $helping) {
             if offersQuit {
-                Button("请求退出游戏…", role: .destructive) { confirmQuit = true }
+                Button(deckText("请求退出游戏…", "Request Quit…"), role: .destructive) { confirmQuit = true }
             }
-            Button("知道了", role: .cancel) {}
+            Button(deckText("知道了", "Got It"), role: .cancel) {}
         } message: { Text(verbatim: help) }
-        .alert("请求退出这款游戏？", isPresented: $confirmQuit) {
-            Button("继续游戏", role: .cancel) {}
-            Button("请求退出", role: .destructive) {
+        .alert(deckText("请求退出这款游戏？", "Ask this game to quit?"), isPresented: $confirmQuit) {
+            Button(deckText("继续游戏", "Keep Playing"), role: .cancel) {}
+            Button(deckText("请求退出", "Request Quit"), role: .destructive) {
                 guard model.serviceNote != nil else { return }
                 model.touch.target?.requestQuit()
             }
         } message: {
-            Text("未保存的进度可能会丢失。游戏可以取消退出。退出后 GLaDiOS 也可能关闭，重新打开即可回到游戏库。")
+            Text(deckText("未保存的进度可能会丢失。游戏可以取消退出。退出后 GLaDiOS 也可能关闭，重新打开即可回到游戏库。",
+                    "Unsaved progress may be lost. The game can cancel the request. GLaDiOS may close when the game quits. Reopen it to return to your library."))
         }
-        .confirmationDialog("选择布局", isPresented: $picking) {
+        .confirmationDialog(deckText("选择布局", "Choose Layout"), isPresented: $picking) {
             if model.items.contains(where: { $0.action.padName == "RS" }) {
-                Button("右摇杆设置") {
+                Button(deckText("右摇杆设置", "Right Stick Settings")) {
                     model.touch.releaseButtons()
                     model.tuning = true
                 }
             }
             ForEach(DeckLayoutKind.allCases, id: \.self) { kind in
-                Button(kind.rawValue) { model.choose(kind) }
+                Button(kind.title) { model.choose(kind) }
             }
         } message: {
-            Text("按游戏保存。横版游戏可试「方向键 + Z / X / C」。完整手柄用左杆发送 WASD，右杆移动光标。隐藏手柄后可直接点按画面。")
+            Text(deckText("按游戏保存。横版游戏可试「方向键 + Z / X / C」。完整手柄用左杆发送 WASD，右杆移动光标。隐藏手柄后可直接点按画面。",
+                    "Saved per game. Try Arrows + Z / X / C for side-scrollers. Full Controller sends WASD with the left stick and moves the pointer with the right. Hide the controller to touch the screen directly."))
         }
         #else
         return bar
@@ -582,19 +606,19 @@ private struct DeckMacKeys: View {
             Color.black.opacity(0.55).ignoresSafeArea().onTapGesture { choose(nil) }
             VStack(spacing: 10) {
                 HStack {
-                    Text("添加按键").font(.headline)
+                    Text(deckText("添加按键", "Add Button")).font(.headline)
                     Spacer()
-                    Button("取消") { choose(nil) }.frame(minHeight: 44)
+                    Button(deckText("取消", "Cancel")) { choose(nil) }.frame(minHeight: 44)
                 }
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 8)], spacing: 8) {
                         ForEach(Self.keys, id: \.self) { code in
-                            key(code == 0x08 ? "退格" : ControlAction.keyLabel(code), .key(code))
+                            key(code == 0x08 ? deckText("退格", "Backspace") : ControlAction.keyLabel(code), .key(code))
                         }
-                        key("鼠标左键", .mouseLeft)
-                        key("鼠标右键", .mouseRight)
-                        key("鼠标中键", .mouseMiddle)
-                        key("方向摇杆", .keyStick(.arrows))
+                        key(deckText("鼠标左键", "Left Click"), .mouseLeft)
+                        key(deckText("鼠标右键", "Right Click"), .mouseRight)
+                        key(deckText("鼠标中键", "Middle Click"), .mouseMiddle)
+                        key(deckText("方向摇杆", "Directional Stick"), .keyStick(.arrows))
                         key("WASD", .keyStick(.wasd))
                     }
                 }

@@ -26,7 +26,7 @@ def span(unit, first, last):
 # Run the host's matcher, recommendation policy and file writes with isolated preferences.
 policy = "GameRecommendationsApply"
 recommendations = """
-@MainActor final class UserDefaults {
+@MainActor fileprivate final class UserDefaults {
     static let standard = UserDefaults()
     var values = [String: Any]()
     func set(_ value: Any, forKey key: String) { values[key] = value }
@@ -39,7 +39,8 @@ enum ResolutionChoices { static let screen720Value: String? = nil }
     static var rejectPath: String?
     let windowsPath: String
     var url: URL? { URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathExtension(windowsPath) }
-""" + span("GameProfiles", "    var text: String {", "    /// key -> value") + "}\n"
+""" + span("GameProfiles", "    var text: String {", "    /// key -> value")
+recommendations += span("GameProfiles", "    static func parse(_ text:", "    /// True when the file sets") + "}\n"
 recommendations = recommendations.replace("nonmutating set {", "nonmutating set {\n            if Self.reject || Self.rejectPath == windowsPath { return }")
 recommendations += "@MainActor " + span("LibraryPrefs", "enum LibraryPrefs {", "    static func screenLabel(")
 recommendations += span("LibraryPrefs", "    private static func dict<", "    /// FNV-1a") + "}\n"
@@ -68,7 +69,52 @@ recommendations += span(policy, "extension GameRecommendations {", "    /// The 
 recommendations += span(policy, "    static func recommendation(for entry:", "    /// A madeira-bcd home screen game")
 recommendations += span(policy, "    static func followsList(", "    /// The question before a reset.")
 recommendations += span(policy, "    private static func due(", "    private static func clear(")
+recommendations += span(policy, "    private static func clear(", "    /// The switches a library entry")
+recommendations += span(policy, "    static func reset(_ entry:", "    /// The line under Reset to Recommended")
 recommendations += span(policy, "    private static func takeEntryFields(", "    /// Whether a C:") + "}\n"
+
+# Exercise the actual confirmation handlers and live backend, including their status and draft.
+page = span("BCDGamePage", "    private func run(_ action: BCDGameAction", "        case .syncCloud:")
+reset = span("BCDGamePage", "struct BCDGameError:", "\n}") + "\n}\n"
+reset += span("BCDGamePage", "enum BCDRecommendedRefresh:", "\n}") + "\n}\n" + """
+// A successful list fetch. The comparison, offer and page status use the live methods.
+@MainActor struct RecommendationsSource {
+    enum Origin { case builtIn }
+    enum Update { case upToDate, updated, rejected, offline(Int, Origin, Bool) }
+    static let shared = RecommendationsSource()
+    func refresh() async -> Update { .upToDate }
+}
+struct BCDGame { let id: UUID }
+enum ResetAction { case resetToRecommended, applyRecommended(changes: Int) }
+@MainActor final class ResetPage {
+    var configDraft: String? = "draft"
+    var messages = [String: String]()
+    var backend: ResetPage? { self }
+    var game: BCDGame?
+    var busy = Set<String>()
+    var offered: Int?
+    func reload() {}
+    func request(_ action: ResetAction) {
+        if case .applyRecommended(let changes) = action { offered = changes }
+    }
+    func fetch(_ target: BCDGame) async {
+        game = target
+        offered = nil
+        refreshRecommended()
+        while busy.contains("recommended") { await Task.yield() }
+    }
+    func entry(for game: BCDGame) -> LibraryEntry? { LibraryModel.shared.entries.first { $0.id == game.id } }
+"""
+reset += span("BCDGamePageLive", "    private func change(", "    /// A line of the game's own file")
+reset += span("BCDGamePageLive", "    func resetToRecommended(", "    func setTuning(")
+reset += span("BCDGamePage", "    func refreshRecommended()", "    /// Report a problem:") + """
+    func run(_ action: ResetAction, _ game: BCDGame) {
+        switch action {
+""" + page[page.index("        case .resetToRecommended:"):] + """
+        }
+    }
+}
+"""
 
 # Start at the main-queue callback with synthetic inspection results, before or after batching.
 queue = importer.index("DispatchQueue.main.async", importer.index("enum BCDLibraryImport {"))
@@ -145,6 +191,8 @@ struct LibraryEntry: Codable, Equatable {
     var windowsPath: String { relativePath }
     var desktop: Bool?
     var config: String?
+    var frameGeneration: Bool?
+    var metalFXUpscale: Double?
     var fastSync: Bool?
     var semaphoreFastPath: Bool?
 """ + span("Library", "    var display: String?", "    var fpsMode = 1") + """    var fpsMode = 1
@@ -156,7 +204,7 @@ struct LogStore {
     static let shared = LogStore()
     func log(_ line: String, level: Level = .normal) {}
 }
-""" + recommendations + """
+""" + recommendations + reset + """
 @main @MainActor final class LibraryModel {
     static let shared = LibraryModel()
     var error: String?
@@ -181,9 +229,9 @@ struct LogStore {
     func finish(_ found: [LibraryEntry], done: (Int?) -> Void) {
 """ + finish + """
     }
-    static func main() throws { try shared.check() }
+    static func main() async throws { try await shared.check() }
 
-    func check() throws {
+    func check() async throws {
         let old = entries
         try JSONEncoder().encode(Document(version: 1, entries: old)).write(to: url)
         let found = ["a", "B", "b", "C"].map { LibraryEntry(title: $0, relativePath: $0) }
@@ -561,6 +609,102 @@ struct LogStore {
                   && (key != "gone" || before.isEmpty) && profile.text.utf8.elementsEqual(expected.utf8))
         }
 
+        for action in [ResetAction.resetToRecommended, .applyRecommended(changes: 2)] {
+            let key = "reset-" + String(describing: action)
+            let page = ResetPage()
+            let row = LibraryEntry(title: key, relativePath: key, config: "mine",
+                                   frameGeneration: true, metalFXUpscale: 1.5, fpsMode: 4)
+            let game = BCDGame(id: row.id), profile = GameProfile(windowsPath: key)
+            GameRecommendations.rule = rule
+            profile.text = "personal = 1"
+            entries = []
+            save(row)
+            let prior = try Data(contentsOf: url)
+            let oldMark = prefs.dictionary(forKey: "madeira.recommended.applied") as? [String: String]
+            GameProfile.rejectPath = key
+            writes = 0
+            page.run(action, game)
+            let held = try Data(contentsOf: url)
+            let mark = prefs.dictionary(forKey: "madeira.recommended.applied") as? [String: String]
+            check(key + " refused", writes == 0 && entries == [row] && held == prior && mark == oldMark
+                  && !LibraryPrefs.avx(key) && profile.text == "personal = 1\\n"
+                  && page.configDraft == "draft" && page.messages["recommended"] == "Not saved")
+            GameProfile.rejectPath = nil
+            error = nil
+            page.messages.removeAll()
+            fail = true
+            page.run(action, game)
+            fail = false
+            let unchanged = try disk()
+            let retry = page.messages["recommended"] ?? ""
+            check(key + " library refused", unchanged == [row] && entries == unchanged && profile.text == rule.fileText
+                  && retry.contains("Reset to Recommended") && error?.hasPrefix(retry + "\\n") == true
+                  && page.configDraft == "draft")
+            error = nil
+            writes = 0
+            await page.fetch(game)
+            check(key + " refresh keeps reset guidance", page.messages["recommended"] == retry && page.offered == nil
+                  && page.messages["recommendedCheck"] == "The recommendation list is up to date."
+                  && entries == [row] && writes == 0)
+            try reopen()
+            let next = ResetPage()
+            await next.fetch(game)
+            check(key + " matching text alone", next.messages["recommended"] == nil && next.offered == nil
+                  && next.messages["recommendedCheck"] == page.messages["recommendedCheck"] && entries == [row])
+            profile.text = "my = edit"
+            LibraryPrefs.setAVX(false, for: key)
+            await next.fetch(game)
+            check(key + " preserves later edits", (next.offered ?? 0) > 0 && !LibraryPrefs.avx(key)
+                  && profile.text == "my = edit\\n" && entries == [row] && writes == 0)
+            page.run(action, game)
+            let restored = try disk()
+            check(key + " retry", writes == 1 && restored == entries && restored.first?.fpsMode == 3
+                  && restored.first?.frameGeneration == nil && restored.first?.metalFXUpscale == nil
+                  && restored.first?.config == nil && LibraryPrefs.avx(key) && profile.text == rule.fileText
+                  && page.configDraft == nil && page.messages["recommendedCheck"] == nil
+                  && page.messages["recommended"] != nil && page.messages["recommended"] != retry
+                  && page.messages["recommended"] != "Not saved")
+        }
+
+        // A reset by path must also stop on profile refusal. Omitted switches stay untouched.
+        let kept = LibraryEntry(title: "Kept", relativePath: "kept", config: "mine", fpsMode: 4)
+        let target = GameProfile(windowsPath: kept.windowsPath)
+        target.text = "my = lines"
+        entries = []
+        save(kept)
+        GameRecommendations.rule = GameRecommendation(id: "text", title: "Text", version: 1, config: "x = 1")
+        GameProfile.rejectPath = kept.windowsPath
+        writes = 0
+        let refused = GameRecommendations.reset(windowsPath: kept.windowsPath, title: kept.title)
+        check("path reset refused", refused == nil && writes == 0 && entries == [kept])
+        GameProfile.rejectPath = nil
+        let partial = GameRecommendations.reset(windowsPath: kept.windowsPath, title: kept.title)
+        check("path reset partial", partial?.id == "text" && entries.first?.config == nil
+              && entries.first?.fpsMode == 4 && target.text == partial?.fileText)
+
+        // An empty list clears the config only. A missing profile already satisfies the request.
+        GameRecommendations.rule = nil
+        save(kept)
+        let resetPage = ResetPage()
+        resetPage.run(.resetToRecommended, BCDGame(id: kept.id))
+        check("reset without rule", resetPage.configDraft == nil && entries.first?.config == nil
+              && entries.first?.fpsMode == 4 && target.text.isEmpty)
+        save(kept)
+        resetPage.configDraft = "draft"
+        resetPage.run(.resetToRecommended, BCDGame(id: kept.id))
+        check("reset absent profile", resetPage.configDraft == nil && entries.first?.config == nil
+              && entries.first?.fpsMode == 4 && target.text.isEmpty)
+
+        // A directory in place of a profile cannot be mistaken for an absent file.
+        save(kept)
+        let configURL = target.url!
+        try FileManager.default.createDirectory(at: configURL, withIntermediateDirectories: false)
+        resetPage.configDraft = "draft"
+        writes = 0
+        resetPage.run(.resetToRecommended, BCDGame(id: kept.id))
+        check("reset cannot clear", writes == 0 && entries == [kept] && resetPage.configDraft == "draft"
+              && resetPage.messages["recommended"] == "Not saved" && FileManager.default.fileExists(atPath: configURL.path))
+
         // A text-only rule must not turn a normal update into a first-time setup.
         let plain = GameRecommendation(id: "plain", title: "Text", version: 1, config: "mode = 1")
         let update = GameRecommendation(id: "plain", title: "Text", version: 2, config: "mode = 2",
@@ -913,5 +1057,6 @@ with tempfile.TemporaryDirectory(prefix="deck-library-") as tmp:
     test, exe = Path(tmp) / "Batch.swift", Path(tmp) / "batch"
     test.write_text(source)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-j1",
-                    "-whole-module-optimization", "-num-threads", "1", test, "-o", exe], check=True)
+                    "-whole-module-optimization", "-num-threads", "1", test,
+                    Path(__file__).resolve().parents[2] / "Core/DeckLanguage.swift", "-o", exe], check=True)
     sys.exit(subprocess.run([exe, Path(tmp) / "library.json"], timeout=30).returncode)

@@ -478,7 +478,6 @@
   "\"This file is not a BCD color profile. Export one from Appearance to use as a template.\"": "\"无法识别此颜色配置。请在「外观与配置」中导出一份配置作为模板。\"",
   "\"This profile uses an unsupported version.\"": "\"不支持此配色方案的版本。\"",
   "\"Use a profile name of 1–60 characters and a simple profile ID.\"": "\"配色方案名称需为 1 到 60 个字符，请同时使用简短的方案标识。\"",
-  "\"The \\(role) color must be a six-digit hex color, such as #7C3AED.\"": "\"颜色字段「\\(role)」须使用六位十六进制色值，例如 #7C3AED。\"",
   "\"The main color is not a valid hex color.\"": "\"主色的十六进制色值无效。\"",
   "\"\\(foreground) needs more contrast against \\(background).\"": "\"请提高前景色「\\(foreground)」与背景色「\\(background)」的对比度。\"",
   "\"Button text needs more contrast against \\(accent).\"": "\"请提高按钮文字与「\\(accent)」的对比度。\"",
@@ -685,8 +684,6 @@
  "BCDSettingsAppearance": {
   "\"Main color\"": "\"主色\"",
   "\"Bar color\"": "\"导航栏颜色\"",
-  "\"Use BCD Violet\"": "\"使用经典紫\"",
-  "\"BCD Violet will be selected. Your other profiles will stay available.\"": "\"将切换到经典紫，其他配色方案会保留。\"",
   "\"Delete profile\"": "\"删除配色方案\"",
   "\"Delete \\(themes.current.name)?\"": "\"删除配色方案「\\(themes.current.name)」？\"",
   "\"Color profile\"": "\"配色方案\"",

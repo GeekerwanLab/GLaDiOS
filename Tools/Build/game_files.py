@@ -387,8 +387,120 @@ def _integrate_library_batch(replace):
             guard let added else { self?.addGamesMessage = LibraryModel.shared.error; return }''')
 
 
+def _integrate_recommendation_reset(replace):
+    # A reset may also succeed by clearing a game without a rule. Check the
+    # file operation before discarding any inline config or changing switches.
+    replace('GameRecommendationsApply', 'game has no recommendation and its config was emptied.',
+            'game has no recommendation or the reset failed.')
+    signature = '    static func reset(_ entry: inout LibraryEntry) -> GameRecommendation? {'
+    replace('GameRecommendationsApply', signature, signature + '''
+        let rec = recommendation(for: entry)
+        return reset(&entry, to: rec) ? rec : nil
+    }
+
+    static func reset(_ entry: inout LibraryEntry, to rec: GameRecommendation?) -> Bool {
+        if let rec {
+            guard put(rec, to: entry.windowsPath, .reset, title: entry.title) else { return false }
+        } else if !clear(entry.windowsPath, title: entry.title) { return false }''')
+    replace('GameRecommendationsApply', '''        guard let rec = recommendation(for: entry) else { clear(entry.windowsPath, title: entry.title); return nil }
+        put(rec, to: entry.windowsPath, .reset, title: entry.title)
+        takeEntryFields(rec, &entry)
+        return rec''', '''        if let rec { takeEntryFields(rec, &entry) }
+        return true''')
+    replace('GameRecommendationsApply', 'else { clear(windowsPath, title: title); return nil }',
+            'else { _ = clear(windowsPath, title: title); return nil }')
+    replace('GameRecommendationsApply', '''        put(rec, to: windowsPath, .reset, title: title)
+        let key = windowsPath.lowercased()
+        if var entry = LibraryModel.shared.entries.first(where: { $0.desktop != true && $0.windowsPath.lowercased() == key }) {''',
+            '''        let key = windowsPath.lowercased()
+        guard let row = LibraryModel.shared.entries.first(where: { $0.desktop != true && $0.windowsPath.lowercased() == key }) else {
+            return put(rec, to: windowsPath, .reset, title: title) ? rec : nil
+        }
+        let saved = LibraryModel.shared.saveChecked(row) { entry in
+            guard put(rec, to: windowsPath, .reset, title: title) else { return false }''')
+    replace('GameRecommendationsApply', '''            LibraryModel.shared.save(entry)
+        }
+        return rec''', '''            return true
+        }
+        return saved == .saved ? rec : nil''')
+    # Do not treat a read error as proof that the profile is absent.
+    replace('GameRecommendationsApply', '''    private static func clear(_ windowsPath: String, title: String) {
+        GameProfile(windowsPath: windowsPath).text = ""''', '''    private static func clear(_ windowsPath: String, title: String) -> Bool {
+        guard let url = GameProfile(windowsPath: windowsPath).url,
+              url.withUnsafeFileSystemRepresentation({ path in
+                  guard let path else { return false }
+                  return unlink(path) == 0 || errno == ENOENT
+              }) else { return false }''')
+    replace('GameRecommendationsApply', 'its config was emptied (reset)")',
+            'its config was emptied (reset)")\n        return true')
+
+    # Reuse the library's write gate, metadata merge and atomic save. A reset
+    # already selected its rule, so it must not run automatic preparation too.
+    signature = '    func save(_ entry: LibraryEntry) {'
+    replace('Library', signature, signature + '''
+        _ = saveChecked(entry)
+    }
+
+    enum SaveResult { case saved, refused, partialReset }
+    static let resetRetry = "The config was reset, but the library wasn't saved. Choose “Reset to Recommended” to retry."
+
+    func saveChecked(_ entry: LibraryEntry, reset: ((inout LibraryEntry) -> Bool)? = nil) -> SaveResult {''')
+    replace('Library', 'fix it before you change anything."; return }',
+            'fix it before you change anything."; return .refused }')
+    replace('Library', '        GameRecommendations.prepare(&entry, new: isNew)',
+            '''        if let reset {
+            guard reset(&entry) else { return .refused }
+        } else {
+            GameRecommendations.prepare(&entry, new: isNew)
+        }''')
+    replace('Library', '        persist(next)\n    }\n\n    private var pendingScanIDs',
+            '''        guard persist(next, resetting: reset != nil) else { return reset == nil ? .refused : .partialReset }
+        return .saved
+    }
+
+    private var pendingScanIDs''')
+    # A library error can close the detail page. Include the recovery action
+    # in the one published alert as well as the row, retaining the OS reason.
+    replace('Library', 'retryScanIDs: [UUID]? = nil) -> Bool {',
+            'retryScanIDs: [UUID]? = nil, resetting: Bool = false) -> Bool {')
+    replace('Library', 'self.error = "Saving the library failed: " + error.localizedDescription',
+            r'self.error = (resetting ? Self.resetRetry + "\n" : "Saving the library failed: ") + error.localizedDescription')
+
+    # Keep list refreshes separate from confirmed reset results. A config
+    # can match the newest list while the library still has the old fields.
+    replace('BCDGamePage', 'case .upToDate: return "Up to date"',
+            'case .upToDate: return "The recommendation list is up to date."')
+    for line in ('messages["recommended"] = "Not applied:', 'messages["recommended"] = "Looking for the latest list…"',
+                 'self.messages["recommended"] = result.line', 'detail: model.messages["recommended"] ??'):
+        replace('BCDGamePage', line, line.replace('["recommended"]', '["recommendedCheck"]'))
+    replace('BCDGamePage', 'detail: "Puts the list back over this game\'s config and switches."',
+            'detail: model.messages["recommended"] ?? "Puts the list back over this game\'s config and switches."')
+    for name in ('resetToRecommended', 'applyRecommendedSettings'):
+        signature = f'    func {name}(_ game: BCDGame)'
+        replace('BCDGamePage', signature, signature + ' throws')
+        replace('BCDGamePage', f'            configDraft = nil\n            backend?.{name}(game)',
+                f'''            guard let backend else {{ return }}
+            messages["recommendedCheck"] = nil
+            do {{ try backend.{name}(game) }}
+            catch {{ messages["recommended"] = error.localizedDescription; return }}
+            configDraft = nil''')
+    replace('BCDGamePageLive', '''    func resetToRecommended(_ game: BCDGame) {
+        change(game) { entry in _ = GameRecommendations.reset(&entry) }''',
+            '''    func resetToRecommended(_ game: BCDGame) throws {
+        guard let entry = entry(for: game) else { throw BCDGameError("Not saved") }
+        let rec = GameRecommendations.recommendation(for: entry)
+        switch LibraryModel.shared.saveChecked(entry, reset: { GameRecommendations.reset(&$0, to: rec) }) {
+        case .saved: return
+        case .refused: throw BCDGameError("Not saved")
+        case .partialReset: throw BCDGameError(LibraryModel.resetRetry)
+        }''')
+    replace('BCDGamePageLive', 'func applyRecommendedSettings(_ game: BCDGame) { resetToRecommended(game) }',
+            'func applyRecommendedSettings(_ game: BCDGame) throws { try resetToRecommended(game) }')
+
+
 def integrate(replace):
     _integrate_library_batch(replace)
+    _integrate_recommendation_reset(replace)
     # Reuse the existing bounded PE reader with an already validated fd.
     anchor = '        defer { try? h.close() }\n        func read(_ offset: UInt64, _ count: Int) -> Data {'
     replace('BCDGraphicsScan', anchor, '''        defer { try? h.close() }
@@ -503,6 +615,47 @@ def integrate(replace):
     replace('ContentView', anchor, '''            DeckWindowsSession.apply(profile, tool: toolProgram, dock: windowsDock,
                                      installing: keepInstallScript && dockGame == nil)
 ''' + anchor)
+    # Commit the matching rows together before touching any of their covers.
+    anchor = '    /// Install size and graphics API, at most once a day per entry.'
+    replace('Library', anchor, '''    func removeFolderEntries(where matches: (LibraryEntry) -> Bool) -> [LibraryEntry] {
+        var kept: [LibraryEntry] = [], removed: [LibraryEntry] = []
+        for entry in entries {
+            if matches(entry) { removed.append(entry) } else { kept.append(entry) }
+        }
+        guard !removed.isEmpty, persist(kept) else { return [] }
+        return removed
+    }
+
+''' + anchor)
+    replace('BCDSettingsLive', r'''        var removed: [String] = []
+        for entry in library.entries where entry.desktop != true && entry.steamAppID == nil {
+            let p = entry.relativePath.replacingOccurrences(of: "\\", with: "/").lowercased()
+            if p == clean || p.hasPrefix(prefix) {
+                removed.append(entry.title)
+                if let cover = entry.coverFile, cover.hasPrefix(entry.id.uuidString) {
+                    try? FileManager.default.removeItem(at: artFolder.appendingPathComponent(URL(fileURLWithPath: cover).lastPathComponent))
+                }
+                library.remove(entry.id)
+            }
+        }
+        return removed''', r'''        let removed = library.removeFolderEntries { entry in
+            guard entry.desktop != true, entry.steamAppID == nil else { return false }
+            let p = entry.relativePath.replacingOccurrences(of: "\\", with: "/").lowercased()
+            return p == clean || p.hasPrefix(prefix)
+        }
+        guard !removed.isEmpty else { return [] }
+        let retained = Set(library.entries.lazy.compactMap(\.coverFile).map {
+            ($0 as NSString).lastPathComponent.lowercased()
+        })
+        for entry in removed {
+            guard let cover = entry.coverFile, cover.hasPrefix(entry.id.uuidString) else { continue }
+            let name = URL(fileURLWithPath: cover).lastPathComponent
+            if !retained.contains(name.lowercased()) {
+                try? FileManager.default.removeItem(at: artFolder.appendingPathComponent(name))
+            }
+        }
+        return removed.map(\.title)''')
+
     replace('Library', 'func applyEnvironment(dockGame: Int? = nil)',
             'func applyEnvironment(dockGame: Int? = nil, temporary: Bool = false)')
     replace('Library', '            watchNoInputHint()',
@@ -531,6 +684,23 @@ def integrate(replace):
             'if deckTool == nil, sawProcess, SteamStartHint.applies(')
     replace('Library', '    func saveCurrentProfile() {', '''    func saveCurrentProfile() {
         guard deckTool == nil else { return }''')
+    # Retry the original play time on the next profile save if the previous value is unchanged.
+    anchor = '    func remove(_ id: UUID) {'
+    replace('Library', anchor, '    private var sessionPlay: (id: UUID, previous: Date?, at: Date)?\n\n' + anchor)
+    replace('Library', '        if remember { var played = entry; played.lastPlayed = Date(); save(played) }',
+            """        if remember { var played = entry; let at = Date()
+            sessionPlay = (entry.id, entry.lastPlayed, at)
+            played.lastPlayed = at
+            save(played)
+        } else { sessionPlay = nil }""")
+    anchor = '            let controlsChanged = '
+    replace('Library', anchor, """            if let play = sessionPlay, play.id == id, entry.lastPlayed == play.previous,
+               play.at > (entry.lastPlayed ?? .distantPast) {
+                entry.lastPlayed = play.at
+            }
+""" + anchor)
+    anchor = '        current = nil; activeEntry = nil; menu = false; sessionMessage = ""'
+    replace('Library', anchor, anchor + '\n        sessionPlay = nil')
     replace('Library', '        deckEALogin = nil\n        current = nil;',
             '        deckEALogin = nil\n        if deckTool != nil { unsetenv("IDECK_FILE_TOOL_SESSION") }\n'
             '        DeckFEXOptions.restoreEnvironment()\n        deckTool = nil\n        current = nil;')

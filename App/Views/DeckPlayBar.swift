@@ -38,9 +38,9 @@ private struct DeckToolButton: View {
                     Text(verbatim: name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 }
             }
-            .foregroundStyle(selected && !primary ? DeckInk.active : Color.white)
+            .foregroundStyle(primary ? DeckInk.onAccent : selected ? DeckInk.active : DeckInk.shell)
             .frame(width: width, height: DeckPlayLayout.button)
-            .background(primary ? DeckInk.blue : selected ? DeckInk.active.opacity(0.18) : .clear,
+            .background(primary ? DeckInk.active : selected ? DeckInk.active.opacity(0.14) : .clear,
                         in: RoundedRectangle(cornerRadius: 15, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -143,18 +143,18 @@ struct DeckPlayBar: View {
         switch tool {
         case .fold:
             item = (folded ? "chevron.left.2" : "chevron.right.2",
-                    folded ? "展开悬浮栏" : "收起悬浮栏", { folded.toggle() })
-        case .keyboard: item = ("keyboard", "键盘", keyboard)
+                    folded ? deckText("展开悬浮栏", "Expand Floating Bar") : deckText("收起悬浮栏", "Collapse Floating Bar"), { folded.toggle() })
+        case .keyboard: item = ("keyboard", deckText("键盘", "Keyboard"), keyboard)
         case .pad:
             item = (visible ? "gamecontroller.fill" : "gamecontroller",
-                    visible ? "隐藏虚拟手柄" : "显示虚拟手柄", toggleVisible)
-        case .layouts: item = ("square.grid.2x2", "选择布局", layouts)
-        case .edit: item = ("slider.horizontal.3", "编辑虚拟手柄", edit)
+                    visible ? deckText("隐藏虚拟手柄", "Hide Virtual Controller") : deckText("显示虚拟手柄", "Show Virtual Controller"), toggleVisible)
+        case .layouts: item = ("square.grid.2x2", deckText("选择布局", "Choose Layout"), layouts)
+        case .edit: item = ("slider.horizontal.3", deckText("编辑虚拟手柄", "Edit Virtual Controller"), edit)
         case .help:
             item = (highlightHelp ? "info.circle.fill" : "info.circle",
-                    highlightHelp ? "Steam 服务提示和运行帮助" : "Mac 游戏运行帮助", { help?() })
-        case .escape: item = ("escape", "发送 Esc 键", { escape?() })
-        case .menu: item = ("line.3.horizontal", menuSendsEscape ? "发送 Esc 键" : "游戏菜单", menu)
+                    highlightHelp ? deckText("Steam 服务提示和运行帮助", "Steam Services & Help") : deckText("Mac 游戏运行帮助", "Mac Game Help"), { help?() })
+        case .escape: item = ("escape", deckText("发送 Esc 键", "Send Esc"), { escape?() })
+        case .menu: item = ("line.3.horizontal", menuSendsEscape ? deckText("发送 Esc 键", "Send Esc") : deckText("游戏菜单", "Game Menu"), menu)
         }
         return Button {
             BCDTouchHaptic.tap()
@@ -168,7 +168,7 @@ struct DeckPlayBar: View {
                         .font(.system(size: tool == .fold ? 13 : 16, weight: .semibold))
                 }
             }
-            .foregroundStyle(tool == .help && highlightHelp ? Color.orange : Color.white)
+            .foregroundStyle(tool == .help && highlightHelp ? DeckInk.active : DeckInk.shell)
             .shadow(color: .black.opacity(0.98), radius: 1.3, y: 0.5)
             .frame(width: DeckPlayLayout.button, height: DeckPlayLayout.button)
             .contentShape(Rectangle())
@@ -176,7 +176,7 @@ struct DeckPlayBar: View {
         .buttonStyle(DeckPress())
         .accessibilityIdentifier("session.bar." + tool.rawValue)
         .accessibilityLabel(Text(verbatim: item.title))
-        .accessibilityHint(tool == .fold ? "也可以拖动悬浮栏，调整它在屏幕上的位置。" : "")
+        .accessibilityHint(tool == .fold ? deckText("也可以拖动悬浮栏，调整它在屏幕上的位置。", "Drag the floating bar to reposition it.") : "")
     }
 }
 
@@ -195,18 +195,18 @@ struct DeckEditBar: View {
     var body: some View {
         let width = min(89, max(44, floor((available - 16) / (hasLayouts ? 4 : 3))))
         HStack(spacing: 0) {
-            DeckToolButton(id: "edit.add", symbol: "plus", name: "添加", label: width >= 68,
+            DeckToolButton(id: "edit.add", symbol: "plus", name: deckText("添加", "Add"), label: width >= 68,
                            width: width, perform: add)
             if hasLayouts {
-                DeckToolButton(id: "edit.layouts", symbol: "square.grid.2x2", name: "布局",
+                DeckToolButton(id: "edit.layouts", symbol: "square.grid.2x2", name: deckText("布局", "Layout"),
                                label: width >= 68, selected: showingLayouts, width: width, perform: layouts)
             }
-            DeckToolButton(id: "edit.revert", symbol: "arrow.uturn.backward", name: "还原",
+            DeckToolButton(id: "edit.revert", symbol: "arrow.uturn.backward", name: deckText("还原", "Revert"),
                            label: width >= 68, enabled: changed, width: width, perform: revert)
-                .accessibilityHint("放弃本轮编辑的改动")
-            DeckToolButton(id: "edit.done", symbol: "checkmark", name: "完成", label: width >= 68,
+                .accessibilityHint(deckText("放弃本轮编辑的改动", "Discard changes from this edit"))
+            DeckToolButton(id: "edit.done", symbol: "checkmark", name: deckText("完成", "Done"), label: width >= 68,
                            primary: true, width: width, perform: done)
-                .accessibilityLabel("完成编辑")
+                .accessibilityLabel(deckText("完成编辑", "Finish Editing"))
         }
         .padding(4)
         .background(DeckEditorSurface())
@@ -222,7 +222,7 @@ struct DeckPadToggle: View {
     var body: some View {
         Button(action: toggle) {
             HStack {
-                Label("虚拟手柄", systemImage: "gamecontroller.fill").font(.headline)
+                Label(deckText("虚拟手柄", "Virtual Controller"), systemImage: "gamecontroller.fill").font(.headline)
                 Spacer()
                 DeckGameSwitch(on: visible)
             }
@@ -230,7 +230,7 @@ struct DeckPadToggle: View {
         }
         .buttonStyle(DeckPress())
         .bcdTouchFocus(prefix, "visible", radius: 10, action: toggle)
-        .accessibilityValue(visible ? "已显示" : "已隐藏")
+        .accessibilityValue(visible ? deckText("已显示", "Visible") : deckText("已隐藏", "Hidden"))
         .accessibilityIdentifier("session.pad.visible")
     }
 }

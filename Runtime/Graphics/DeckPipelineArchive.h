@@ -713,6 +713,52 @@ uint64_t deck_arch_m4_key_render(MTL4RenderPipelineDescriptor *d) {
   return h;
 }
 
+static API_AVAILABLE(ios(26.0), macos(26.0))
+uint64_t deck_arch_m4_key_mesh(MTL4MeshRenderPipelineDescriptor *d) {
+  uint64_t h = deck_arch_hash_u64(0x4d4553485f50534full, 3ull);
+  h = deck_arch_hash_m4_fn(h, d.objectFunctionDescriptor);
+  h = deck_arch_hash_m4_fn(h, d.meshFunctionDescriptor);
+  h = deck_arch_hash_m4_fn(h, d.fragmentFunctionDescriptor);
+  h = deck_arch_hash_u64(h, (uint64_t)d.maxTotalThreadsPerObjectThreadgroup);
+  h = deck_arch_hash_u64(h, (uint64_t)d.maxTotalThreadsPerMeshThreadgroup);
+  h = deck_arch_hash_u64(h, (uint64_t)d.objectThreadgroupSizeIsMultipleOfThreadExecutionWidth);
+  h = deck_arch_hash_u64(h, (uint64_t)d.meshThreadgroupSizeIsMultipleOfThreadExecutionWidth);
+  h = deck_arch_hash_u64(h, (uint64_t)d.payloadMemoryLength);
+  h = deck_arch_hash_u64(h, (uint64_t)d.maxTotalThreadgroupsPerMeshGrid);
+  h = deck_arch_hash_u64(h, (uint64_t)d.rasterSampleCount);
+  h = deck_arch_hash_u64(h, (uint64_t)d.alphaToCoverageState);
+  h = deck_arch_hash_u64(h, (uint64_t)d.alphaToOneState);
+  h = deck_arch_hash_u64(h, (uint64_t)d.rasterizationEnabled);
+  h = deck_arch_hash_u64(h, (uint64_t)d.maxVertexAmplificationCount);
+  h = deck_arch_hash_u64(h, (uint64_t)d.supportIndirectCommandBuffers);
+  MTLSize req_obj = d.requiredThreadsPerObjectThreadgroup;
+  MTLSize req_msh = d.requiredThreadsPerMeshThreadgroup;
+  h = deck_arch_hash_u64(h, (uint64_t)req_obj.width);
+  h = deck_arch_hash_u64(h, (uint64_t)req_obj.height);
+  h = deck_arch_hash_u64(h, (uint64_t)req_obj.depth);
+  h = deck_arch_hash_u64(h, (uint64_t)req_msh.width);
+  h = deck_arch_hash_u64(h, (uint64_t)req_msh.height);
+  h = deck_arch_hash_u64(h, (uint64_t)req_msh.depth);
+  for (unsigned i = 0; i < 8u; i++) {
+    MTL4RenderPipelineColorAttachmentDescriptor *ca = d.colorAttachments[i];
+    if (!ca) continue;
+    uint64_t pf = (uint64_t)ca.pixelFormat;
+    h = deck_arch_hash_u64(h, pf);
+    if (pf != (uint64_t)MTLPixelFormatInvalid) {
+      uint64_t packed = ((uint64_t)ca.blendingState) |
+                        (((uint64_t)ca.writeMask) << 4) |
+                        (((uint64_t)ca.rgbBlendOperation) << 12) |
+                        (((uint64_t)ca.alphaBlendOperation) << 20) |
+                        (((uint64_t)ca.sourceRGBBlendFactor) << 28) |
+                        (((uint64_t)ca.sourceAlphaBlendFactor) << 36) |
+                        (((uint64_t)ca.destinationRGBBlendFactor) << 44) |
+                        (((uint64_t)ca.destinationAlphaBlendFactor) << 52);
+      h = deck_arch_hash_u64(h, packed);
+    }
+  }
+  return h;
+}
+
 static struct deck_arch_m4_snap *deck_arch_m4_snap_create(NSArray *arr,
                                                           const struct deck_arch_m4_chunk_meta *meta,
                                                           uint32_t count) {
@@ -823,7 +869,7 @@ id<MTL4Archive> deck_arch_m4_phase1_lookup(struct deck_pipeline_archive *inst,
     if (!sn->meta[mru].bloom_complete || deck_arch_bloom_test(sn->meta[mru].bloom, key)) {
       id<MTL4Archive> arch = (id<MTL4Archive>)arr[mru];
       id hit = is_compute ? (id)[arch newComputePipelineStateWithDescriptor:(MTL4ComputePipelineDescriptor *)desc error:NULL]
-                          : (id)[arch newRenderPipelineStateWithDescriptor:(MTL4RenderPipelineDescriptor *)desc error:NULL];
+                          : (id)[arch newRenderPipelineStateWithDescriptor:(MTL4PipelineDescriptor *)desc error:NULL];
       if (hit) {
         *out_pso = hit;
         return arch;
@@ -841,7 +887,7 @@ id<MTL4Archive> deck_arch_m4_phase1_lookup(struct deck_pipeline_archive *inst,
     }
     id<MTL4Archive> arch = (id<MTL4Archive>)arr[i];
     id hit = is_compute ? (id)[arch newComputePipelineStateWithDescriptor:(MTL4ComputePipelineDescriptor *)desc error:NULL]
-                        : (id)[arch newRenderPipelineStateWithDescriptor:(MTL4RenderPipelineDescriptor *)desc error:NULL];
+                        : (id)[arch newRenderPipelineStateWithDescriptor:(MTL4PipelineDescriptor *)desc error:NULL];
     if (hit) {
       atomic_store_explicit(&inst->m4_mru_chunk, (uint32_t)i, memory_order_relaxed);
       *out_pso = hit;
@@ -1766,6 +1812,138 @@ MTL4RenderPipelineDescriptor *deck_arch_m4_from_render(MTLRenderPipelineDescript
   return dst;
 }
 
+static API_AVAILABLE(ios(26.0), macos(26.0))
+id<MTLRenderPipelineState> deck_arch_m4_build_mesh(struct deck_pipeline_archive *inst,
+                                                   MTL4MeshRenderPipelineDescriptor *m4desc,
+                                                   NSError **err_out) {
+  uint64_t t0 = deck_arch_now_ns();
+  uint64_t key = deck_arch_m4_key_mesh(m4desc);
+  struct deck_arch_m4_snap *sn = deck_arch_m4_snap_acquire(inst);
+
+  /* Phase 1: zero-compile MRU + reverse-order lookup with Bloom filtering. */
+  id hit_obj = nil;
+  if (deck_arch_m4_phase1_lookup(inst, sn, key, 0, m4desc, &hit_obj)) {
+    atomic_fetch_add_explicit(&inst->hits, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&inst->hit_ns, deck_arch_now_ns() - t0, memory_order_relaxed);
+    deck_arch_m4_snap_release(sn);
+    return (id<MTLRenderPipelineState>)hit_obj;
+  }
+  uint64_t t_look = deck_arch_now_ns();
+  atomic_fetch_add_explicit(&inst->lookup_ns, t_look - t0, memory_order_relaxed);
+  deck_arch_m4_snap_release(sn);
+
+  /* Phase 2: lock-free compile via retained/refcounted compiler slot. */
+  id<MTLRenderPipelineState> pso = nil;
+  int captured = 0;
+  uint64_t pend = 0;
+  struct deck_arch_m4_comp_slot *slot = deck_arch_m4_acquire_comp_slot(inst);
+  if (slot) {
+    id<MTL4Compiler> target = (id<MTL4Compiler>)DECK_ARCH_LOAD_ID(slot->comp_ref);
+    if (target) {
+      pso = [target newRenderPipelineStateWithDescriptor:m4desc
+                                     compilerTaskOptions:nil
+                                                   error:err_out];
+    }
+    if (pso && slot->is_capturing) {
+      deck_arch_bloom_add_atomic(slot->bloom, key);
+      atomic_fetch_add_explicit(&slot->captured_count, 1ull, memory_order_acq_rel);
+      pthread_rwlock_rdlock(&inst->capture_lock);
+      if (inst->m4_cap_slot == slot) {
+        captured = 1;
+        pend = atomic_fetch_add_explicit(&inst->pending_count, 1, memory_order_acq_rel) + 1;
+      }
+      pthread_rwlock_unlock(&inst->capture_lock);
+    }
+    deck_arch_m4_comp_slot_release(slot);
+  }
+
+  if (pso) {
+    atomic_fetch_add_explicit(&inst->miss_ns, deck_arch_now_ns() - t_look, memory_order_relaxed);
+    deck_arch_m4_post_miss(inst, captured, pend);
+  }
+  return pso;
+}
+
+static inline int deck_arch_linked_fns_nonempty(MTLLinkedFunctions *lf) {
+  return lf && (lf.functions.count > 0 || lf.binaryFunctions.count > 0 || lf.privateFunctions.count > 0);
+}
+
+static API_AVAILABLE(ios(26.0), macos(26.0))
+MTL4MeshRenderPipelineDescriptor *deck_arch_m4_from_mesh(MTLMeshRenderPipelineDescriptor *src,
+                                                         int logic_op_enabled) {
+  if (!src || !src.meshFunction || logic_op_enabled) return nil;
+  if (deck_arch_linked_fns_nonempty(src.objectLinkedFunctions) ||
+      deck_arch_linked_fns_nonempty(src.meshLinkedFunctions) ||
+      deck_arch_linked_fns_nonempty(src.fragmentLinkedFunctions))
+    return nil;
+
+  MTL4FunctionDescriptor *os = nil;
+  if (src.objectFunction) {
+    os = deck_arch_make_mtl4_fn_retained(src.objectFunction);
+    if (!os) return nil;
+  }
+  MTL4FunctionDescriptor *ms = deck_arch_make_mtl4_fn_retained(src.meshFunction);
+  if (!ms) {
+    DECK_ARCH_OBJ_RELEASE(os);
+    return nil;
+  }
+  MTL4FunctionDescriptor *fs = nil;
+  if (src.fragmentFunction) {
+    fs = deck_arch_make_mtl4_fn_retained(src.fragmentFunction);
+    if (!fs) {
+      DECK_ARCH_OBJ_RELEASE(os);
+      DECK_ARCH_OBJ_RELEASE(ms);
+      return nil;
+    }
+  }
+
+  MTL4MeshRenderPipelineDescriptor *dst = [[MTL4MeshRenderPipelineDescriptor alloc] init];
+  dst.objectFunctionDescriptor = os;
+  dst.meshFunctionDescriptor = ms;
+  dst.fragmentFunctionDescriptor = fs;
+  DECK_ARCH_OBJ_RELEASE(os);
+  DECK_ARCH_OBJ_RELEASE(ms);
+  DECK_ARCH_OBJ_RELEASE(fs);
+
+  dst.maxTotalThreadsPerObjectThreadgroup = src.maxTotalThreadsPerObjectThreadgroup;
+  dst.maxTotalThreadsPerMeshThreadgroup = src.maxTotalThreadsPerMeshThreadgroup;
+  dst.objectThreadgroupSizeIsMultipleOfThreadExecutionWidth =
+      src.objectThreadgroupSizeIsMultipleOfThreadExecutionWidth;
+  dst.meshThreadgroupSizeIsMultipleOfThreadExecutionWidth =
+      src.meshThreadgroupSizeIsMultipleOfThreadExecutionWidth;
+  dst.payloadMemoryLength = src.payloadMemoryLength;
+  dst.maxTotalThreadgroupsPerMeshGrid = src.maxTotalThreadgroupsPerMeshGrid;
+  dst.rasterSampleCount = src.rasterSampleCount ? src.rasterSampleCount : 1;
+  dst.alphaToCoverageState = src.alphaToCoverageEnabled ? MTL4AlphaToCoverageStateEnabled
+                                                        : MTL4AlphaToCoverageStateDisabled;
+  dst.alphaToOneState = src.alphaToOneEnabled ? MTL4AlphaToOneStateEnabled
+                                              : MTL4AlphaToOneStateDisabled;
+  dst.rasterizationEnabled = src.rasterizationEnabled;
+  dst.maxVertexAmplificationCount = src.maxVertexAmplificationCount ? src.maxVertexAmplificationCount : 1;
+  dst.supportIndirectCommandBuffers = src.supportIndirectCommandBuffers
+                                          ? MTL4IndirectCommandBufferSupportStateEnabled
+                                          : MTL4IndirectCommandBufferSupportStateDisabled;
+  dst.requiredThreadsPerObjectThreadgroup = src.requiredThreadsPerObjectThreadgroup;
+  dst.requiredThreadsPerMeshThreadgroup = src.requiredThreadsPerMeshThreadgroup;
+
+  for (unsigned i = 0; i < 8; i++) {
+    MTLRenderPipelineColorAttachmentDescriptor *sc = src.colorAttachments[i];
+    MTL4RenderPipelineColorAttachmentDescriptor *dc = dst.colorAttachments[i];
+    dc.pixelFormat = sc.pixelFormat;
+    if (sc.pixelFormat != MTLPixelFormatInvalid) {
+      dc.blendingState = sc.blendingEnabled ? MTL4BlendStateEnabled : MTL4BlendStateDisabled;
+      dc.writeMask = sc.writeMask;
+      dc.rgbBlendOperation = sc.rgbBlendOperation;
+      dc.alphaBlendOperation = sc.alphaBlendOperation;
+      dc.sourceRGBBlendFactor = sc.sourceRGBBlendFactor;
+      dc.sourceAlphaBlendFactor = sc.sourceAlphaBlendFactor;
+      dc.destinationRGBBlendFactor = sc.destinationRGBBlendFactor;
+      dc.destinationAlphaBlendFactor = sc.destinationAlphaBlendFactor;
+    }
+  }
+  return dst;
+}
+
 #endif /* DECK_ARCH_HAS_MTL4_SDK */
 
 /* ======================== Metal 3 Fallback Implementation ======================== */
@@ -2405,6 +2583,38 @@ deck_arch_new_render_pso(struct deck_pipeline_archive *inst, id<MTLDevice> dev,
     }
   }
   return [dev newRenderPipelineStateWithDescriptor:descriptor options:options reflection:nil error:err_out];
+}
+
+static __attribute__((unused)) id<MTLRenderPipelineState>
+deck_arch_new_mesh_pso(struct deck_pipeline_archive *inst, id<MTLDevice> dev,
+                       MTLMeshRenderPipelineDescriptor *descriptor,
+                       MTLPipelineOption options, int logic_op_enabled, NSError **err_out) {
+  if (!dev || !descriptor) return nil;
+  if (inst && atomic_load_explicit(&inst->named, memory_order_acquire) == 2 &&
+      !atomic_load_explicit(&inst->closing, memory_order_acquire)) {
+    deck_arch_ensure_loaded(inst, dev);
+    int m = atomic_load_explicit(&inst->mode, memory_order_acquire);
+    if (m == 4 && DECK_ARCH_LOAD_ID(inst->device_ref) == dev) {
+#if DECK_ARCH_HAS_MTL4_SDK
+      if (@available(iOS 26.0, macOS 26.0, *)) {
+        MTL4MeshRenderPipelineDescriptor *m4desc = deck_arch_m4_from_mesh(descriptor, logic_op_enabled);
+        if (m4desc) {
+          NSError *m4err = nil;
+          id<MTLRenderPipelineState> pso = deck_arch_m4_build_mesh(inst, m4desc, &m4err);
+          DECK_ARCH_OBJ_RELEASE(m4desc);
+          if (pso) {
+            if (err_out) *err_out = nil;
+            return pso;
+          }
+          /* Transparently fall back to direct Metal 3 creation on exotic mesh descriptors. */
+        }
+      }
+#else
+      (void)logic_op_enabled;
+#endif
+    }
+  }
+  return [dev newRenderPipelineStateWithMeshDescriptor:descriptor options:options reflection:nil error:err_out];
 }
 
 static void deck_arch_destroy(struct deck_pipeline_archive *inst, int flush_before_close) {

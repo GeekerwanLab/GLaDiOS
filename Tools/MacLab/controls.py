@@ -14,7 +14,8 @@ sys.path.insert(0, str(ROOT / "Tools/Build"))
 import fetch_inputs
 import touch_controls
 
-SHARED = ("App/Views/DeckKit.swift", "App/Views/DeckPlayBar.swift", "Core/DeckSessionLayout.swift",
+SHARED = ("Core/DeckLanguage.swift", "Core/DeckPalette.swift", "App/Views/DeckKit.swift",
+          "App/Views/DeckPlayBar.swift", "Core/DeckSessionLayout.swift",
           "Core/DeckDisplayPolicy.swift", "Core/DeckMacInput.swift", "Core/DeckStick.swift",
           "Core/DeckPadRoster.swift", "App/Integration/DeckPhysicalPad.swift",
           "App/Integration/DeckPadSurface.swift", "App/Views/DeckStickSettings.swift")
@@ -54,6 +55,8 @@ def extract(name: str, code: str) -> str:
         code = touch_controls.pad_state(code)
     if name == "BCDTouchControls":
         code = touch_controls.layer(code)
+    if name == "BCDTouchLookViews":
+        code = touch_controls.paint(code)
     return "// GLaDiOS, 2026-12-24. Shared play controls, isolated from the Windows host.\n" + code.rstrip() + "\n"
 
 

@@ -18,7 +18,9 @@ PY
 xcrun --sdk iphonesimulator swiftc -parse-as-library -target arm64-apple-ios18.0-simulator \
     -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -swift-version 5 -D IDECK_MAC_LAB \
     -import-objc-header Runtime/MacLab/DeckInput.h @"$work/sources" Tests/MacLab/TouchInput.swift -o "$work/input"
-xcrun simctl spawn "$simulator" "$work/input"
+for language in en zh-Hans; do
+    xcrun simctl spawn "$simulator" "$work/input" -AppleLanguages "($language)" "$language"
+done
 xcrun --sdk iphonesimulator clang -target arm64-apple-ios18.0-simulator -fobjc-arc -Wall -Werror \
     -Wno-deprecated-declarations -IRuntime/MacLab/Adapters -framework UIKit -framework Foundation \
     -framework CoreGraphics Tests/MacLab/Accessibility.m -o "$work/ax"

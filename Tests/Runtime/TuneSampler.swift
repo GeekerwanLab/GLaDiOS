@@ -113,7 +113,7 @@ func madeira_gpu_meter_busy_seconds() -> Double { time * 0.75 }
         var lost: UInt64 = 0
         let read = bcd_frame_ring_drain(&hud, &ticks, 4096, &lost)
         precondition(read == 2999 && lost == 0)
-        precondition(sampler.banner?.contains("采样完成") == true)
+        precondition(sampler.banner?.contains(deckText("采样完成", "Sample complete")) == true)
         let measured = sampler.end(summary)!
         precondition(measured.exclusion == nil && measured.source == .scene)
         precondition(abs(measured.fps - 60) < 0.01 && abs((measured.low ?? 0) - 60) < 0.01)

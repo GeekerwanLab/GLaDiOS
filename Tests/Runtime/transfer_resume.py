@@ -44,5 +44,5 @@ with tempfile.TemporaryDirectory(prefix="deck-resume-") as tmp:
     tests, exe = Path(tmp) / "Actions.swift", Path(tmp) / "resume"
     tests.write_text(model + fixture + "\nextension Row {\n" + command + "\n" + handlers)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-j1", tests,
-                    root / "App/Integration/DeckTransferQueue.swift", "-o", exe], check=True)
+                    root / "Core/DeckLanguage.swift", root / "App/Integration/DeckTransferQueue.swift", "-o", exe], check=True)
     subprocess.run([exe], check=True, timeout=30)

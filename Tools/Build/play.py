@@ -84,7 +84,8 @@ def integrate(read, files, replace, section):
         guard let done = finishedAt, installsOnly else { return closingWords }
         if restartDue(now: now) { return "安装流程已结束。请关闭并重新打开 GLaDiOS，再启动游戏。" }
         let left = restartOfferDelay - Int(max(0, now.timeIntervalSince(done)))
-        return "GLaDiOS 正在保存安装配置。若本次会话没有自动结束，\(left) 秒后可手动关闭 GLaDiOS。"
+        return deckText("GLaDiOS 正在保存安装配置。若本次会话没有自动结束，\(left) 秒后可手动关闭 GLaDiOS。",
+                        "GLaDiOS is saving setup settings. If this session doesn’t end automatically, you can close GLaDiOS in \(left) second\(left == 1 ? "" : "s").")
     }
 ''')
     replace('DockInstallers',
@@ -162,7 +163,12 @@ def integrate(read, files, replace, section):
     @State private var confirmingRestart = false
     @State private var confirmingStop = false''')
     replace(start, 'Text(info.step.word)', 'Text(info.stepTitle ?? (info.canRestartInstall ? "请重开 GLaDiOS" : info.step.word))')
-    replace(start, 'let any = info.canClose ||', 'let any = info.canRestartInstall || info.canClose ||')
+    replace(start, 'let any = info.canClose ||',
+            'let any = info.preparationButton != nil || info.canRestartInstall || info.canClose ||')
+    replace(start, '            pill(info.logShown ? "Hide log" : "Live log", "text.alignleft", on: info.logShown) { act(.toggleLog) }',
+            """            pill(info.logShown ? deckText("隐藏日志", "Hide log") : deckText("实时日志", "Live log"),
+                 "text.alignleft", on: info.logShown) { act(.toggleLog) }
+                .accessibilityIdentifier("start.log")""")
     replace(start, '            if info.canClose { pill("Close session"',
             '''            if info.canRestartInstall {
                 pill("关闭 GLaDiOS", "power", primary: true) { confirmingRestart = true }
@@ -301,8 +307,8 @@ def integrate(read, files, replace, section):
     replace(layouts, '                BCDTouchPanelButton(title: "Edit controls", symbol: "slider.horizontal.3", prominent: true) { edit() }\n                    .bcdTouchFocus(focusPrefix, "edit", radius: 21) { edit() }',
             '''                Button(action: edit) {
                     Label("编辑虚拟手柄", systemImage: "slider.horizontal.3").font(.headline)
-                        .foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 46)
-                        .background(DeckInk.blue, in: RoundedRectangle(cornerRadius: 11))
+                        .foregroundStyle(DeckInk.onAccent).frame(maxWidth: .infinity, minHeight: 46)
+                        .background(DeckInk.active, in: RoundedRectangle(cornerRadius: 11))
                 }
                 .buttonStyle(DeckPress())
                 .bcdTouchFocus(focusPrefix, "edit", radius: 11, action: edit)''')
