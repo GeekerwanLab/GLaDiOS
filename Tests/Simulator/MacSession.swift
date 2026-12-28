@@ -92,7 +92,7 @@ import GameController
             precondition(DeckPlayerScenes().first === scene && DeckPlayerScenes().count == 1)
             _ = DeckMacSession.prepareGamepad(for: id)
             DeckMacSession.firstWindow = { cover.windowPresented() }
-            if scenario == "steam" || scenario == "notice" { DeckMacSession.updateService("未找到运行中的桌面 Steam 客户端。", clientPrompt: true) }
+            if scenario == "steam" || scenario == "notice" || scenario == "hud" { DeckMacSession.updateService("未找到运行中的桌面 Steam 客户端。", clientPrompt: true) }
             DeckMacSession.attach(to: controller, input: target)
             let window = UIWindow(windowScene: scene)
             guest = window

@@ -10,7 +10,7 @@ import XCTest
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                "-BCDOrientation", portrait ? "portrait" : "landscape",
-                               "-DeckMacSample", scenario, "-DeckNoPad", "YES"]
+                               "-DeckMacSample", scenario, "-DeckNoPad", scenario == "hud" ? "NO" : "YES"]
         app.launch()
         XCUIDevice.shared.orientation = portrait ? .portrait : .landscapeLeft
     }
@@ -137,6 +137,28 @@ import XCTest
         guest()
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)).tap()
         guest("Esc 0 · Tap 1 · Quit 0")
+    }
+
+    func testDetailedHUDAndToolbarDoNotOverlap() {
+        start("hud", portrait: true)
+        guest()
+        tap("session.bar.menu")
+        tap("menu.tab.display")
+        tap("menu.row.hud.4")
+        tap("menu.close")
+        let bar = app.buttons["session.bar.menu"]
+        let hud = app.descendants(matching: .any)["mac.hud"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 4))
+        XCTAssertTrue(hud.waitForExistence(timeout: 4))
+        let separated = NSPredicate { _, _ in !bar.frame.intersects(hud.frame) }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: separated, object: hud)], timeout: 3), .completed)
+        snapshot("clear")
+        tap("session.bar.menu")
+        tap("menu.tab.display")
+        tap("menu.row.hud.off")
+        tap("menu.close")
+        XCTAssertTrue(hud.waitForNonExistence(timeout: 3))
+        guest()
     }
 
     func testExpandedLayoutsAndDismissalDoNotSendMouseEvents() {
