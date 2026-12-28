@@ -280,8 +280,9 @@ struct DeckTunePanel: View {
             if state.records.count > 1, state.latest?.sample != nil {
                 note("点选一条历史记录，与最近一次比较。此对照不会改变性能设置或判定。")
             }
+            let dates = DeckDateLabels.interface()
             ForEach(state.records.reversed()) { event in
-                let date = event.date.formatted(date: .numeric, time: .shortened)
+                let date = dates.tune(event.date, seconds: false)
                 let lines = [date, event.summary] + event.lines
                 let comparison = state.latest?.comparing(to: event)
                 let selected = compare == event.id

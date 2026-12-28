@@ -59,6 +59,7 @@ enum BCDTab: String { case home,library,store,downloads }
     var menu:String?
     var cpu:Int?
     var library=0
+    var focusChanges=0
     func showCard(_ id:String) { menu=id }
 }
 extension EnvironmentValues {
@@ -159,10 +160,11 @@ typealias BCDGame = Game
         func close() { step { f.closeLayer("game.") } }
         func edge(_ direction: BCDMove) {
             let previous = f.focused
-            var count = 0
-            let watch = f.$focused.dropFirst().sink { _ in count += 1 }
+            events.focusChanges = 0
+            let watch = f.$focused.dropFirst().sink { _ in events.focusChanges += 1 }
             step { for _ in 0..<8 { f.move(direction) } }
             watch.cancel()
+            let count = events.focusChanges
             expect("rail-edge", count == 0 && f.focused == previous, "Boundary moved or republished focus")
         }
         settle()

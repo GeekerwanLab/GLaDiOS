@@ -49,14 +49,6 @@ enum DeckInk {
     static let spring = Animation.spring(response: 0.33, dampingFraction: 0.87)
     static let quick = Animation.spring(response: 0.24, dampingFraction: 0.88)
     static let backdrop = LinearGradient(colors: [top, base], startPoint: .top, endPoint: .bottom)
-    static func since(_ date: Date) -> String {
-        let secs = Int(max(0,-date.timeIntervalSinceNow))
-        if secs < 60 { return "刚刚" }
-        if secs < 3600 { return "\(secs / 60) 分钟前" }
-        if secs < 86400 { return "\(secs / 3600) 小时前" }
-        if secs < 86400 * 30 { return "\(secs / 86400) 天前" }
-        return date.formatted(.dateTime.year().month().day().locale(Locale(identifier:"zh_CN")))
-    }
     static func time(_ minutes: Int) -> String {
         guard minutes >= 60 else { return "\(max(0,minutes)) 分钟" }
         let tenth = (minutes % 60) / 6
@@ -191,6 +183,60 @@ struct DeckBlank: View {
 }
 
 #if !IDECK_MAC_LAB
+extension DeckInk {
+    static func since(_ date: Date, now: Date = Date()) -> String {
+        let elapsed = max(0, now.timeIntervalSince(date))
+        guard elapsed < 86400 * 30 else {
+            let dates = DeckDateLabels.interface(fallback: DeckDateLabels.simplifiedChinese)
+            return dates.record(date, includeTime: false)
+        }
+        let secs = Int(elapsed)
+        if secs < 60 { return deckText("刚刚", "Just now") }
+        if secs < 3600 { return deckText("\(secs / 60) 分钟前", "\(secs / 60) min ago") }
+        if secs < 86400 { return deckText("\(secs / 3600) 小时前", "\(secs / 3600) hr ago") }
+        return deckText("\(secs / 86400) 天前", "\(secs / 86400) d ago")
+    }
+}
+
+// Keep the original copy when the bilingual app's concrete overload is absent.
+private func deckText<Label: StringProtocol>(_ chinese: Label, _ english: Label) -> String {
+    String(chinese)
+}
+
+// BCDFormat rounds to milliseconds. These labels truncate even just before midnight.
+private extension Date {
+    var wholeSecond: Date { Date(timeIntervalSinceReferenceDate: timeIntervalSinceReferenceDate.rounded(.down)) }
+}
+
+extension DeckDateLabels {
+    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    func record(_ date: Date, includeTime: Bool = true) -> String {
+        let instant = date.wholeSecond
+        let c = BCDFormat.civil(instant)
+        let suffix = includeTime ? (language.languageCode == "en" ? " at " : " ") + clock(c.hour, c.minute) : ""
+        switch language.languageCode {
+        case "zh": return BCDFormat.fullDate(instant) + suffix
+        case "en":
+            let month = Self.months[c.month - 1]
+            // English variants inheriting the world (001) pattern put the day first.
+            if language.parent?.region == nil && region != "001" {
+                return "\(month) \(c.day), \(c.year)" + suffix
+            }
+            return "\(c.day) \(month) \(c.year)" + suffix
+        default: return "\(c.year)-\(two(c.month))-\(two(c.day))" + suffix
+        }
+    }
+
+    func finished(_ date: Date, in zone: TimeZone) -> String {
+        let instant = date.wholeSecond
+        // SwiftUI supplies the display zone. Apply its offset at the event only once.
+        let local = instant.addingTimeInterval(Double(zone.secondsFromGMT(for: instant)))
+        let c = BCDFormat.civil(local, utc: true)
+        return clock(c.hour, c.minute, completion: true)
+    }
+}
+
 extension BCDGame {
     var deckState: String {
         switch state {

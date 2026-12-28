@@ -6,7 +6,7 @@ import AppKit
 typealias BCDGame = Game
 extension DeckHub { func item(_ key:String)->DeckItem? { nil } }
 extension DeckMetrics { var accessibility:Bool { false }; var narrow:Bool { false } }
-extension DeckInk { static let base=Color.black, line=Color.gray }
+extension DeckInk { static let base=Color.black, line=Color.gray, inset=Color.black }
 struct DeckAction: View {
     enum Tone { case primary, subdued }
     let name:String, symbol:String
@@ -30,10 +30,15 @@ struct DeckIcon: View {
     let symbol:String, label:String, size:CGFloat, action:()->Void
     var body:some View { Button(label,action:action) }
 }
-struct DeckShopRow:View {
-    enum Format { case feature, compact, standard }
-    let game:DeckOffer, format:Format, owned:Bool, coming:Bool, key:String, action:()->Void
-    var body:some View { Button(key,action:action).bcdFocusable(key,action:action) }
+// Only artwork is a placeholder. Exercise the actual button and its focus registration.
+struct DeckSleeve:View {
+    let title:String, portrait:Bool
+    var body:some View { Color.clear }
+}
+struct BCDArtImage<Placeholder:View>:View {
+    let urls:[URL], shape:Double
+    let placeholder:()->Placeholder
+    var body:some View { placeholder() }
 }
 
 @MainActor enum Replies {
@@ -41,9 +46,9 @@ struct DeckShopRow:View {
     static func load(term:String,refresh:Bool) async throws -> DeckShowcase {
         try await withCheckedThrowingContinuation { pending.append($0) }
     }
-    static func send(_ ids:[UInt32], soon:[UInt32]=[], index:Int=0) {
+    static func send(_ ids:[UInt32], soon:[UInt32]=[], index:Int=0, quote:DeckQuote?=nil) {
         let data:[DeckShelf:[UInt32]]=[.hot:ids,.soon:soon]
-        let groups=data.mapValues { $0.map { DeckOffer(id:$0,title:"sample",images:[],quote:nil) } }
+        let groups=data.mapValues { $0.map { DeckOffer(id:$0,title:"sample",images:[],quote:quote) } }
         pending.remove(at:index).resume(returning:DeckShowcase(groups:groups))
     }
     static func fail() { pending.removeFirst().resume(throwing:URLError(.timedOut)) }
@@ -287,6 +292,22 @@ extension DeckStore {
             checkProduct(first)
             step { f.move(.right) }
             checkProduct(701)
+        }
+        // Changing only the price must not unmount a focused card in the lazy grid.
+        let ids=Array(UInt32(1)...12)
+        submit("prices")
+        step { Replies.send(ids) }
+        point("store.game.1")
+        let end=Int(Date.now.timeIntervalSince1970)+600
+        let timed=DeckQuote(currency:"CNY",final:700,was:3500,percentage:80,ends:end,now:0)
+        let regular=DeckQuote(currency:"CNY",final:3500,was:nil,now:0)
+        for quote in [timed,regular,timed,nil] {
+            refresh()
+            step { Replies.send(ids,quote:quote) }
+            bound("store.game.1","Changing a quote lost focus")
+            step { f.press(.a) }
+            expect(view.web == .product(1),"Changing a quote left A without a product")
+            dismiss()
         }
         if failures>0 { exit(1) }
         print("Store controller focus checks passed")

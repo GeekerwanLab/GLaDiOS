@@ -29,8 +29,8 @@ swift = cfg[:cfg.index("import Foundation")] + live[:live.index("import SwiftUI"
 swift += "import Foundation\nimport Combine\n"
 swift += span(cfg, "enum MadeiraConfig {", "    static var documents:")
 swift += '    static let url: URL? = URL(fileURLWithPath: "config/bcd.cfg")\n'
-swift += span(cfg, "    static func all()", "    static func get(")
-swift += span(cfg, "    @discardableResult\n    static func set(", "    static func flag(") + "}\n"
+# Include the complete reader and its FEX-aware writer after replacing only the URL.
+swift += cfg[cfg.index("    static var present:"):] + "\n"
 
 # Keep the factory's peer routing and the three actual arguments passed to Settings.
 factory = span(live, "    static func make() -> BCDSettingsBackends {", "\n    }")
@@ -57,5 +57,6 @@ with tempfile.TemporaryDirectory(prefix="settings-save-") as tmp:
     check, exe = Path(tmp) / "Check.swift", Path(tmp) / "check"
     check.write_text(swift)
     subprocess.run(["xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-j1", "-num-threads", "1",
-                    "-whole-module-optimization", check, root / "Core/DeckMetalBackend.swift", "-o", exe], check=True)
+                    "-whole-module-optimization", check, root / "Core/DeckMetalBackend.swift",
+                    root / "App/Integration/DeckFEXOptions.swift", "-o", exe], check=True)
     sys.exit(subprocess.run([exe], cwd=tmp, timeout=15).returncode)

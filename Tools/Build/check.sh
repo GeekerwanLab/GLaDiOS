@@ -166,6 +166,7 @@ xcrun swiftc -parse-as-library "$tmp/StartStatus.swift" "$tests/SignInWait.swift
 "$tmp/sign-in"
 xcrun swiftc -parse-as-library Core/DeckProductText.swift "$app"/{AutoTuneCore,AutoTuneRules.generated}.swift "$tests/AutoTuneExit.swift" -o "$tmp/ending"
 "$tmp/ending"
+python3 -B Tests/Runtime/date_labels.py "$native"
 bash Tests/Runtime/tune_session.sh "$app"
 xcrun swiftc -parse-as-library "$app"/{BCDMods,BCDGameSetupTables,BCDAspectRatioMods}.swift \
     "$app"/BCDMods/{BCDModPackages,BCDModImport,BCDAspectRatioInstaller,DeckModArchive}.swift \

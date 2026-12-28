@@ -480,7 +480,7 @@ private struct DeckFileHistory: View {
             List {
                 Section {
                     LabeledContent("上次操作", value: plan.record.title)
-                    LabeledContent("时间", value: plan.record.created.formatted(date: .abbreviated, time: .shortened))
+                    LabeledContent("时间", value: DeckDateLabels.interface().record(plan.record.created))
                     LabeledContent("备份原件大小", value: DeckFileModel.size(plan.savedBytes))
                     Button(plan.discarding ? "继续清理备份" : "保留当前文件并清理备份", role: .destructive) {
                         confirming = true

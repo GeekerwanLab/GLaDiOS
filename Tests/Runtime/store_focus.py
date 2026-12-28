@@ -39,6 +39,8 @@ view = view.replace(".scrollDismissesKeyboard(.interactively)",
 assert "DeckShopClient" not in view
 view = view.replace(span(view, "        .bcdGamePage(", "        #if IDECK_PREVIEW"),
                     "        .onAppear { Self.live = self }\n")
+row = (base / "App/Views/DeckShopRow.swift").read_text()
+view += row[row.index("struct DeckShopRow: View {"):]
 view += Path(__file__).with_name("StoreFocus.swift").read_text()
 
 with tempfile.TemporaryDirectory() as work:

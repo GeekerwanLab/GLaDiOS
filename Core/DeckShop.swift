@@ -74,9 +74,14 @@ enum DeckShelf: String, CaseIterable, Sendable, Identifiable {
 struct DeckQuote: Equatable,Sendable {
     let amount:String
     let discount:Int?
+    let expires:Date?
     init?(currency:String?,final:Int?,was:Int?,percentage:Int?=nil,ends:Int?=nil,now:Double) {
         guard let currency, currency.utf8.count==3,currency.utf8.allSatisfy({(65...90).contains($0)}),
-              let final,(1...100_000_000_000).contains(final), ends == nil || ends == 0 || Double(ends!) > now else {return nil}
+              let final,(1...100_000_000_000).contains(final) else {return nil}
+        if let ends, ends != 0 {
+            guard Double(ends) > now else {return nil}
+            expires=Date(timeIntervalSince1970:Double(ends))
+        } else { expires=nil }
         let prefix = currency == "CNY" ? "¥" : currency == "USD" ? "US$" : currency+" "
         let cents=final % 100
         amount = prefix + String(final/100) + (cents == 0 ? "" : String(format:".%02d",cents))
@@ -86,12 +91,17 @@ struct DeckQuote: Equatable,Sendable {
             discount=percentage
         } else { discount=nil }
     }
+
+    func isExpired(at now:Date) -> Bool {
+        guard let expires else { return false }
+        return now >= expires
+    }
 }
 struct DeckOffer: Identifiable, Equatable, Sendable {
     let id:UInt32
     let title:String
     let images:[URL]
-    let quote:DeckQuote?
+    fileprivate(set) var quote:DeckQuote?
 }
 // A transport failure is different from a valid search with zero hits.
 // Never surface a raw URL, search query or a web server's response body.
@@ -145,6 +155,15 @@ struct DeckShowcase: Sendable {
     fileprivate static let maxBytes = 2_000_000
     var groups:[DeckShelf:[DeckOffer]]=[:]
     subscript(_ shelf:DeckShelf)->[DeckOffer] {groups[shelf] ?? []}
+
+    // A price can expire before the five-minute page cache. Keep the card and its artwork.
+    fileprivate mutating func removeExpiredQuotes(at now:Date) {
+        for (shelf,offers) in groups {
+            for index in offers.indices where offers[index].quote?.isExpired(at:now) == true {
+                groups[shelf]?[index].quote=nil
+            }
+        }
+    }
 
     static func parse(_ data:Data,search:Bool,now:Double=Date().timeIntervalSince1970) throws -> Self {
         guard data.count <= maxBytes else { throw DeckShopError.tooLarge }
@@ -245,10 +264,18 @@ actor DeckShopClient {
     }
     deinit { session.invalidateAndCancel() }
 
-    func load(term:String="",region:String?=Locale.current.region?.identifier,refresh:Bool=false) async throws -> DeckShowcase {
+    func load(term:String="",region:String?=Locale.current.region?.identifier,refresh:Bool=false,
+              now:@Sendable () -> Date = { .now }) async throws -> DeckShowcase {
         let query=DeckSteamLink.clean(term)
         let cc=DeckSteamLink.region(region)
-        if query.isEmpty,!refresh,let recent,recent.region==cc,recent.expires>Date() {return recent.page}
+        if query.isEmpty,!refresh,var recent,recent.region==cc {
+            let date=now()
+            if recent.expires > date {
+                recent.page.removeExpiredQuotes(at:date)
+                self.recent=recent
+                return recent.page
+            }
+        }
         let url=DeckSteamLink.link(query.isEmpty ? "/api/featuredcategories" : "/api/storesearch/",
                                    term:query.isEmpty ? nil : query,country:cc)
         try Task.checkCancellation()
@@ -264,11 +291,11 @@ actor DeckShopClient {
         for try await chunk in stream { data.append(chunk) }
         try Task.checkCancellation()
 
-        let page=try DeckShowcase.parse(data,search:!query.isEmpty)
+        let page=try DeckShowcase.parse(data,search:!query.isEmpty,now:now().timeIntervalSince1970)
         try Task.checkCancellation()
         // A later successful refresh may have finished while this request was suspended.
         if query.isEmpty, request > (recent?.request ?? 0) {
-            recent=(cc,Date().addingTimeInterval(300),page,request)
+            recent=(cc,now().addingTimeInterval(300),page,request)
         }
         return page
     }
