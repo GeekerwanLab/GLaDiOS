@@ -235,6 +235,10 @@ def prepare_targets(folder):
         info = read(path)
         if name == 'Madeira':
             bundle_names(info)
+            # BCDOrientation requests a specific landscape side during play.
+            # A continuously resizable iPad scene rejects that request (UISceneError 101).
+            # Keep the compatibility mode off iPhones and out of both helpers.
+            info['UIRequiresFullScreen~ipad'] = True
             for key in info:
                 if key.endswith('UsageDescription'):
                     info[key] = brand(info[key])

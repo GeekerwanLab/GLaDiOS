@@ -306,13 +306,15 @@ info={
  'CFBundleVersion':'1','CFBundleShortVersionString':'1.0','CFBundleExecutable':binary.name,
  'CFBundlePackageType':'APPL','MinimumOSVersion':'18.0','UIDeviceFamily':[1,2],
  'CFBundleDevelopmentRegion':'en','CFBundleSupportedPlatforms':['iPhoneSimulator'],
- 'UISupportedInterfaceOrientations':['UIInterfaceOrientationPortrait','UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight'],
- 'UIApplicationSceneManifest':{'UIApplicationSupportsMultipleScenes':False},'UILaunchScreen':{},
- 'UIRequiresFullScreen':True
+ 'UIApplicationSceneManifest':{'UIApplicationSupportsMultipleScenes':False},'UILaunchScreen':{}
 }
 if opt.fex_profile != 'template':
     info['GLaDiOSFEXProfile'] = opt.fex_profile
-info['UISupportedInterfaceOrientations~ipad']=info['UISupportedInterfaceOrientations']+['UIInterfaceOrientationPortraitUpsideDown']
+# Use the app's actual window policy. A preview-only full-screen flag can
+# make orientation tests pass even if iPadOS rejects turns in the IPA.
+host_info = plistlib.loads((app/'Info.plist').read_bytes())
+info.update({key: value for key, value in host_info.items()
+             if key.startswith(('UISupportedInterfaceOrientations', 'UIRequiresFullScreen'))})
 import game_files
 game_files.documents(info)
 compile_options(dist,app/'ConfigCatalog.generated.swift',preview=True)
