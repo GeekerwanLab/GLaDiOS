@@ -3,10 +3,10 @@
 
 | Dependency | GeekerwanLab Repo | Mode | Branch & Pinned Commit | Upstream | License |
 | --- | --- | --- | --- | --- | --- |
-| **bcd-games** | [`GeekerwanLab/bcd-games`](https://github.com/GeekerwanLab/bcd-games) | `standalone` | `gladios/main` @ `0dc7de6e2975` | BCD 0.1.1023 (thebcd69/bcd-games, archived/removed) | GPL-3.0-only + LICENSE-BCD.md + LICENSE-EXCEPTION.md |
+| **bcd-games** | [`GeekerwanLab/bcd-games`](https://github.com/GeekerwanLab/bcd-games) | `standalone` | `gladios/main` @ `490fcee30563` | BCD 0.1.1023 (thebcd69/bcd-games, archived/removed) | GPL-3.0-only + LICENSE-BCD.md + LICENSE-EXCEPTION.md |
 | **wine** | [`GeekerwanLab/wine`](https://github.com/GeekerwanLab/wine) | `fork` | `gladios/main` @ `d1b93e4f62d7` | https://github.com/wine-mirror/wine | LGPL-2.1-or-later (see LICENSE-MADEIRA.md) |
 | **fex** | [`GeekerwanLab/fex`](https://github.com/GeekerwanLab/fex) | `fork` | `gladios/main` @ `a62be8107398` | https://github.com/FEX-Emu/FEX | MIT (upstream) + GPL-3.0-or-later (Madeira/GLaDiOS modifications) |
-| **dxmt** | [`GeekerwanLab/dxmt`](https://github.com/GeekerwanLab/dxmt) | `fork` | `gladios/main` @ `2407fb5a16f8` | https://github.com/3Shain/dxmt | MIT (upstream) + LGPL-2.1-or-later (d3d9) + GPL-3.0-or-later (Madeira/GLaDiOS mods) |
+| **dxmt** | [`GeekerwanLab/dxmt`](https://github.com/GeekerwanLab/dxmt) | `fork` | `gladios/main` @ `473ea6c91d94` | https://github.com/3Shain/dxmt | MIT (upstream) + LGPL-2.1-or-later (d3d9) + GPL-3.0-or-later (Madeira/GLaDiOS mods) |
 | **mesa-kosmickrisp** | [`GeekerwanLab/mesa-kosmickrisp`](https://github.com/GeekerwanLab/mesa-kosmickrisp) | `standalone-gitlab-track` | `gladios/main` @ `11281b2a2ff2` | https://gitlab.freedesktop.org/mesa/mesa | MIT |
 | **moltenvk** | [`GeekerwanLab/moltenvk`](https://github.com/GeekerwanLab/moltenvk) | `fork` | `gladios/main` @ `ba791843058c` | https://github.com/KhronosGroup/MoltenVK | Apache-2.0 |
 | **dxc-mingw** | [`GeekerwanLab/dxc-mingw`](https://github.com/GeekerwanLab/dxc-mingw) | `fork` | `gladios/main` @ `40de1422e084` | https://github.com/microsoft/DirectXShaderCompiler | NCSA / MIT |

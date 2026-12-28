@@ -32,7 +32,7 @@
       "visibility": "public",
       "mode": "standalone",
       "branch": "gladios/main",
-      "commit": "0dc7de6e2975986814e4e2891ae20cb1c43b8591",
+      "commit": "490fcee3056352aa2394804fc485f96dfa622546",
       "path": "vendor/bcd-games",
       "profiles": [
         "windows-rt",
@@ -46,9 +46,19 @@
         "ffmpeg-ios-lgpl-7.1.5-libs.tar.gz",
         "libmadeira_rppairing.a",
         "madeira_d3d12.dll",
-        "nvngx.dll"
+        "nvngx.dll",
+        "rdr2-runtime.diff",
+        "rdr2-runtime.json"
       ],
-      "notes": "Standalone clean-slate split from BCD 0.1.1023 with GLaDiOS Waves 1-13 & PR #11."
+      "notes": "Standalone clean-slate split from BCD 0.1.1023 with GLaDiOS Waves 1-13 & PR #11.",
+      "rdr2_runtime": {
+        "tag": "bcd-1023-gladios02",
+        "sha256": {
+          "SHA256SUMS": "f5892d2f1c015ee71d75759c92cd82b5e63ab0726ca73728d8bd1bcd5cafdc09",
+          "rdr2-runtime.diff": "d8aa897a7fa06f10f9c0da1dbc526d3bec0ef1a66b6dfaacc8fee870859cf5ff",
+          "rdr2-runtime.json": "e00f10dd631064bfbfc4917ae32e347dbbc8a50eae5b2bcc49fdefe17f376f25"
+        }
+      }
     },
     "wine": {
       "repo": "GeekerwanLab/wine",
@@ -110,7 +120,7 @@
       "visibility": "public",
       "mode": "fork",
       "branch": "gladios/main",
-      "commit": "2407fb5a16f824f70eae97a46bc2fb6c68d446b8",
+      "commit": "473ea6c91d948a1d5c81382cdf9cee7af03f8245",
       "path": "vendor/dxmt",
       "profiles": [
         "windows-rt",
@@ -122,9 +132,19 @@
       "license": "MIT (upstream) + LGPL-2.1-or-later (d3d9) + GPL-3.0-or-later (Madeira/GLaDiOS mods)",
       "release_assets": [
         "SHA256SUMS",
-        "libdxmt_combined.a"
+        "libdxmt_combined.a",
+        "rdr2-runtime.diff",
+        "rdr2-runtime.json"
       ],
-      "notes": "Official Public Fork of 3Shain/dxmt with D3D9 frontend & Metal 3/4 Waves 1-13."
+      "notes": "Official Public Fork of 3Shain/dxmt with D3D9 frontend & Metal 3/4 Waves 1-13.",
+      "rdr2_runtime": {
+        "tag": "dxmt-0.80-gladios02",
+        "sha256": {
+          "SHA256SUMS": "ad9a42f31f567af280bed4c3ac8cc5c85abc3237fe6c795cb68e89738ce0694c",
+          "rdr2-runtime.diff": "7ac587e93fb717dda979ea52dca6035d90f90b7d7a9bcc6703c81c5bb550bd85",
+          "rdr2-runtime.json": "f665cbf96dd3a73eede360e25b87e59dab3cd7ce2905ce88bfbcae978caacef4"
+        }
+      }
     },
     "mesa-kosmickrisp": {
       "repo": "GeekerwanLab/mesa-kosmickrisp",
