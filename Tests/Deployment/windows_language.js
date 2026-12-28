@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 // Exercise the actual offline page script without a browser, network or signing tools.
 "use strict";
 const assert = require("node:assert/strict");

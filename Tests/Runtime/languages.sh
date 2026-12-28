@@ -1,5 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 GeekerwanLab
+# Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 # Pass the release output directory produced by SwiftPM.
 set -euo pipefail
 bin="${1:?Pass the SwiftPM bin path}"
