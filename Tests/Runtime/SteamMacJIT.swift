@@ -37,7 +37,7 @@ extension SteamMacCheck {
                 DeckMacPorts.setEdition(edition, appID: Int(id))
                 precondition(DeckMacPorts.versionRow(owned)?.value == edition)
                 _ = DeckMacPorts.downloadInfo(owned, into: &details)
-                precondition(details.installWarning?.contains("按需") == true)
+                precondition(details.installWarning?.contains(deckText("按需", "on-demand")) == true)
                 DeckMacPorts.setEdition("macos", appID: Int(id))
                 precondition(DeckMacPorts.versionRow(owned)?.value == "macos")
             } else {

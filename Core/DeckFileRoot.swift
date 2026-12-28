@@ -9,17 +9,17 @@ enum DeckFileError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .path: "文件名不符合 Windows 规则，或路径超出了当前游戏目录。"
-        case .changed: "目录或文件已变化。请重新打开游戏文件，确认外置存储仍已连接。"
-        case .unsupported: "请使用普通文件或文件夹。无法处理链接、共享硬链接或特殊文件。"
-        case .duplicate: "存在同名文件、重复路径或文件与文件夹冲突。请先重命名。"
-        case .space: "可用空间不足。请留出解压、写入和恢复原件所需的空间。"
-        case .limit: "内容过大、目录过深或文件过多。请分批处理。"
-        case .archive: "压缩包不完整、已加密或采用了不支持的格式。未安装其中的文件。"
-        case .format: "请选择完整的 x86 或 x64 Windows EXE 文件，不能直接运行 DLL 或压缩包。"
-        case .busy: "游戏或文件正忙。请等下载、更新和运行结束后再试。"
-        case .recovery: "上次写入尚未完成，或文件已被其他程序更改。请先检查备份，勿覆盖新文件。"
-        case .storage: "无法读写文件。请检查存储空间、访问权限和设备连接。"
+        case .path: deckText("文件名不符合 Windows 规则，或路径超出了当前游戏目录。", "The name breaks Windows naming rules or the path is outside this game’s folder.")
+        case .changed: deckText("目录或文件已变化。请重新打开游戏文件，确认外置存储仍已连接。", "The folder or file changed. Reopen Game Files and check that external storage is connected.")
+        case .unsupported: deckText("请使用普通文件或文件夹。无法处理链接、共享硬链接或特殊文件。", "Choose a regular file or folder. Links, shared hard links and special files aren’t supported.")
+        case .duplicate: deckText("存在同名文件、重复路径或文件与文件夹冲突。请先重命名。", "A duplicate name, path or file and folder conflict was found. Rename the item first.")
+        case .space: deckText("可用空间不足。请留出解压、写入和恢复原件所需的空间。", "Not enough free space to extract, write and restore original files.")
+        case .limit: deckText("内容过大、目录过深或文件过多。请分批处理。", "Too much data, too many files or too many nested folders. Try smaller batches.")
+        case .archive: deckText("压缩包不完整、已加密或采用了不支持的格式。未安装其中的文件。", "The archive is incomplete, encrypted or unsupported. No files were installed.")
+        case .format: deckText("请选择完整的 x86 或 x64 Windows EXE 文件，不能直接运行 DLL 或压缩包。", "Select a complete x86 or x64 Windows EXE. DLLs and archives can’t run directly.")
+        case .busy: deckText("游戏或文件正忙。请等下载、更新和运行结束后再试。", "The game or file is busy. Wait for downloads and updates to finish and close the game.")
+        case .recovery: deckText("上次写入尚未完成，或文件已被其他程序更改。请先检查备份，勿覆盖新文件。", "The last write didn’t finish or another app changed the files. Check backups before overwriting anything.")
+        case .storage: deckText("无法读写文件。请检查存储空间、访问权限和设备连接。", "Can’t read or write the file. Check storage, permissions and the device connection.")
         case .message(let text): text
         }
     }
@@ -35,7 +35,7 @@ enum DeckFileError: LocalizedError, Equatable {
     }
 
     static func text(_ error: Error) -> String {
-        if error is CancellationError { return "操作已取消。" }
+        if error is CancellationError { return deckText("操作已取消。", "Operation canceled.") }
         return (error as? Self)?.errorDescription ?? Self.storage.localizedDescription
     }
 }

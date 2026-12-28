@@ -26,7 +26,7 @@ def span(unit, first, last):
 # Run the host's matcher, recommendation policy and file writes with isolated preferences.
 policy = "GameRecommendationsApply"
 recommendations = """
-@MainActor final class UserDefaults {
+@MainActor fileprivate final class UserDefaults {
     static let standard = UserDefaults()
     var values = [String: Any]()
     func set(_ value: Any, forKey key: String) { values[key] = value }
@@ -1057,5 +1057,6 @@ with tempfile.TemporaryDirectory(prefix="deck-library-") as tmp:
     test, exe = Path(tmp) / "Batch.swift", Path(tmp) / "batch"
     test.write_text(source)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-j1",
-                    "-whole-module-optimization", "-num-threads", "1", test, "-o", exe], check=True)
+                    "-whole-module-optimization", "-num-threads", "1", test,
+                    Path(__file__).resolve().parents[2] / "Core/DeckLanguage.swift", "-o", exe], check=True)
     sys.exit(subprocess.run([exe, Path(tmp) / "library.json"], timeout=30).returncode)

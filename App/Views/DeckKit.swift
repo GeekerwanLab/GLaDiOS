@@ -37,22 +37,46 @@ extension EnvironmentValues {
 }
 
 enum DeckInk {
-    static let base = Color(red: 0.058, green: 0.078, blue: 0.112)
-    static let top = Color(red: 0.089, green: 0.125, blue: 0.171)
-    static let inset = Color(red: 0.115, green: 0.154, blue: 0.212)
-    static let active = Color(red: 0.30, green: 0.75, blue: 1)
-    static let blue = Color(red: 0.055, green: 0.469, blue: 0.826)
-    static let green = Color(red: 0.62, green: 0.90, blue: 0.43)
-    static let muted = Color(red: 0.671, green: 0.737, blue: 0.808)
-    static let dim = Color(red: 0.525, green: 0.596, blue: 0.688)
-    static let line = Color.white.opacity(0.094)
+    private static func color(_ rgb: UInt32) -> Color {
+        Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
+              blue: Double(rgb & 255) / 255)
+    }
+    private static let night = DeckPalette.midnight
+    static let base = color(night.ground)
+    static let top = color(night.groundTop)
+    static let inset = color(night.surfaceRaised)
+    static let panel = color(night.panel)
+    static let shell = color(night.text)
+    static let active = color(DeckPalette.eye)
+    static let ember = color(DeckPalette.ember)
+    static let onAccent = base
+    static let success = color(night.success)
+    static let warning = color(night.warning)
+    static let danger = color(night.danger)
+    static let destructiveFill = color(DeckPalette.porcelain.danger)
+    static let muted = color(night.textSoft)
+    static let dim = color(0x96AEC4)
+    static let line = shell.opacity(0.13)
+    static let action = LinearGradient(colors: [active, ember], startPoint: .leading, endPoint: .trailing)
     static let spring = Animation.spring(response: 0.33, dampingFraction: 0.87)
     static let quick = Animation.spring(response: 0.24, dampingFraction: 0.88)
     static let backdrop = LinearGradient(colors: [top, base], startPoint: .top, endPoint: .bottom)
     static func time(_ minutes: Int) -> String {
-        guard minutes >= 60 else { return "\(max(0,minutes)) 分钟" }
+        guard minutes >= 60 else { return deckText("\(max(0,minutes)) 分钟", "\(max(0,minutes)) min") }
         let tenth = (minutes % 60) / 6
-        return "\(minutes/60)" + (tenth == 0 ? "" : ".\(tenth)") + " 小时"
+        return "\(minutes/60)" + (tenth == 0 ? "" : ".\(tenth)") + deckText(" 小时", " hr")
+    }
+}
+
+extension TextField where Label == Text {
+    /// Keep the accessible title when giving a dark tool sheet a brighter prompt.
+    init(deckTitle title: String, text: Binding<String>, axis: Axis? = nil) {
+        let prompt = Text(verbatim: title).foregroundStyle(DeckInk.dim)
+        if let axis {
+            self.init(title, text: text, prompt: prompt, axis: axis)
+        } else {
+            self.init(title, text: text, prompt: prompt)
+        }
     }
 }
 
@@ -64,6 +88,25 @@ struct DeckMark: View {
             .interpolation(.high).scaledToFit()
             .accessibilityLabel(Text(verbatim: "GLaDiOS"))
             .accessibilityHidden(decorative)
+    }
+}
+
+struct DeckWordmark: View {
+    let side: CGFloat
+    let size: CGFloat
+    var showName = true
+
+    var body: some View {
+        HStack(spacing: 7) {
+            DeckMark().frame(width: side, height: side)
+            if showName {
+                Text(verbatim: "GLaDiOS")
+                    .font(.system(size: size, weight: .bold, design: .rounded))
+                    .tracking(-0.55)
+            }
+        }
+        .foregroundStyle(DeckInk.shell)
+        .accessibilityHidden(true)
     }
 }
 
@@ -87,7 +130,7 @@ struct DeckIcon: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.445,weight:.medium))
-                .foregroundStyle(selected ? DeckInk.active : .white)
+                .foregroundStyle(selected ? DeckInk.active : DeckInk.shell)
                 .frame(width:max(44,size),height:max(44,size))
                 .background(Circle().fill(.white.opacity(selected ? 0.155 : outlined ? 0.09 : 0)))
                 .contentShape(Rectangle())
@@ -120,7 +163,7 @@ struct DeckAction: View {
             .padding(.vertical,type.isAccessibilitySize ? 6 : 0)
             .padding(.horizontal, small ? 15 : 22)
             .frame(maxWidth: fill ? .infinity : nil, minHeight: small ? 44 : 48)
-            .foregroundStyle(tone == .play ? Color(red:0.075,green:0.15,blue:0.043) : .white)
+            .foregroundStyle(tone == .play || tone == .primary ? DeckInk.onAccent : DeckInk.shell)
             .modifier(DeckActionSurface(floating:floating, tone:tone))
             .contentShape(Capsule())
         }.buttonStyle(DeckPress()).opacity(enabled ? 1 : 0.48)
@@ -133,20 +176,17 @@ private struct DeckActionSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var solid
     @Environment(\.colorSchemeContrast) private var contrast
     func body(content: Content) -> some View {
-        if #available(iOS 26.0,*), floating, !solid, contrast == .standard {
-            switch tone {
-            case .play: content.glassEffect(.regular.tint(DeckInk.green).interactive(),in:.capsule)
-            case .primary: content.glassEffect(.regular.tint(DeckInk.blue).interactive(),in:.capsule)
-            default: content.glassEffect(.regular.interactive(),in:.capsule)
-            }
+        // Keep the primary ink legible regardless of the artwork behind it.
+        if #available(iOS 26.0,*), floating, tone == .subdued, !solid, contrast == .standard {
+            content.glassEffect(.regular.interactive(),in:.capsule)
         } else {
             content.background {
                 let shape = Capsule()
                 switch tone {
-                case .play: shape.fill(LinearGradient(colors:[Color(red:0.72,green:0.961,blue:0.48),DeckInk.green],startPoint:.leading,endPoint:.trailing))
-                case .primary: shape.fill(LinearGradient(colors:[Color(red:0.072,green:0.573,blue:0.923),DeckInk.blue],startPoint:.leading,endPoint:.trailing))
+                case .play: shape.fill(DeckInk.action)
+                case .primary: shape.fill(DeckInk.active)
                 case .subdued: shape.fill(solid || contrast == .increased ? DeckInk.inset : .white.opacity(0.118))
-                case .danger: shape.fill(.red.opacity(0.37))
+                case .danger: shape.fill(DeckInk.destructiveFill)
                 }
             }
         }
@@ -160,10 +200,33 @@ struct DeckHeading: View {
     var body: some View {
         HStack(spacing: 9) {
             Text(verbatim: text).font(layout.compact ? .headline : .title3.weight(.bold))
-                .foregroundStyle(.white).lineLimit(1).accessibilityAddTraits(.isHeader)
+                .foregroundStyle(DeckInk.shell).lineLimit(layout.accessibility ? nil : 1)
+                .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             if let count { Text("\(count)").font(.subheadline.monospacedDigit()).foregroundStyle(DeckInk.muted) }
             Spacer(minLength:4)
         }
+    }
+}
+
+/// Library scopes and store categories share the orange selection. The
+/// porcelain selection in DeckHeader remains the current navigation tab.
+struct DeckFilterLabel: View {
+    let title: String
+    let selected: Bool
+    let inset: CGFloat
+    @Environment(\.deck) private var layout
+
+    var body: some View {
+        Text(verbatim: title)
+            .font(.subheadline.weight(selected ? .bold : .medium))
+            .lineLimit(1)
+            .foregroundStyle(selected ? DeckInk.onAccent : DeckInk.shell.opacity(0.87))
+            .padding(.horizontal, inset)
+            .padding(.vertical, layout.accessibility ? 5 : 0)
+            .frame(minHeight: 36)
+            .background(selected ? DeckInk.active : DeckInk.shell.opacity(0.085), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
     }
 }
 
@@ -171,14 +234,19 @@ struct DeckBlank: View {
     let title: String
     let note: String
     let symbol: String
+    var symbolInk = DeckInk.active
+    var secondaryInk = DeckInk.muted
+    var compact = false
     var body: some View {
-        VStack(spacing:10) {
-            Image(systemName:symbol).font(.system(size:38,weight:.light)).foregroundStyle(DeckInk.active).accessibilityHidden(true)
-                .padding(.bottom,6)
+        VStack(spacing:compact ? 6 : 10) {
+            if !compact {
+                Image(systemName:symbol).font(.system(size:38,weight:.light)).foregroundStyle(symbolInk).accessibilityHidden(true)
+                    .padding(.bottom,6)
+            }
             Text(verbatim:title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
-            Text(verbatim:note).font(.callout).foregroundStyle(DeckInk.muted)
+            Text(verbatim:note).font(.callout).foregroundStyle(secondaryInk)
                 .multilineTextAlignment(.center).frame(maxWidth:430)
-        }.padding(.horizontal,20).frame(maxWidth:.infinity)
+        }.padding(.horizontal,compact ? 0 : 20).frame(maxWidth:.infinity)
     }
 }
 
@@ -196,11 +264,6 @@ extension DeckInk {
         if secs < 86400 { return deckText("\(secs / 3600) 小时前", "\(secs / 3600) hr ago") }
         return deckText("\(secs / 86400) 天前", "\(secs / 86400) d ago")
     }
-}
-
-// Keep the original copy when the bilingual app's concrete overload is absent.
-private func deckText<Label: StringProtocol>(_ chinese: Label, _ english: Label) -> String {
-    String(chinese)
 }
 
 // BCDFormat rounds to milliseconds. These labels truncate even just before midnight.
@@ -240,13 +303,13 @@ extension DeckDateLabels {
 extension BCDGame {
     var deckState: String {
         switch state {
-        case .ready: isWindowsDesktop ? "桌面" : "已安装"
-        case .queued: "等待下载"
-        case .notInstalled: "未安装"
-        case .downloading(let n): "下载中 \(Int(min(1,max(0,n))*100))%"
-        case .installing: "正在安装"
-        case .updateAvailable: "有更新"
-        case .broken: "需修复"
+        case .ready: isWindowsDesktop ? deckText("桌面", "Desktop") : deckText("已安装", "Installed")
+        case .queued: deckText("等待下载", "Queued")
+        case .notInstalled: deckText("未安装", "Not Installed")
+        case .downloading(let n): deckText("下载中 \(Int(min(1,max(0,n))*100))%", "Downloading \(Int(min(1,max(0,n))*100))%")
+        case .installing: deckText("正在安装", "Installing")
+        case .updateAvailable: deckText("有更新", "Update Available")
+        case .broken: deckText("需修复", "Repair Needed")
         }
     }
     var deckStatusSymbol: String {
@@ -261,8 +324,8 @@ extension BCDGame {
     }
     var deckStatusColor: Color {
         switch state {
-        case .ready: DeckInk.green
-        case .broken: .orange
+        case .ready: DeckInk.success
+        case .broken: DeckInk.warning
         case .notInstalled: DeckInk.muted
         default: DeckInk.active
         }
@@ -287,4 +350,30 @@ private struct DeckControlGroup: ViewModifier {
 }
 extension View {
     func deckControlGroup() -> some View { modifier(DeckControlGroup()) }
+
+    /// A light options panel can present dark game tools. Set both the
+    /// UIKit presentation and the SwiftUI environment so navigation, lists
+    /// and the software keyboard agree on the colors of the same sheet.
+    func deckDarkPresentation() -> some View {
+        environment(\.colorScheme, .dark).preferredColorScheme(.dark)
+    }
+
+    /// A prefilled file name needs a label even when the placeholder is hidden.
+    func deckFileLabel(_ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: title).font(.subheadline.weight(.medium))
+                .foregroundStyle(DeckInk.muted).accessibilityHidden(true)
+            self.textFieldStyle(.roundedBorder)
+                .accessibilityLabel(Text(verbatim: title))
+        }
+    }
+
+    func deckToolList() -> some View {
+        scrollContentBackground(.hidden)
+            .background(DeckInk.base)
+            .toolbarBackground(DeckInk.base, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .tint(DeckInk.active)
+            .deckDarkPresentation()
+    }
 }

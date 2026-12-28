@@ -179,9 +179,13 @@ def run(native, kit=None):
                         '-c', here / 'FEXEnvironment.mm', '-o', probe], check=True)
         subprocess.run(['xcrun', 'swiftc', '-parse-as-library', '-O', '-j', '1', here / 'FEXCleanup.swift',
                         game_fixture(app, root),
+                        here.parents[2] / 'Core/DeckLanguage.swift',
                         here.parents[2] / 'App/Integration/DeckFEXOptions.swift', probe,
                         '-lc++', '-framework', 'Foundation', '-o', exe], check=True)
-        subprocess.run([exe], cwd=root, check=True, timeout=60)
+        for language in ('zh-Hans', 'en'):
+            folder = root / language
+            folder.mkdir()
+            subprocess.run([exe, '-GLaDiOS.interfaceLanguage', language], cwd=folder, check=True, timeout=60)
 
 
 if __name__ == '__main__':

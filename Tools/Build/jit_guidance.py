@@ -152,7 +152,7 @@ def integrate(replace):
                 } else if let note=prompt.note {
                     BCDSectionKit.Note(text:note, symbol:"network", tone:prompt == .occupied ? .warn : .info)
                 }
-                BCDSectionKit.ActionButton(title: prompt == .busy ? (gameLink.busy ? gameLink.phase.rawValue : "正在开启 JIT…") : prompt.title,
+                BCDSectionKit.ActionButton(title: prompt == .busy ? (gameLink.busy ? gameLink.phase.title : "正在开启 JIT…") : prompt.title,
                     symbol:prompt == .busy ? "hourglass" : "bolt.fill",kind:.primary,fill:true,id:Self.prefix+"enable",
                     enabled:prompt != .busy) { requestJIT() }
                 if connectionHelp {

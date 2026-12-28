@@ -38,7 +38,7 @@ import Darwin
 
     enum Failure: LocalizedError {
         case missing
-        var errorDescription: String? { "载入 Mac 运行环境失败，请检查 GLaDiOS 安装和签名。" }
+        var errorDescription: String? { deckText("载入 Mac 运行环境失败，请检查 GLaDiOS 安装和签名。", "Couldn’t load the Mac runtime. Check your GLaDiOS installation and signature.") }
     }
 
     private init(_ entry: Entry, trial: TrialEntry, issue: Issue) {
@@ -95,7 +95,8 @@ import Darwin
                     let refresh: @MainActor @Sendable () -> Void = {
                         guard DeckMacSession.openedWindow, DeckMacSession.issueHandler != nil else { return }
                         if observation.clientPrompt && monitor.persistent == nil {
-                            DeckMacSession.updateService("游戏未找到运行中的桌面 Steam 客户端。应用内登录可下载游戏。若游戏提示 Steam 错误，可直接点画面中的「退出」。", clientPrompt: true)
+                            DeckMacSession.updateService(deckText("游戏未找到运行中的桌面 Steam 客户端。应用内登录可下载游戏。若游戏提示 Steam 错误，可直接点画面中的「退出」。",
+                                    "The game couldn’t find a running Steam desktop client. Signing in here lets you download games. If you see a Steam error, tap Exit."), clientPrompt: true)
                         } else {
                             DeckMacSession.updateService(observation.manualHelp, clientPrompt: observation.checkingMenu)
                         }

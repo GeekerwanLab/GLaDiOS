@@ -115,16 +115,16 @@ final class TuneSampleTests: XCTestCase {
         trial.stallSeconds = 0
         trial.peakMB = 5500
         XCTAssertTrue(trial.memoryPressure)
-        XCTAssertTrue(trial.advice.contains("内存"))
+        XCTAssertTrue(trial.advice.contains(deckText("内存", "memory")))
         XCTAssertNotEqual(DeckTuneGoal.speed.compare(trial, to: base), .improved)
         trial.peakMB = nil
         trial.gpu = 94
         XCTAssertTrue(trial.advice.contains("GPU"))
         trial.gpu = 55
         trial.busiestCore = 98
-        XCTAssertTrue(trial.advice.contains("线程"))
+        XCTAssertTrue(trial.advice.contains(deckText("线程", "thread")))
         XCTAssertTrue(sample(59).nearCap)
-        XCTAssertTrue(sample(59).advice.contains("帧率上限"))
+        XCTAssertTrue(sample(59).advice.contains(deckText("帧率上限", "FPS cap")))
     }
 }
 

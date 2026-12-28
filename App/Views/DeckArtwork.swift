@@ -1,6 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
 
+/// Shared by the library, details and launch screens while the game has no art.
+/// Keep the left and bottom clear for the title, progress and controls.
+struct DeckHeroPlaceholder: View {
+    var body: some View {
+        GeometryReader { area in
+            let width = area.size.width
+            let height = area.size.height
+            let wide = width > height
+            let diameter = min(width * 0.36, height * 0.72)
+            ZStack {
+                DeckInk.backdrop
+                ZStack {
+                    Circle().stroke(DeckInk.shell.opacity(0.08), lineWidth: 1)
+                        .frame(width: diameter * 1.58, height: diameter * 1.58)
+                    Circle().trim(from: 0.03, to: 0.44)
+                        .stroke(DeckInk.shell.opacity(0.15), lineWidth: diameter * 0.065)
+                        .frame(width: diameter, height: diameter)
+                    Circle().trim(from: 0.46, to: 0.99)
+                        .stroke(DeckInk.shell.opacity(0.24), lineWidth: diameter * 0.065)
+                        .frame(width: diameter, height: diameter)
+                    Circle().stroke(DeckInk.shell.opacity(0.14), lineWidth: 1)
+                        .frame(width: diameter * 0.70, height: diameter * 0.70)
+                    Circle().fill(DeckInk.action)
+                        .frame(width: diameter * 0.23, height: diameter * 0.23)
+                        .shadow(color: DeckInk.ember.opacity(0.5), radius: diameter * 0.14)
+                }
+                .frame(width: diameter, height: diameter)
+                .rotationEffect(.degrees(-32))
+                .position(x: width * (wide ? 0.76 : 0.67), y: height * (wide ? 0.44 : 0.29))
+            }.clipped()
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// A library capsule with no image yet. No animation, game-specific palettes,
 /// extra network lookups or per-tile timers while a library is on screen.
 struct DeckSleeve: View {
@@ -14,9 +50,9 @@ struct DeckSleeve: View {
             let side = min(short * 0.40, 64)
             ZStack {
                 LinearGradient(stops:[
-                    .init(color:Color(red:0.225,green:0.291,blue:0.361),location:0),
-                    .init(color:Color(red:0.156,green:0.213,blue:0.268),location:0.58),
-                    .init(color:Color(red:0.104,green:0.143,blue:0.193),location:1)
+                    .init(color:DeckInk.inset,location:0),
+                    .init(color:DeckInk.top,location:0.58),
+                    .init(color:DeckInk.panel,location:1)
                 ],startPoint:.topLeading,endPoint:.bottomTrailing)
                 if desktop {
                     VStack(spacing:short*0.10) {
@@ -41,7 +77,7 @@ struct DeckSleeve: View {
     private func label(_ unit: CGFloat) -> some View {
         Text(verbatim:title)
             .font(.system(size:min(portrait ? 24 : 22,max(10,unit*(portrait ? 0.131 : 0.24))),weight:.semibold))
-            .foregroundStyle(Color(red:0.872,green:0.901,blue:0.935))
+            .foregroundStyle(DeckInk.shell)
             .lineLimit(portrait ? 4 : 2).minimumScaleFactor(0.62).allowsTightening(true)
             .multilineTextAlignment(.center)
             .padding(.horizontal,unit * 0.098)

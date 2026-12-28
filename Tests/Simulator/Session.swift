@@ -8,7 +8,7 @@ func winios_display_mode_changed(_ w: Int32, _ h: Int32) {}
 struct DeckMediaLive: View {
     var body: some View {
         if UserDefaults.standard.bool(forKey: "DeckPreviewMedia") {
-            DeckMediaStatus(hdr: true, audio: "6 声道 → 空间音频")
+            DeckMediaStatus(hdr: true, audio: deckText("6 声道 → 空间音频", "6 Channels → Spatial Audio"))
         }
     }
 }
@@ -104,7 +104,7 @@ struct DeckPlayLive: View {
                     if row.id == "deckBar", case .toggle(let on) = row.kind { return on }
                     return nil
                 }.first
-                let event: [String: Any] = [
+                var event: [String: Any] = [
                     "stickMode": DeckStickPreferences.shared.value.mode.rawValue,
                     "stickSpeed": DeckStickPreferences.shared.value.sensitivity,
                     "playBar": playBar.map { $0 ? 1 : 0 } ?? -1,
@@ -113,6 +113,12 @@ struct DeckPlayLive: View {
                     "frame": [rect.minX, rect.minY, rect.width, rect.height],
                     "targets": focus.testActions, "done": done
                 ]
+                if input.contains("orientation="), let scene = UIApplication.shared.bcdAppScenes.first {
+                    let bounds = scene.keyWindow?.bounds ?? .zero
+                    event["window"] = [bounds.width, bounds.height]
+                    event["orientation"] = scene.interfaceOrientation.rawValue
+                    event["lock"] = BCDOrientationLock.shared.choice.rawValue
+                }
                 events.append(event)
                 try? JSONSerialization.data(withJSONObject: events).write(to: file, options: .atomic)
             }
@@ -121,6 +127,15 @@ struct DeckPlayLive: View {
             let gap = defaults.bool(forKey: "DeckSessionRapid") ? 48 : 135
             for action in input.split(separator: ",").map(String.init) {
                 if let key = keys[action] { model.commands.send(key) }
+                else if action.hasPrefix("orientation=") {
+                    // The preview has no LibraryModel. Use the session's actual rule and UIKit lock.
+                    let word = String(action.dropFirst("orientation=".count))
+                    let choice = BCDOrientationRules.effective(global: nil, game: word)
+                    BCDOrientationLock.shared.apply(choice)
+                }
+                else if action == "request-portrait" {
+                    UIApplication.shared.bcdAppScenes.first?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+                }
                 else if action.hasPrefix("focus=") {
                     let id = String(action.dropFirst(6))
                     if focus.hasControl(id) { focus.preview(focused: id) }

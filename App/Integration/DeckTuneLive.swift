@@ -257,9 +257,9 @@ enum DeckTuneLive {
                                       keys: keys, cpuOverride: entry.cpuCount != nil)
         let repair = waitingForRepair(state)
         var blocked: String?
-        if process.isLowPowerModeEnabled { blocked = "启动时处于低电量模式，未加载性能设置。" }
+        if process.isLowPowerModeEnabled { blocked = DeckTuneReason.lowPowerAtLaunch.archived }
         if process.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue {
-            blocked = "启动时设备温度较高，未加载性能设置。"
+            blocked = DeckTuneReason.hotAtLaunch.archived
         }
         do {
             return try file.prepare(profile, ask: AutoTuneAsk.on, repair: repair, blocked: blocked,

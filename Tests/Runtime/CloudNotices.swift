@@ -83,7 +83,7 @@ enum CloudNotices {
         play(1, "Other profile")
         await finish(1, .conflict(1))
         let first = library.cloudNotice!
-        precondition(first.appID == 1 && first.message.contains("《A》"))
+        precondition(first.appID == 1 && first.message.contains(deckText("《A》", "A's saves")))
         play(2, "B")
         library.answerCloud(first, .play)
         precondition(started == ["A"])
@@ -137,13 +137,13 @@ enum CloudNotices {
     static func main() async {
         checkDuoClose()
         await checkRetries()
-        precondition(exitDetail(0xc0000096).contains("0xC0000096（特权指令异常）"))
-        precondition(exitDetail(0xc000001d).contains("0xC000001D（非法指令）"))
-        precondition(exitDetail(0xffff7001).contains("0xFFFF7001。"))
+        precondition(exitDetail(0xc0000096).contains(deckText("0xC0000096（特权指令异常）", "0xC0000096 (privileged instruction)")))
+        precondition(exitDetail(0xc000001d).contains(deckText("0xC000001D（非法指令）", "0xC000001D (illegal instruction)")))
+        precondition(exitDetail(0xffff7001).contains(deckText("0xFFFF7001。", "0xFFFF7001.")))
         func notice(_ hold: SteamOwnedLibrary.CloudHold) -> LibraryModel.CloudNotice {
             let result = NoticeView().cloudNotice(4321, name: "测试游戏", hold: hold)
-            precondition(result.appID == 4321 && result.title.contains("云存档"))
-            precondition(result.message.contains("《测试游戏》") && !result.message.contains("BCD"))
+            precondition(result.appID == 4321 && result.title.contains(deckText("云存档", "Steam Cloud")))
+            precondition(result.message.contains(deckText("《测试游戏》", "测试游戏")) && !result.message.contains("BCD"))
             return result
         }
         let sync = notice(.syncing)
@@ -151,17 +151,17 @@ enum CloudNotices {
         precondition(sync.kind == .syncing && sync.kind == stale.kind)
         precondition(sync.title == stale.title && sync.message == stale.message)
         let conflict = notice(.conflict(3))
-        precondition(conflict.kind == .conflict && conflict.message.contains("3 份"))
+        precondition(conflict.kind == .conflict && conflict.message.contains(deckText("3 份", "disagree on 3")))
         let reason = SteamError.transportFailed(domain: NSURLErrorDomain, code: -1001)
         let timeout = notice(.unchecked(reason.localizedDescription))
         precondition(timeout.kind == .unchecked && timeout.message.contains("-1001"))
-        precondition(!timeout.message.contains("离线启动"))
+        precondition(!timeout.message.contains(deckText("离线启动", "offline")))
         DockOffline.networkDown = true
-        precondition(notice(.unchecked(nil)).message.contains("离线启动"))
+        precondition(notice(.unchecked(nil)).message.contains(deckText("离线启动", "offline")))
         DockOffline.accountSaved = true
-        precondition(!notice(.unchecked(nil)).message.contains("离线启动"))
-        precondition(SteamError.logonDenied(5).localizedDescription.contains("重新登录"))
-        precondition(SteamError.logonDenied(42).localizedDescription.contains("错误码 42"))
+        precondition(!notice(.unchecked(nil)).message.contains(deckText("离线启动", "offline")))
+        precondition(SteamError.logonDenied(5).localizedDescription.contains(deckText("重新登录", "Sign in again")))
+        precondition(SteamError.logonDenied(42).localizedDescription.contains(deckText("错误码 42", "code 42")))
         let refused = SteamError.contentRefused(403).localizedDescription
         precondition(refused.contains("HTTP 403") && !refused.contains("BCD"))
         let storage = SteamError.insufficientDiskSpace(needed: 2_500_000_000, available: 1_000_000_000)

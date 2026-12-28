@@ -85,27 +85,28 @@ private struct DeckPartnerSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Label("EA app 需要网页组件", systemImage: "globe")
+                Label(deckText("EA app 需要网页组件", "EA App Needs a Web Component"), systemImage: "globe")
                     .font(.title2.bold()).foregroundStyle(.white)
                     .accessibilityAddTraits(.isHeader)
-                Text("《\(item.title)》首次安装 EA app 时需要显示网页。GLaDiOS 将从 WineHQ 下载并校验 Wine Gecko（约 \(BCDFormat.bytes(BCDGeckoPin.totalBytes))），其他游戏也能复用。")
+                Text(deckText("《\(item.title)》首次安装 EA app 时需要显示网页。GLaDiOS 将从 WineHQ 下载并校验 Wine Gecko（约 \(BCDFormat.bytes(BCDGeckoPin.totalBytes))），其他游戏也能复用。",
+                        "The EA app installer for \(item.title) needs to display web pages. GLaDiOS will download and verify Wine Gecko (about \(BCDFormat.bytes(BCDGeckoPin.totalBytes))) from WineHQ. Other games can use it too."))
                     .foregroundStyle(DeckInk.muted).fixedSize(horizontal: false, vertical: true)
-                if let problem { Text(problem).foregroundStyle(.orange) }
+                if let problem { Text(problem).foregroundStyle(DeckInk.danger) }
                 if working {
                     if case let .downloading(done, total, _) = gecko.state, total > 0 {
                         ProgressView(value: Double(min(done, total)), total: Double(total))
-                        Text(done >= total ? "正在校验文件…" : "正在下载 \(BCDFormat.bytes(done)) / \(BCDFormat.bytes(total))")
+                        Text(done >= total ? deckText("正在校验文件…", "Verifying files…") : deckText("正在下载 \(BCDFormat.bytes(done)) / \(BCDFormat.bytes(total))", "Downloading \(BCDFormat.bytes(done)) / \(BCDFormat.bytes(total))"))
                             .font(.subheadline.monospacedDigit()).foregroundStyle(DeckInk.muted)
                     } else {
-                        ProgressView("正在准备网页组件…")
+                        ProgressView(deckText("正在准备网页组件…", "Preparing web component…"))
                     }
                 } else {
-                    DeckAction(name: problem == nil ? "下载并继续" : "重试", symbol: "arrow.down.circle",
+                    DeckAction(name: problem == nil ? deckText("下载并继续", "Download & Continue") : deckText("重试", "Try Again"), symbol: "arrow.down.circle",
                                fill: true, action: start)
                         .bcdFocusable(prefix + "download", cornerRadius: 24, action: start)
                         .id(prefix + "download")
                 }
-                DeckAction(name: working && ownsDownload ? "取消下载" : "取消", symbol: "xmark",
+                DeckAction(name: working && ownsDownload ? deckText("取消下载", "Cancel Download") : deckText("取消", "Cancel"), symbol: "xmark",
                            tone: .subdued, fill: true, action: cancel)
                     .bcdFocusable(prefix + "cancel", cornerRadius: 24, action: cancel)
                     .id(prefix + "cancel")
@@ -113,10 +114,10 @@ private struct DeckPartnerSheet: View {
             .frame(maxWidth: 520).padding(.horizontal, 22).padding(.vertical, 30)
             .frame(maxWidth: .infinity)
         }
-        .background(DeckInk.backdrop.ignoresSafeArea()).preferredColorScheme(.dark)
+        .background(DeckInk.backdrop.ignoresSafeArea()).tint(DeckInk.active).preferredColorScheme(.dark)
         .modifier(DeckSheetKeys(prefix: prefix, initial: working ? "cancel" : "download",
                                 order: working ? ["cancel"] : ["download", "cancel"],
-                                done: "取消", onClose: cancel))
+                                done: deckText("取消", "Cancel"), onClose: cancel))
         .interactiveDismissDisabled(working)
         .onChange(of: working) { _, downloading in
             // During download Cancel is the only target. On error the same
@@ -154,11 +155,11 @@ private struct DeckPartnerSheet: View {
                 let issue = error as? BCDLauncherError
                 LogStore.shared.log("[ideck-launcher] gecko failed reason=\(issue?.logReason ?? "other")")
                 switch issue {
-                case .saving, .notEnoughSpace: problem = "无法保存网页组件，请检查可用空间后重试。"
+                case .saving, .notEnoughSpace: problem = deckText("无法保存网页组件，请检查可用空间后重试。", "Couldn’t save the web component. Check available storage and try again.")
                 case .checksum, .redirected, .tooLarge, .notAnInstaller:
-                    problem = "文件校验失败，未启动安装器。请稍后重试。"
-                case .cancelled: problem = "已取消下载。"
-                default: problem = "无法从 WineHQ 下载网页组件，请检查网络后重试。"
+                    problem = deckText("文件校验失败，未启动安装器。请稍后重试。", "File verification failed. The installer didn’t start. Try again later.")
+                case .cancelled: problem = deckText("已取消下载。", "Download canceled.")
+                default: problem = deckText("无法从 WineHQ 下载网页组件，请检查网络后重试。", "Can’t download the web component from WineHQ. Check your connection and try again.")
                 }
             }
         }

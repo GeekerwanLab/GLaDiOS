@@ -247,6 +247,7 @@ class MacLabTests(unittest.TestCase):
                   "            if editing, let arranging {}\n        }\n    }\n}\n"
                   "@MainActor protocol BCDTouchInput: AnyObject {\n    func send(_ event: BCDTouchEvent)\n}\n"
                   "@MainActor protocol BCDTouchArranging: AnyObject {}\n"
+                  "Text(name).foregroundStyle(Color.white.opacity(0.95 * opacity))\n"
                   "// MARK: - The bar over a game outside the library\nstruct SecondBar {}\n")
         output = controls.extract("BCDTouchControls", source)
         self.assertIn("// notice", output)

@@ -83,7 +83,7 @@ final class TuneSearchTests: XCTestCase {
         search.change(.select(.workers4))
         XCTAssertEqual(try run(&search, sample(46, 33), ask: true).applied, [.workers4])
         XCTAssertEqual(try run(&search, sample(), ask: true).applied, [])
-        XCTAssertTrue(search.nextStep(ask: true).contains("等待确认"))
+        XCTAssertTrue(search.nextStep(ask: true).contains(deckText("等待确认", "Awaiting confirmation")))
         search.change(.select(.workers4))
         XCTAssertEqual(try run(&search, sample(47, 36), ask: true).result, .accepted)
         XCTAssertEqual(try run(&search, sample(), ask: true).applied, [.workers4])
@@ -268,7 +268,7 @@ final class TuneSearchTests: XCTestCase {
         XCTAssertLessThan(data.count, 32 * 1024)
         let decoded = try JSONDecoder().decode(DeckTuneSearch.self, from: data)
         XCTAssertEqual(decoded, search)
-        XCTAssertTrue(decoded.report(ask: false).contains("低帧"))
+        XCTAssertTrue(decoded.report(ask: false).contains(deckText("低帧", "1% low")))
         search.change(.restart)
         XCTAssertEqual(search.history.count, DeckTuneSearch.historyLimit)
         XCTAssertNil(search.reference)
@@ -319,7 +319,7 @@ final class TuneSearchTests: XCTestCase {
         var different = sample(50, 33)
         different.cap = nil
         let changed = try run(&search, different)
-        XCTAssertTrue(try XCTUnwrap(changed.comparing(to: before)).contains("仅供参考"))
+        XCTAssertTrue(try XCTUnwrap(changed.comparing(to: before)).contains(deckText("仅供参考", "For reference only")))
         XCTAssertNil(changed.delta)
         XCTAssertNil(search.confirmation)
     }

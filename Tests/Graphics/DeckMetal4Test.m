@@ -2547,31 +2547,147 @@ typedef struct Test10SegCtx {
     float weights[4];
     NSUInteger w, h;
     int invoked;
+    __unsafe_unretained id<MTLEvent> reverse;
+    id<MTLCommandBuffer> submitted;
+    int *sharedObserved;
+    uint64_t waitValue, signalValue;
+    BOOL signalCPU, verifyM3;
+    dispatch_semaphore_t receipt;
 } Test10SegCtx;
 
 static int test10_mtl3_callback(void *user_ctx, void *sync_event_obj, uint64_t wait_val, uint64_t sig_val) {
     Test10SegCtx *ctx = (Test10SegCtx *)user_ctx;
-    id<MTLSharedEvent> ev = (__bridge id<MTLSharedEvent>)sync_event_obj;
+    id<MTLEvent> ev = (__bridge id<MTLEvent>)sync_event_obj;
+    if (*ctx->sharedObserved < 0)
+        *ctx->sharedObserved = [ev respondsToSelector:@selector(signaledValue)];
+    ctx->waitValue = wait_val;
+    ctx->signalValue = sig_val;
     @autoreleasepool {
         id<MTLCommandBuffer> cb3 = [ctx->q3 commandBuffer];
         if (!cb3) return 0;
         [cb3 encodeWaitForEvent:ev value:wait_val];
         id<MTLComputeCommandEncoder> ce = [cb3 computeCommandEncoder];
+        if (!ce) return 0;
         [ce setComputePipelineState:ctx->cpso2];
         [ce setTexture:ctx->inTex atIndex:0];
         [ce setTexture:ctx->outTex atIndex:1];
         [ce setBytes:ctx->weights length:sizeof(ctx->weights) atIndex:0];
         [ce dispatchThreadgroups:MTLSizeMake(ctx->w / 8, ctx->h / 8, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
         [ce endEncoding];
-        [cb3 encodeSignalEvent:ev value:sig_val];
+        /* Preserve the shared CPU timeline before publishing a GPU-only
+         * dependency. The following M4 commit signals the next shared value. */
+        if (ctx->signalCPU) [cb3 encodeSignalEvent:ev value:sig_val];
+        [cb3 encodeSignalEvent:ctx->reverse ?: ev value:sig_val];
+        if (ctx->verifyM3) ctx->receipt = deck_mtl4_track_m3(cb3);
+#if !__has_feature(objc_arc)
+        [cb3 retain]; /* outlive this callback's pool until next reference */
+#endif
+        ctx->submitted = cb3;
         [cb3 commit];
     }
     ctx->invoked++;
     return 1;
 }
 
-static void test10_segmented_handoff(id<MTLDevice> dev, id<MTLCommandQueue> q3, id<MTLLibrary> lib) {
-    printf("[Test 10] Segmented Metal 4 -> Metal 3/FX Callback -> Metal 4 Handoff (16-frame stress)...\n");
+static int test10_submit(DeckMTL4Queue *q, const void *ptr, size_t bytes, uint32_t flags,
+                         id<MTLEvent> wait, uint64_t w, id<MTLEvent> signal, uint64_t s, Test10SegCtx *verify) {
+    DeckMTL4BatchReq req = {0};
+    req.cmds_ptr = (uintptr_t)ptr;
+    req.cmds_bytes = bytes;
+    req.flags = flags | DECK_MTL4_BATCH_FLAG_COALESCE_CS | DECK_MTL4_BATCH_FLAG_PREVALIDATED;
+    DeckMTL4CommitPreparedReq commit = {0};
+    if (!deck_mtl4_execute_batch_impl(q, &req, &commit.prepared_token) || !commit.prepared_token) {
+        printf("PREPARE_FAILED signal=%llu reason=%u op=%u\n", s, req.out_fallback_reason, req.out_unsupported_op);
+        return 0;
+    }
+    if (flags & DECK_MTL4_BATCH_FLAG_VERIFY_PRODUCER)
+        commit.flags |= DECK_MTL4_COMMIT_FLAG_VERIFY_PRODUCER;
+    commit.wait_event_handle = DECK_MTL4_OBJ_HANDLE(wait);
+    commit.wait_value = w;
+    commit.signal_event_handle = DECK_MTL4_OBJ_HANDLE(signal);
+    commit.signal_value = s;
+    if (verify)
+        return deck_mtl4_commit_after_m3(q, &commit, verify->submitted, verify->receipt,
+                                         (id<MTLSharedEvent>)(verify->signalCPU ? signal : wait), 10000);
+    return deck_mtl4_commit_prepared(q, &commit);
+}
+
+static unsigned test10_compare(const char *stage, const uint8_t *ref, const uint8_t *mixed, size_t bytes) {
+    unsigned diff = 0;
+    size_t first = bytes;
+    for (size_t i = 0; i < bytes; i += 4) {
+        if (memcmp(ref + i, mixed + i, 4)) {
+            if (!diff) first = i;
+            diff++;
+        }
+    }
+    printf("STAGE name=%s ref=%016llx mixed=%016llx diff_pixels=%u", stage,
+           checksum_bytes(ref, bytes), checksum_bytes(mixed, bytes), diff);
+    if (diff) {
+        printf(" pixel=%zu expected=%02x%02x%02x%02x got=%02x%02x%02x%02x", first / 4,
+               ref[first], ref[first+1], ref[first+2], ref[first+3],
+               mixed[first], mixed[first+1], mixed[first+2], mixed[first+3]);
+    }
+    putchar('\n');
+    return diff;
+}
+
+/* Only after a completed anomalous frame. Never overwrite the original readbacks
+ * or submit a diagnostic copy when completion is uncertain. */
+static int test10_inspect(id<MTLCommandQueue> q, id<MTLTexture> const *pairs,
+                          id<MTLBuffer> ref, id<MTLBuffer> mixed) {
+    const char *stages[] = { "render", "compute1", "compute2", "final" };
+    NSUInteger w = pairs[0].width, h = pairs[0].height, bytes = w * h * 4;
+    id<MTLBuffer> dst = [q.device newBufferWithLength:8 * bytes options:MTLResourceStorageModeShared];
+    if (!dst) return 0;
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+    if (!blit) return 0;
+    for (unsigned i = 0; i < 8; i++) {
+        [blit copyFromTexture:pairs[i] sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+                   sourceSize:MTLSizeMake(w,h,1) toBuffer:dst destinationOffset:i * bytes
+           destinationBytesPerRow:w * 4 destinationBytesPerImage:bytes];
+    }
+    [blit endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    if (cb.status != MTLCommandBufferStatusCompleted) {
+        NSLog(@"Diagnostic readback failed %@", cb.error);
+        return 0;
+    }
+    const uint8_t *data = dst.contents;
+    unsigned diff = 0;
+    for (unsigned i = 0; i < 4; i++)
+        diff |= test10_compare(stages[i], data + 2 * i * bytes, data + (2 * i + 1) * bytes, bytes);
+    diff |= test10_compare("reference-copy", data + 6 * bytes, ref.contents, bytes);
+    diff |= test10_compare("mixed-copy", data + 7 * bytes, mixed.contents, bytes);
+    return diff == 0;
+}
+
+static void test10_summary(const char *name, double *ms, int count) {
+    if (!count) return;
+    int slow = 0;
+    double sum = 0;
+    for (int i = 0; i < count; i++) {
+        sum += ms[i];
+        slow += ms[i] > 100.0;
+    }
+    qsort(ms, count, sizeof(double), cmp_double);
+    printf("LATENCY path=%s n=%d p50_ms=%.6f p95_ms=%.6f p99_ms=%.6f max_ms=%.6f sum_ms=%.6f over100=%d\n",
+           name, count, ms[(50LL * count - 1) / 100], ms[(95LL * count - 1) / 100],
+           ms[(99LL * count - 1) / 100], ms[count - 1], sum, slow);
+}
+
+/* Reuse the audit's mode numbers. 0 = callback, 1/2 = one/two shared
+ * events, 7/3 = one/two GPU-only events, 8 = callback with GPU-only event,
+ * 9 = two shared events with an explicit CPU producer check.
+ * 10/11 = only the return/forward event is GPU-only, respectively.
+ * 12 = 10 plus M3 signalling the CPU timeline (one and two signal paths).
+ * 13/14 = M3 completion plus timeline verification, on 12/1 respectively.
+ * 15/16 = 11 plus M3 completion and timeline / timeline-only verification. */
+static int test10_segmented_handoff(id<MTLDevice> dev, id<MTLCommandQueue> q3, id<MTLLibrary> lib,
+                                    int mode, int limit, int rotate, int series) {
+    printf("[Test 10] Metal 4 -> Metal 3 -> Metal 4 (mode=%d frames=%d rotate=%d)\n", mode, limit, rotate);
     const NSUInteger W = 128, H = 128;
     const MTLTextureUsage usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
 
@@ -2617,8 +2733,32 @@ static void test10_segmented_handoff(id<MTLDevice> dev, id<MTLCommandQueue> q3, 
     DeckMTL4BatchBuilder bb;
     deck_mtl4_bb_init_heap(&bb, 16384);
 
-    uint64_t last_cksum = 0;
-    for (int f = 0; f < 16; f++) {
+    const BOOL prepared = mode != 0 && mode != 8;
+    const BOOL shared = mode != 3 && mode != 7 && mode != 8 && mode != 11 && mode != 15 && mode != 16;
+    const BOOL reverseShared = mode != 3 && mode != 7 && mode != 8 && mode != 10 && mode != 12 && mode != 13;
+    const BOOL distinct = mode == 2 || mode == 3 || mode == 9 || mode == 10 || mode == 11 || mode == 12 || mode == 13 || mode == 15 || mode == 16;
+    id<MTLSharedEvent> internal = DECK_MTL4_BORROW(q4->internal_event);
+    id<MTLEvent> forward = !prepared ? internal : (shared ? [dev newSharedEvent] : [dev newEvent]);
+    id<MTLEvent> reverse = distinct ? (reverseShared ? [dev newSharedEvent] : [dev newEvent]) : forward;
+    uint32_t flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY | (rotate ? DECK_MTL4_BATCH_FLAG_ROUND_ROBIN : 0);
+    const BOOL receipt = mode == 13 || mode == 14 || mode == 15;
+    if (mode == 9 || mode == 16) flags |= DECK_MTL4_BATCH_FLAG_VERIFY_PRODUCER;
+    double *m3 = calloc(limit, 2 * sizeof(double));
+    if (!m3 || !forward || !reverse) {
+        free(m3);
+        deck_mtl4_bb_destroy(&bb);
+        deck_mtl4_queue_destroy(q4);
+        return 1;
+    }
+    double *mixed = m3 + limit;
+    uint64_t refs[16] = {0}, last_cksum = 0;
+    int count = 0, references = 0, bad = 0, slow = 0, sharedObserved = -1;
+    int m3errors = 0, waiterrors = 0, submiterrors = 0, posterrors = 0, inspectionErrors = 0;
+    id<MTLCommandBuffer> previous = nil;
+    const uint64_t start = deck_mtl4_now_ns();
+    for (int iter = 0; iter < limit; iter++) @autoreleasepool {
+        const int f = iter % 16;
+        const uint64_t begin = deck_mtl4_now_ns();
         float mod1[4] = { 0.85f + 0.005f * f, 0.90f, 0.95f - 0.005f * f, 1.0f };
         float cs1[4]  = { 0.75f, 0.85f, 0.65f, 0.05f + 0.004f * f };
         float cs2[4]  = { 0.55f, 0.45f, 0.02f, 0.03f };
@@ -2663,11 +2803,24 @@ static void test10_segmented_handoff(id<MTLDevice> dev, id<MTLCommandQueue> q3, 
             [be copyFromTexture:fin_3 sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0) sourceSize:MTLSizeMake(W,H,1)
                        toBuffer:rb3 destinationOffset:0 destinationBytesPerRow:W*4 destinationBytesPerImage:W*H*4];
             [be endEncoding];
-            finish_mtl3(cb);
+            [cb commit];
+            [cb waitUntilCompleted];
+            references++;
+            /* Check late M3 errors after the next reference on the same queue,
+             * without adding a CPU wait between the mixed passes. */
+            if (cb.status != MTLCommandBufferStatusCompleted || previous.error) {
+                NSLog(@"Reference or prior callback failed at iteration %d %@ %@", iter, cb.error, previous.error);
+                m3errors++;
+                m3[iter] = (deck_mtl4_now_ns() - begin) / 1e6;
+                break;
+            }
         }
 
         /* Segmented Metal 4 -> Metal 3 Callback -> Metal 4 */
-        Test10SegCtx cbCtx = { q3, cpso2, mid1_4, fx_4, {cs2[0], cs2[1], cs2[2], cs2[3]}, W, H, 0 };
+        const uint64_t middle = deck_mtl4_now_ns();
+        size_t part1, part2;
+        Test10SegCtx cbCtx = { q3, cpso2, mid1_4, fx_4, {cs2[0], cs2[1], cs2[2], cs2[3]}, W, H, 0,
+                              prepared ? reverse : nil, nil, &sharedObserved, 0, 0, mode == 12 || mode == 13, receipt, nil };
         deck_mtl4_bb_reset(&bb);
         {
             /* Segment 1: Render -> Compute 1 on Metal 4 */
@@ -2692,10 +2845,12 @@ static void test10_segmented_handoff(id<MTLDevice> dev, id<MTLCommandQueue> q3, 
             DeckMTL4CmdDispatch *d1 = deck_mtl4_bb_append(&bb, DECK_MTL4_OP_COMPUTE_DISPATCH, sizeof(*d1)); d1->gx = (uint32_t)(W/8); d1->gy = (uint32_t)(H/8); d1->gz = 1;
             deck_mtl4_bb_append(&bb, DECK_MTL4_OP_END_COMPUTE_PASS, sizeof(DeckMTL4CmdEndPass));
 
-            /* Mid-frame Metal 3 / MetalFX handoff via SharedEvent */
+            /* Mid-frame Metal 3 / MetalFX handoff */
+            part1 = bb.used;
             DeckMTL4CmdSyncCallback *scb = deck_mtl4_bb_append(&bb, DECK_MTL4_OP_SYNC_CALLBACK, sizeof(*scb));
             scb->fn_ptr = (uint64_t)(uintptr_t)&test10_mtl3_callback;
             scb->ctx_ptr = (uint64_t)(uintptr_t)&cbCtx;
+            part2 = bb.used;
 
             /* Segment 2: Post-FX Render + Readback back on Metal 4 */
             DeckMTL4CmdBeginRenderPass *r2 = deck_mtl4_bb_append(&bb, DECK_MTL4_OP_BEGIN_RENDER_PASS, sizeof(*r2));
@@ -2718,23 +2873,119 @@ static void test10_segmented_handoff(id<MTLDevice> dev, id<MTLCommandQueue> q3, 
             deck_mtl4_bb_append(&bb, DECK_MTL4_OP_END_COMPUTE_PASS, sizeof(DeckMTL4CmdEndPass));
         }
 
-        DeckMTL4BatchReq req = {0};
-        req.cmds_ptr = (uint64_t)(uintptr_t)bb.buf; req.cmds_bytes = (uint64_t)bb.used;
-        req.flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY | DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE;
-        assert(deck_mtl4_execute_batch(q4, &req) == 1);
-        assert(cbCtx.invoked == 1);
-        assert(memcmp(rb3.contents, rb4.contents, W * H * 4) == 0);
-        last_cksum = checksum_bytes(rb4.contents, W * H * 4);
+        const uint64_t base = 3ull * iter, before = q4->next_serial;
+        int submitted, waited, safeToRead = 0;
+        if (!prepared) {
+            DeckMTL4BatchReq req = {0};
+            req.cmds_ptr = (uintptr_t)bb.buf;
+            req.cmds_bytes = bb.used;
+            req.flags = flags | DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE;
+            if (mode == 8) req.flags |= DECK_MTL4_BATCH_FLAG_LOCAL_HANDOFF;
+            int ok = deck_mtl4_execute_batch(q4, &req);
+            submitted = ok || req.out_completion_serial != 0;
+            waited = ok && req.out_completion_serial == q4->next_serial && !req.out_fallback_reason;
+            if (submitted && !waited) posterrors++;
+            safeToRead = req.out_fallback_reason == DECK_MTL4_FB_QUEUE_FAULTED;
+            if (!waited) printf("CALLBACK_FAILED iter=%d reason=%u op=%u serial=%llu\n",
+                                iter, req.out_fallback_reason, req.out_unsupported_op, req.out_completion_serial);
+        } else {
+            submitted = test10_submit(q4, bb.buf, part1, flags, nil, 0, forward, base + 1, NULL)
+                && test10_mtl3_callback(&cbCtx, (__bridge void *)forward, base + 1, base + 2)
+                && test10_submit(q4, bb.buf + part2, bb.used - part2, flags, reverse, base + 2, forward, base + 3,
+                                 receipt ? &cbCtx : NULL);
+            waited = submitted && [internal waitUntilSignaledValue:q4->next_serial timeoutMS:10000];
+        }
+        const uint64_t end = deck_mtl4_now_ns();
+        m3[iter] = (middle - begin) / 1e6;
+        mixed[iter] = (end - middle) / 1e6;
+        count++;
+        DECK_MTL4_LOCAL_RELEASE(previous);
+        DECK_MTL4_LOCAL_RELEASE(cbCtx.receipt);
+        previous = cbCtx.submitted;
+        /* A faulted wait can still have a completed, incorrect output. Only
+         * inspect after the final signal, never on partial submission. */
+        const BOOL complete = (waited || safeToRead)
+            && q4->next_serial > before && internal.signaledValue >= q4->next_serial;
+        const BOOL mismatch = complete && memcmp(rb3.contents, rb4.contents, W * H * 4);
+        if (iter < 16) refs[f] = checksum_bytes(rb3.contents, W * H * 4);
+        submiterrors += !submitted || (submitted && !posterrors && cbCtx.invoked != 1);
+        waiterrors += submitted && (!waited || !complete);
+        m3errors += previous.error != nil;
+        bad += mismatch;
+        slow += mixed[iter] > 100;
+        if (submiterrors || waiterrors || m3errors || mismatch || mixed[iter] > 100 || m3[iter] > 100) {
+            int sameAs = -1;
+            unsigned diff = 0;
+            if (complete) {
+                const uint64_t actual = checksum_bytes(rb4.contents, W * H * 4);
+                for (int i = 0; i < 16; i++) if (refs[i] == actual) sameAs = i;
+                diff = test10_compare("original", rb3.contents, rb4.contents, W * H * 4);
+            }
+            printf("ANOM iter=%d frame=%d variant=%d elapsed=%.6f m3_ms=%.6f valid=%d expect=%llu int=%llu "
+                   "shared=%d fwd=%llu rev=%llu m3_wait=%llu m3_signal=%llu status=%lu code=%ld "
+                   "m3_start_s=%.9f m3_end_s=%.9f match=%d diff_pixels=%u sameAs=%d\n",
+                   iter, f, mode, mixed[iter], m3[iter], complete, q4->next_serial, internal.signaledValue,
+                   sharedObserved, shared ? [(id<MTLSharedEvent>)forward signaledValue] : 0,
+                   reverseShared ? [(id<MTLSharedEvent>)reverse signaledValue] : 0,
+                   cbCtx.waitValue, cbCtx.signalValue, (unsigned long)previous.status, (long)previous.error.code,
+                   previous.GPUStartTime, previous.GPUEndTime, complete && !mismatch, diff, sameAs);
+            fflush(stdout);
+            if (complete && !m3errors && !submiterrors) {
+                usleep(150000);
+                printf("LATER iter=%d int=%llu fwd=%llu rev=%llu status=%lu code=%ld match=%d m3_start_s=%.9f m3_end_s=%.9f\n", iter,
+                       internal.signaledValue, shared ? [(id<MTLSharedEvent>)forward signaledValue] : 0,
+                       reverseShared ? [(id<MTLSharedEvent>)reverse signaledValue] : 0,
+                       (unsigned long)previous.status, (long)previous.error.code, !memcmp(rb3.contents, rb4.contents, W * H * 4),
+                       previous.GPUStartTime, previous.GPUEndTime);
+                DeckMTL4FeedbackQuery dump = {.dump_ring = 1};
+                deck_mtl4_queue_get_feedback(q4, &dump);
+                id<MTLTexture> pairs[] = {rt1_3,rt1_4, mid1_3,mid1_4, fx_3,fx_4, fin_3,fin_4};
+                if (previous.status != MTLCommandBufferStatusCompleted || !test10_inspect(q3, pairs, rb3, rb4))
+                    inspectionErrors++;
+            }
+            if (submiterrors || waiterrors || m3errors || mismatch || inspectionErrors ||
+                atomic_load_explicit(&q4->fb->faulted, memory_order_acquire)) break;
+        }
+        if (count == limit) last_cksum = checksum_bytes(rb4.contents, W * H * 4);
     }
 
+    const uint64_t loopEnd = deck_mtl4_now_ns();
+    int drained = deck_mtl4_queue_drain_feedback(q4, 10000, 2000);
+    if (drained && previous && !submiterrors && !waiterrors && !m3errors) {
+        [previous waitUntilCompleted];
+        if (previous.status != MTLCommandBufferStatusCompleted) m3errors++;
+    }
+    DECK_MTL4_LOCAL_RELEASE(previous);
+    const uint64_t drainEnd = deck_mtl4_now_ns();
     DeckMTL4Stats st = {0};
     deck_mtl4_queue_get_stats(q4, &st);
-    assert(st.segmented_handoffs == 16);
-
+    DeckMTL4FeedbackQuery fb = {0};
+    deck_mtl4_queue_get_feedback(q4, &fb);
+    printf("HANDOFF variant=%d n=%d target=%d done=%llu timed=%llu stalled=%llu errors=%llu "
+           "bad_pixels=%d m3errors=%d waiterrors=%d slow=%d rotate=%d submitted=%llu handoffs=%llu "
+           "submiterrors=%d posterrors=%d inspection_errors=%d drained=%d faulted=%u shared=%d reverse_shared=%d loop_ms=%.6f drain_ms=%.6f\n",
+           mode, count, limit, fb.batches_completed, fb.batches_gpu_timed, fb.batches_silent_stalls,
+           fb.batches_gpu_errors, bad, m3errors, waiterrors, slow, rotate, st.batches_submitted,
+           st.segmented_handoffs, submiterrors, posterrors, inspectionErrors, drained, fb.faulted, sharedObserved, reverseShared,
+           (loopEnd - start) / 1e6, (drainEnd - loopEnd) / 1e6);
+    if (series) {
+        for (int b = 0; b < count; b += 64) {
+            printf("SERIES %d", b);
+            for (int i = b; i < b + 64 && i < count; i++) printf(" %.6f %.6f", m3[i], mixed[i]);
+            putchar('\n');
+        }
+    }
+    test10_summary("m3", m3, references);
+    test10_summary("mixed", mixed, count);
+    free(m3);
     deck_mtl4_bb_destroy(&bb);
     deck_mtl4_queue_destroy(q4);
-    printf("  PASS (16 segmented MTL4->MTL3->MTL4 frames 100%% byte-exact, handoffs=%llu, last_cksum=0x%016llx)\n",
-           (unsigned long long)st.segmented_handoffs, (unsigned long long)last_cksum);
+    if (count != limit || sharedObserved != shared || bad || m3errors || waiterrors || submiterrors || posterrors || inspectionErrors || !drained ||
+        fb.faulted || fb.batches_gpu_errors || fb.batches_completed != 2ull * count ||
+        st.batches_submitted != (prepared ? 2ull : 1ull) * count || st.segmented_handoffs != (prepared ? 0ull : (uint64_t)count))
+        return 1;
+    printf("  PASS (%d frames byte-exact, last_cksum=0x%016llx)\n", count, last_cksum);
+    return 0;
 }
 
 /* =========================================================================
@@ -4077,9 +4328,41 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         int correctnessOnly = 0;
         int benchOnly = 0;
+        int mode = -1, limit = 0, rotate = 0, series = 0;
+        const char *usage = "usage: DeckMetal4Test [--correctness-only | --bench-only | "
+                            "--handoff 0|1|2|3|7|8|9|10|11|12|13|14|15|16 <1..1000000> [--rotate] [--series]]\n";
         for (int i = 1; i < argc; i++) {
             if (!strcmp(argv[i], "--correctness-only")) correctnessOnly = 1;
             else if (!strcmp(argv[i], "--bench-only")) benchOnly = 1;
+            else if (!strcmp(argv[i], "--rotate")) rotate = 1;
+            else if (!strcmp(argv[i], "--series")) series = 1;
+            else if (!strcmp(argv[i], "--handoff") && mode == -1 && i + 2 < argc) {
+                const char *variant = argv[++i];
+                const char *iters = argv[++i];
+                char *end;
+                long n = strtol(iters, &end, 10);
+                if (!strcmp(variant, "10")) mode = 10;
+                else if (!strcmp(variant, "11")) mode = 11;
+                else if (!strcmp(variant, "12")) mode = 12;
+                else if (!strcmp(variant, "13")) mode = 13;
+                else if (!strcmp(variant, "14")) mode = 14;
+                else if (!strcmp(variant, "15")) mode = 15;
+                else if (!strcmp(variant, "16")) mode = 16;
+                else if (strlen(variant) == 1 && strchr("0123789", *variant)) mode = *variant - '0';
+                if (mode < 0 || *end || n < 1 || n > 1000000) {
+                    fputs(usage, stderr);
+                    return 2;
+                }
+                limit = (int)n;
+            } else {
+                fputs(usage, stderr);
+                return 2;
+            }
+        }
+        if ((mode < 0 && (rotate || series)) || (mode >= 0 && (benchOnly || correctnessOnly)) ||
+            (correctnessOnly && benchOnly)) {
+            fputs(usage, stderr);
+            return 2;
         }
         const char *dbg = getenv("MTL_DEBUG_LAYER");
         int validationMode = (dbg && strcmp(dbg, "0") != 0);
@@ -4097,6 +4380,12 @@ int main(int argc, char **argv) {
         id<MTLLibrary> lib = [dev newLibraryWithSource:kTestShaders options:nil error:&err];
         if (!lib) { NSLog(@"Shader compile error: %@", err); abort(); }
 
+        if (mode >= 0) {
+            deck_mtl4_set_override_mode(DECK_MTL4_MODE_ON);
+            int rc = test10_segmented_handoff(dev, q3, lib, mode, limit, rotate, series);
+            deck_mtl4_set_override_mode(-1);
+            return rc;
+        }
         if (!benchOnly) {
             test1_caps_and_switch(dev);
             test2_multipass_render_compute_render(dev, q3, lib);
@@ -4107,7 +4396,13 @@ int main(int argc, char **argv) {
             test7_indirect_draw_and_dispatch(dev, q3, lib);
             test8_occlusion_visibility_queries(dev, q3, lib);
             test9_msaa4x_resolve_and_rect_clear(dev, q3, lib);
-            test10_segmented_handoff(dev, q3, lib);
+            if (test10_segmented_handoff(dev, q3, lib, 0, 16, 0, 0)) return 1;
+            if (correctnessOnly) {
+                const int modes[] = {2, 3, 8, 9, 10, 12, 13, 14, 15, 16};
+                for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) @autoreleasepool {
+                    if (test10_segmented_handoff(dev, q3, lib, modes[i], 32, i % 2, 0)) return 1;
+                }
+            }
             test11_prepare_commit_and_concurrency(dev, q3, lib);
             test12_handle_cache_and_fx_probe(dev, q3, lib);
             test13_mtl4fx_temporal_inline(dev, q3, lib, validationMode);

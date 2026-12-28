@@ -12,7 +12,7 @@ def section(start, end):
     return source[pos:source.index(end, pos)]
 
 
-assert "if (q->vis && q->vis->has_timestamp) ideck_benchmark_boundary(&e);" in source
+assert "else if (q->vis && q->vis->has_timestamp && !ideck_benchmark_boundary(&e))" in source
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
     (root / "gpu_queries.h").write_text("\n".join([
@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as folder:
         section("static int mad_query_is_occlusion(", "static UINT64 mad_qts_now_ns("),
         section("static void STDMETHODCALLTYPE list_EndQuery(", "static obj_handle_t mad_vis_chunk("),
         section("static UINT64 mad_vis_read_off(", "static void mad_vis_retire(struct mad_device *d, obj_handle_t cb) {"),
-        section("static void ideck_benchmark_boundary(", "\n}\n") + "\n}\n"
+        section("static int ideck_benchmark_boundary(", "\n}\n") + "\n}\n"
     ]))
     exe = root / "gpu-queries"
     subprocess.run(["xcrun", "clang", "-std=c11", "-O2", "-Wall", "-Werror", "-I", root,

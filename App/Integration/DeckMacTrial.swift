@@ -12,24 +12,35 @@ enum DeckMacTrial {
         case connection, secureConnection, license, session, rateLimit
         var errorDescription: String? {
             switch self {
-            case .changed: "Steam 账号、安装或公开版本已变化。请刷新游戏库，检查更新后再试。"
-            case .unsupported: "没有唯一可验证的 Mac 启动项。暂不支持第三方启动器、共享安装或需要定制程序的游戏。"
-            case .architecture: "未识别到可直接运行的 ARM64 macOS 主程序。"
+            case .changed: deckText("Steam 账号、安装或公开版本已变化。请刷新游戏库，检查更新后再试。",
+                    "Your Steam account, installation or public build has changed. Refresh your library and check for updates.")
+            case .unsupported: deckText("没有唯一可验证的 Mac 启动项。暂不支持第三方启动器、共享安装或需要定制程序的游戏。",
+                    "Couldn’t verify a single Mac launch option. Third-party launchers, shared installations and games that need custom executables aren’t supported yet.")
+            case .architecture: deckText("未识别到可直接运行的 ARM64 macOS 主程序。", "No compatible ARM64 macOS executable found.")
             case .intel64: DeckMacBundle.Architecture.intel64.reason
             case .intel32: DeckMacBundle.Architecture.intel32.reason
             case .script: DeckMacBundle.Architecture.script.reason
-            case .source: "暂时无法从 Steam 取得公开版内容清单。请稍后重试，无需重新下载游戏。"
-            case .connection: "连接 Steam 超时或网络已中断。恢复联网后，在游戏详情点「尝试运行」重试。无需修复游戏文件。"
-            case .secureConnection: "无法与 Steam 建立安全连接。请检查设备日期与时间，或换用可信网络后重试。无需修复游戏文件。"
-            case .session: "Steam 登录已失效。请重新登录拥有这款游戏的账号，刷新游戏库后再试。"
-            case .license: "Steam 未返回所需内容包的授权信息。请确认当前账号拥有这款游戏并刷新游戏库。"
-            case .rateLimit: "Steam 暂时限制了请求次数。请稍后再点「尝试运行」。"
-            case .installation: "未找到完整的 Mac 版程序或安装记录。请确认已安装 Steam 公开版，再检查并修复文件。"
-            case .path: "Mac 运行库路径无法安全解析到游戏目录内。请检查安装位置和文件链接。"
-            case .undeclared: "游戏需要的程序或动态库不在当前 Steam 基础内容清单中，暂时无法载入。"
-            case .integrity: "Mac 版文件的大小或内容与 Steam 清单不符。请在游戏选项中检查并修复文件。"
-            case .dependencies: "Mac 程序或依赖库与内置运行环境不兼容。尚未开启游戏所需的 JIT。"
-            case .limit: "此游戏所需的连续代码空间超出当前 Mac 运行环境上限。"
+            case .source: deckText("暂时无法从 Steam 取得公开版内容清单。请稍后重试，无需重新下载游戏。",
+                    "Steam’s public build manifest is temporarily unavailable. Try again later. There’s no need to download the game again.")
+            case .connection: deckText("连接 Steam 超时或网络已中断。恢复联网后，在游戏详情点「尝试运行」重试。无需修复游戏文件。",
+                    "Steam timed out or disconnected. Reconnect and tap Try Running on the game page. No file repair is needed.")
+            case .secureConnection: deckText("无法与 Steam 建立安全连接。请检查设备日期与时间，或换用可信网络后重试。无需修复游戏文件。",
+                    "Couldn’t connect securely to Steam. Check the date and time or switch to a trusted network. No file repair is needed.")
+            case .session: deckText("Steam 登录已失效。请重新登录拥有这款游戏的账号，刷新游戏库后再试。",
+                    "Your Steam session expired. Sign in again with the account that owns this game and refresh your library.")
+            case .license: deckText("Steam 未返回所需内容包的授权信息。请确认当前账号拥有这款游戏并刷新游戏库。",
+                    "Steam didn’t return a license for a required content pack. Check that you own the game and refresh your library.")
+            case .rateLimit: deckText("Steam 暂时限制了请求次数。请稍后再点「尝试运行」。", "Steam is limiting requests. Wait a moment, then tap Try Running again.")
+            case .installation: deckText("未找到完整的 Mac 版程序或安装记录。请确认已安装 Steam 公开版，再检查并修复文件。",
+                    "The Mac executable or installation record is incomplete. Check that the public Steam build is installed, then verify and repair files.")
+            case .path: deckText("Mac 运行库路径无法安全解析到游戏目录内。请检查安装位置和文件链接。",
+                    "A Mac library path can’t be resolved safely inside the game folder. Check the installation path and file links.")
+            case .undeclared: deckText("游戏需要的程序或动态库不在当前 Steam 基础内容清单中，暂时无法载入。", "An executable or library the game needs is missing from Steam’s current base manifest.")
+            case .integrity: deckText("Mac 版文件的大小或内容与 Steam 清单不符。请在游戏选项中检查并修复文件。",
+                    "The Mac files don’t match the size or contents in Steam’s manifest. Verify and repair files in Game Options.")
+            case .dependencies: deckText("Mac 程序或依赖库与内置运行环境不兼容。尚未开启游戏所需的 JIT。",
+                    "The Mac executable or a required library is incompatible with the built-in runtime. JIT hasn’t been enabled for the game.")
+            case .limit: deckText("此游戏所需的连续代码空间超出当前 Mac 运行环境上限。", "The game needs more contiguous code space than this Mac runtime supports.")
             }
         }
     }
@@ -95,17 +106,28 @@ enum DeckMacTrial {
             case steamInit, desktopGL
             var note: String {
                 switch self {
-                case .interrupted: "上次在显示游戏窗口前启动中断。可能存在兼容性问题，仍可再次尝试。"
-                case .coreCLR: "上次启动时游戏自带的 .NET 运行时初始化失败。当前版本可能不兼容，仍可再次尝试。"
-                case .codeSpace: "上次启动时系统拒绝了游戏引擎的额外可执行内存请求。修复游戏文件无法解决此问题，仍可再次尝试。"
-                case .coreCodeSpace: "上次启动时本机 JIT 已开启，但系统拒绝了额外的 JIT 内存请求，随后游戏自带的 .NET 运行时初始化失败。无需修复文件。"
-                case .steamInit: "上次启动时，游戏自带的 Steamworks 初始化失败，随后启动中断。应用内登录可下载游戏，部分游戏还需要桌面 Steam 客户端。重新下载通常无效。"
-                case .desktopGL: "上次启动中断前，游戏请求了暂不支持的桌面 OpenGL 图形环境。若游戏提供 Metal 渲染模式，可尝试切换。无需修复文件。"
-                case .steamClient: "上次启动时，游戏未检测到桌面 Steam 客户端。应用内登录可下载游戏，依赖桌面客户端的功能仍可能不可用。无需修复文件。"
-                case .managedEntry: "上次启动时 .NET 运行环境已就绪，但未能加载游戏的托管入口。无需重新下载游戏。"
-                case .interface: "上次启动时游戏需要的 macOS 接口或动态库暂不兼容。无需重新下载游戏。"
-                case .monoLoading: "上次启动时，Unity 已初始化 Mono 脚本环境，但游戏在显示首个窗口前中断。当前版本可能不兼容，可再次尝试。"
-                case .unity: "这款 Unity 游戏上次在显示首个窗口前中断。当前版本可能不兼容，仍可再次尝试。"
+                case .interrupted: deckText("上次在显示游戏窗口前启动中断。可能存在兼容性问题，仍可再次尝试。",
+                        "The last launch stopped before a game window appeared. There may be a compatibility issue. You can try again.")
+                case .coreCLR: deckText("上次启动时游戏自带的 .NET 运行时初始化失败。当前版本可能不兼容，仍可再次尝试。",
+                        "The game’s .NET runtime failed to start last time. This build may be incompatible. You can try again.")
+                case .codeSpace: deckText("上次启动时系统拒绝了游戏引擎的额外可执行内存请求。修复游戏文件无法解决此问题，仍可再次尝试。",
+                        "The system denied the game engine’s request for more executable memory last time. Repairing files won’t help. You can try again.")
+                case .coreCodeSpace: deckText("上次启动时本机 JIT 已开启，但系统拒绝了额外的 JIT 内存请求，随后游戏自带的 .NET 运行时初始化失败。无需修复文件。",
+                        "JIT was enabled last time, but the system denied a request for more JIT memory and the game’s .NET runtime failed to start. No file repair is needed.")
+                case .steamInit: deckText("上次启动时，游戏自带的 Steamworks 初始化失败，随后启动中断。应用内登录可下载游戏，部分游戏还需要桌面 Steam 客户端。重新下载通常无效。",
+                        "Steamworks failed to initialize and the game stopped. Signing in here enables downloads. Some games also require the Steam desktop client. Downloading again is unlikely to help.")
+                case .desktopGL: deckText("上次启动中断前，游戏请求了暂不支持的桌面 OpenGL 图形环境。若游戏提供 Metal 渲染模式，可尝试切换。无需修复文件。",
+                        "The game requested an unsupported desktop OpenGL context before it stopped. Try Metal mode if the game offers it. No file repair is needed.")
+                case .steamClient: deckText("上次启动时，游戏未检测到桌面 Steam 客户端。应用内登录可下载游戏，依赖桌面客户端的功能仍可能不可用。无需修复文件。",
+                        "The game couldn’t find the Steam desktop client. You can download games here, but features that require the desktop client may be unavailable. No file repair is needed.")
+                case .managedEntry: deckText("上次启动时 .NET 运行环境已就绪，但未能加载游戏的托管入口。无需重新下载游戏。",
+                        "The .NET runtime was ready last time, but the game’s managed entry point failed to load. There’s no need to download it again.")
+                case .interface: deckText("上次启动时游戏需要的 macOS 接口或动态库暂不兼容。无需重新下载游戏。",
+                        "A required macOS interface or library was incompatible last time. There’s no need to download the game again.")
+                case .monoLoading: deckText("上次启动时，Unity 已初始化 Mono 脚本环境，但游戏在显示首个窗口前中断。当前版本可能不兼容，可再次尝试。",
+                        "Unity initialized Mono, but the game stopped before opening its first window. This build may be incompatible. You can try again.")
+                case .unity: deckText("这款 Unity 游戏上次在显示首个窗口前中断。当前版本可能不兼容，仍可再次尝试。",
+                        "This Unity game stopped before opening its first window last time. This build may be incompatible. You can try again.")
                 }
             }
         }
@@ -586,11 +608,13 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if visible && menuTest {
-            return "本次仅通过 USB 测试启动。请停在主菜单，不要开始游戏或读取存档。可直接点按键以外的空白区域。辅助程序不会转发云存档、写入成就或签发游戏会话票据。"
+            return deckText("本次仅通过 USB 测试启动。请停在主菜单，不要开始游戏或读取存档。可直接点按键以外的空白区域。辅助程序不会转发云存档、写入成就或签发游戏会话票据。",
+                "This USB test only checks startup. Stay at the main menu. Don’t start a game or load a save. You can tap outside the buttons. The helper won’t forward cloud saves, write achievements or issue game session tickets.")
         }
         guard visible, let result = steamResult, result != 0 else { return nil }
-        let reason = result == 2 ? "游戏未找到桌面 Steam 客户端。" : "游戏的 Steam 组件初始化失败。"
-        return reason + "应用内登录可下载游戏，无法提供桌面客户端的全部服务。能进入游戏时可继续单机游玩。若一直停在加载画面，可能需要桌面 Steam 客户端，反复修复文件通常无效。"
+        let reason = result == 2 ? deckText("游戏未找到桌面 Steam 客户端。", "The game couldn’t find the Steam desktop client.") : deckText("游戏的 Steam 组件初始化失败。", "The game’s Steam component failed to initialize.")
+        return DeckLanguage.sentences(reason, deckText("应用内登录可下载游戏，无法提供桌面客户端的全部服务。能进入游戏时可继续单机游玩。若一直停在加载画面，可能需要桌面 Steam 客户端，反复修复文件通常无效。",
+                "Signing in here enables downloads. Some desktop services are unavailable. You can keep playing offline if the game starts. If it stays on the loading screen, it may need the desktop Steam client. Repeated repairs are unlikely to help."))
     }
 
     func start(_ record: DeckMacTrial.Startup, id: UInt32, build: UInt32,

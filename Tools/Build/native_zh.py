@@ -1,8 +1,15 @@
 """Messages rendered outside of the normal SwiftUI localized-string pathway."""
 def localize(read,files):
+    # Record the two reviewed literals while applying each overlay. Subsequent
+    # adapters still match the exact upstream Chinese text until final emission.
+    pairs={}
+    def remember(unit,zh,en):
+        pairs.setdefault((unit+'.swift',zh),en)
+
     def render(unit, rows):
         s=read(unit)
         for source,target in rows.items():
+            remember(unit,'"'+target+'"','"'+source+'"')
             key='"'+source+'"'
             if key not in s:raise ValueError(('Missing GLaDiOS native string',unit,source[:66]))
             s=s.replace(key,'"'+target+'"')
@@ -10,17 +17,61 @@ def localize(read,files):
     # The editor builds its headings from individual action names. Keep pad IDs,
     # keycodes, user-defined text and saved layout names independent of labels.
     render('BCDTouchLook', {
-        "BCD's own": '默认外观', 'BCD violet': '靛紫色', 'BCD light': '柔光',
+        "BCD's own": '默认外观', 'BCD light': '柔光',
         'Night': '夜色', 'Graphite': '石墨', 'Light': '浅色', 'Outline only': '仅轮廓',
         'Blue': '蓝色', 'Green': '绿色', 'Red': '红色', 'Amber': '琥珀色', 'White': '白色',
         'Solid colour': '纯色', 'Bright ring': '亮环', 'Soft': '柔和',
     })
     render('BCDSession', {'Paste': '粘贴'})
+    # These headings are uppercased by the card before display. Translate
+    # first so that the product name keeps its casing in Chinese.
+    render('BCDAccounts', {
+        'What BCD keeps': 'GLaDiOS 保存的内容',
+    })
+    render('BCDSettingsSections', {
+        "BCD's log": 'GLaDiOS 运行日志',
+        "Export BCD's log": '导出 GLaDiOS 运行日志',
+    })
+    # Recommended settings are concatenated into a single run of text.
+    # Resolve each sentence before joining it or inserting game titles.
+    render('BCDGamePage', {
+        r"BCD's tested settings for \($0).": r"以下是 GLaDiOS 为《\($0)》测试的配置。",
+        "BCD's standard settings, as no list for this game exists yet.": "这款游戏暂时没有专属推荐配置，默认采用 GLaDiOS 标准设置。",
+        "This game uses them as they are.": "当前设置与推荐配置一致。",
+        "This game's settings differ: your own changes, or an older list.": "当前设置与推荐配置不同，可能经过手动调整或沿用了旧版配置。",
+        "There are no recommended settings for this game yet.": "这款游戏暂时没有推荐配置。",
+        r"BCD's tested settings for \($0)": r"GLaDiOS 为《\($0)》测试的配置",
+        "BCD's standard settings": "GLaDiOS 标准设置",
+        r"\($0) replace this game's config and its switches. Your own changes to them are lost.": r"\($0)将替换游戏的配置和开关设置，你的修改会丢失。",
+        "This game has no recommended settings yet, so its config is emptied.": "这款游戏暂时没有推荐配置，现有配置将被清空。",
+    })
+    render('BCDLiveStore', {
+        r"Checking the files already there · \(done)%": r"正在检查现有文件 · \(done)%",
+        r" · \(BCDFormat.bytes(Int64(clamping: progress.pcBytes))) so far": r" · 已传输 \(BCDFormat.bytes(Int64(clamping: progress.pcBytes)))",
+        r"From Steam's servers (\(pc) stopped answering)": r"来自 Steam 服务器（\(pc) 已停止响应）",
+        r"From \(pc) on this network\(sent)": r"来自局域网内的 \(pc)\(sent)",
+        "From Steam's servers": "来自 Steam 服务器",
+    })
+    render('Library', {
+        "The game did not start. Look in the diagnostic log, and make sure JIT is on.":
+            "游戏未能启动。请查看诊断日志，并确认已开启 JIT。",
+    })
+    render('DockInstallers', {
+        "Preparing this game's one-time installs…": "正在准备首次安装…",
+        r"\nFailed: ": r"\n安装失败：",
+        r"One-time install \(running) of \(max(results.total, running)): \(program) is running…":
+            r"首次安装（第 \(running) 项，共 \(max(results.total, running)) 项）· 正在运行 \(program)…",
+        r" (\(seconds / 60) min \(seconds % 60) s)": r"（\(seconds / 60) 分 \(seconds % 60) 秒）",
+        r" (\(seconds / 60) min)\n": r"（\(seconds / 60) 分钟）\n",
+        "If its window has stopped changing, the installer may be done but still open. Closing the session now leaves it unrecorded; Record as done under One-time installs can record it afterwards.":
+            "如果窗口不再变化，安装程序可能已完成但尚未退出。现在结束会话不会记录结果。稍后可在「首次安装」中将其标记为已完成。",
+        "This game's one-time installs are running…": "正在进行首次安装…",
+    })
     render('BCDOrientation', {
         'Follow the device': '跟随设备', 'Landscape': '横屏',
         'Landscape, camera on the left': '横屏，摄像头在左侧',
         'Landscape, camera on the right': '横屏，摄像头在右侧',
-        'As in Settings: ': '沿用全局设置 · ',
+        'As in Settings: ': '全局默认 · ',
     })
     # The HUD uses Text(verbatim:) to avoid localization work during sampling.
     render('BCDHUDCore', {'Cool': '凉爽', 'Warm': '温热', 'Hot': '发热', 'Too hot': '过热'})
@@ -108,6 +159,7 @@ def localize(read,files):
     def actions(unit, labels):
         src=read(unit)
         for a,b in labels.items():
+            remember(unit,'"'+b+'"','"'+a+'"')
             key='UIAlertAction(title: "'+a+'"'
             assert key in src,(unit,a)
             src=src.replace(key,'UIAlertAction(title: "'+b+'"')
@@ -157,7 +209,8 @@ def localize(read,files):
     var message: String {
         let consent = "\n\n可以添加说明并将日志发送给上游项目，协助查找原因。发送前会在设备上移除文件路径、用户名、电子邮件和 IP 地址。"
         if background, let seconds, seconds < BCDCrashRules.shortStart {
-            return "轻点「开始游戏」\(seconds) 秒后，GLaDiOS 切到了后台。当时 \(title) 还在启动，系统可能会暂停或关闭游戏。请留在 GLaDiOS，直到出现游戏画面。如果需要切换应用登录或启用 JIT，完成后请返回并再次轻点「开始游戏」。" + consent
+            return deckText("轻点「开始游戏」\(seconds) 秒后，GLaDiOS 切到了后台。当时 \(title) 还在启动，系统可能会暂停或关闭游戏。请留在 GLaDiOS，直到出现游戏画面。如果需要切换应用登录或启用 JIT，完成后请返回并再次轻点「开始游戏」。",
+                            "GLaDiOS moved to the background \(seconds) second\(seconds == 1 ? "" : "s") after you tapped Play. \(title) was still starting, so the system may have paused or closed it. Stay in GLaDiOS until the game appears. If you switch apps to sign in or enable JIT, return here and tap Play again.") + consent
         }
         let played = minutes < 1 ? "" : "约 \(minutes) 分钟"
         if background {
@@ -237,6 +290,7 @@ def localize(read,files):
     for unit,translations in entries.items():
         source=read(unit)
         for old,new in sorted(translations.items(),key=lambda item:-len(item[0])):
+            remember(unit,new,old)
             if old not in source: raise ValueError(("Direct localization changed",unit,old[:52]))
             # Only English plural and singular strings can disappear.
             delta=old.count("\\(")-new.count("\\(")
@@ -246,3 +300,4 @@ def localize(read,files):
                 if delta==2: assert ' == 1 ? "copy" : "copies"' in old
             source=source.replace(old,new)
         files[unit]=source
+    return pairs

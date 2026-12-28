@@ -169,5 +169,6 @@ with tempfile.TemporaryDirectory(prefix="session-feel-") as tmp:
     src, exe = Path(tmp) / "Feel.swift", Path(tmp) / "feel"
     src.write_text(swift)
     subprocess.run(["xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-j1", "-num-threads", "1",
-                    "-whole-module-optimization", src, "-o", exe], check=True)
+                    "-whole-module-optimization", src,
+                    Path(__file__).resolve().parents[2] / "Core/DeckLanguage.swift", "-o", exe], check=True)
     sys.exit(subprocess.run([exe], cwd=tmp, timeout=15).returncode)

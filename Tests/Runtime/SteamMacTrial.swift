@@ -346,7 +346,7 @@ extension SteamMacCheck {
         precondition(startup.lastIssue(57, build: 222) == .interrupted)
         startup.finish(57)
         DeckMacLaunchObservation.observe(1, result: 1)
-        precondition(launch.manualHelp?.contains("初始化失败") == true)
+        precondition(launch.manualHelp?.contains(deckText("初始化失败", "failed to initialize")) == true)
         precondition(startup.lastIssue(57, build: 222) == nil)
         DeckMacLaunchObservation.observe(1, result: 0)
         precondition(launch.manualHelp == nil)

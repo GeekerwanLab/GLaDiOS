@@ -24,6 +24,7 @@ if "    func saveEditedConfig(" in (app / "Library.swift").read_text():
     save_edit = span("Library", "    func saveEditedConfig(", "\n    }") + "\n    }\n"
 source = """
 import Foundation
+""" + span("BCDGamePage", "enum BCDConfigSource:", "private func deckText<") + """
 struct LibraryEntry: Equatable {
     var id: String { title }
     var title: String

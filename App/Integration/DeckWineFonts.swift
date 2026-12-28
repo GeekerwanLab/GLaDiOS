@@ -20,8 +20,9 @@ enum DeckWineFonts {
     static let family = "Noto Sans CJK SC"
     static let sample = "中文菜单文件夹补丁安装导入确定取消游戏设置退出日本語"
     static let maxFile = 64 << 20
-    static let damaged = DeckFileError.message("无法安全更新 Windows 字体。请检查注册表和字体文件是否完整、可写。")
-    static let invalid = DeckFileError.message("请选择有效的 TTF、OTF 或 TTC 字体，大小不超过 64 MiB。")
+    static var damaged: DeckFileError { DeckFileError.message(deckText("无法安全更新 Windows 字体。请检查注册表和字体文件是否完整、可写。",
+            "Can’t safely update Windows fonts. Check that the registry and font files are intact and writable.")) }
+    static var invalid: DeckFileError { DeckFileError.message(deckText("请选择有效的 TTF、OTF 或 TTC 字体，大小不超过 64 MiB。", "Choose a valid TTF, OTF or TTC font up to 64 MiB.")) }
 
     struct Face {
         let name: String
