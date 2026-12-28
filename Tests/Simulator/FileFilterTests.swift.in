@@ -99,10 +99,47 @@ import XCTest
         openFilter()
         expect(app.keyboards.firstMatch)
         let originalY = field.frame.midY
-        row("Item00000.dat").swipeUp()
+        // On a small phone the second row can be under the keyboard's
+        // suggestion bar. Start the same swipe on the first, visible row.
+        XCTAssertTrue(folder.isHittable)
+        folder.swipeUp()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertFalse(folder.exists && folder.isHittable)
         XCTAssertTrue(field.isHittable)
         XCTAssertLessThan(field.frame.midY, originalY)
+    }
+
+    func testOrderWhileFiltered() {
+        openFilter()
+        let menu = app.buttons["game.files.sort"]
+        expect(menu)
+        XCTAssertEqual(menu.label, text("文件排序", "Sort Files"))
+        let name = text("按名称", "Name")
+        XCTAssertEqual(menu.value as? String, name)
+        field.typeText("item0001")
+        expect(row("Item00010.dat"))
+
+        func choose(_ option: String, _ first: String) {
+            menu.tap()
+            let choice = app.buttons[option]
+            expect(choice)
+            choice.tap()
+            let file = row(first)
+            expect(file)
+            XCTAssertEqual(menu.value as? String, option)
+            XCTAssertTrue(file.isHittable)
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Item0001'"))
+                .firstMatch.label.hasPrefix(first))
+            XCTAssertEqual(field.value as? String, "item0001")
+            XCTAssertFalse(folder.exists)
+        }
+        choose(text("大文件优先", "Largest First"), "Item00011.dat")
+        choose(text("最近修改优先", "Newest First"), "Item00013.dat")
+        field.typeText("3")
+        XCTAssertEqual(field.value as? String, "item00013")
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        choose(name, "Item00010.dat")
+        clear.tap()
+        expect(folder)
     }
 }
