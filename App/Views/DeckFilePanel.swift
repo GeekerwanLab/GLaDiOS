@@ -42,7 +42,10 @@ struct DeckFilePanel: View {
                             if download.hasWork { leave = true } else { dismiss() }
                         }.disabled(files.busy || files.pending != nil)
                     }
-                    ToolbarItem(placement: .primaryAction) { options.disabled(files.busy) }
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        sortMenu.disabled(files.busy || files.problem != nil || files.filter.snapshot.items.isEmpty)
+                        options.disabled(files.busy)
+                    }
                 }
                 .fileImporter(isPresented: $picker, allowedContentTypes: folders ? [.folder] : [.data],
                               allowsMultipleSelection: true) { result in
@@ -260,6 +263,25 @@ struct DeckFilePanel: View {
         Button { newFolder() } label: { HStack(spacing: 5) { Image(systemName: "plus"); Text("新建") } }.accessibilityLabel("新建文件夹")
     }
 
+    private var sortMenu: some View {
+        @Bindable var filter = files.filter
+        let title = deckText("文件排序", "Sort Files")
+        return Menu {
+            Picker(title, selection: $filter.order) {
+                ForEach(DeckFileFilter.Order.allCases, id: \.self) { order in
+                    Text(verbatim: order.label).tag(order)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: filter.order.symbol)
+        }
+        .menuOrder(.fixed)
+        .accessibilityIdentifier("game.files.sort")
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityValue(Text(verbatim: filter.order.label))
+    }
+
     private var options: some View {
         Menu {
             Section {
@@ -317,7 +339,7 @@ struct DeckFilePanel: View {
             if items.isEmpty && !files.busy {
                 Text("此文件夹为空").foregroundStyle(.secondary)
             } else if filter.requestID != nil {
-                ProgressView("正在筛选")
+                ProgressView(filter.query.isEmpty ? deckText("正在排序", "Sorting") : deckText("正在筛选", "Filtering"))
             } else if !items.isEmpty && filter.rows.isEmpty {
                 Text("没有匹配项").foregroundStyle(.secondary)
             } else {
@@ -381,6 +403,11 @@ struct DeckFilePanel: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: item.name).lineLimit(3).multilineTextAlignment(.leading).foregroundStyle(.primary)
                         if !item.folder {
+                            if files.filter.order == .newest {
+                                let date = Date(timeIntervalSince1970: TimeInterval(item.stamp.seconds))
+                                Text(verbatim: DeckDateLabels.interface().tune(date, seconds: true))
+                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }
                             Text(detail(item)).font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -467,6 +494,29 @@ struct DeckFilePanel: View {
             files.stage("新建文件夹") { batch, to in try batch.directory(to.child(name), requireNew: true) }
         }
     }
+}
+
+private extension DeckFileFilter.Order {
+    var label: String {
+        switch self {
+        case .name: deckText("按名称", "Name")
+        case .newest: deckText("最近修改优先", "Newest First")
+        case .largest: deckText("大文件优先", "Largest First")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .name: "arrow.up.arrow.down"
+        case .newest: "clock"
+        case .largest: "chart.bar.fill"
+        }
+    }
+}
+
+// The app's concrete deckText resolves manual overrides when linked.
+private func deckText<Label: StringProtocol>(_ chinese: Label, _ english: Label) -> String {
+    String(chinese)
 }
 
 private struct DeckFileHistory: View {

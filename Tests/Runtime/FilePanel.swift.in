@@ -95,6 +95,15 @@ struct Session:View {
         drain { DeckFileInbox.shared.open && !model.busy }
         log("visible-again")
         precondition(tryData(child.appendingPathComponent("fresh.dat"))==Data([7]))
+        guard let item=model.filter.rows.first, let receipt=model.history else { preconditionFailure() }
+        model.clipboard = .init(item:item, moving:false)
+        for order in DeckFileFilter.Order.allCases {
+            model.filter.order=order
+            drain { model.filter.requestID == nil }
+            precondition(model.filter.query=="fresh" && model.filter.rows.first?.id==item.id)
+            precondition(model.path.string=="child" && model.history?.id==receipt.id)
+            precondition(model.clipboard?.item.stamp==item.stamp && DeckGameFiles.opens==3)
+        }
         print("completed",DeckGameFiles.opens)
     }
     private static func tryData(_ url:URL)->Data? {try? Data(contentsOf:url)}
