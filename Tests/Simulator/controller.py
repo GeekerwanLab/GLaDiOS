@@ -302,7 +302,7 @@ def check_advanced(name,report,ids):
     keys+=["env.BCD_"+k for k in ("AMAZON EA EPIC EPIC_CDN EPIC_CLOUD EPIC_CLOUD_AUTO_UPLOAD "
           "EPIC_HOST EPIC_HOST_START EPIC_INSTALL EPIC_SERVICES EPIC_SERVICES_DESKTOP "
           "EPIC_SIGNIN EPIC_TREE GOG GOG_DLC").split()]
-    rows=["settings.all."+k for k in ("search","guide","reset-defaults")]
+    rows=["settings.all."+k for k in ("search","guide","overrides","reset-defaults")]
     rows+=["settings.all.key."+key for key in keys]
     path=report["steps"]
     for i,row in enumerate(rows,1):
@@ -400,7 +400,7 @@ def main():
     add("edit","settings.memory.background-cpu","a right b left",section="memory",end="settings.list.memory")
     add("storage","settings.list.storage","right down down",section="storage",end="settings.storage.external-add")
     add("sidebar","settings.list.memory","down "*18,section="memory",end="settings.list.about")
-    add("advanced","settings.list.all","right "+"down "*32,section="all")
+    add("advanced","settings.list.all","right "+"down "*33,section="all")
     add("portrait","current","right "+"down "*13,section="jit",portrait=True)
     prompts={"auto":("","连接并开启 JIT"),"manual":("-DeckManual YES","连接 VPN 并开启 JIT"),
              "unpaired":("-DeckUnpaired YES","查看配对步骤"),"conflict":("-DeckConflict YES","检查 VPN 连接")}
@@ -433,8 +433,17 @@ def main():
         for page in PAGES:
             add("page-"+page,"settings.list."+page,"right "+"down "*10,section=page)
         # Hold at the controller's repeat rate, hand off to touch, wake and change pages.
-        add("advanced-return","settings.list.all","right "+"down "*32+"wait touch down "+"up "*32+
+        add("advanced-return","settings.list.all","right "+"down "*33+"wait touch down "+"up "*33+
             "b down right wait",section="all",gap=120)
+        add("advanced-overrides","settings.list.all","right down down a wait down wait up a wait down",
+            section="all",end="settings.all.reset-defaults",gap=255)
+        # With a saved value equal to its default, Y removes the last match.
+        # Reopening the full list must keep the original search intact.
+        for vertical in (False,True):
+            add("overrides-reset"+("-portrait" if vertical else ""), "settings.list.all",
+                "right down down a wait down wait y wait down wait a wait down",
+                flags="-DeckOptionQuery env.FEX_TSOENABLED", section="all", portrait=vertical,
+                end="settings.all.key.env.FEX_TSOENABLED", gap=255)
         add("recommended-return","settings.list.recommended",
             "right "+"down "*15+"wait a wait down wait down wait b wait "+"up "*15,section="recommended")
         add("recommended-filter","settings.list.recommended","right down down up a right touch down down down",
@@ -523,6 +532,18 @@ def main():
                 verify(last.startswith("library.game.") and last!=seed and len(set(ids))>=4,ids)
             elif name in ("advanced","advanced-return"):
                 check_advanced(name,report,ids)
+            elif name=="advanced-overrides" or name.startswith("overrides-reset"):
+                scope="settings.all.overrides"
+                expected=["settings.list.all","settings.all.search","settings.all.guide",scope,scope,scope]
+                if name=="advanced-overrides":
+                    row="settings.all.key.env.MADEIRA_XINPUT"
+                    expected+=[row,row,scope,scope,scope,end,end]
+                else:
+                    expected+=[end,end,scope,scope,scope,scope,scope,scope,end,end]
+                    verify("settings.all.reset-defaults" not in report["actions"],report["actions"])
+                verify(ids==expected and all(step["active"] for step in path),ids)
+                for step in path:
+                    if step["key"]=="wait" and step["id"]==scope:visible(report,step=step)
             elif name in ("page-recommended","vertical-recommended","recommended-return","recommended-filter","recommended-empty"):
                 check_recommended(name,report,ids)
             elif name=="game-options":
