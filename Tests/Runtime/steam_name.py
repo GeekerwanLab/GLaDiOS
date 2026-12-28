@@ -29,6 +29,9 @@ if "private func commit() {" in editor:
 else:
     commit = editor.split('Button("Save") { ', 1)[1].split(" }", 1)[0]
 
+matcher = part("BCDStore", "struct BCDTitleMatch {", "\n}") + "\n}"
+duo = part("BCDLibraryView", "struct BCDDuoLibraryView: View {", "        return sort.sorted(list)")
+duo = duo[duo.index("        let words = query.trimmingCharacters(in: .whitespaces)"):]
 fixture = """
 import Foundation
 struct LibraryEntry: Codable {
@@ -36,13 +39,14 @@ struct LibraryEntry: Codable {
 """ + fields + """
 }
 struct BCDGame {
-    enum Store { case steam }
+    enum Store { case steam, local }
+    var deckSteamID: Int? { store == .steam ? id : nil }
     var id: Int, title: String, store: Store, state: Int, size: Int
     var isWindowsDesktop = false, searchAliases = [String]()
 }
 struct BCDLiveStore {
     static let shared = Self()
-    let lastSteamNames = [42: "目录"]
+    var lastSteamNames = [42: "目录"]
 }
 enum BCDLiveID { static func steam(_ id: Int) -> Int { id } }
 enum BCDSteamNames {
@@ -68,6 +72,15 @@ func rename(_ entry: inout LibraryEntry, _ value: String, setting: String = "tit
     }
 }
 
+""" + matcher + """
+struct StoreFixture { let actions: Any? }
+func duoFind(_ game: BCDGame, _ catalog: String, _ query: String) -> Bool {
+    let store = StoreFixture(actions: BCDLiveStore(lastSteamNames: [game.id: catalog]))
+    var list = [game]
+""" + duo + """
+    return !list.isEmpty
+}
+
 var passed = true
 @MainActor func check(_ key:String, _ value:Bool) {
     print(value ? "PASS":"FAIL", key)
@@ -78,12 +91,20 @@ var entry = try JSONDecoder().decode(LibraryEntry.self, from: old)
 rename(&entry, "Legacy")
 let legacy = card(entry, "目录")
 check("legacy", legacy.title == "目录" && legacy.searchAliases.contains("Legacy"))
-rename(&entry, "  我的游戏  ")
+rename(&entry, "  我的收藏  ")
 rename(&entry, " ")
 entry = try JSONDecoder().decode(LibraryEntry.self, from: JSONEncoder().encode(entry))
 let updated = card(entry, "New catalog")
-check("manual", updated.title == "我的游戏")
+check("manual", updated.title == "我的收藏")
 check("aliases", updated.searchAliases == ["Raw", "Install", "New catalog"])
+for (title, short) in [("新雪❄️１２３", "新雪"), ("赛车🏎️：赛季", "赛车"), ("飞行🛩️", "飞行"), ("游戏™️ 2", "游戏")] {
+    var renamed = card(entry, title)
+    for query in [short, title, entry.title] {
+        check("Duo " + query, duoFind(renamed, title, query))
+    }
+    renamed.store = .local
+    check("local " + short, !duoFind(renamed, title, short))
+}
 rename(&entry, "目录")
 check("reset", card(entry, "Later catalog").title == "Later catalog")
 var local = LibraryEntry(title: "Local")

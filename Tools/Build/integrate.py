@@ -128,6 +128,25 @@ replace('BCDLiveStore',
             alternate = item.name
         }
         game.searchAliases = BCDSteamNames.aliases(item.id, raw: item.owned?.name, installed: installed?.name, alternate: alternate)''')
+# Duo's folded search can lose a literal substring when a renamed Steam
+# game's catalog title becomes an alias. Recheck only that title on a miss.
+duo = read('BCDLibraryView').split('struct BCDDuoLibraryView: View {', 1)[1]
+title_filter = '            list=list.filter { $0.store == .steam ? search.matches($0.title,aliases:$0.searchAliases) : $0.title.localizedCaseInsensitiveContains(words) }'
+if duo.count(title_filter) != 1:
+    raise ValueError('Expected one Duo library search')
+replace('BCDLibraryView', duo, duo.replace(title_filter, '''            #if !IDECK_PREVIEW
+            let catalogNames = (store.actions as? BCDLiveStore)?.lastSteamNames
+            #endif
+            list = list.filter { game in
+                guard game.store == .steam else { return game.title.localizedCaseInsensitiveContains(words) }
+                if search.matches(game.title, aliases: game.searchAliases) { return true }
+                #if !IDECK_PREVIEW
+                if let id = game.deckSteamID, let name = catalogNames?[id], name != game.title {
+                    return name.localizedCaseInsensitiveContains(search.original)
+                }
+                #endif
+                return false
+            }'''))
 # A catalog refresh can change setting.value while the text field keeps
 # its draft. An unchanged draft must not become a custom Steam title.
 replace('BCDGamePage', 'BCDGameTextPage(setting: setting, prompt: prompt,',
