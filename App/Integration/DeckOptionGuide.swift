@@ -28,19 +28,22 @@ final class DeckOptionGuide {
                         "This build uses the scalar switch to check upper bits across blocks. Initial translation may take longer. Use only with AFP off. Restart GLaDiOS to apply.", in: language)
     }
 
-    static func translationEntries(profile: String?) -> [BCDConfigEntry] {
+    static func translationEntries(profile: String?, series: String? = nil) -> [BCDConfigEntry] {
         guard let profile, let choice = DeckFEXOptions.profiles[profile] else { return [] }
+        let defaults = DeckFEXOptions.defaults(profile: profile, series: series)
         let research = profile.hasPrefix("research-")
         return DeckFEXOptions.rows.compactMap { row in
             guard row.group == .common || row.group == choice.group else { return nil }
             let title = research && row.key == .scalar ? scalarReview : row.title
             return BCDConfigEntry(key: "env." + row.key.name, title: title, kind: .toggle,
-                                  defaultValue: choice.fallback, category: "x86 emulation (FEX)", note: row.note, choices: [])
+                                  defaultValue: defaults.contains(row.key) ? "1" : choice.fallback,
+                                  category: "x86 emulation (FEX)", note: row.note, choices: [])
         }
     }
 
     private static let translation = translationEntries(
-        profile: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String)
+        profile: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String,
+        series: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXSeries") as? String)
 
     /// Use the same presence test as the row badge. An explicit empty value
     /// or a value equal to the default still counts as an override.

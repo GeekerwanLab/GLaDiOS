@@ -571,8 +571,10 @@ def integrate(replace):
             '''let toolProgram = LibraryModel.shared.deckTool?.program
         let toolFolder = LibraryModel.shared.deckTool?.gameDirectory
         let windowsDesktopEntry = toolFolder != nil || profile?.desktop == true''')
-    replace('ContentView', 'profile.applyEnvironment(dockGame: keepInstallScript ? nil : dockGame)',
-            '''profile.applyEnvironment(dockGame: keepInstallScript ? nil : dockGame, temporary: toolFolder != nil)
+    replace('ContentView', '            if let profile {\n                profile.applyEnvironment(dockGame: keepInstallScript ? nil : dockGame)',
+            '''            var gameConfigReady = true
+            if let profile {
+                gameConfigReady = profile.applyEnvironment(dockGame: keepInstallScript ? nil : dockGame, temporary: toolFolder != nil)
                 if let toolFolder { setenv("BCD_GAME_FOLDER", toolFolder, 1) }''')
     # Only the synchronous local preflight can safely roll back its own export.
     local = '        let launchLayer = BCDLaunch.applyLibrary(entry, sessionLog: false)'
@@ -605,6 +607,9 @@ def integrate(replace):
     replace('LibraryBCD', signature, signature + ', dockFolderPrepared: Bool = false')
     logged = '        if sessionLog { LogStore.shared.startSessionLog(program: program) }'
     replace('LibraryBCD', logged, logged + '\n        if dockFolderPrepared { return launchLayer }')
+    replace('ContentView', '_ = try? MadeiraConfig.applyGame(nil)',
+            '''do { _ = try MadeiraConfig.applyGame(nil, onFailure: { gameConfigReady = false }) }
+                catch { gameConfigReady = false }''')
     replace('ContentView', 'dockTuned: Set<String> = [], dockEA: Bool = false) {',
             '''dockTuned: Set<String> = [], dockEA: Bool = false,
                                      windowsDock: DeckWindowsSession.DockTarget? = nil) {''')
@@ -614,6 +619,9 @@ def integrate(replace):
     anchor = '            // A Dock session publishes no fixed Steam game identity to its guests'
     replace('ContentView', anchor, '''            DeckWindowsSession.apply(profile, tool: toolProgram, dock: windowsDock,
                                      installing: keepInstallScript && dockGame == nil)
+            if !gameConfigReady || toolFolder != nil || keepInstallScript {
+                DeckFEXOptions.skipDefaultsForLaunch()
+            }
 ''' + anchor)
     # Commit the matching rows together before touching any of their covers.
     anchor = '    /// Install size and graphics API, at most once a day per entry.'
@@ -656,8 +664,12 @@ def integrate(replace):
         }
         return removed.map(\.title)''')
 
-    replace('Library', 'func applyEnvironment(dockGame: Int? = nil)',
-            'func applyEnvironment(dockGame: Int? = nil, temporary: Bool = false)')
+    replace('Library', 'func applyEnvironment(dockGame: Int? = nil) {',
+            'func applyEnvironment(dockGame: Int? = nil, temporary: Bool = false) -> Bool {\n        var gameConfigReady = true')
+    failure = """            LogStore.shared.log("[game-cfg] this game's config could not be written:"""
+    replace('Library', failure, '            gameConfigReady = false\n' + failure)
+    done = r'        LogStore.shared.log("[display-shape] resolution=\(resolution) mode=\(displayMode.rawValue)")'
+    replace('Library', done, done + '\n        return gameConfigReady')
     replace('Library', '            watchNoInputHint()',
             '            if deckTool == nil { watchNoInputHint() }')
     replace('Library', '        BCDGameSetup.prepare(self)', '        if !temporary { BCDGameSetup.prepare(self) }')
@@ -842,13 +854,19 @@ def integrate_config_edits(read, replace):
         if onlyUpscale {
             // A failed migration can also leave this switch in the old inline text.
             if let config = row.config, !config.isEmpty {
-                let lines = config.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
-                var kept = ""
-                for line in lines where GameProfile.parse(String(line))["metalfx-upscale"] == nil {
-                    let end = line.endIndex == config.endIndex ? line.endIndex : config.index(after: line.endIndex)
-                    kept += config[line.startIndex..<end]
+                // A legacy LF line can also carry a Wine override after a
+                // different separator. Do not discard an explicit opt-out.
+                if let edited = try? MadeiraConfig.FEXOverrides.edit(Data(config.utf8), key: "metalfx-upscale", value: nil) {
+                    row.config = edited.isEmpty ? nil : String(decoding: edited, as: UTF8.self)
+                } else {
+                    let lines = config.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+                    var kept = ""
+                    for line in lines where GameProfile.parse(String(line))["metalfx-upscale"] == nil {
+                        let end = line.endIndex == config.endIndex ? line.endIndex : config.index(after: line.endIndex)
+                        kept += config[line.startIndex..<end]
+                    }
+                    row.config = kept.isEmpty ? nil : kept
                 }
-                row.config = kept.isEmpty ? nil : kept
             }
         } else {
             row.config = nil

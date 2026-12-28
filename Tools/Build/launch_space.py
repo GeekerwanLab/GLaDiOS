@@ -18,7 +18,21 @@ def integrate(read, replace):
                 applied = DeckPoolLayout.settings(gameConfigText, steamID: steamAppID,
                                                   active: active, global: MadeiraConfig.url, dockGame: dockGame)
             } else { applied = gameConfigText }
-            let pairs = try MadeiraConfig.applyGame(applied)''')
+            let pairs = try MadeiraConfig.applyGame(applied, fexKeys: DeckFEXOptions.defaultKeys,
+                                                     onFailure: { gameConfigReady = false }) {
+                guard !temporary else { return nil }
+                guard let url = GameProfile(windowsPath: windowsPath).url else { gameConfigReady = false; return nil }
+                // Desktop and games can both have files that were skipped by
+                // the LF-only reader. A tuning layer can hide a failed read too.
+                let exported = getenv("MADEIRA_CFG_GAME").map { String(cString: $0) }
+                guard exported != url.path else { return nil }
+                do {
+                    let text = try String(contentsOf: url, encoding: .utf8)
+                    return exported != nil || GameProfile.parse(text).isEmpty ? text : nil
+                } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+                catch { gameConfigReady = false; return nil }
+            }
+            if !pairs.isEmpty && getenv("MADEIRA_CFG_GAME") == nil { gameConfigReady = false }''')
     replace('ContentView', 'StikJITHelper.allocatePool(poolSize: poolSizeMB * 1024 * 1024)',
             '''StikJITHelper.allocatePool(poolSize: poolSizeMB * 1024 * 1024,
                 steamID: DeckPoolLayout.launchID(profile?.steamAppID, dockGame: dockGame, installing: keepInstallScript))''')

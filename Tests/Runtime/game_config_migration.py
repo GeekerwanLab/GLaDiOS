@@ -245,6 +245,25 @@ struct GameRecommendation {
             }
         }
 
+        // A failed migration can leave the old inline scale adjacent to
+        // a game-specific opt-out. Resetting the scale must preserve it.
+        for separator in ["\n", "\r\n", "\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}"] {
+            let off = "env.GLADIOS_FEX_SCALAR = 0\n"
+            let original = "metalfx-upscale = 1.5" + separator + off
+            let prefix = (separator == "\n" || separator == "\r\n") ? "" : separator
+            profile.text = existing
+            let legacy = LibraryEntry(title: "legacy", config: original)
+            library.entries = [legacy]
+            setLine(0, scale, "fit")
+            let fromEntry = library.entries[0].config == prefix + off
+            profile.text = original
+            profile.set(scale, nil)
+            let fromFile = profile.text == prefix + off
+            let description = String(reflecting: separator)
+            check("kept inline FEX override " + description, fromEntry)
+            check("kept profile FEX override " + description, fromFile)
+        }
+
         for withRule in [false, true] {
             row = saved
             profile.text = manual
@@ -265,5 +284,5 @@ with tempfile.TemporaryDirectory(prefix="deck-migration-") as tmp:
     test, exe = Path(tmp) / "Probe.swift", Path(tmp) / "probe"
     test.write_text(source)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-j1",
-                    "-whole-module-optimization", "-num-threads", "1", test, "-o", exe], check=True)
+                    "-whole-module-optimization", "-num-threads", "1", test, app / "MadeiraConfig.swift", "-o", exe], check=True)
     sys.exit(subprocess.run([exe, tmp], timeout=30).returncode)

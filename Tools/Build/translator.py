@@ -66,7 +66,7 @@ def add_research_options(parser, group):
     group.add_argument('--research-fex', type=Path, metavar='CHECKOUT',
                        help='Use a separate local research checkout. Requires --variant.')
     parser.add_argument('--variant', choices=research_variants(),
-                        help='Select one pinned research kit. Its app switches default to off.')
+                        help='Select one pinned research kit. See the per-kit defaults in Docs/CPU转译.md.')
 
 
 def research_kit(parser, args):

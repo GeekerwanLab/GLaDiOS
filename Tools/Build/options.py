@@ -4,6 +4,28 @@ import json,plistlib,re
 ROOT=Path(__file__).resolve().parents[2]
 LOCAL=ROOT/'Tools/Localization'
 
+def install_fex_defaults(app):
+    """Use Wine's own precedence and last-line handling, including CR and legacy text."""
+    path = app / 'WineProcessBridge.m'
+    source = path.read_text()
+    start = '                NSString *text = nil;'
+    loaded = '                    /* end madeira-bcd: bcd-cfg-bytes-v1 */'
+    game = '                /* madeira-bcd: print every setting line of the game'
+    anchor = '                /* madeira-bcd (upstream Madeira #567'
+    if (any(source.count(token) != 1 for token in (start, loaded, game, anchor)) or
+            not source.index(start) < source.index(loaded) < source.index(game) < source.index('[madeira-env] game') < source.index(anchor)):
+        raise ValueError('Check Wine game settings before applying FEX defaults')
+    source = source.replace(start, start + '\n                BOOL globalConfigReady = YES;')
+    source = source.replace(loaded, loaded + '\n                    globalConfigReady = cfg != nil;')
+    # setenv in the game loop may invalidate the earlier getenv pointer.
+    ready = '                BOOL gameConfigReady = !gameCfg || !*gameCfg || gtext != nil;'
+    source = source.replace(game, ready + '\n' + game)
+    path.write_text(source.replace(anchor, '''                extern void gladios_request_fex_defaults(void);
+                if (globalConfigReady && gameConfigReady &&
+                    (text || ![[NSFileManager defaultManager] fileExistsAtPath:[docs stringByAppendingPathComponent:@MADEIRA_CFG_FILE]]))
+                    gladios_request_fex_defaults();
+''' + anchor))
+
 def fex_profiles():
     """Read the app-owned literal tables without Swift generation or app startup I/O."""
     app = (ROOT / 'App/Integration/DeckFEXOptions.swift').read_text()
@@ -50,6 +72,74 @@ def compile_options(dist,catalog,preview=False):
     print('Localized settings',len(rows),'of',len(keys),'keys,',len(categories),'groups,',len(choices),'distinct choices')
 
 def integrate(read,files,replace,section,pairs):
+    # Only the All Settings backend opts into the Wine view of these keys.
+    # Keep the standalone reader buildable without any Deck types.
+    files['MadeiraConfig'] = read('MadeiraConfig') + '\n' + (ROOT / 'Runtime/Launch/DeckFEXOverrides.swift').read_text()
+    replace('MadeiraConfig', 'static func applyGame(_ text: String?) throws',
+            'static func applyGame(_ text: String?, profileTail: String? = nil, onFailure: () -> Void = {}) throws')
+    replace('MadeiraConfig', '        let profileURL = bcdProfileURL()', '''        let profileURL = bcdProfileURL()
+        if profileURL == nil, let path = getenv("MADEIRA_CFG_GAME"), path.pointee != 0 { onFailure() }''')
+    replace('MadeiraConfig', 'guard let u = gameURL else { return [:] }',
+            'guard let u = gameURL else { onFailure(); return [:] }')
+    replace('MadeiraConfig', '            let profileText = (try? String(contentsOf: profileURL, encoding: .utf8)) ?? ""',
+            r'''            let profileText: String
+            do {
+                let raw = try String(contentsOf: profileURL, encoding: .utf8)
+                profileText = raw + (profileTail.map { "\n" + $0 + "\n" } ?? "")
+            } catch { onFailure(); profileText = "" }''')
+    replace('MadeiraConfig', 'if pairs.isEmpty || text == nil {',
+            'if (pairs.isEmpty || text == nil) && profileTail == nil {')
+    # Dock drops two layout settings during one-time installs. Preserve a
+    # game override after a non-LF separator on the same physical line.
+    replace('DockInstallers', r'''        var kept = text.components(separatedBy: "\n").filter { line in
+            guard layout, installSessionDroppedKeys.contains(key(line)) else { return true }
+            dropped.append(key(line))
+            return false
+        }''', r'''        var kept = text.components(separatedBy: "\n").compactMap { line -> String? in
+            guard layout, installSessionDroppedKeys.contains(key(line)) else { return line }
+            dropped.append(key(line))
+            return MadeiraConfig.FEXOverrides(Data(line.utf8), keys: DeckFEXOptions.defaultKeys).launch
+        }''')
+    replace('MadeiraConfig', 'static func all() -> [String: String] {',
+            'static func all(fexKeys: Set<String> = []) -> [String: String] {')
+    replace('MadeiraConfig', '        return parse(String(decoding: data, as: UTF8.self))',
+            '''        var values = parse(String(decoding: data, as: UTF8.self))
+        for key in fexKeys { values.removeValue(forKey: key) }
+        for line in FEXOverrides(data, keys: fexKeys).settings where fexKeys.contains(line.key) {
+            values[line.key] = line.value
+        }
+        return values''')
+    replace('MadeiraConfig', 'static func set(_ key: String, _ value: String?) -> Bool {',
+            'static func set(_ key: String, _ value: String?, fexKeys: Set<String> = []) -> Bool {')
+    replace('MadeiraConfig', '            data = d\n        }', r'''            data = d
+        }
+        do {
+            if let edited = try FEXOverrides.edit(data, key: key, value: value, keys: fexKeys) {
+                try edited.write(to: u, options: .atomic)
+                return true
+            }
+        } catch { return false }''')
+    game_lines = r'        var lines = text.components(separatedBy: "\n")'
+    replace('GameProfiles', game_lines, r'''        let original = text
+        do {
+            let stored = value?.isEmpty == true ? nil : value
+            if let edited = try MadeiraConfig.FEXOverrides.edit(Data(original.utf8), key: key, value: stored, game: true) {
+                text = String(decoding: edited, as: UTF8.self)
+                return
+            }
+        } catch { return }
+        var lines = original.components(separatedBy: "\n")''')
+    replace('MadeiraConfig', 'static func resetOverrides(keeping protected: Set<String>) throws -> Int {',
+            'static func resetOverrides(keeping protected: Set<String>, fexKeys: Set<String> = []) throws -> Int {')
+    replace('MadeiraConfig', '        let data: Data\n        do { data = try Data(contentsOf: url) }',
+            '        var data: Data\n        do { data = try Data(contentsOf: url) }')
+    replace('MadeiraConfig', '        var output = data.starts(with: bom) ? bom : Data()',
+            '''        let selected = fexKeys.subtracting(protected)
+        let overrides = FEXOverrides(data, keys: selected)
+        var removed = Set(overrides.settings.map { $0.key }.filter { selected.contains($0) })
+        if !removed.isEmpty { data = try overrides.removing(removed, from: data) }
+        var output = data.starts(with: bom) ? bom : Data()''')
+    replace('MadeiraConfig', '        var removed = Set<String>()\n', '')
     # Match parse and resetOverrides: keep the UTF-8 BOM outside the editable lines.
     replace("MadeiraConfig",'''        var lines = data.split(separator: 0x0A, omittingEmptySubsequences: false).map { line -> Data in
             line.last == 0x0D ? Data(line.dropLast()) : Data(line)
@@ -104,6 +194,20 @@ def integrate(read,files,replace,section,pairs):
     edit('        .onChange(of: model.allQuery)', '        .environment(\\.deckFullOptionNotes, DeckLanguage.isChinese || technicalNotes)\n        .onChange(of: model.allQuery)')
     edit('struct BCDConfigRow: View {', 'struct BCDConfigRow: View {\n    @Environment(\\.deckFullOptionNotes) private var fullNotes')
     edit('BCDConfigRow(entry: entry,','BCDConfigRow(entry: guide.display(entry,technical:technicalNotes),')
+    edit('if !entry.defaultValue.isEmpty { Text(',
+         'if !entry.defaultValue.isEmpty && !DeckFEXOptions.defaultKeys.contains(entry.key) { Text(')
+    edit('            let standard = entry.defaultValue == "1" ? "Standard (on)"',
+         '''            let conditional = DeckFEXOptions.defaultKeys.contains(entry.key)
+            let standard = conditional ? deckText("默认尝试", "Try by default") : entry.defaultValue == "1" ? "Standard (on)"''')
+    edit('BCDSettingsChoice(value: "1", label: "On")',
+         'BCDSettingsChoice(value: "1", label: conditional ? deckText("请求开启", "Enable if supported") : "On")')
+    edit('    private var current: String { value ?? "" }', '''    private var current: String { value ?? "" }
+    private var explicitEmpty: Bool { value == "" && DeckFEXOptions.defaultKeys.contains(entry.key) }
+    private var shownChoice: String {
+        explicitEmpty ? deckText("已设空值（关闭）", "Empty value (off)") : choices.first { $0.value == current }?.label ?? current
+    }''')
+    edit('        let shown = list.first { $0.value == current }?.label ?? current', '        let shown = shownChoice')
+    edit('if choice.value == current { Label(', 'if !explicitEmpty && choice.value == current { Label(')
 
     # Share successful All settings edits with the other pages in this window.
     live='BCDSettingsLive'
@@ -273,6 +377,12 @@ def integrate(read,files,replace,section,pairs):
         files[unit]=s.replace(token,'"'+localized+'"')
 
     # A failed write must leave both the restart flag and the Add form untouched.
-    replace("BCDSettingsLive", '''        guard stored != values[key] else { return }
-        MadeiraConfig.set(key, stored)''', '''        guard stored != values[key] else { return }
-        guard MadeiraConfig.set(key, stored) else { return }''')
+    replace(live, '''        guard stored != values[key] else { return }
+        MadeiraConfig.set(key, stored)
+        values = MadeiraConfig.all()''', '''        guard stored != values[key] else { return }
+        guard MadeiraConfig.set(key, stored, fexKeys: DeckFEXOptions.defaultKeys) else { return }
+        values = MadeiraConfig.all(fexKeys: DeckFEXOptions.defaultKeys)''')
+    for prefix in ('@Published private(set) var values = ', 'func refresh() { values = '):
+        replace(live, prefix + 'MadeiraConfig.all()', prefix + 'MadeiraConfig.all(fexKeys: DeckFEXOptions.defaultKeys)')
+    replace(live, 'MadeiraConfig.resetOverrides(keeping: RuntimeMemorySyncSettings.featuredKeys)',
+            'MadeiraConfig.resetOverrides(keeping: RuntimeMemorySyncSettings.featuredKeys, fexKeys: DeckFEXOptions.defaultKeys)')

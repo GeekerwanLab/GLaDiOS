@@ -43,11 +43,18 @@ extension SessionTrial {
         // A completed or failed launch may have exported every switch. Neither
         // residue nor cleanup should change what the UI offers on a retry.
         for control in DeckFEXOptions.controls { setenv(control.name, "1", 1) }
+        unsetenv("gladios_fex_Lea")
+        setenv("gLaDios_fex_setcc", "1", 1)
+        setenv("gladios_fex_BRANCH_MOVES", "0", 1)
+        setenv("gladios_fex_branch_moves_extra", "keep", 1)
         DeckFEXOptions.captureInheritedEnvironment()
         precondition(DeckTuneLive.fexChoices(entry) == available)
         DeckFEXOptions.restoreEnvironment()
         precondition(DeckTuneLive.fexChoices(entry) == available)
         for (name, value) in supplied { precondition(String(cString: getenv(name)) == value) }
+        precondition(getenv("gladios_fex_BRANCH_MOVES") == nil)
+        precondition(String(cString: getenv("gladios_fex_branch_moves_extra")) == "keep")
+        unsetenv("gladios_fex_branch_moves_extra")
         precondition(getenv("GLADIOS_FEX_BRANCH_MOVES") == nil && getenv("GLADIOS_FEX_SETCC") == nil)
 
         // A trial approved before the launcher took control must be blocked at

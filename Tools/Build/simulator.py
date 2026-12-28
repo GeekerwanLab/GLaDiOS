@@ -312,6 +312,9 @@ info={
 }
 if opt.fex_profile != 'template':
     info['GLaDiOSFEXProfile'] = opt.fex_profile
+    if opt.fex_profile.startswith('research-'):
+        from translator import RESEARCH_SHA256
+        info['GLaDiOSFEXSeries'] = RESEARCH_SHA256[opt.fex_profile.removeprefix('research-')]
 # Use the app's actual window policy. A preview-only full-screen flag can
 # make orientation tests pass even if iPadOS rejects turns in the IPA.
 host_info = plistlib.loads((app/'Info.plist').read_bytes())

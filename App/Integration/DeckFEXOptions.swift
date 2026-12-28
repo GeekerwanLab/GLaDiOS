@@ -51,41 +51,82 @@ enum DeckFEXOptions {
     static let controls = Control.allCases
     static let keys = Set(controls.map { "env." + $0.name })
 
-    // Capture the process defaults before the first Wine launch. The Wine
-    // reader then applies bcd.cfg and the merged game file in that order.
+    // These are requests for a particular reviewed input. The Windows module
+    // still decides eligibility. Other profiles keep their compiled defaults.
+    static let automatic: [String: (series: String, controls: Set<Control>)] = [
+        "research-scalar": ("4bc5ac134dadffa367aea6ee4e9a2a49658d60d45f779041a1d7ef79c4a766a4", [.scalar]),
+        "research-scalar-rip": ("1abb4540946f7cd0e2cb1d23e164bce6bab6e29e7c837f2b515ed512c9c87e42", [.scalar]),
+        "research-vector": ("5a9cf216fc90035a5a1cbe631eaf31dd8a8fb1469d98632aac01930439c9c263", [.movmskps, .blendMask])
+    ]
+
+    static func defaults(profile: String?, series: String?) -> Set<Control> {
+        guard let profile, let rule = automatic[profile], rule.series == series else { return [] }
+        return rule.controls
+    }
+
+    static let bundledDefaults = defaults(
+        profile: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String,
+        series: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXSeries") as? String)
+    static let defaultKeys = Set(bundledDefaults.map { "env." + $0.name })
+
+    // Wine has already exported global and game settings, including empty
+    // values and late repairs. Never turn an explicit value into a default.
+    static func requestDefaults() {
+        guard !bundledDefaults.isEmpty else { return }
+        let env = ProcessInfo.processInfo.environment
+        for name in ["FEX_GDBSERVER", "FEX_GDBSYMBOLS", "FEX_SINGLESTEP", "MADEIRA_LAUNCHER_FULL_SMC"] {
+            if let value = env[name], !["", "0", "false", "off", "no"].contains(value.lowercased()) { return }
+        }
+        if let smc = env["FEX_SMCCHECKS"], !["", "none", "mtrack", "0", "1"].contains(smc.lowercased()) { return }
+        fillMissing("1", env: env)
+    }
+
+    // After the launch snapshot is restored, a failed game export must
+    // not look like an opt-in. Wine may still apply explicit settings.
+    static func skipDefaultsForLaunch() {
+        guard !bundledDefaults.isEmpty else { return }
+        fillMissing("0", env: ProcessInfo.processInfo.environment)
+    }
+
+    private static func fillMissing(_ value: String, env: [String: String]) {
+        let locked = (env["MADEIRA_ENV_LOCKED"] ?? "").split(separator: ",").map {
+            $0.trimmingCharacters(in: .whitespaces).uppercased()
+        }
+        let occupied = Set(env.keys.map { $0.uppercased() }).union(locked)
+        for control in bundledDefaults where !occupied.contains(control.name) {
+            _ = setenv(control.name, value, 0)
+        }
+    }
+
+    // The module reads exact names. An alternate spelling still blocks
+    // default selection and must leave the process with its game.
+    private static let names = Set(controls.map(\.name))
+    private static var launchNames: Set<String> {
+        names.union(ProcessInfo.processInfo.environment.keys.filter { names.contains($0.uppercased()) })
+    }
+
+    // Always use getenv for the bytes, including empty and non-UTF-8 values.
     private static let inherited: [String: [CChar]] = {
         var original = [String: [CChar]]()
-        for control in controls {
-            if let p = getenv(control.name) {
-                // Environment values are NUL-terminated bytes, including a
-                // single NUL for an explicitly set, empty override.
-                original[control.name] = Array(UnsafeBufferPointer(start: p, count: strlen(p) + 1))
+        for name in launchNames {
+            if let p = getenv(name) {
+                original[name] = Array(UnsafeBufferPointer(start: p, count: strlen(p) + 1))
             }
         }
         return original
     }()
 
-    /// Report presence conservatively for case-insensitive configuration
-    /// comparisons, even if Foundation omitted a non-UTF-8 inherited value.
-    /// Only the known settings are exposed.
-    static let inheritedKeys: Set<String> = {
-        var selected = Set(inherited.keys.map { "env." + $0 })
-        for name in ProcessInfo.processInfo.environment.keys {
-            let key = "env." + name.uppercased()
-            if keys.contains(key) { selected.insert(key) }
-        }
-        return selected
-    }()
+    static let inheritedKeys = Set(inherited.keys.map { "env." + $0.uppercased() })
 
-    /// Match the module's exact, case-sensitive getenv and "1" test.
-    static let inheritedEnabledKeys = Set(inherited.compactMap { name, bytes in
-        bytes == [0x31, 0] ? "env." + name : nil
+    /// A case alias alone cannot turn on an exact, case-sensitive getenv.
+    static let inheritedEnabledKeys = Set(controls.compactMap { control in
+        inherited[control.name] == [0x31, 0] ? "env." + control.name : nil
     })
 
     /// Give manual comparisons only the four possible classes of a present
     /// startup value. Never expose arbitrary launcher input to the sidecar.
     static func inheritedSetting(_ name: String) -> String? {
-        guard let bytes = inherited[name] else { return nil }
+        guard names.contains(name), let bytes = inherited[name] else { return nil }
         switch bytes {
         case [0]: return ""
         case [0x30, 0]: return "0"
@@ -104,12 +145,17 @@ enum DeckFEXOptions {
     /// Called only at session boundaries. Preserve launcher-provided values
     /// and remove prior game overrides without changing any settings file.
     static func restoreEnvironment() {
-        for control in controls {
-            if let value = inherited[control.name] {
-                value.withUnsafeBufferPointer { _ = setenv(control.name, $0.baseAddress!, 1) }
+        for name in launchNames.union(inherited.keys) {
+            if let value = inherited[name] {
+                value.withUnsafeBufferPointer { _ = setenv(name, $0.baseAddress!, 1) }
             } else {
-                unsetenv(control.name)
+                unsetenv(name)
             }
         }
     }
+}
+
+@_cdecl("gladios_request_fex_defaults")
+public func gladiosRequestFEXDefaults() {
+    DeckFEXOptions.requestDefaults()
 }

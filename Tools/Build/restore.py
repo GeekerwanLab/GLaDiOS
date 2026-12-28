@@ -440,6 +440,8 @@ def main():
         apply_wave13_stabilize(native, env)
         apply_wine_host(native, env)
         apply_cleanroom_overrides(native, env)
+        from options import install_fex_defaults
+        install_fex_defaults(app)
         if not opts.legacy_recorder:
             target = tmp/'recorder'
             run(tools/'commands.py','--source',pe,'--out',target)

@@ -77,5 +77,5 @@ with tempfile.TemporaryDirectory(prefix="gladios-game-profile-") as tmp:
     src, exe = Path(tmp) / "Read.swift", Path(tmp) / "check"
     src.write_text(fixture)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library",
-                    "-j1", src, "-o", exe], check=True)
+                    "-j1", src, app / "MadeiraConfig.swift", "-o", exe], check=True)
     subprocess.run([exe, Path(tmp).as_uri()], timeout=10, check=True)
