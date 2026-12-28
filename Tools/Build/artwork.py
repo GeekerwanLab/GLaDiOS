@@ -1,5 +1,6 @@
 """Unify the capsule across Edition, library, home, pickers and the Duo."""
 def adapt(read,files,replace,section):
+    _cover_edits(replace, section)
     section("BCDComponents","/// Art for a game no store has a picture of","/// Fades the top few",'''struct BCDArtPlaceholder: View {
     let game: BCDGame
     var kind: BCDGameArt.Kind = .cover
@@ -243,3 +244,72 @@ def adapt(read,files,replace,section):
         return abs(log(image.size.width / image.size.height / shape)) > 0.5""",
            "        DeckArtLayout.letterbox(image.size,in:shape)")
 
+
+
+def _cover_edits(replace, section):
+    # A synthetic first Steam entry can have a different UUID on the second lookup.
+    page = "BCDGamePageLive"
+    section(page, "    func setCover(from file:", "    nonisolated private static func writeCover(",
+            r'''    func setCover(from file: URL, for game: BCDGame) async throws {
+        let failure = BCDGameError("BCD couldn't save the picture.")
+        guard let old = entry(for: game, readSize: false) else { throw failure }
+        let library = LibraryModel.shared
+        let saved = library.entries.contains { $0.id == old.id }
+        let folder = LibraryModel.documents.appendingPathComponent("bcd-art", isDirectory: true)
+        let suffix = "-" + UUID().uuidString + ".jpg"
+        let target = folder.appendingPathComponent(old.id.uuidString + suffix)
+        var draft: URL? = target
+        defer { if let draft { try? FileManager.default.removeItem(at: draft) } }
+        try await Task.detached(priority: .userInitiated) {
+            try Self.writeCover(from: file, to: target)
+        }.value
+
+        // Keep intervening edits, but never restore a removed row or supersede a later cover.
+        guard var current = entry(for: game), current.coverFile == old.coverFile,
+              !saved || library.entries.contains(where: { $0.id == old.id }) else { throw failure }
+        let name = current.id.uuidString + suffix
+        if current.id != old.id {
+            guard !saved, let app = old.steamAppID, current.steamAppID == app else { throw failure }
+            let owned = folder.appendingPathComponent(name)
+            try FileManager.default.moveItem(at: target, to: owned)
+            draft = owned
+        }
+        current.coverFile = name
+        library.save(current)
+        guard library.entries.contains(where: { $0.id == current.id && $0.coverFile == name }) else { throw failure }
+        draft = nil
+        BCDLiveStore.discardUnusedCover(old)
+    }
+
+''')
+    replace(page, '        case "storeart": change(game) { $0.coverFile = nil }', '''        case "storeart":
+            guard var entry = entry(for: game), entry.coverFile != nil else { return }
+            let old = entry
+            entry.coverFile = nil
+            LibraryModel.shared.save(entry)
+            BCDLiveStore.discardUnusedCover(old)''')
+    action = "            backend?.set(id, to: value, for: game)"
+    replace("BCDGamePage", action, action + '\n            if id == "storeart" { messages["cover"] = nil }')
+    store = "BCDLiveStore"
+    replace(store, "            LibraryModel.shared.remove(id)", '''            let library = LibraryModel.shared
+            let old = library.entries.first { $0.id == id && $0.desktop != true && $0.steamAppID == nil }
+            library.remove(id)
+            if let old { Self.discardUnusedCover(old) }''')
+    anchor = "    /// The cover the player chose (Documents/bcd-art),"
+    replace(store, anchor, '''    // save/remove publish only after persistence. A failed edit still references the old file.
+    static func discardUnusedCover(_ entry: LibraryEntry) {
+        let prefix = entry.id.uuidString + "-"
+        guard let name = entry.coverFile, name.hasPrefix(prefix), name.hasSuffix(".jpg") else { return }
+        let token = String(name.dropFirst(prefix.count).dropLast(4))
+        let legacy = Int(token).map { $0 >= 0 && String($0) == token } ?? false
+        guard legacy || UUID(uuidString: token)?.uuidString == token else { return }
+        let key = name.lowercased()
+        guard !LibraryModel.shared.entries.contains(where: { row in
+            row.coverFile.map { ($0 as NSString).lastPathComponent.lowercased() } == key
+        }) else { return }
+        let url = LibraryModel.documents.appendingPathComponent("bcd-art/" + name)
+        guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+''' + anchor)
