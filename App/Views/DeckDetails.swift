@@ -39,7 +39,7 @@ struct DeckDetails: View {
     @State private var product:DeckSteamLink?
     private var hub: DeckHub { store.deck }
     private var pinned: Bool { hub.collections.favorites.contains(game.id) }
-    private func toggle() { hub.changeCollections { $0.toggle(game.id) } }
+    private func toggle() { hub.changeCollections(from: .details) { $0.toggle(game.id) } }
     private var configured: Bool {
         switch game.state {
         case .ready,.updateAvailable,.broken: return true
@@ -160,6 +160,7 @@ struct DeckDetails: View {
         }) { destination in
             DeckSteamWebsite(destination:destination).ignoresSafeArea()
         }
+        .deckCollectionAlert(hub, from: .details)
         .sheet(isPresented:$organize,onDismiss:restoreControls) {
             DeckOrganize(game:game).environment(hub).environmentObject(focus)
         }
