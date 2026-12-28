@@ -52,11 +52,12 @@ extension DeckMacPorts {
         game?.deckMacOffer != nil
     }
 
-    @MainActor private static func locked(_ game: SteamOwnedGame, id: UInt32) -> DeckMacGame.Platform? {
+    @MainActor private static func locked(_ game: SteamOwnedGame, id: UInt32)
+        -> (platform: DeckMacGame.Platform, local: DockGame?)? {
         if let existing = SteamGamesModel.shared.games.first(where: { $0.id == game.id }) {
-            return installed(existing, owned: game) ? .macos : .windows
+            return (installed(existing, owned: game) ? .macos : .windows, existing)
         }
-        return DeckMacInstall.pending(id, steamApps: SteamOwnedLibrary.shared.steamApps(for: game.id))
+        return DeckMacInstall.pending(id, steamApps: SteamOwnedLibrary.shared.steamApps(for: game.id)).map { ($0, nil) }
     }
 
     @MainActor static func setEdition(_ value: String, appID: Int) {
@@ -105,7 +106,7 @@ extension DeckMacPorts {
     @MainActor static func downloadInfo(_ original: SteamOwnedGame, into details: inout BCDGameDetails) -> SteamOwnedGame {
         guard let offer = original.deckMacOffer, let id = UInt32(exactly: original.id) else { return original }
         let choice = selection(original, offer, id)
-        let active = locked(original, id: id)
+        let active = locked(original, id: id)?.platform
         let mac = (active ?? choice.platform) == .macos
         details.deckMacInstall = mac
         let demand = mac && onDemand(original)
@@ -147,12 +148,15 @@ extension DeckMacPorts {
         let transfer = SteamOwnedLibrary.shared.downloads[game.id] != nil
         let active = locked(game, id: id)
         if active != nil || transfer {
-            let mac = (active ?? choice.platform) == .macos
-            let version = mac ? (onDemand(game) ? "Mac 版（按需下载）" : "Mac 版") : "Windows 版"
+            let mac = (active?.platform ?? choice.platform) == .macos
+            // A new catalog can stop offering on-demand content for an existing install.
+            let installedMode: Bool? = active?.local.flatMap { $0.installed ? $0.deckMacOnDemand : nil }
+            let demand = mac && (installedMode ?? onDemand(game))
+            let version = mac ? (demand ? "Mac 版（按需下载）" : "Mac 版") : "Windows 版"
             let note: String
             if !offer.hasWindows {
                 note = "当前没有可下载的 Windows 版。"
-            } else if let installed = SteamGamesModel.shared.games.first(where: { $0.id == game.id }) {
+            } else if let installed = active?.local {
                 if transfer {
                     note = "更新和修复会保留当前版本。请等任务结束后再更换版本。"
                 } else if SteamInstallPaths.isManaged(library: installed.library) {

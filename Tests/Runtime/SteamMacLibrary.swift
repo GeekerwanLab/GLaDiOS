@@ -17,6 +17,7 @@ struct BCDGameDetails {
 }
 struct DockGame {
     var id: Int
+    var installed = true
     var deckMac = false
     var deckMacReady = false
     var deckMacBuildID: UInt32 = 0
@@ -130,6 +131,33 @@ extension SteamMacCheck {
         DeckMacPorts.setEdition("auto", appID: id)
         precondition(DeckMacPorts.versionRow(cached)?.isDefault == true && account.refreshes == [id,id,id])
         precondition(DeckMacInstall.windowsRequested(info.appID) == nil)
+        // The lock describes the installed copy, even after a catalog update.
+        do {
+            let pack = DeckMacPacks.build
+            var game = cached
+            game.id = Int(pack.appID)
+            let games = SteamGamesModel.shared.games
+            let downloads = account.downloads
+            defer {
+                SteamGamesModel.shared.games = games
+                account.downloads = downloads
+            }
+            for current in [true, false] {
+                game.buildID = Int(pack.buildID) + (current ? 0 : 1)
+                game.deckPort = current ? pack : nil
+                account.downloads[game.id] = current ? nil : true
+                for demand in [true, false] {
+                    let local = DockGame(id: game.id, deckMac: true, deckMacReady: true,
+                                         deckMacBuildID: pack.buildID, deckMacOnDemand: demand)
+                    SteamGamesModel.shared.games = [local]
+                    let row = DeckMacPorts.versionRow(game)!
+                    precondition(row.choices.isEmpty && row.value == (demand ? "Mac 版（按需下载）" : "Mac 版"))
+                }
+            }
+            // An unfinished record still follows the transfer choice.
+            SteamGamesModel.shared.games = [DockGame(id: game.id, installed: false, deckMac: true, deckMacOnDemand: true)]
+            precondition(DeckMacPorts.versionRow(game)?.value == "Mac 版")
+        }
         var cache = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         var oldOffer = cache["deckMacOffer"] as! [String: Any]
         oldOffer.removeValue(forKey: "cpu")
