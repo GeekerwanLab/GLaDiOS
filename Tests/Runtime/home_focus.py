@@ -57,11 +57,13 @@ struct SampleDetail: View {
             .onChange(of:checkingCPU,initial:true) { _, state in events.cpu=state }
     }
 '''+span(detail,'    private func checkArchitecture(', '        .task(id:checkingCPU) {')+'    }\n}\n'
+kit=(base/'App/Views/DeckKit.swift').read_text()
+src+=span(kit,'enum DeckInk {','\n}')+'\n}\n'
 (d/'Views.swift').write_text(src)
 
 subprocess.run([
     "xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-j1", "-whole-module-optimization",
-    d/"Focus.swift", d/"Views.swift", base/"Core/DeckLanguage.swift", base/"Core/DeckFocusLayout.swift",
+    d/"Focus.swift", d/"Views.swift", base/"Core/DeckPalette.swift", base/"Core/DeckLanguage.swift", base/"Core/DeckFocusLayout.swift",
     base/"App/Integration/DeckShellRoute.swift", Path(__file__).with_name("HomeFocus.swift"),
     "-o", d/"check",
 ], check=True)

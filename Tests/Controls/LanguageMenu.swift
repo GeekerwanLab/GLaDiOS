@@ -49,6 +49,33 @@ import XCTest
         selected.tap()
     }
 
+    func testWelcomeActionsDoNotRequireScrolling() {
+        continueAfterFailure = false
+        for system in ["zh-Hans", "en"] {
+            for advance in [true, false] {
+                launch(system)
+                let chinese = system == "zh-Hans"
+                expect(chinese ? "开始畅玩" : "Let's get you playing")
+                let begin = app.buttons["setup.begin"].firstMatch
+                let skip = app.buttons["setup.skip"].firstMatch
+                for control in [begin, skip] {
+                    XCTAssertTrue(control.isHittable)
+                    XCTAssertTrue(app.frame.contains(control.frame))
+                    XCTAssertGreaterThanOrEqual(control.frame.height, 44)
+                }
+                XCTAssertFalse(begin.frame.intersects(skip.frame))
+                if advance {
+                    begin.tap()
+                    expect(chinese ? "本地连接" : "Local connection")
+                } else {
+                    skip.tap()
+                    expect(chinese ? "准备就绪" : "Ready to play")
+                }
+            }
+        }
+        app.terminate()
+    }
+
     func testWelcomeSettingsAndRelaunch() {
         continueAfterFailure = false
         launch("zh-Hans")

@@ -23,7 +23,7 @@ struct DeckDeltaPanel: View {
                 if loading {
                     ProgressView(deckText("正在检查补丁并匹配原文件", "Checking patches and matching originals…"))
                 } else if let problem {
-                    Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(DeckInk.warning)
                 } else if let plan = package {
                     Section {
                         Text(verbatim: files.game.title).font(.headline)
@@ -61,6 +61,7 @@ struct DeckDeltaPanel: View {
                     }
                 }
             }
+            .deckToolList()
             .navigationTitle(selection.single == nil ? deckText("批量应用差分补丁", "Apply Multiple Delta Patches") : deckText("应用差分补丁", "Apply Delta Patch"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(deckText("返回", "Back")) { dismiss() } } }
@@ -105,7 +106,7 @@ struct DeckDeltaPanel: View {
                 TextField(deckText("可粘贴原件 SHA-256", "Paste original SHA-256 (optional)"), text: Binding(get: { package?.mappings[index].expected ?? "" },
                                                        set: { package?.mappings[index].expected = $0.trimmingCharacters(in: .whitespacesAndNewlines) }))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                Text(deckText("未提供原件校验值时，必须通过补丁的输出校验。", "Without an original checksum, the output must pass the patch’s verification.")).font(.footnote).foregroundStyle(.orange)
+                Text(deckText("未提供原件校验值时，必须通过补丁的输出校验。", "Without an original checksum, the output must pass the patch’s verification.")).font(.footnote).foregroundStyle(DeckInk.warning)
             }
         }
     }
@@ -133,7 +134,7 @@ private struct DeckPatchPicker: View {
             List {
                 Text(verbatim: root.windowsPath(path)).font(.footnote.monospaced())
                 if !path.isRoot { Button(deckText("上一级", "Up One Level")) { path = path.parent } }
-                if let problem { Text(problem).foregroundStyle(.orange) }
+                if let problem { Text(problem).foregroundStyle(DeckInk.danger) }
                 ForEach(items.filter { !$0.patch && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }) { item in
                     Button {
                         if item.folder { path = item.path }
@@ -143,6 +144,7 @@ private struct DeckPatchPicker: View {
                     }
                 }
             }
+            .deckToolList()
             .navigationTitle(deckText("选择原文件", "Select Original")).navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: deckText("筛选当前目录", "Filter this folder"))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(deckText("取消", "Cancel")) { dismiss() } } }

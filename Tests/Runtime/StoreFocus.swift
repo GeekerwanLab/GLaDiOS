@@ -5,8 +5,7 @@ import AppKit
 
 typealias BCDGame = Game
 extension DeckHub { func item(_ key:String)->DeckItem? { nil } }
-extension DeckMetrics { var accessibility:Bool { false }; var narrow:Bool { false } }
-extension DeckInk { static let base=Color.black, line=Color.gray, inset=Color.black }
+extension DeckMetrics { var narrow:Bool { false } }
 struct DeckAction: View {
     enum Tone { case primary, subdued }
     let name:String, symbol:String

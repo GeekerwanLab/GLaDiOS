@@ -52,7 +52,7 @@ extension BCDSettingsSection {
         case .dotnet: "运行库 runtime dotnet framework"
         case .vcruntime: "依赖 VC++ vcredist dependencies"
         case .gecko: "运行库 HTML 浏览器 runtime HTML browser"
-        case .appearance: "颜色 主题 配置文件 color theme profile"
+        case .appearance: "颜色 主题 配置文件 深蓝 瓷白 橙眼 经典紫 color theme profile midnight porcelain orange classic violet"
         case .all: "全部设置 环境变量 all settings environment variables"
         case .developer: "调试 手柄测试 debug gamepad controller test"
         case .logs: "报错 故障 排查 崩溃 自动优化 自动调优 性能探索 稳帧 低帧 error troubleshooting crash auto-tune autotune auto tune performance tuning optimization frame pacing low fps"
@@ -93,7 +93,7 @@ struct DeckControllerReadout: View {
                 }
                 ForEach(lines.indices,id:\.self) { i in
                     Text(verbatim:lines[i]).font(.system(.footnote,design:.monospaced))
-                        .foregroundStyle(.white.opacity(0.88))
+                        .foregroundStyle(BCDStyle.textSoft)
                 }
             }
             .multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
@@ -201,7 +201,7 @@ struct DeckSettingsDirectory: View {
                     VStack(alignment:.leading,spacing:compact ? 7 : 4) {
                         if groups.isEmpty { noResults }
                         ForEach(groups) { group in
-                            Text(verbatim:group.title).font(.caption.bold()).tracking(0.8).foregroundStyle(DeckInk.muted)
+                            Text(verbatim:group.title).font(.caption.bold()).tracking(0.8).foregroundStyle(BCDStyle.textSoft)
                                 .padding(.leading,12).padding(.top,group.id == groups.first?.id ? 0 : 14)
                                 .padding(.bottom,3).accessibilityAddTraits(.isHeader)
                             ForEach(group.items) { item in row(item) }
@@ -234,7 +234,7 @@ struct DeckSettingsDirectory: View {
         let id=BCDSettingsModel.directorySearch
         return HStack(spacing:7) {
             TextField(deckText("搜索设置", "Search settings"),text:$model.deckQuery,
-                      prompt:Text("\(Image(systemName:"magnifyingglass"))  \(deckText("搜索设置", "Search settings"))").foregroundColor(DeckInk.muted))
+                      prompt:Text("\(Image(systemName:"magnifyingglass"))  \(deckText("搜索设置", "Search settings"))").foregroundColor(BCDStyle.textSoft))
                 .accessibilityIdentifier(id)
                 .focused($editing)
                 .padding(.leading,12)
@@ -255,7 +255,7 @@ struct DeckSettingsDirectory: View {
             }
         }
         .padding(.trailing,4).frame(minHeight:44)
-        .background(DeckInk.inset,in:RoundedRectangle(cornerRadius:12))
+        .background(BCDStyle.surfaceRaised,in:RoundedRectangle(cornerRadius:12))
         .contentShape(Rectangle())
         .onTapGesture { editing=true }
         .bcdFocusable(id,cornerRadius:12) { editing=true }
@@ -273,7 +273,7 @@ struct DeckSettingsDirectory: View {
             model.openAll(query)
         }
         return VStack(alignment:.leading,spacing:8) {
-            Text(deckText("没有匹配的设置页面", "No matching settings pages")).font(.subheadline).foregroundStyle(DeckInk.muted)
+            Text(deckText("没有匹配的设置页面", "No matching settings pages")).font(.subheadline).foregroundStyle(BCDStyle.textSoft)
             Button(action:open) {
                 Label(deckText("在高级设置中搜索", "Search Advanced Settings"),systemImage:"magnifyingglass").frame(minHeight:44)
             }
@@ -292,28 +292,28 @@ struct DeckSettingsDirectory: View {
                 if !type.isAccessibilitySize {
                     Image(systemName:item.symbol)
                         .font(.system(size:17,weight:.medium))
-                        .foregroundStyle(selected || compact ? DeckInk.active : DeckInk.muted).frame(width:24)
+                        .foregroundStyle(selected || compact ? BCDStyle.lavender : BCDStyle.textSoft).frame(width:24)
                         .accessibilityHidden(true)
                 }
                 VStack(alignment:.leading,spacing:5) {
                     Text(verbatim:item.deckLabel.0).font(.body.weight(selected ? .bold : .medium))
                     if compact && !type.isAccessibilitySize {
-                        Text(verbatim:item.deckLabel.1).font(.footnote).foregroundStyle(DeckInk.muted)
+                        Text(verbatim:item.deckLabel.1).font(.footnote).foregroundStyle(BCDStyle.textSoft)
                     }
                 }.fixedSize(horizontal:false,vertical:true)
                 Spacer(minLength:0)
-                if compact { Image(systemName:"chevron.right").font(.footnote.bold()).foregroundStyle(DeckInk.dim).accessibilityHidden(true) }
+                if compact { Image(systemName:"chevron.right").font(.footnote.bold()).foregroundStyle(BCDStyle.textSoft).accessibilityHidden(true) }
             }
             .padding(.horizontal,12).padding(.vertical,compact ? 12 : 5)
             .frame(maxWidth:.infinity,minHeight:45,alignment:.leading)
-            .foregroundStyle(selected || compact ? .white : Color.white.opacity(0.86))
+            .foregroundStyle(BCDStyle.text)
             .contentShape(Rectangle())
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius:11).fill(DeckInk.active.opacity(0.18))
+                    RoundedRectangle(cornerRadius:11).fill(BCDStyle.violet.opacity(0.13))
                         .matchedGeometryEffect(id:"settings.active",in:selection)
                 } else if compact {
-                    RoundedRectangle(cornerRadius:13).fill(DeckInk.inset)
+                    RoundedRectangle(cornerRadius:13).fill(BCDStyle.surfaceRaised)
                 }
             }
         }

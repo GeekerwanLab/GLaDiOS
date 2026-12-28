@@ -11,6 +11,8 @@
 
 @interface DeckLabLanguage : NSObject
 @property(class, nonatomic, readonly) BOOL usesChinese;
+@property(class, nonatomic, readonly) UIColor *backgroundColor;
+@property(class, nonatomic, readonly) UIColor *textColor;
 @end
 
 static NSString *labText(NSString *chinese, NSString *english) {
@@ -173,11 +175,11 @@ static void heartbeat(void) {
                  options:(UISceneConnectionOptions *)opts {
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     UIViewController *vc = [UIViewController new];
-    vc.view.backgroundColor = [UIColor colorWithRed:.045 green:.066 blue:.086 alpha:1];
+    vc.view.backgroundColor = DeckLabLanguage.backgroundColor;
     self.window.rootViewController = vc;
     self.label = [[UILabel alloc] initWithFrame:vc.view.bounds];
     self.label.numberOfLines = 0;
-    self.label.textColor = UIColor.whiteColor;
+    self.label.textColor = DeckLabLanguage.textColor;
     self.label.font = [UIFont systemFontOfSize:19 weight:UIFontWeightMedium];
     self.label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.label.textAlignment = NSTextAlignmentCenter;

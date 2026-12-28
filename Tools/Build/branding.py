@@ -102,6 +102,17 @@ def integrate(read, files, replace):
     replace(wizard, r'GLaDiOS 会在 Windows 游戏运行时实时转译 x86 代码，iOS 要求启用 JIT 才能转译。请选择此 \(device) 启用 JIT 的方式。',
             r'运行 Windows 游戏和使用内置 Mac 运行环境的游戏需要 JIT。请选择此 \(device) 开启 JIT 的方式。')
 
+    # The welcome checklist still needs room for the language menu and
+    # the two fixed actions on a 375-point phone.
+    for original, short in (
+        ('下面将介绍各项设置。每一步都可以跳过，稍后可随时回来设置。', '每一步都可以跳过，稍后可在「设置」中继续。'),
+        ('选择此设备启用 JIT 的方式', '选择开启 JIT 的方式'),
+        ('获取 GLaDiOS Dock 所需的 Steam 客户端文件', '为 GLaDiOS Dock 获取 Steam 文件'),
+        ('为 .NET 游戏添加 Wine Mono', '为 .NET 游戏安装 Wine Mono'),
+        ('获取大多数游戏所需的微软 Visual C++ 运行库', '获取微软 Visual C++ 运行库'),
+    ):
+        replace(wizard, '"' + original + '"', '"' + short + '"')
+
     # Settings, Quick Access and the recovery sheet opened from Play use a
     # different page. Keep its action, focus identifiers and dismissal intact.
     replace("BCDSectionKit", '        let title: String\n        var subtitle: String? = nil\n        var showsTitle = true',
@@ -132,6 +143,9 @@ def integrate(read, files, replace):
     # confusing its private symbols with a copy of the former app logo.
     replace("BCDComponents", "private struct BCDLogoImage<", "private struct DeckGameArtworkImage<")
     replace("BCDComponents", "BCDLogoImage(urls:", "DeckGameArtworkImage(urls:")
+    # Preserve the mixed-case wordmark in account and developer headings.
+    replace("BCDComponents", "Text(text.uppercased())",
+            'Text(text.contains("GLaDiOS") ? text : text.uppercased())')
     replace("ContentView", '.navigationTitle("BCD")', '.navigationTitle("GLaDiOS")')
     replace("BCDInputActions", 'add("BCD", ["menu", "keyboard", "keybar"])',
             'add("GLaDiOS", ["menu", "keyboard", "keybar"])')
@@ -146,7 +160,6 @@ def integrate(read, files, replace):
         }
         return scrub(key)
     }''')
-    replace("BCDThemeCore", 'id: "bcd-violet", name: "BCD Violet"', 'id: "bcd-violet", name: "经典紫"')
     # New wallpaper exports use the product name. Existing profiles still
     # read their saved paths and old bitmaps are not renamed or deleted.
     for unit in ("BCDGameSetup/BCDGamePageLiveSetup", "BCDGameSetupPage"):

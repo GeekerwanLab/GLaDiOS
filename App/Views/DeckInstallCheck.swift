@@ -10,9 +10,9 @@ struct DeckInstallCheck: View {
 
     private func row(_ label: String, _ value: String, warning: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(verbatim: label).foregroundStyle(DeckInk.muted)
+            Text(verbatim: label).foregroundStyle(BCDStyle.textSoft)
             Spacer(minLength: 0)
-            Text(verbatim: value).foregroundStyle(warning ? Color.orange : Color.primary)
+            Text(verbatim: value).foregroundStyle(warning ? BCDStyle.amber : Color.primary)
                 .multilineTextAlignment(.trailing).monospacedDigit()
         }
         .font(.subheadline).fixedSize(horizontal: false, vertical: true)
@@ -58,12 +58,12 @@ struct DeckInstallCheck: View {
                 if !jit || !memory || embedded != tunnel {
                     Text(deckText("请保留现有数据，使用原签名身份重新安装并保留所需扩展。",
                             "Reinstall over the existing app using the original signing identity. Keep your data and the required extensions."))
-                        .font(.footnote).foregroundStyle(.orange)
+                        .font(.footnote).foregroundStyle(BCDStyle.amber)
                 }
                 Text(verbatim: report["written"] as? Bool == true
                      ? deckText("已生成本次自检结果。安装状态不代表 JIT 已开启。", "Check complete. Installation status doesn’t indicate whether JIT is active.")
                      : deckText("结果未能写入本机缓存，电脑暂时无法读取。", "Couldn’t cache the results on this device. Your computer can’t read them yet."))
-                    .font(.footnote).foregroundStyle(DeckInk.muted)
+                    .font(.footnote).foregroundStyle(BCDStyle.textSoft)
             }
             .bcdCard(padding: 16)
             BCDSettingsGroup {
@@ -84,7 +84,7 @@ struct DeckInstallCheck: View {
                 DeckMark().frame(width: 36, height: 36)
                 Text(deckText("若主屏幕已显示橙眼，通知仍是旧图标，请在游戏和下载结束后重启设备，再发一条测试通知。无需卸载。",
                         "If the Home Screen shows the orange eye but notifications still show the old icon, finish playing and downloading, restart the device, then send another test. You can keep the app installed."))
-                    .font(.footnote).foregroundStyle(DeckInk.muted)
+                    .font(.footnote).foregroundStyle(BCDStyle.textSoft)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

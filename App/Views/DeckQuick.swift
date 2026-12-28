@@ -86,7 +86,7 @@ struct DeckQuick: View {
                 }
             }
             if let notice=link.notice {
-                Text(verbatim:notice).font(.footnote).foregroundStyle(.orange)
+                Text(verbatim:notice).font(.footnote).foregroundStyle(DeckInk.warning)
             }
         }
         .presentationDetents(type.isAccessibilitySize ? [.large] :

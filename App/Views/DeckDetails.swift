@@ -122,8 +122,10 @@ struct DeckDetails: View {
             .ignoresSafeArea(.container,edges:embedded ? [] : .horizontal)
         }
         .background(DeckInk.base.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        .foregroundStyle(.white)
+        // The options sheet beside this artwork has its own appearance.
+        .environment(\.colorScheme, .dark)
+        .foregroundStyle(DeckInk.shell)
+        .tint(DeckInk.active)
         .statusBarHidden(true)
         .task(id:game.id) {
             explainEdition=false
@@ -201,7 +203,7 @@ struct DeckDetails: View {
                             .background(.yellow,in:Circle()).accessibilityHidden(true)
                     }
                     Image(systemName:pinned ? "star.fill" : "star").font(.system(size:19,weight:.medium))
-                        .foregroundStyle(pinned ? .yellow : .white)
+                        .foregroundStyle(pinned ? DeckInk.active : DeckInk.shell)
                 }
                 .padding(.horizontal,focus.controllerActive ? 13 : 0)
                 .frame(minWidth:44,minHeight:44).contentShape(Capsule())
@@ -477,7 +479,7 @@ struct DeckDetails: View {
                 Text(item.detail).font(.subheadline.monospacedDigit()).foregroundStyle(DeckInk.muted)
             }
             ProgressView(value:max(0,min(1,item.fraction))).tint(DeckInk.active)
-            if let error=item.failed { Text(error).font(.callout).foregroundStyle(.orange) }
+            if let error=item.failed { Text(error).font(.callout).foregroundStyle(DeckInk.danger) }
         }
     }
     @ViewBuilder private func warnings(_ notes:[BCDGamePagePlan.Note]) -> some View {
@@ -487,7 +489,7 @@ struct DeckDetails: View {
                     Image(systemName:note.warning ? "exclamationmark.triangle" : "info.circle")
                     Text(Self.message(note.text)).fixedSize(horizontal:false,vertical:true)
                 }
-                .font(.callout).foregroundStyle(note.warning && note.fix?.action != .enableJIT ? .orange : DeckInk.muted)
+                .font(.callout).foregroundStyle(note.warning && note.fix?.action != .enableJIT ? DeckInk.warning : DeckInk.muted)
                 if let fix=note.fix { choice(fix,id:"game.fix.\(i)",small:true) }
                 if note.memoryGuide {
                     shortcut("game.fix.memory",symbol:"memorychip",title:deckText("如何提高内存上限", "How to Increase the Memory Limit"),
@@ -536,7 +538,7 @@ struct DeckDetails: View {
                 shortcut("game.tune",symbol:"speedometer",title:deckText("自动调优", "Auto-tune"),
                          note:tuning.on ? summary : deckText("本游戏已关闭", "Off for this game"),run:tune)
             }
-            if let issue { Text(verbatim:issue).font(.footnote).foregroundStyle(.orange) }
+            if let issue { Text(verbatim:issue).font(.footnote).foregroundStyle(DeckInk.danger) }
             if let route=BCDAchievementRoute(game) {
                 shortcut("game.achievements",symbol:"medal",title:deckText("成就", "Achievements"),note:deckText("查看解锁进度", "View unlock progress")) { achievements(route) }
             }

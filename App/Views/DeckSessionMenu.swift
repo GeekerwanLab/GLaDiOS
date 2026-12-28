@@ -43,7 +43,6 @@ struct BCDInGameMenu: View {
     }
     private var rows: [BCDMenuRow] { sections.flatMap(\.rows) }
     private var motion: Animation? { reduce ? nil : .easeOut(duration: 0.18) }
-    private static let danger = Color(red: 1, green: 0.53, blue: 0.52)
     private static var tabs: [BCDSessionTab: (String, String)] { [
         .game: (deckText("游戏", "Game"), "gamecontroller.fill"), .display: (deckText("显示", "Display"), "display"),
         .controls: (deckText("操控", "Controls"), "dpad.fill"), .tools: (deckText("工具", "Tools"), "wrench.and.screwdriver.fill")
@@ -77,8 +76,7 @@ struct BCDInGameMenu: View {
                 .padding(.top, bottom || sheet ? 0 : insets.top)
                 .padding(.bottom, sheet ? 0 : insets.bottom)
                 .frame(width: max(0, width), height: height)
-                .background(LinearGradient(colors: [DeckInk.top, DeckInk.base],
-                                           startPoint: .top, endPoint: .bottom))
+                .background(DeckInk.backdrop)
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: bottom ? 24 : 0, topTrailingRadius: bottom ? 24 : 0))
                 .overlay(alignment: .trailing) {
                     if !sheet && !bottom { Rectangle().fill(Color.white.opacity(0.14)).frame(width: 1) }
@@ -90,9 +88,9 @@ struct BCDInGameMenu: View {
         .coordinateSpace(name: BCDFocus.space)
         .accessibilityAddTraits(.isModal)
         .environmentObject(focus)
-        .foregroundStyle(.white)
+        .foregroundStyle(DeckInk.shell)
         .tint(DeckInk.active)
-        .preferredColorScheme(.dark)
+        .deckDarkPresentation()
         .background { if focus.controllerActive { DeckTouchHandoff(focus: focus) } }
         .onAppear {
             if let id = model.initialQuestion, let row = rows.first(where: { $0.id == id && $0.confirm != nil }) {
@@ -129,7 +127,7 @@ struct BCDInGameMenu: View {
                 if !compact {
                     HStack(spacing: 7) {
                         if topLevel {
-                            Circle().fill(DeckInk.green).frame(width: 7, height: 7)
+                            Circle().fill(DeckInk.success).frame(width: 7, height: 7)
                             Text(status)
                         } else { Text(verbatim: source.title) }
                     }
@@ -307,15 +305,15 @@ struct BCDInGameMenu: View {
     private func tile(_ key: String) -> some View {
         let selected = focus.controllerActive && focus.focused == key
         return RoundedRectangle(cornerRadius: 11, style: .continuous)
-            .fill(selected ? DeckInk.blue.opacity(0.4) : Color.white.opacity(0.063))
+            .fill(selected ? DeckInk.active.opacity(0.12) : DeckInk.shell.opacity(0.063))
     }
 
     private func titles(_ item: BCDMenuRow, danger: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(item.title).font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(danger ? Self.danger : .white)
+                .foregroundStyle(item.isPrimary ? DeckInk.onAccent : danger ? DeckInk.danger : DeckInk.shell)
             if let detail = item.detail, !detail.isEmpty {
-                Text(detail).font(.system(size: 13)).foregroundStyle(DeckInk.muted)
+                Text(detail).font(.system(size: 13)).foregroundStyle(item.isPrimary ? DeckInk.onAccent : DeckInk.muted)
             }
         }
         .multilineTextAlignment(.leading)
@@ -334,7 +332,7 @@ struct BCDInGameMenu: View {
                         .accessibilityHidden(true)
                 } else if let symbol = item.symbol ?? item.defaultIcon {
                     Image(systemName: symbol).font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(destructive ? Self.danger : primary ? .white : DeckInk.active)
+                        .foregroundStyle(primary ? DeckInk.onAccent : destructive ? DeckInk.danger : DeckInk.active)
                         .frame(width: 24).accessibilityHidden(true)
                 }
                 titles(item, danger: destructive)
@@ -346,8 +344,7 @@ struct BCDInGameMenu: View {
             .background {
                 if primary {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(LinearGradient(colors: [DeckInk.blue, Color(red: 0.03, green: 0.36, blue: 0.67)],
-                                             startPoint: .leading, endPoint: .trailing))
+                        .fill(DeckInk.action)
                 } else { tile(key) }
             }
             .contentShape(Rectangle())
@@ -377,8 +374,8 @@ struct BCDInGameMenu: View {
         case .toggle(let on):
             DeckGameSwitch(on: on)
         case .share: Image(systemName: "square.and.arrow.up").foregroundStyle(DeckInk.muted)
-        case .action(let primary, _):
-            if primary { Image(systemName: "arrow.right").font(.headline) }
+        case .action:
+            if item.isPrimary { Image(systemName: "arrow.right").font(.headline).foregroundStyle(DeckInk.onAccent) }
             else if item.confirm != nil { chevron }
         default: EmptyView()
         }
@@ -402,7 +399,8 @@ struct BCDInGameMenu: View {
                             Text(option.title).font(.system(size: 14, weight: .medium)).lineLimit(2)
                         }
                         .padding(.horizontal, 12).frame(minHeight: 44)
-                        .background(on ? DeckInk.blue : DeckInk.inset, in: RoundedRectangle(cornerRadius: 9))
+                        .foregroundStyle(on ? DeckInk.onAccent : DeckInk.shell)
+                        .background(on ? DeckInk.active : DeckInk.inset, in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(DeckPress())
@@ -432,7 +430,8 @@ struct BCDInGameMenu: View {
                 Button { reply(item, answer.id) } label: {
                     Text(answer.title).font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(answer.destructive ? Color(red: 0.63, green: 0.18, blue: 0.2) : DeckInk.blue,
+                        .foregroundStyle(answer.destructive ? DeckInk.shell : DeckInk.onAccent)
+                        .background(answer.destructive ? DeckInk.destructiveFill : DeckInk.active,
                                     in: RoundedRectangle(cornerRadius: 11))
                 }.buttonStyle(DeckPress())
                 .bcdFocusable(key, cornerRadius: 11) { reply(item, answer.id) }
@@ -689,7 +688,7 @@ private extension BCDInGameMenu {
         HStack(spacing: 6) {
             Text(verbatim: key).font(.system(size: 12, weight: .bold)).foregroundStyle(DeckInk.base)
                 .padding(.horizontal, key.count == 1 ? 3 : 8)
-                .frame(minWidth: 21, minHeight: 21).background(Color.white, in: Capsule())
+                .frame(minWidth: 21, minHeight: 21).background(DeckInk.shell, in: Capsule())
             Text(verbatim: text).lineLimit(1).minimumScaleFactor(0.8)
         }
     }
@@ -697,7 +696,7 @@ private extension BCDInGameMenu {
 
 private extension BCDMenuRow {
     var isPrimary: Bool {
-        if case .action(let primary, _) = kind { return primary }
+        if case .action(let primary, let danger) = kind { return primary && !danger }
         return false
     }
     var isDanger: Bool {
@@ -710,7 +709,7 @@ private extension BCDMenuRow {
     }
     var defaultIcon: String? {
         switch kind {
-        case .action(let primary, _): return primary ? "play.fill" : nil
+        case .action: return isPrimary ? "play.fill" : nil
         case .share: return "doc.text"
         default: return nil
         }
@@ -724,10 +723,10 @@ private extension BCDMenuRow {
 struct DeckGameSwitch: View {
     let on: Bool
     var body: some View {
-        Capsule().fill(on ? DeckInk.blue : DeckInk.dim.opacity(0.5))
+        Capsule().fill(on ? DeckInk.active : DeckInk.dim.opacity(0.5))
             .frame(width: 46, height: 26)
             .overlay(alignment: on ? .trailing : .leading) {
-                Circle().fill(.white).frame(width: 20, height: 20).padding(3)
+                Circle().fill(on ? DeckInk.onAccent : DeckInk.shell).frame(width: 20, height: 20).padding(3)
             }
             .accessibilityHidden(true)
     }

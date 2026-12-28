@@ -13,13 +13,9 @@ struct DeckFocusReveal: View {
     let animate: Bool
     var body: some View { Color.clear }
 }
-enum DeckInk {
-    static let active=Color.orange, green=Color.green, muted=Color.gray
-    static let quick=Animation.linear(duration:0.01), spring=Animation.linear(duration:0.01)
-}
 struct DeckMetrics {
     let margin:CGFloat=12,bar:CGFloat=34,headerHeight:CGFloat=38,width:CGFloat=940,height:CGFloat=860,gap:CGFloat=6
-    let upright=false,compact=true,stackActions=false
+    let upright=false,compact=true,stackActions=false,accessibility=false
 }
 struct Game: Identifiable { let id: String }
 @MainActor @Observable final class DeckItem: Identifiable {

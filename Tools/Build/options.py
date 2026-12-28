@@ -187,8 +187,8 @@ def integrate(read,files,replace,section,pairs):
                         Image(systemName:"character.bubble")
                             .font(.system(size:20,weight:.medium))
                             .frame(width:46,height:46)
-                            .foregroundStyle(technicalNotes ? BCDStyle.surface : BCDStyle.textSoft)
-                            .background(technicalNotes ? Color.white : BCDStyle.surface,in:Circle())
+                            .foregroundStyle(technicalNotes ? BCDStyle.onAccent : BCDStyle.textSoft)
+                            .background(technicalNotes ? BCDStyle.violet : BCDStyle.surface,in:Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("选项说明")

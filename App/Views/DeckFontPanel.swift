@@ -35,10 +35,11 @@ struct DeckFontPanel: View {
                     ProgressView(deckText("正在检查字体", "Checking fonts…"))
                 } else if let result {
                     Label(result, systemImage: failed ? "exclamationmark.triangle" : "checkmark.circle")
-                        .foregroundStyle(failed ? Color.orange : Color.green)
+                        .foregroundStyle(failed ? DeckInk.danger : DeckInk.success)
                 }
             }
             .disabled(working)
+            .deckToolList()
             .navigationTitle(deckText("Windows 字体", "Windows Fonts"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -52,6 +53,8 @@ struct DeckFontPanel: View {
             }
         }
         .interactiveDismissDisabled(working)
+        .tint(DeckInk.active)
+        .deckDarkPresentation()
     }
 
     private func run(_ url: URL? = nil) {

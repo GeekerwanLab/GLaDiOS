@@ -26,7 +26,7 @@ struct DeckMenuSheet<Content:View>: View {
                         .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
                         .padding(.horizontal,14).padding(.vertical,type.isAccessibilitySize ? 6 : 0)
                         .frame(minWidth:44,minHeight:44)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(DeckInk.shell)
                         .background(DeckInk.inset,in:Capsule())
                         .contentShape(Rectangle())
                 }.buttonStyle(DeckPress()).accessibilityIdentifier(prefix+"done")
@@ -41,7 +41,9 @@ struct DeckMenuSheet<Content:View>: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .background(DeckInk.base.ignoresSafeArea())
-        .preferredColorScheme(.dark)
+        .deckDarkPresentation()
+        .foregroundStyle(DeckInk.shell)
+        .tint(DeckInk.active)
         .modifier(DeckSheetKeys(prefix:prefix,initial:initial,order:order,done:done))
     }
 }
@@ -127,7 +129,7 @@ struct DeckSheetGroup<Content:View>: View {
             configuration.label
                 .fixedSize(horizontal:false,vertical:true)
                 .frame(maxWidth:.infinity,minHeight:46,alignment:.leading)
-                .foregroundStyle(configuration.role == .destructive ? Color(red:1,green:0.58,blue:0.55) : Color.primary)
+                .foregroundStyle(configuration.role == .destructive ? DeckInk.danger : DeckInk.shell)
                 .opacity(enabled ? 1 : 0.48)
                 .contentShape(Rectangle())
                 .background(.white.opacity(configuration.isPressed ? 0.13 : 0),in:RoundedRectangle(cornerRadius:10))
@@ -191,9 +193,9 @@ struct BCDGameQuestionView: View {
 
     private var explanation:some View {
         VStack(alignment:.leading,spacing:12) {
-            Text(question.title).font(.title3.bold()).foregroundStyle(.white)
+            Text(question.title).font(.title3.bold()).foregroundStyle(DeckInk.shell)
                 .accessibilityAddTraits(.isHeader)
-            Text(question.message).font(.body).foregroundStyle(.white.opacity(0.88))
+            Text(question.message).font(.body).foregroundStyle(DeckInk.shell.opacity(0.88))
         }
         .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
     }
@@ -213,9 +215,9 @@ struct BCDGameQuestionView: View {
         let primary:Bool
         func makeBody(configuration:Configuration) -> some View {
             let fill=primary ? DeckInk.active : configuration.role == .destructive
-                ? Color(red:0.72,green:0.13,blue:0.18) : Color.white.opacity(0.1)
+                ? DeckInk.destructiveFill : DeckInk.shell.opacity(0.1)
             configuration.label.font(.headline).multilineTextAlignment(.center)
-                .foregroundStyle(primary ? DeckInk.base : .white)
+                .foregroundStyle(primary ? DeckInk.onAccent : DeckInk.shell)
                 .padding(.horizontal,10).padding(.vertical,8)
                 .frame(maxWidth:.infinity,minHeight:50)
                 .background(fill,in:RoundedRectangle(cornerRadius:16))

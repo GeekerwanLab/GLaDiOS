@@ -23,6 +23,7 @@ struct DeckLibrary: View {
     @State private var renaming:DeckCollections.Folder?
     @State private var scopePosition=ScrollPosition(idType:String.self)
     @State private var previousLastFolder:String?
+    @ScaledMetric(relativeTo: .caption) private var captionHeight: CGFloat = 60
     @AppStorage("ideck.library.list") private var list = false
     @AppStorage("ideck.library.sparse") private var roomy = false
     // The keyboard can briefly leave less than 500 pt of height on a tablet.
@@ -33,8 +34,11 @@ struct DeckLibrary: View {
         guard !list && !largeRows else {return 1}
         let preferred=max(2,m.columns-(roomy ? 1 : 0))
         guard m.compact && !m.accessibility else { return preferred }
-        let height=max(75,(m.height-m.bar-52-38-60)/1.5)
-        let fitting=Int(ceil((m.width-2*m.margin+m.gap)/(height+m.gap)))
+        // Leave room for the title and two lines of metadata above the
+        // controller hints. The first row also needs its top and focus inset.
+        let coverHeight = m.height - m.bar - 52 - 38 - captionHeight - 16
+        let coverWidth = max(75, coverHeight / 1.5)
+        let fitting = Int(ceil((m.width - 2 * m.margin + m.gap) / (coverWidth + m.gap)))
         return min(9,max(preferred,fitting))
     }
     private var visible: [DeckItem] { hub.results }
@@ -201,7 +205,9 @@ struct DeckLibrary: View {
             if nav.search {
                 HStack(spacing:9) {
                     Image(systemName:"magnifyingglass").foregroundStyle(DeckInk.muted).accessibilityHidden(true)
-                    TextField(m.accessibility ? deckText("搜索游戏", "Search games") : deckText("搜索中文名、原名或 App ID", "Search by name or App ID"),text:$catalog.query.text)
+                    let prompt = m.accessibility ? deckText("搜索游戏", "Search games")
+                        : deckText("搜索中文名、原名或 App ID", "Search by name or App ID")
+                    TextField(prompt, text: $catalog.query.text, prompt: Text(verbatim: prompt).foregroundColor(DeckInk.muted))
                         .frame(minHeight:44)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().focused($typing)
                         .submitLabel(.search)
@@ -249,7 +255,7 @@ struct DeckLibrary: View {
             }
             .padding(.horizontal,m.narrow || m.compact ? 0 : 13)
             .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
-            .foregroundStyle(hub.query.hasFilters ? DeckInk.active : Color.white)
+            .foregroundStyle(hub.query.hasFilters ? DeckInk.active : DeckInk.shell)
             .background(.white.opacity(hub.query.hasFilters ? 0.15 : 0.065),in:Capsule())
             .overlay(alignment:.topTrailing) {
                 if hub.query.hasFilters { Circle().fill(DeckInk.active).frame(width:9,height:9).padding(2) }
@@ -358,19 +364,25 @@ struct DeckLibrary: View {
         .onChange(of:hub.query.scopeKey) { _,key in
             scopePosition.scrollTo(id:key,anchor:.center)
         }
-        .onChange(of:focus.focused){ _,id in
-            guard let id,id.hasPrefix("library.scope."),focus.controllerActive else {return}
-            withAnimation(reduce ? nil : DeckInk.quick) {scopePosition.scrollTo(id:id,anchor:.center)}
+        .onChange(of:focus.focused, initial:true) { _,id in
+            guard let id, id.hasPrefix("library.scope."), focus.controllerActive else { return }
+            // During a quick repeat a previous centering animation can still
+            // be running. Anchor the ends to the rail, including their inset.
+            let controls = focus.visibleControls("library.scope.")
+            if id == controls.first {
+                scopePosition.scrollTo(edge: .leading)
+            } else if id == controls.last {
+                scopePosition.scrollTo(edge: .trailing)
+            } else {
+                withAnimation(reduce ? nil : .easeOut(duration: 0.14)) {
+                    scopePosition.scrollTo(id: id, anchor: .center)
+                }
+            }
         }
     }
     private func chip(_ title:String, selected:Bool,id:String,action:@escaping ()->Void) -> some View {
         Button(action:action) {
-            Text(verbatim:title).font(.subheadline.weight(selected ? .bold : .medium)).lineLimit(1)
-                .foregroundStyle(selected ? DeckInk.base : Color.white.opacity(0.86))
-                .padding(.horizontal,m.compact ? 11 : 15)
-                .padding(.vertical,m.accessibility ? 5 : 0).frame(minHeight:36)
-                .background(selected ? Color.white : .white.opacity(0.084),in:Capsule())
-                .frame(minHeight:44).contentShape(Rectangle())
+            DeckFilterLabel(title: title, selected: selected, inset: m.compact ? 11 : 15)
         }.buttonStyle(DeckPress()).bcdFocusable("library.scope."+id,cornerRadius:19,action:action)
         .id("library.scope."+id)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
@@ -397,7 +409,7 @@ struct DeckLibrary: View {
                     let activate=gameAction(id)
                     Button(action:activate) {
                         Label(deckText("\(item.game.title) 的本地存档和 Steam 云存档不同，点此检查", "Local and Steam Cloud saves for \(item.game.title) differ. Tap to review."),systemImage:"exclamationmark.icloud")
-                            .foregroundStyle(.orange).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
+                            .foregroundStyle(DeckInk.warning).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
                     }.bcdFocusable("library.conflict."+id,action:activate)
                 }
             }

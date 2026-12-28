@@ -38,9 +38,9 @@ private struct DeckToolButton: View {
                     Text(verbatim: name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 }
             }
-            .foregroundStyle(selected && !primary ? DeckInk.active : Color.white)
+            .foregroundStyle(primary ? DeckInk.onAccent : selected ? DeckInk.active : DeckInk.shell)
             .frame(width: width, height: DeckPlayLayout.button)
-            .background(primary ? DeckInk.blue : selected ? DeckInk.active.opacity(0.18) : .clear,
+            .background(primary ? DeckInk.active : selected ? DeckInk.active.opacity(0.14) : .clear,
                         in: RoundedRectangle(cornerRadius: 15, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -164,7 +164,7 @@ struct DeckPlayBar: View {
                         .font(.system(size: tool == .fold ? 13 : 16, weight: .semibold))
                 }
             }
-            .foregroundStyle(tool == .help && highlightHelp ? Color.orange : Color.white)
+            .foregroundStyle(tool == .help && highlightHelp ? DeckInk.active : DeckInk.shell)
             .shadow(color: .black.opacity(0.98), radius: 1.3, y: 0.5)
             .frame(width: DeckPlayLayout.button, height: DeckPlayLayout.button)
             .contentShape(Rectangle())

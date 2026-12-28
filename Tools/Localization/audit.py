@@ -133,7 +133,7 @@ def check(files, get, daily):
                    "登录页面并非由 GLaDiOS 打开","连接 Steam 商店超时","与 Steam 商店的连接中断",
                    "使用 OpenGL 的游戏","若使用 OpenGL 的游戏","Lossless Scaling 帧生成",
                    "2026 年 1 月版通过了较长时间","2026 年 9 月版适合需要新版","2026 年 11 月版提供额外的",
-                   "通过「文件」导入或分享 GLaDiOS 配色方案","将切换到经典紫","配置已购买的 Lossless Scaling",
+                   "通过「文件」导入或分享 GLaDiOS 配色方案","将恢复 GLaDiOS 默认配色","配置已购买的 Lossless Scaling",
                    "推荐先试 MetalFX 2×。","Lossless Scaling · 需单独购买",
                    "查看已打开的窗口并切换到前台","暂未找到适用的修复","导入原版 ZIP",
                    "手动修改配置后会暂停自动同步","无法确认当前分辨率，已保留配置",

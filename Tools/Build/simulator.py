@@ -36,6 +36,17 @@ sources += sorted(sample.glob("*.swift"))
 sources += [app/'ConfigCatalog.swift',app/'ConfigCatalog.generated.swift',app/'GuestDisplay.swift']
 previewSettings=sample/'BCDSettingsPreviewData.swift'
 for source_name,old,new in (
+    ('BCDPreviewData', '"From DESKTOP-PC on this network · 790 MB so far"',
+     'deckText("来自局域网内的 DESKTOP-PC · 已传输 790 MB", "From DESKTOP-PC on this network · 790 MB so far")'),
+    ('BCDPreviewSession', '''"Steam couldn't start the game (error 8). Look in the diagnostic log for why."''',
+     '''deckText("Steam 未能启动游戏（错误 8）。请查看诊断日志了解原因。", "Steam couldn't start the game (error 8). Look in the diagnostic log for why.")'''),
+    ('BCDPreviewSession', '"Installing the Visual C++ runtime (2 of 3)…"',
+     'deckText("正在安装 Visual C++ 运行库（第 2 项，共 3 项）…", "Installing the Visual C++ runtime (2 of 3)…")'),
+    ('BCDPreviewSession', '"These run once for this game. The next start skips them."',
+     'deckText("此游戏只需安装一次，下次启动时会跳过。", "These run once for this game. The next start skips them.")'),
+    ('BCDPreviewSession', '        return store.games.first { $0.id == "367520" }',
+     '''        if let demo = store.games.first(where: { $0.id == "steam.9100001" }) { return demo }
+        return store.games.first { $0.id == "367520" }'''),
     # In a portrait phone preview there may be no rotation after launch.
     # Mount the session layer with the requested menu already populated.
     ('BCDPreviewSession','    @StateObject private var hud = BCDSessionHUDModel()',
@@ -140,6 +151,16 @@ for source_name,old,new in (
     assert original.count(old)==1, (source_name,old[:50])
     sources[i]=obj/(source_name+'.swift')
     write(sources[i],original.replace(old,new).encode())
+# Reuse the exact bilingual JIT wait and recovery messages in the offline
+# session. The live helper itself is not linked into the preview.
+session = next(f for f in sources if f.stem == 'BCDPreviewSession')
+text = session.read_text()
+live = (app/'StikJITHelper.swift').read_text()
+start = live.index('    static var waitWords:')
+words = live[start:live.index('\n\n', live.index('    static var stalledWords:', start))]
+words = words.replace('var waitWords:', 'var poolWaitWords:').replace('var stalledWords:', 'var poolStalledWords:')
+end = text.index('\n    ///', text.index('    static let poolStalledWords ='))
+write(session, (text[:text.index('    static let poolWaitWords =')] + words + text[end:]).encode())
 # Exercise the same display picker as on device, including its physical panel.
 i = next(i for i,f in enumerate(sources) if f.stem == 'BCDGamePageSample')
 data = sources[i].read_text()

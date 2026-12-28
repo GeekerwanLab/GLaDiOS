@@ -130,11 +130,16 @@ struct DeckFilePanel: View {
         .onChange(of: files.path) { _,_ in copied = nil }
         .tint(DeckInk.active)
         .labelStyle(.titleAndIcon)
-        .preferredColorScheme(.dark)
+        .deckDarkPresentation()
     }
 
     private func binding<T>(_ optional: Binding<T?>) -> Binding<Bool> {
         Binding(get: { optional.wrappedValue != nil }, set: { if !$0 { optional.wrappedValue = nil } })
+    }
+
+    private var rowInsets: EdgeInsets {
+        let space: CGFloat = typeSize.isAccessibilitySize ? 9 : 4
+        return EdgeInsets(top: space, leading: 16, bottom: space, trailing: 16)
     }
 
     private var content: some View {
@@ -149,13 +154,13 @@ struct DeckFilePanel: View {
                     }
                 } else { path }
                 if let issue = files.problem {
-                    Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(DeckInk.warning)
                     Button(deckText("重新打开游戏目录", "Reopen Game Folder")) { files.load() }
                 } else if files.history?.discarding == true {
                     Label(deckText("上次清理备份时中断，当前游戏文件未改动。", "Backup cleanup was interrupted. Current game files are unchanged."), systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(DeckInk.warning)
                 } else if files.history?.interrupted == true {
-                    Label(deckText("上次操作未完成，请先恢复原件。", "The last operation didn’t finish. Restore the originals first."), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Label(deckText("上次操作未完成，请先恢复原件。", "The last operation didn’t finish. Restore the originals first."), systemImage: "exclamationmark.triangle").foregroundStyle(DeckInk.warning)
                 } else if !compact {
                     actions.disabled(!files.writable)
                 }
@@ -167,7 +172,7 @@ struct DeckFilePanel: View {
                             Label(plan.discarding ? deckText("继续清理备份", "Resume Backup Cleanup") : plan.interrupted ? deckText("恢复中断的操作", "Recover Interrupted Operation") : deckText("撤销「\(plan.record.displayTitle)」", "Undo “\(plan.record.displayTitle)”"),
                                   systemImage: plan.discarding ? "trash" : "arrow.uturn.backward.circle")
                             Spacer()
-                            Text(deckText("\(plan.count) 项", "Options: \(plan.count)")).foregroundStyle(.secondary)
+                            Text(deckText("\(plan.count) 项", "Changes: \(plan.count)")).foregroundStyle(.secondary)
                         }.font(.subheadline)
                     }.disabled(files.busy)
                 }
@@ -175,6 +180,8 @@ struct DeckFilePanel: View {
                     Label(note, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            .listRowInsets(rowInsets)
+            .listRowBackground(DeckInk.panel)
             if files.writable {
                 if !inbox.items.isEmpty { shared }
                 if files.filter.snapshot.hasPatch {
@@ -192,6 +199,8 @@ struct DeckFilePanel: View {
             if files.problem == nil { listing }
         }
         .listStyle(.plain)
+        .listSectionSpacing(.compact)
+        .deckToolList()
         .scrollDismissesKeyboard(.immediately)
         // List can replace a pinned header when the results change. Keep the
         // editor mounted on the list and let the header supply only its position.
@@ -221,10 +230,15 @@ struct DeckFilePanel: View {
 
     private var path: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text(verbatim: files.game.title).font(.headline).lineLimit(2)
-                Spacer()
-                if let free = files.free { Text(deckText("可用 \(DeckFileModel.size(free))", "\(DeckFileModel.size(free)) available")).font(.caption).foregroundStyle(.secondary) }
+            let stacked = typeSize.isAccessibilitySize
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+            layout {
+                Text(verbatim: files.game.title).font(.headline).lineLimit(stacked ? nil : 2)
+                if !stacked { Spacer() }
+                if let free = files.free {
+                    Text(deckText("可用 \(DeckFileModel.size(free))", "\(DeckFileModel.size(free)) available"))
+                        .font(.caption).foregroundStyle(DeckInk.muted)
+                }
             }
             if files.root != nil {
                 Button {
@@ -237,6 +251,9 @@ struct DeckFilePanel: View {
                         Spacer()
                         Image(systemName: copied == files.windows ? "checkmark" : "doc.on.doc")
                     }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .foregroundStyle(DeckInk.active)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(deckText("复制 Windows 路径", "Copy Windows Path"))
@@ -256,14 +273,26 @@ struct DeckFilePanel: View {
         .labelStyle(.titleAndIcon)
         .buttonStyle(.borderless)
         .font(.subheadline.weight(.medium))
-        .frame(minHeight: 40)
+        .frame(minHeight: 44)
     }
 
     @ViewBuilder private var shortcuts: some View {
-        Button { pick(false) } label: { HStack(spacing: 5) { Image(systemName: "square.and.arrow.down"); Text(deckText("导入文件", "Import Files")) } }
+        shortcut(deckText("导入文件", "Import Files"), icon: "square.and.arrow.down") { pick(false) }
             .accessibilityIdentifier("game.files.import")
-        Button { pick(true) } label: { HStack(spacing: 5) { Image(systemName: "folder.badge.plus"); Text(deckText("导入文件夹", "Import Folder")) } }
-        Button { newFolder() } label: { HStack(spacing: 5) { Image(systemName: "plus"); Text(deckText("新建", "New")) } }.accessibilityLabel(deckText("新建文件夹", "New Folder"))
+        shortcut(deckText("导入文件夹", "Import Folder"), icon: "folder.badge.plus") { pick(true) }
+        shortcut(deckText("新建", "New"), icon: "plus") { newFolder() }
+            .accessibilityLabel(deckText("新建文件夹", "New Folder"))
+    }
+
+    private func shortcut(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).foregroundStyle(DeckInk.active)
+                Text(verbatim: title)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
     }
 
     private var sortMenu: some View {
@@ -340,14 +369,15 @@ struct DeckFilePanel: View {
                     .disabled(files.busy)
             }
             if items.isEmpty && !files.busy {
-                Text(deckText("此文件夹为空", "This folder is empty")).foregroundStyle(.secondary)
+                Label(deckText("此文件夹为空", "This folder is empty"), systemImage: "folder")
+                    .foregroundStyle(DeckInk.muted)
             } else if filter.requestID != nil {
                 ProgressView(filter.query.isEmpty ? deckText("正在排序", "Sorting…") : deckText("正在筛选", "Filtering…"))
             } else if !items.isEmpty && filter.rows.isEmpty {
-                Text(deckText("没有匹配项", "No Matches")).foregroundStyle(.secondary)
+                Text(deckText("没有匹配项", "No Matches")).foregroundStyle(DeckInk.muted)
             } else {
                 ForEach(filter.rows) { item in
-                    row(item)
+                    row(item).listRowInsets(rowInsets)
                 }
             }
         } header: {
@@ -362,7 +392,10 @@ struct DeckFilePanel: View {
                 Text(deckText("右上角可从链接下载文件或修复字体。点 EXE 可选择运行一次，长按文件或点右侧菜单查看更多操作。",
                         "Use the top-right menu to download a file or repair fonts. Tap an EXE to run it once. Press and hold a file or tap its menu for more actions."))
             }
+            .font(.footnote)
+            .foregroundStyle(DeckInk.muted)
         }
+        .listRowBackground(DeckInk.base)
     }
 
     private struct FilterBounds: PreferenceKey {
@@ -377,7 +410,8 @@ struct DeckFilePanel: View {
 
         var body: some View {
             HStack {
-                TextField(deckText("筛选当前目录", "Filter this folder"), text: $filter.query)
+                let label = deckText("筛选当前目录", "Filter this folder")
+                TextField(label, text: $filter.query, prompt: Text(verbatim: label).foregroundStyle(DeckInk.dim))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .multilineTextAlignment(.trailing).textCase(nil)
                 if !filter.query.isEmpty {
@@ -410,18 +444,18 @@ struct DeckFilePanel: View {
                             if files.filter.order == .newest {
                                 let date = Date(timeIntervalSince1970: TimeInterval(item.stamp.seconds))
                                 Text(verbatim: DeckDateLabels.interface().tune(date, seconds: true))
-                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                    .font(.caption.monospacedDigit()).foregroundStyle(DeckInk.muted)
                             }
-                            Text(detail(item)).font(.caption).foregroundStyle(.secondary)
+                            Text(detail(item)).font(.caption).foregroundStyle(DeckInk.muted)
                         }
                     }
                     Spacer(minLength: 0)
-                    if item.folder { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
-                }.frame(minHeight: 42).contentShape(Rectangle())
+                    if item.folder { Image(systemName: "chevron.right").font(.caption).foregroundStyle(DeckInk.muted) }
+                }.frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             Menu { operations(item) } label: {
-                Image(systemName: "ellipsis.circle").frame(width: 40, height: 44)
+                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
             }
             .buttonStyle(.borderless).accessibilityLabel(deckText("\(item.name) 的操作", "Actions for \(item.name)"))
         }
@@ -549,6 +583,7 @@ private struct DeckFileHistory: View {
                     }
                 }
             }
+            .deckToolList()
             .navigationTitle(deckText("上次更改与备份", "Last Changes & Backup")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(deckText("返回", "Back")) { dismiss() } } }
             .alert(deckText("永久清理这次备份？", "Permanently delete this backup?"), isPresented: $confirming) {
@@ -580,10 +615,11 @@ private struct DeckNamePanel: View {
                 TextField(deckText("名称", "Name"), text: $name).textInputAutocapitalization(.never)
                     .autocorrectionDisabled().focused($focused)
                 if !name.isEmpty, (try? DeckFilePath.component(name)) == nil {
-                    Text(DeckFileError.path.localizedDescription).foregroundStyle(.orange)
+                    Text(DeckFileError.path.localizedDescription).foregroundStyle(DeckInk.danger)
                 }
             }
             .onAppear { name = initial; focused = true }
+            .deckToolList()
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(deckText("取消", "Cancel")) { dismiss() } }
@@ -606,12 +642,13 @@ private struct DeckOverwritePanel: View {
                 Section {
                     Text(deckText("下列 \(plan.conflicts.count) 个同名文件将被替换，原件会先保存在本游戏的备份中。",
                             "Files with matching names will be replaced (\(plan.conflicts.count)). Originals will be backed up for this game first."))
-                    Text(deckText("请确认列表中没有要保留的存档。", "Check that the list doesn’t include any saves you want to keep.")).foregroundStyle(.orange)
+                    Text(deckText("请确认列表中没有要保留的存档。", "Check that the list doesn’t include any saves you want to keep.")).foregroundStyle(DeckInk.warning)
                 }
                 ForEach(plan.conflicts, id: \.self) { name in
                     Text(verbatim: name).font(.subheadline.monospaced())
                 }
             }
+            .deckToolList()
             .navigationTitle(deckText("确认覆盖", "Confirm Replacement")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(deckText("取消", "Cancel"), action: cancel) }

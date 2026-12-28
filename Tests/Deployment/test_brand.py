@@ -44,10 +44,26 @@ class BrandTests(unittest.TestCase):
         paths = [part for layer in layers for part in geometry((doc / "Assets" / layer["image-name"]).read_bytes())]
         self.assertEqual(sorted(paths), master)
         page = (SKILL / "Windows.html").read_text(encoding="utf-8")
-        self.assertEqual(geometry(re.search(r'<svg [^>]*viewBox="0 0 1024 1024".*?</svg>', page, re.S)[0]), master)
+        logo = re.search(r'<svg [^>]*viewBox="0 0 1024 1024".*?</svg>', page, re.S)[0]
+        self.assertEqual(geometry(logo), master)
+        # Use the SVG coordinate space for the dark tile, even when CSS
+        # renders the whole icon at just 42 pixels on a white page.
+        svg = ET.fromstring(logo)
+        tile = svg.find('{*}rect')
+        self.assertEqual([tile.get('width'), tile.get('height')], svg.get('viewBox').split()[2:])
+        self.assertEqual(tile.get('fill'), 'url(#tile)')
         png = (ROOT / "Docs/gladios.png").read_bytes()
         self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack(">IIBB", png[16:26]), (1024, 1024, 8, 2))
+
+    def test_default_colors_match_the_approved_mark_and_offline_kit(self):
+        svg = (ROOT / "Assets/GLaDiOS.svg").read_text().lower()
+        swift = (ROOT / "Core/DeckPalette.swift").read_text().lower()
+        kit = (SKILL / "Windows.html").read_text().lower()
+        for name in ("eye", "navy", "shell"):
+            rgb = re.search(rf"static let {name}: uint32 = 0x([0-9a-f]{{6}})", swift)[1]
+            self.assertIn("#" + rgb, svg)
+            self.assertIn("#" + rgb, kit.split("</style>")[0])
 
     def test_legacy_display_values_not_identifiers(self):
         self.assertEqual(branding.brand("退出 iDeck，打开 BCD"), "退出 GLaDiOS，打开 GLaDiOS")

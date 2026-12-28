@@ -108,7 +108,7 @@ struct DeckDownloadPanel: View {
                         TextField(deckText("保存名称", "Save As"), text: $download.filename, axis: .vertical)
                             .autocorrectionDisabled().textInputAutocapitalization(.never)
                         if (try? DeckFilePath.component(download.filename)) == nil {
-                            Text(DeckFileError.path.localizedDescription).foregroundStyle(.orange)
+                            Text(DeckFileError.path.localizedDescription).foregroundStyle(DeckInk.danger)
                         }
                         LabeledContent(deckText("文件大小", "File Size"), value: DeckFileModel.size(file.size))
                         Text("SHA-256").font(.caption).foregroundStyle(.secondary)
@@ -146,7 +146,7 @@ struct DeckDownloadPanel: View {
                         if download.busy {
                             status
                         } else {
-                            if let message = download.message { Text(message).foregroundStyle(.orange) }
+                            if let message = download.message { Text(message).foregroundStyle(DeckInk.warning) }
                             if download.canResume { Button(deckText("继续下载", "Resume")) { begin(true) } }
                             Button(download.state == .idle ? deckText("下载", "Download") : deckText("重新下载", "Download Again")) { begin(false) }
                                 .accessibilityIdentifier("files.download.start")
@@ -161,6 +161,7 @@ struct DeckDownloadPanel: View {
                     Button(download.busy ? deckText("取消下载", "Cancel Download") : deckText("丢弃本次下载", "Discard Download"), role: .destructive) { discard = true }
                 }
             }
+            .deckToolList()
             .navigationTitle(deckText("下载文件", "Download File")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(deckText("返回", "Back")) { dismiss() } } }
             .alert(deckText("使用未加密的 HTTP？", "Use unencrypted HTTP?"), isPresented: $insecure) {

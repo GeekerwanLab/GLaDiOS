@@ -278,8 +278,8 @@ def integrate(read, files, replace, section):
     replace(layouts, '                BCDTouchPanelButton(title: "Edit controls", symbol: "slider.horizontal.3", prominent: true) { edit() }\n                    .bcdTouchFocus(focusPrefix, "edit", radius: 21) { edit() }',
             '''                Button(action: edit) {
                     Label("编辑虚拟手柄", systemImage: "slider.horizontal.3").font(.headline)
-                        .foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 46)
-                        .background(DeckInk.blue, in: RoundedRectangle(cornerRadius: 11))
+                        .foregroundStyle(DeckInk.onAccent).frame(maxWidth: .infinity, minHeight: 46)
+                        .background(DeckInk.active, in: RoundedRectangle(cornerRadius: 11))
                 }
                 .buttonStyle(DeckPress())
                 .bcdTouchFocus(focusPrefix, "edit", radius: 11, action: edit)''')

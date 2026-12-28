@@ -105,6 +105,11 @@ import Foundation
         ]
         others.removeAll { item in featured.contains { $0.id==item.id } }
         var shown=featured+others
+        // Show the same original, offline artwork in the library and at launch.
+        // Only the simulator reads the optional PreviewArt/9100001 directory.
+        if UserDefaults.standard.bool(forKey: "DeckBrandSample") {
+            shown.insert(steam("9100001", "远星回响", "Distant Echoes", 125, 370), at: 0)
+        }
         if UserDefaults.standard.bool(forKey:"DeckMacStores") {
             shown.append(BCDGame(id:"gog.901",title:deckText("星际探险", "Star Explorer"),searchAliases:["星际探险", "Star Explorer"],store:.gog,state:.notInstalled,hasMacVersion:true))
             shown.append(BCDGame(id:"epic.Forest",title:deckText("森林漫游", "Forest Walk"),searchAliases:["森林漫游", "Forest Walk"],store:.epic,state:.notInstalled,hasMacVersion:true))
@@ -114,6 +119,14 @@ import Foundation
             for i in shown.indices {
                 shown[i].coverArt=[]
                 if i%3 != 0 { shown[i].headerArt=[] }
+            }
+        }
+        if UserDefaults.standard.bool(forKey: "DeckNoArtwork") {
+            for i in shown.indices {
+                shown[i].coverArt = []
+                shown[i].headerArt = []
+                shown[i].heroArt = []
+                shown[i].logoArt = []
             }
         }
         if UserDefaults.standard.bool(forKey:"DeckLongName") {

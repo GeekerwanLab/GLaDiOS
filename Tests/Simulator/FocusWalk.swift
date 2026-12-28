@@ -12,6 +12,7 @@ import SwiftUI
         var active:Bool
         var editing:Bool
         var playBar:Bool
+        var filesOpen:Bool
         var favorites:Int
         var language:String
         var preference:String
@@ -55,7 +56,8 @@ import SwiftUI
                     log.shellWidth=Int((window.bounds.width-insets.left-insets.right).rounded())
                 }
                 log.steps.append(.init(cpuWrites:cpuWrites,key:key,id:now,active:focus.controllerActive,editing:focus.deckAdjusting != nil,
-                    playBar:DeckPlayVisibility.global,favorites:store.deck.collections.favorites.count,
+                    playBar:DeckPlayVisibility.global,filesOpen:DeckFileInbox.shared.open,
+                    favorites:store.deck.collections.favorites.count,
                     language:DeckLanguage.current.rawValue,preference:DeckLanguage.preference.rawValue,prompt:DeckJITNetwork.shared.quickPrompt.title,
                     frame:rect(focus.frame(of:now)),hints:focus.hints.map(\.title),tuning:DeckTunePreview.snapshot))
                 try? JSONEncoder().encode(log).write(to:file,options:.atomic)

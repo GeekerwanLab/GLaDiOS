@@ -57,11 +57,11 @@ struct DeckToolPanel: View {
                     if bits == 32, !EntitlementStatus.check().extendedVA && !EntitlementStatus.check().increasedMemory {
                         Label(deckText("此签名的虚拟地址空间有限，32 位程序可能无法启动。可尝试直接解压或应用差分补丁。",
                                 "This signature limits virtual address space. 32-bit programs may fail to start. Try extracting files directly or applying a delta patch."), systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(DeckInk.warning)
                     }
                     #endif
                     if let problem {
-                        Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(DeckInk.warning)
                     }
                     Button { prepare() } label: {
                         Label(deckText("在当前游戏环境中运行", "Run in This Game’s Environment"), systemImage: "play.fill")
@@ -72,6 +72,7 @@ struct DeckToolPanel: View {
                             "Runs once and keeps the original game entry and launch arguments. After setup, close GLaDiOS in the app switcher and reopen it before playing."))
                 }
             }
+            .deckToolList()
             .navigationTitle(deckText("运行其他 EXE", "Run Another EXE"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(deckText("返回", "Back")) { dismiss() } } }

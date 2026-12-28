@@ -72,7 +72,7 @@ struct DeckTransfers: View {
                         DeckHeading(text:deckText("今天完成", "Completed Today"),count:store.finishedToday.count)
                         ForEach(store.finishedToday) { job in
                             HStack {
-                                Image(systemName:"checkmark.circle.fill").foregroundStyle(DeckInk.green)
+                                Image(systemName:"checkmark.circle.fill").foregroundStyle(DeckInk.success)
                                 Text(verbatim:job.title).lineLimit(1)
                                 Spacer()
                                 Text(verbatim:BCDFormat.bytes(job.bytes)).foregroundStyle(DeckInk.muted)
@@ -198,7 +198,7 @@ private struct DeckTransferRow: View {
                         Text(DeckBandwidth.displayedFraction(done:job.doneBytes,total:job.totalBytes),
                              format:.percent.precision(.fractionLength(1))).monospacedDigit()
                     }
-                    ProgressView(value:job.fraction).tint(job.failed == nil ? DeckInk.active : .orange)
+                    ProgressView(value:job.fraction).tint(job.failed == nil ? DeckInk.active : DeckInk.danger)
                     HStack(spacing:8) {
                         if job.totalBytes > job.doneBytes, job.fraction >= 0.999 {
                             Text(deckText("剩余 \(BCDFormat.bytes(job.totalBytes - job.doneBytes))", "\(BCDFormat.bytes(job.totalBytes - job.doneBytes)) left"))
@@ -210,7 +210,7 @@ private struct DeckTransferRow: View {
                     }.font(.caption).foregroundStyle(DeckInk.muted).lineLimit(1)
                 }
             }
-            if let error=job.failed { Text(verbatim:error).font(.footnote).foregroundStyle(.orange).textSelection(.enabled) }
+            if let error=job.failed { Text(verbatim:error).font(.footnote).foregroundStyle(DeckInk.danger).textSelection(.enabled) }
             HStack(spacing:12) {
                 if let source=job.source,!source.isEmpty {
                     Text(verbatim:source).font(.caption).lineLimit(1).foregroundStyle(DeckInk.muted)

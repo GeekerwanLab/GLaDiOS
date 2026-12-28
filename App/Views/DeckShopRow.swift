@@ -121,9 +121,9 @@ struct DeckShopRow: View {
             if let cut {
                 Text(verbatim:"−\(cut)%")
                     .font(.caption.bold()).monospacedDigit()
-                    .foregroundStyle(Color(red:0.10,green:0.19,blue:0.02))
+                    .foregroundStyle(DeckInk.base)
                     .padding(.horizontal,6).padding(.vertical,3)
-                    .background(DeckInk.green,in:RoundedRectangle(cornerRadius:5))
+                    .background(DeckInk.success,in:RoundedRectangle(cornerRadius:5))
             }
             Text(verbatim:label)
                 .font(format == .feature ? .headline : .subheadline.weight(.medium))

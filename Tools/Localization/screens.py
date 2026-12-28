@@ -43,6 +43,9 @@ phrases=(
     'BCD asks Steam whether','The purchase is checked again', 'January 2026',
     'It stays off until Desktop', 'Remote control', 'Desktop OpenGL',
     'Arcade Ink', 'Arcade Paper', 'BCD Violet', 'Frame generation with your copy',
+    'What GLaDiOS keeps', "GLaDiOS's log", 'This game uses them as they are',
+    'no list for this game exists yet', "GLaDiOS's tested settings for",
+    'This game has no recommended settings yet',
     'Use BCD Violet','Choose a color profile','Check my Steam purchase again',
     'Left stick','Right stick','Triggers','Left shoulder','Right shoulder','8 directions',
     'Move the view left','Move the view right','Show touch controls','Hide touch controls',
@@ -61,12 +64,20 @@ english_terms = {
     "start-memory": ("JIT pool",),
     "end-graphics": ("OpenGL",),
     "vertical-developer": ("Left stick", "Right stick", "Triggers"),
-    "theme": ("Arcade",),
     "cpu-left": ("Done",),
     "cpu-touch": ("Done",),
     "shop-timeout": ("Timed out",),
     "language": ("Language", "System"),
 }
+
+
+def stock_theme_visible(rows, language):
+    titles = {
+        "en": ("Midnight Orange", "Porcelain Orange"),
+        "zh-Hans": ("深蓝橙眼", "瓷白橙眼"),
+    }
+    text = compact(" ".join(rows))
+    return any(compact(title) in text for title in titles[language])
 
 
 def inspect_english(page, rows, settings):
@@ -106,6 +117,8 @@ def inspect(folder):
             settings+=1
         trace = json.loads((folder/(page+".json")).read_text())
         language = (trace.get("steps") or [{}])[-1].get("language", "zh-Hans")
+        if page == "theme" and language in ("zh-Hans", "en") and not stock_theme_visible(rows, language):
+            failures.append((page, "Localized theme title not visible"))
         if language == "en":
             failures.extend(inspect_english(page, rows, is_settings))
             continue
@@ -130,6 +143,7 @@ def inspect(folder):
     words = chinese
     for key,expected in {
             'language': ('语言','跟随系统'),
+            'recommended-filter': ('条配置',),
             'options-confirm':('卸载','取消'),
             'options-paper':('云存档','尚未检'),
             'options-confirm-paper':('卸载黑神话','取消'),
@@ -147,8 +161,6 @@ def inspect(folder):
         text=compact(' '.join(words['vertical-developer']))
         for label in ('左摇杆','右摇杆','扳机'):
             if label not in text:failures.append(('vertical-developer','Missing '+label))
-    if 'theme' in words and not any('街机' in compact(t) for t in words['theme']):
-        failures.append(('theme','Localized theme title not visible'))
     # Switching to a controller keeps the same touch exit available.
     for page in ('cpu-left','cpu-touch'):
         if page in words and not any('完成' in compact(t) for t in words[page]):

@@ -127,6 +127,19 @@ class LanguageResources(unittest.TestCase):
 
 
 class SourceCopyTests(unittest.TestCase):
+    def test_profile_title_is_localized_and_distinct_from_the_layout_name(self):
+        spec = importlib.util.spec_from_file_location("screens", LOCAL / "screens.py")
+        screens = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(screens)
+        for language, examples, mismatches in (
+            ("en", ["Midnight Orange", "PORCELAIN ORANGE"], ["Arcade", "Arcade Ink", "深蓝橙眼"]),
+            ("zh-Hans", ["深蓝橙眼", "瓷白橙眼"], ["街机", "街机纸白", "Midnight Orange"]),
+        ):
+            for title in examples:
+                self.assertTrue(screens.stock_theme_visible(title.split(), language), title)
+            for title in mismatches:
+                self.assertFalse(screens.stock_theme_visible([title], language), title)
+
     def test_screenshot_checks_distinguish_legacy_keys_from_product_names(self):
         spec = importlib.util.spec_from_file_location("screens", LOCAL / "screens.py")
         screens = importlib.util.module_from_spec(spec)

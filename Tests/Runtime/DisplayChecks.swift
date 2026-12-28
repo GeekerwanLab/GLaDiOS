@@ -34,8 +34,56 @@ import Foundation
             from: Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1])))
         let themes = presets + [.edition, .editionDark, .generated(main:.init(red:0.4,green:0.5,blue:0.6))]
         expect(themes.count == 9, "Unexpected preset list")
-        expect(BCDThemeProfile.original.displayName == (zh ? "经典紫" : "Classic Violet"), "Reset theme title")
+        expect(BCDThemeProfile.original.displayName == (zh ? "深蓝橙眼" : "Midnight Orange"), "Reset theme title")
+        expect(BCDThemeProfile.edition.displayName == (zh ? "瓷白橙眼" : "Porcelain Orange"), "Light theme title")
         expect(Set(themes.map(\.displayName)).count == themes.count, "Non-unique titles")
+        for profile in [BCDThemeProfile.edition, .editionDark] {
+            _ = try profile.validated()
+            expect(profile.colors["accent"] == "#FFAD24" && profile.colors["onAccent"] == "#091321", "Eye and ink")
+            for fill in ["accent", "accentSecondary"] {
+                expect(profile.rgb("onAccent").contrast(with: profile.rgb(fill)) >= 4.5, "Action contrast on \(fill)")
+            }
+            for background in ["ground", "groundTop", "panel", "surface", "surfaceRaised"] {
+                for role in ["text", "textSoft", "accentSoft", "success", "warning", "danger"] {
+                    expect(profile.rgb(role).contrast(with: profile.rgb(background)) >= 4.5, "\(role) on \(background)")
+                }
+            }
+        }
+        let suite = "GLaDiOS.DisplayChecks." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let design = BCDInterfaceDesign(defaults: defaults, systemDark: false)
+        func reopen() -> BCDThemeStore { BCDThemeStore(defaults: defaults, presets: presets, design: design) }
+        let appearance = reopen()
+        expect(appearance.displayed == .edition, "Light default")
+        expect(appearance.displayedProfiles.map(\.id).filter { $0 == "bcd-arcade" }.count == 1, "Duplicate stock profile")
+        appearance.setArcadeDark(true)
+        expect(reopen().displayed == .editionDark, "Dark default")
+        design.edition = false
+        expect(appearance.displayed == .editionDark, "Classic layout default")
+        appearance.select("bcd-violet")
+        expect(reopen().displayed.id == "bcd-violet", "Preserve explicit legacy selection")
+        appearance.select("bcd-arcade")
+        expect(reopen().displayed == .original, "Restore stock in classic layout")
+        design.edition = true
+        appearance.setArcadeDark(false)
+        try appearance.saveAs("My profile")
+        let savedID = appearance.current.id
+        appearance.resetColors()
+        let restored = reopen()
+        expect(restored.displayed == .edition && restored.saved.map(\.id) == [savedID], "Reset should retain saved profiles")
+        restored.select(savedID)
+        restored.deleteCurrent()
+        expect(reopen().displayed == .edition && reopen().saved.isEmpty, "Deleting a profile should recover the stock palette")
+        var malformed = BCDThemeProfile.original
+        malformed.colors["accent"] = "#zzzzzz"
+        do {
+            _ = try malformed.validated()
+            preconditionFailure("Invalid color accepted")
+        } catch {
+            expect(error.localizedDescription.contains("#FFAD24") && chinese(error.localizedDescription) == zh,
+                   "Localized invalid color example")
+        }
         for theme in themes {
             expect(chinese(theme.displayName) == zh,"Unlocalized theme \(theme.id)")
             let saved = try JSONEncoder().encode(theme)

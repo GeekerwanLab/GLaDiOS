@@ -226,9 +226,6 @@ def rewrite(source, rows, pairs, english):
                         other = template_literal(english['{}'.join(nested['parts'])], nested['arguments'])
                     arguments = [arg.replace(value, other) for arg in arguments]
             original = template_literal(english[key], arguments)
-        if file == "BCDSettingsAppearance.swift":
-            # Match the label returned by BCDThemeProfile.displayName.
-            original = original.replace("BCD Violet", "Classic Violet")
         if file in ("BCDSetupView.swift", "BCDExplain.swift", "JITSetup.swift", "BCDJIT.swift"):
             original = (original.replace("Settings › JIT", "Settings › JIT & VPN")
                         .replace("Settings › Steam", "Settings › Stores & Accounts")

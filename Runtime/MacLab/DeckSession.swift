@@ -7,13 +7,16 @@ import GameController
 // The standalone Objective-C test host uses the same preference as its Swift controls.
 @objc(DeckLabLanguage) final class DeckLabLanguage: NSObject {
     @objc static var usesChinese: Bool { DeckLanguage.isChinese }
+    @objc static var backgroundColor: UIColor { UIColor(DeckInk.base) }
+    @objc static var textColor: UIColor { UIColor(DeckInk.shell) }
 }
 
 // Palette and haptic preferences read by the shared controls. This target
 // has no Windows library model, game dock or global controller singleton.
 enum BCDStyle {
-    static let ground = DeckInk.base, text = Color.white, lavender = DeckInk.muted
-    static let violet = DeckInk.blue, fuchsia = DeckInk.active, mint = DeckInk.green, alert = Color.red
+    static let ground = DeckInk.base, text = DeckInk.shell, lavender = DeckInk.muted
+    static let onAccent = DeckInk.onAccent
+    static let violet = DeckInk.active, fuchsia = DeckInk.ember, mint = DeckInk.success, alert = DeckInk.danger
 }
 
 enum BCDTouchFeel {

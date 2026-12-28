@@ -108,6 +108,10 @@ def menus(add):
         end="library.scope.type.installed",portrait=True)
     add("library-last","library.scope.type.all","right "*6+"wait","library",
         end="library.scope.type.needsAttention",portrait=True)
+    add("library-repeat","library.scope.type.all","right "*6+"wait","library",
+        end="library.scope.type.needsAttention",portrait=True,gap=95)
+    add("library-return-first","library.scope.type.all","right "*6+"wait "+"left "*6+"wait","library",
+        end="library.scope.type.all",portrait=True,gap=95)
     add("library-empty","library.search","down down a wait",flags="-DeckSearch nomatch12345",
         end="library.game."+GAME,portrait=True)
     add("library-portrait","library.game."+GAME,"up up right a wait b wait","library",end="library.filter",portrait=True)
@@ -512,6 +516,13 @@ def main():
                 verify(f[0][1]==f[1][1] and f[1][0]>f[0][0] and f[2][1]>f[1][1],f)
             elif name=="shop-timeout":
                 verify(ids[1]=="store.browser" and ids[2]=="store.retry",ids)
+                # At normal type sizes the compact error fits under the tabs.
+                # Focusing Retry must not scroll the search field behind them.
+                frames = report["frames"]
+                if 375 <= report["viewport"][3] < 500 and frames["store.category.top_sellers"][3] <= 44:
+                    header = frames["deck.header.tab.store"]
+                    search = frames["store.search"]
+                    verify(search[1] >= header[1] + header[3], ("covered store search", header, search))
             elif name=="collection":
                 n=[p["favorites"] for p in path[:3]]
                 verify(n[0]==n[2] and abs(n[0]-n[1])==1,n)

@@ -108,7 +108,7 @@ struct DeckStickSettings: View {
                          "Increase fine control if you overshoot while aiming. Raise initial boost if small movements do nothing, or increase the dead zone to reduce drift."))
                 .font(.footnote).foregroundStyle(DeckInk.muted).fixedSize(horizontal: false, vertical: true)
             Toggle(deckText("反转上下方向", "Invert Vertical Axis"), isOn: Binding(get: { tuning.invertY }, set: { set(\.invertY, $0) }))
-                .tint(DeckInk.blue)
+                .tint(DeckInk.active)
                 .frame(minHeight: 44)
                 .deckStickFocus(prefix, "invert") { set(\.invertY, !tuning.invertY) }
             Divider().overlay(.white.opacity(0.15))
@@ -133,7 +133,8 @@ struct DeckStickSettings: View {
             Label(choice.title, systemImage: choice == .stick ? "r.joystick" : "hand.draw")
                 .font(.subheadline.bold())
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .background(tuning.mode == choice ? DeckInk.blue : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                .foregroundStyle(tuning.mode == choice ? DeckInk.onAccent : DeckInk.shell)
+                .background(tuning.mode == choice ? DeckInk.active : Color.clear, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

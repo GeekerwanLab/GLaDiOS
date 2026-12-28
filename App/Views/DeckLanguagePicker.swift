@@ -53,6 +53,7 @@ struct DeckLanguagePicker: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "globe").imageScale(.large)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 5) {
                         Text(verbatim: title).font(.subheadline.weight(.semibold))
@@ -63,9 +64,14 @@ struct DeckLanguagePicker: View {
                         Text(verbatim: title).font(.subheadline.weight(.semibold))
                         Text(verbatim: current.label).font(.caption)
                     }
+                    // The first-run mark and the Settings column leave less
+                    // space than the entire screen, even in landscape.
+                    .lineLimit(1).minimumScaleFactor(0.55)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             }
             .foregroundStyle(BCDStyle.text)
             .padding(.horizontal, 9)

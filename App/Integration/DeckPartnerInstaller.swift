@@ -91,7 +91,7 @@ private struct DeckPartnerSheet: View {
                 Text(deckText("《\(item.title)》首次安装 EA app 时需要显示网页。GLaDiOS 将从 WineHQ 下载并校验 Wine Gecko（约 \(BCDFormat.bytes(BCDGeckoPin.totalBytes))），其他游戏也能复用。",
                         "The EA app installer for \(item.title) needs to display web pages. GLaDiOS will download and verify Wine Gecko (about \(BCDFormat.bytes(BCDGeckoPin.totalBytes))) from WineHQ. Other games can use it too."))
                     .foregroundStyle(DeckInk.muted).fixedSize(horizontal: false, vertical: true)
-                if let problem { Text(problem).foregroundStyle(.orange) }
+                if let problem { Text(problem).foregroundStyle(DeckInk.danger) }
                 if working {
                     if case let .downloading(done, total, _) = gecko.state, total > 0 {
                         ProgressView(value: Double(min(done, total)), total: Double(total))
@@ -114,7 +114,7 @@ private struct DeckPartnerSheet: View {
             .frame(maxWidth: 520).padding(.horizontal, 22).padding(.vertical, 30)
             .frame(maxWidth: .infinity)
         }
-        .background(DeckInk.backdrop.ignoresSafeArea()).preferredColorScheme(.dark)
+        .background(DeckInk.backdrop.ignoresSafeArea()).tint(DeckInk.active).preferredColorScheme(.dark)
         .modifier(DeckSheetKeys(prefix: prefix, initial: working ? "cancel" : "download",
                                 order: working ? ["cancel"] : ["download", "cancel"],
                                 done: deckText("取消", "Cancel"), onClose: cancel))

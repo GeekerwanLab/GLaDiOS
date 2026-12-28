@@ -146,7 +146,7 @@ struct DeckMemoryGuide: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(access.granted ? deckText("主程序已授权", "Granted to Main App") : deckText("正在使用系统默认上限", "Using the System Memory Limit"),
                   systemImage: access.granted ? "checkmark.seal.fill" : "memorychip")
-                .font(.headline).foregroundStyle(access.granted ? Color.green : .orange)
+                .font(.headline).foregroundStyle(access.granted ? DeckInk.success : DeckInk.warning)
             if let limit = access.limitMiB {
                 Text(verbatim: deckText("当前进程上限约 \(limit) MiB", "Estimated process limit · \(limit) MiB")).font(.subheadline.monospacedDigit())
             }
@@ -167,7 +167,7 @@ struct DeckMemoryGuide: View {
                     Label(copied ? deckText("已复制修复指令", "Repair Instructions Copied") : deckText("复制电脑修复指令", "Copy Repair Instructions"),
                           systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(.headline).frame(maxWidth: .infinity, minHeight: 48)
-                        .padding(.horizontal, 8).foregroundStyle(DeckInk.base)
+                        .padding(.horizontal, 8).foregroundStyle(DeckInk.onAccent)
                         .background(DeckInk.active, in: RoundedRectangle(cornerRadius: 12))
                 }
                 .buttonStyle(DeckPress())

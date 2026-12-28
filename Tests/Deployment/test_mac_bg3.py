@@ -251,7 +251,7 @@ class BG3Tests(unittest.TestCase):
         included = {Path(obj["path"]).name for obj in objects if obj["isa"] == "PBXFileReference"}
         self.assertEqual(included, {
             "DeckLab.m", "DeckPacks.m", "Guest", xcode.NAME + ".app",
-            "DeckLanguage.swift", "DeckKit.swift", "DeckPlayBar.swift", "DeckSessionLayout.swift", "DeckMacInput.swift",
+            "DeckLanguage.swift", "DeckPalette.swift", "DeckKit.swift", "DeckPlayBar.swift", "DeckSessionLayout.swift", "DeckMacInput.swift",
             "DeckPadRoster.swift", "DeckPhysicalPad.swift",
             "DeckDisplayPolicy.swift", "DeckSession.swift", "DeckTouch.swift", "TouchGamepad.swift",
             "DeckStick.swift", "DeckPadSurface.swift", "DeckStickSettings.swift",

@@ -84,7 +84,12 @@ struct DeckStore: View {
                 guard focus.controllerActive,let target,target==focus.focused,target.hasPrefix("store.") else {return}
                 let top = ["store.cart","store.search","store.clear","store.web"].contains(target) || target.hasPrefix("store.category.")
                 withAnimation(reduce ? nil : DeckInk.quick) {
-                    reader.scrollTo(top ? "store.top" : target,anchor:top ? .top : .center)
+                    if target == "store.retry" || target == "store.browser" {
+                        // Keep the query and failure message in sight when they fit.
+                        reader.scrollTo(target)
+                    } else {
+                        reader.scrollTo(top ? "store.top" : target, anchor: top ? .top : .center)
+                    }
                 }
             }
             .onChange(of:paths,initial:true) { old,next in
@@ -143,7 +148,8 @@ struct DeckStore: View {
                     Image(systemName:"magnifyingglass").font(.system(size:18,weight:.medium)).frame(width:44,height:44)
                 }.buttonStyle(.plain).accessibilityLabel(deckText("搜索 Steam", "Search Steam"))
                     .bcdFocusable("store.search") { typing=true }
-                TextField(m.accessibility ? deckText("搜索", "Search") : deckText("搜索 Steam 商店", "Search Steam Store"),text:$term)
+                let prompt = m.accessibility ? deckText("搜索", "Search") : deckText("搜索 Steam 商店", "Search Steam Store")
+                TextField(prompt, text: $term, prompt: Text(verbatim: prompt).foregroundColor(DeckInk.muted))
                     .submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
                     .focused($typing).onSubmit(submit)
                     .frame(minHeight:44).accessibilityLabel(deckText("搜索 Steam 商店", "Search Steam Store"))
@@ -195,12 +201,7 @@ struct DeckStore: View {
                         ForEach(DeckShelf.allCases) { shelf in
                             let active=selected == shelf
                             Button { selected=shelf } label: {
-                                Text(verbatim:categoryTitle(shelf)).font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(active ? DeckInk.base : Color.white.opacity(0.87))
-                                    .padding(.horizontal,m.upright ? 10 : 17).padding(.vertical,m.accessibility ? 5 : 0)
-                                    .frame(minHeight:m.compact ? 34 : 38)
-                                    .background(active ? Color.white : .white.opacity(0.085),in:Capsule())
-                                    .frame(minHeight:44).contentShape(Rectangle())
+                                DeckFilterLabel(title: categoryTitle(shelf), selected: active, inset: m.upright ? 10 : 17)
                             }.buttonStyle(DeckPress())
                             .accessibilityLabel(Text(verbatim:shelf.title))
                             .accessibilityAddTraits(active ? [.isSelected] : [])
@@ -223,14 +224,17 @@ struct DeckStore: View {
             Text((issue?.title ?? deckText("刷新失败", "Refresh Failed"))+deckText("。当前展示上次载入的内容。", ". Showing the last results.")).foregroundStyle(DeckInk.muted)
         }
         if games.isEmpty {
-            VStack(spacing:15) {
+            VStack(spacing:m.compact ? 8 : 15) {
                 if loading {
                     Text(deckText("正在连接 Steam…", "Connecting to Steam…")).foregroundStyle(DeckInk.muted)
                 } else {
                     if !interruptedSearch {
                         Image(systemName:failure ? "wifi.exclamationmark" : "magnifyingglass")
-                            .font(.largeTitle).foregroundStyle(DeckInk.muted)
+                            .font(m.compact ? .title2 : .largeTitle)
+                            .foregroundStyle(failure ? DeckInk.warning : DeckInk.active)
+                            .accessibilityHidden(true)
                         Text(issue?.title ?? deckText("没有找到相关游戏", "No games found")).font(.title3.bold())
+                            .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
                     }
                     if let issue {
                         Text(issue.detail)
@@ -246,7 +250,7 @@ struct DeckStore: View {
                             .bcdFocusable("store.browser") {present(address)}
                     }
                 }
-            }.frame(maxWidth:.infinity,minHeight:185).padding(.vertical,12)
+            }.frame(maxWidth:.infinity,minHeight:m.compact ? 136 : 185).padding(.vertical,12)
         } else {
             if split {
                 let first=floor((width-m.gap)*0.565)

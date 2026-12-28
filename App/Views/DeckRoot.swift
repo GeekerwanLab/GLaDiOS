@@ -99,9 +99,11 @@ struct DeckRoot: View {
                 .environment(store.deck)
                 .environment(nav)
                 .environmentObject(focus)
-                .foregroundStyle(.white)
+                .foregroundStyle(DeckInk.shell)
                 .tint(DeckInk.active)
-                .preferredColorScheme(.dark)
+                // Keep the navy library dark without telling the whole window
+                // (including the system appearance observer) to become dark.
+                .environment(\.colorScheme, .dark)
                 .onAppear { [nav] in
                     menu.store=store
                     menu.deckArrange={ [weak nav] in nav?.arrange=$0 }
@@ -202,6 +204,7 @@ struct DeckRoot: View {
             BCDSettingsRoot(store:store,close:{ nav.settings=false },section:nav.section)
                 .environmentObject(focus)
                 .environmentObject(store)
+                .environment(\.colorScheme, BCDEdition.colorScheme)
         }
         .sheet(isPresented:$route.quick,onDismiss: {
             let action=nav.afterQuick

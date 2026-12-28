@@ -9,8 +9,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 {
     echo 'import SwiftUI'
+    sed -n '/^enum DeckInk {$/,/^}$/p' App/Views/DeckKit.swift
     sed -n '/^struct DeckPlayBar: View {$/,/^}$/p' App/Views/DeckPlayBar.swift
 } > "$tmp/Bar.swift"
 xcrun swiftc -j1 -whole-module-optimization -swift-version 6 -parse-as-library \
-    Core/DeckLanguage.swift Core/DeckSessionLayout.swift "$tmp/Bar.swift" Tests/Runtime/PlayBar.swift -o "$tmp/check"
+    Core/DeckLanguage.swift Core/DeckPalette.swift Core/DeckSessionLayout.swift "$tmp/Bar.swift" Tests/Runtime/PlayBar.swift -o "$tmp/check"
 "$tmp/check"

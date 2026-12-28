@@ -10,6 +10,7 @@ struct DeckFXPanel: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .subheadline) private var presetWidth: CGFloat = 136
     @FocusState private var field: String?
     private let layer="ideck.fx."
 
@@ -44,7 +45,7 @@ struct DeckFXPanel: View {
                             if draft.custom { manual }
                             if let issue=problem {
                                 Label(issue,systemImage:"exclamationmark.triangle.fill")
-                                    .font(.subheadline.weight(.medium)).foregroundStyle(.orange)
+                                    .font(.subheadline.weight(.medium)).foregroundStyle(DeckInk.warning)
                                     .fixedSize(horizontal:false,vertical:true)
                             } else if let plan {
                                 geometry(plan)
@@ -55,7 +56,7 @@ struct DeckFXPanel: View {
                                 .font(.subheadline).foregroundStyle(DeckInk.muted)
                         }
                         if let last=context.last { receipt(last) }
-                        if let issue { Text(verbatim:issue).foregroundStyle(.orange).font(.callout) }
+                        if let issue { Text(verbatim:issue).foregroundStyle(DeckInk.danger).font(.callout) }
                         if dirty {
                             Text(deckText("仅保存到这个游戏，下次启动生效。", "Applies only to this game, starting next launch."))
                                 .font(.footnote).foregroundStyle(DeckInk.muted)
@@ -71,7 +72,7 @@ struct DeckFXPanel: View {
                 }
             }
             .background(DeckInk.backdrop.ignoresSafeArea())
-            .navigationTitle(deckText("MetalFX 超分辨率", "MetalFX Upscaling"))
+            .navigationTitle(type.isAccessibilitySize ? deckText("MetalFX 超分", "MetalFX") : deckText("MetalFX 超分辨率", "MetalFX Upscaling"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) {
@@ -90,7 +91,7 @@ struct DeckFXPanel: View {
             }
         }
         .interactiveDismissDisabled(dirty)
-        .preferredColorScheme(.dark)
+        .deckDarkPresentation()
         .foregroundStyle(.white)
         .tint(DeckInk.active)
         .onChange(of:draft) { _,_ in issue=nil; controls() }
@@ -129,13 +130,17 @@ struct DeckFXPanel: View {
         }
     }
     private var presets: some View {
-        LazyVGrid(columns:[GridItem(.adaptive(minimum:type.isAccessibilitySize ? 136 : 69),spacing:8)],spacing:8) {
+        // Allow for “Temporal Only” and the other longer English labels.
+        // Keep the short Chinese presets together on compact phones.
+        let width = min(250, DeckLanguage.isChinese ? presetWidth / 2 : presetWidth)
+        return LazyVGrid(columns:[GridItem(.adaptive(minimum:width),spacing:8)],spacing:8) {
             ForEach(choices,id:\.0) { choice in
                 let selected=draft.mode == choice.0
                 let id=optionID(choice.0)
                 Button { choose(choice.0) } label: {
                     VStack(spacing:6) {
-                        Text(verbatim:choice.1).font(.subheadline.bold()).lineLimit(1)
+                        Text(verbatim:choice.1).font(.subheadline.bold())
+                            .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
                         if let p=FX.presets.first(where: { $0.0==choice.0 }) {
                             Text(verbatim:factor(p.2)+" × "+factor(p.3))
                                 .font(.caption2.monospacedDigit()).opacity(0.8)
@@ -143,8 +148,8 @@ struct DeckFXPanel: View {
                             Image(systemName:choice.0.isEmpty ? "power" : choice.0 == "auto" ? "sparkles" : "slider.horizontal.3").font(.caption)
                         }
                     }
-                    .padding(.vertical,8).frame(maxWidth:.infinity,minHeight:60)
-                    .foregroundStyle(selected ? DeckInk.base : .white)
+                    .padding(8).frame(maxWidth:.infinity,minHeight:60)
+                    .foregroundStyle(selected ? DeckInk.onAccent : DeckInk.shell)
                     .background(selected ? DeckInk.active : DeckInk.inset,in:RoundedRectangle(cornerRadius:11))
                 }
                 .buttonStyle(DeckPress()).bcdFocusable(id,cornerRadius:11) { choose(choice.0) }.id(id)
@@ -204,7 +209,7 @@ struct DeckFXPanel: View {
             }
             .padding(.horizontal,7).frame(maxWidth:.infinity,minHeight:45)
             .background(current ? DeckInk.active.opacity(0.16) : DeckInk.inset,in:RoundedRectangle(cornerRadius:11))
-            .foregroundStyle(current ? DeckInk.active : .white)
+            .foregroundStyle(current ? DeckInk.active : DeckInk.shell)
         }.buttonStyle(DeckPress()).bcdFocusable(id,cornerRadius:11,action:pick).id(id)
             .accessibilityAddTraits(current ? .isSelected : [])
             .accessibilityIdentifier(id)
@@ -216,7 +221,8 @@ struct DeckFXPanel: View {
                 Text(deckText("自定义", "Custom")).font(.headline)
                 Spacer()
                 Button(deckText("全部自动", "Set All to Auto")) { draft.input=""; draft.temporal=""; draft.spatial="" }
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(DeckInk.active)
+                    .frame(minHeight:44)
             }
             manualField(deckText("渲染分辨率", "Render Resolution"),deckText("宽 × 高", "Width × Height"),FX.input,$draft.input)
             Divider()
@@ -231,15 +237,18 @@ struct DeckFXPanel: View {
     }
     private func manualField(_ title:String,_ hint:String,_ key:String,_ binding:Binding<String>) -> some View {
         let id=layer+key
-        return HStack(spacing:8) {
+        let stacked = type.isAccessibilitySize || !DeckLanguage.isChinese
+        let layout = stacked ? AnyLayout(VStackLayout(alignment:.leading,spacing:6))
+                             : AnyLayout(HStackLayout(spacing:8))
+        return layout {
             Text(verbatim:title).font(.subheadline.weight(.medium))
-            Spacer(minLength:4)
-            TextField(hint,text:binding)
+            if !stacked { Spacer(minLength:4) }
+            TextField(hint,text:binding,prompt:Text(verbatim:hint).foregroundStyle(DeckInk.dim))
                 .font(.body.monospacedDigit()).multilineTextAlignment(.trailing)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
                 .keyboardType(key==FX.input ? .asciiCapable : .decimalPad)
                 .submitLabel(.done).onSubmit { field=nil }
-                .padding(.horizontal,12).frame(maxWidth:185,minHeight:44)
+                .padding(.horizontal,12).frame(maxWidth:stacked ? .infinity : 185,minHeight:44)
                 .background(DeckInk.base,in:RoundedRectangle(cornerRadius:8))
                 .focused($field,equals:key)
                 .onChange(of:binding.wrappedValue) { _, value in
@@ -257,7 +266,8 @@ struct DeckFXPanel: View {
                 if !draft.custom {
                     Button(deckText("基于此档微调", "Fine-Tune This Preset")) {
                         withAnimation(reduce ? nil : DeckInk.quick) { draft.customize() }
-                    }.font(.subheadline.weight(.semibold))
+                    }.font(.subheadline.weight(.semibold)).foregroundStyle(DeckInk.active)
+                        .frame(minHeight:44)
                         .bcdFocusable(layer+"customize") { draft.customize() }.id(layer+"customize")
                 }
             }
@@ -267,12 +277,12 @@ struct DeckFXPanel: View {
                     arrow
                     phase(draft.bridged ? deckText("时域重建", "Temporal Reconstruction") : deckText("游戏输出", "Game Output"),plan.middle,DeckInk.active)
                     arrow
-                    phase(plan.middle==plan.output ? deckText("直接输出", "Direct Output") : deckText("空域放大", "Spatial Upscaling"),plan.output,DeckInk.green)
+                    phase(plan.middle==plan.output ? deckText("直接输出", "Direct Output") : deckText("空域放大", "Spatial Upscaling"),plan.output,DeckInk.success)
                 }
                 VStack(alignment:.leading,spacing:10) {
                     compactPhase(deckText("渲染", "Render"),plan.render,DeckInk.muted)
                     compactPhase(draft.bridged ? deckText("时域重建", "Temporal Reconstruction") : deckText("游戏输出", "Game Output"),plan.middle,DeckInk.active)
-                    compactPhase(plan.middle==plan.output ? deckText("直接输出", "Direct Output") : deckText("空域放大", "Spatial Upscaling"),plan.output,DeckInk.green)
+                    compactPhase(plan.middle==plan.output ? deckText("直接输出", "Direct Output") : deckText("空域放大", "Spatial Upscaling"),plan.output,DeckInk.success)
                 }
             }
             Text(verbatim:plan.factors).foregroundStyle(DeckInk.muted).font(.subheadline.monospacedDigit())
@@ -314,7 +324,7 @@ struct DeckFXPanel: View {
             }
             if context.overrides {
                 Label(deckText("现有启动参数指定了分辨率，游戏可能沿用该值。", "Launch arguments specify a resolution that the game may use instead."),systemImage:"exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(.orange)
+                    .font(.footnote).foregroundStyle(DeckInk.warning)
             }
         }
     }
@@ -322,12 +332,12 @@ struct DeckFXPanel: View {
         VStack(alignment:.leading,spacing:10) {
             Label(deckText("上次运行实测", "Last Session"),systemImage:"waveform.path.ecg").font(.headline)
             Text(verbatim:last.status).font(.subheadline.weight(.medium))
-                .foregroundStyle(last.temporal == nil ? .white : DeckInk.green)
+                .foregroundStyle(last.temporal == nil ? .white : DeckInk.success)
             if draft.bridged, draft.enabled, !dirty, let plan, let widths=last.temporalWidths,
                let actual=plan.observedPercent(input:widths.input,target:widths.target) {
                 Label(deckText("上次记录的时域输入约为 \(actual)%，当前目标为 \(plan.gameScale)。请核对游戏内的清晰度或动态分辨率。",
                         "The last temporal input was about \(actual)%. The current target is \(plan.gameScale). Check in-game sharpness or dynamic resolution."),systemImage:"exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)
+                    .font(.footnote).foregroundStyle(DeckInk.warning).fixedSize(horizontal:false,vertical:true)
             }
             if let item=last.temporal { measurement(deckText("时域", "Temporal"),item) }
             if let item=last.spatial { measurement(deckText("空域", "Spatial"),item) }

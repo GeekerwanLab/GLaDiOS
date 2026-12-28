@@ -13,14 +13,9 @@ struct DeckHeader: View {
     var body: some View {
         let width = m.width - 2*m.margin
         HStack(spacing: m.compact ? 4 : m.upright ? 5 : 9) {
-            HStack(spacing:7) {
-                DeckMark().frame(width:m.compact ? 27 : 32,height:m.compact ? 27 : 32)
-                if !m.narrow || m.upright {
-                    Text(verbatim:"GLaDiOS")
-                        .font(.system(size:m.upright ? 20 : 22,weight:.bold,design:.rounded))
-                        .tracking(-0.55)
-                }
-            }.frame(minHeight:44).accessibilityHidden(true)
+            DeckWordmark(side: m.compact ? 27 : 32, size: m.upright ? 20 : 22,
+                         showName: !m.narrow || m.upright)
+                .frame(minHeight: 44)
             Spacer(minLength:6)
             HStack(spacing:7) {
                 if width >= 990 && !m.accessibility && !m.compact {
@@ -54,6 +49,7 @@ struct DeckHeader: View {
             if nav.tab == .home && nav.scrolledHome && !solid && contrast == .standard {
                 Rectangle()
                     .fill(.regularMaterial)
+                    .overlay(DeckInk.top.opacity(0.74))
                     .mask(LinearGradient(stops:[.init(color:.black,location:0.71),.init(color:.clear,location:1)],
                                          startPoint:.top,endPoint:.bottom))
                     .padding(.bottom,-22).ignoresSafeArea(edges:.top)
@@ -97,7 +93,8 @@ struct DeckTabs: View {
                                 .font(.system(size:footer ? 17 : 15,weight:.medium))
                                 .overlay(alignment:.topTrailing) {
                                     if tab == .downloads && !store.downloads.isEmpty {
-                                        Circle().fill(DeckInk.active).frame(width:8,height:8).offset(x:5,y:-3)
+                                        Circle().fill(DeckInk.active).overlay(Circle().stroke(DeckInk.base,lineWidth:1))
+                                            .frame(width:8,height:8).offset(x:5,y:-3)
                                     }
                                 }
                         }
@@ -107,12 +104,12 @@ struct DeckTabs: View {
                     }
                     .padding(.horizontal,footer ? 4 : close ? (m.width-2*m.margin<545 ? 7 : 11) : 15)
                     .frame(maxWidth:footer ? .infinity : nil,minHeight:footer ? 50 : 44)
-                    .foregroundStyle(selected ? Color(red:0.63,green:0.88,blue:1) : Color.white.opacity(0.93))
+                    .foregroundStyle(selected ? DeckInk.base : DeckInk.shell)
                     .contentShape(Rectangle())
                     .background {
                         if selected {
                             Capsule()
-                                .fill(.white.opacity(0.13))
+                                .fill(DeckInk.shell)
                                 .matchedGeometryEffect(id:"deck.route",in:current)
                         }
                     }
@@ -158,7 +155,7 @@ private struct DeckSystem: View {
                     if m.width > 1030 {
                         Text("\(level)%").monospacedDigit().fixedSize()
                     }
-                }.foregroundStyle(low ? Color.yellow : DeckInk.muted)
+                }.foregroundStyle(low ? DeckInk.warning : DeckInk.muted)
                 .accessibilityElement(children:.ignore)
                 .accessibilityLabel(deckText("电量 \(level)%", "Battery \(level)%"))
             }

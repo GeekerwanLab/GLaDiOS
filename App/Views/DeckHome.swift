@@ -146,7 +146,7 @@ private struct DeckHero: View {
                         Text(verbatim:game.deckState).foregroundStyle(game.deckStatusColor)
                     }
                     if hub.collections.favorites.contains(game.id) {
-                        Image(systemName:"star.fill").foregroundStyle(.yellow)
+                        Image(systemName:"star.fill").foregroundStyle(DeckInk.active)
                     }
                 }.font(.caption.weight(.bold))
             }
@@ -249,7 +249,9 @@ private struct DeckRail: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:3) {
-            HStack {
+            let heading = m.accessibility ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+                                          : AnyLayout(HStackLayout())
+            heading {
                 DeckHeading(text:title)
                 if let more {
                     Button(action:more) {
@@ -332,7 +334,7 @@ struct DeckPoster: View {
                     .overlay(alignment:.bottomLeading) { badge }
                     .overlay(alignment:.topTrailing) {
                         if starred {
-                            Image(systemName:"star.fill").font(.caption.weight(.bold)).foregroundStyle(.yellow)
+                            Image(systemName:"star.fill").font(.caption.weight(.bold)).foregroundStyle(DeckInk.active)
                                 .padding(6).background(.black.opacity(0.63),in:Circle()).padding(7)
                         }
                     }
@@ -350,8 +352,17 @@ struct DeckPoster: View {
                     VStack(alignment:.leading,spacing:4) {
                         DeckLongTitle(text:game.title,active:focus.controllerActive && focus.focused == identifier)
                             .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                        Text(verbatim: game.deckSource + "  ·  " + game.deckState)
-                            .font(.caption).lineLimit(1).foregroundStyle(DeckInk.muted)
+                        ViewThatFits(in: .horizontal) {
+                            Text(verbatim: game.deckSource + " · " + game.deckState)
+                                .fixedSize(horizontal: true, vertical: false)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(verbatim: game.deckSource)
+                                Text(verbatim: game.deckState)
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(DeckInk.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }.contentShape(Rectangle())
@@ -361,7 +372,7 @@ struct DeckPoster: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default) { activate() }
         .accessibilityLabel(Text(verbatim:game.title))
-        .accessibilityValue(Text(verbatim:game.deckState))
+        .accessibilityValue(Text(verbatim: game.deckSource + ", " + game.deckState))
         .accessibilityIdentifier(identifier)
         .accessibilityAction(named:Text(deckText("游戏菜单", "Game Menu"))) { menu?.showCard(item.id) }
         .accessibilityAction(named:Text(starred ? deckText("取消收藏", "Remove from Favorites") : deckText("加入收藏", "Add to Favorites"))) {
@@ -374,8 +385,8 @@ struct DeckPoster: View {
             let differing=hub.conflicts.contains(item.id)
             Image(systemName:differing ? "icloud.slash.fill" : game.deckStatusSymbol)
                 .font(.system(size:13,weight:.semibold))
-                .foregroundStyle(differing ? .orange : game.deckStatusColor)
-                .padding(5).background(.black.opacity(0.69),in:Circle())
+                .foregroundStyle(differing ? DeckInk.warning : game.deckStatusColor)
+                .padding(5).background(DeckInk.base.opacity(0.86),in:Circle())
                 .padding(7)
         }
     }

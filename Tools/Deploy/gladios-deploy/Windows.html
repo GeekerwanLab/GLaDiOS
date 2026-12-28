@@ -8,11 +8,11 @@
 <title>GLaDiOS · Windows Signing Assistant</title>
 <style>
 *{box-sizing:border-box}
-:root{--bg:#edf3fb;--panel:#fff;--ink:#142340;--muted:#54637c;--soft:#f3f7fc;--line:#d6e1ef;--brand:#1457dd;--blue:#e8f0ff;--ok:#067858;--error:#b13328;--shine:#daebff}
+:root{color-scheme:light dark;--eye:#ffad24;--ember:#ff822b;--on-accent:#091321;--bg:#f7faff;--panel:#fff;--ink:#091321;--muted:#425a70;--soft:#eff5fb;--line:#bfcdda;--brand:#963a05;--selection:#fff1da;--ok:#086549;--error:#ab2436;--shine:#e3edf6}
 #tile stop:first-child{stop-color:#1b3349}
 #tile stop:last-child{stop-color:#091321}
 @media(prefers-color-scheme:dark){
- :root{--bg:#0b1220;--panel:#141f32;--ink:#f0f6ff;--muted:#aabbd4;--soft:#1b2a42;--line:#334762;--brand:#90baff;--blue:#203964;--ok:#67dfc8;--error:#ffab9d;--shine:#182d51}
+ :root{--bg:#091321;--panel:#101f31;--ink:#f7faff;--muted:#b9ccdf;--soft:#14273a;--line:#3a536b;--brand:#ffb84e;--selection:#382e22;--ok:#80dbc0;--error:#ff9790;--shine:#162c41}
  #tile stop:first-child{stop-color:#132639}
  #tile stop:last-child{stop-color:#070d18}
 }
@@ -31,12 +31,12 @@ aside{display:flex;flex-direction:column;justify-content:space-between;backgroun
 nav{display:grid;gap:10px}
 .step{display:flex;align-items:center;gap:12px;padding:12px 13px;border-radius:14px;font-weight:600;color:var(--muted)}
 .step b{border:1px solid var(--line);background:var(--panel);width:29px;height:29px;border-radius:50%;display:grid;place-content:center;font-size:14px;flex:none}
-.step[aria-current]{background:var(--blue);color:var(--brand)}
-.step[aria-current] b,.primary{color:white;background:#1559df;border-color:#1559df}
+.step[aria-current]{background:var(--selection);color:var(--brand)}
+.step[aria-current] b,.primary{color:var(--on-accent);background:linear-gradient(105deg,var(--eye),var(--ember));border-color:transparent}
 .step.done b{background:var(--ok);color:var(--panel);border-color:var(--ok)}
 aside p{margin:34px 9px 0}
 aside strong{display:block;color:var(--ink);margin-bottom:6px}
-#copy{width:100%;margin-top:14px;font-size:14px;color:var(--brand);background:var(--blue)}
+#copy{width:100%;margin-top:14px;font-size:14px;color:var(--brand);background:var(--selection)}
 article{padding:38px clamp(20px,4.7vw,54px) 33px}
 h1{margin:0 0 5px;font-size:clamp(25px,3vw,32px);line-height:1.4;letter-spacing:-.7px}
 h1:focus{outline:none}
@@ -48,8 +48,8 @@ button{color:var(--ink);background:var(--soft)}
 button:disabled,.primary[aria-disabled]{opacity:.56;cursor:default}
 button:not(:disabled):hover,.primary[href]:hover{filter:brightness(.94)}
 :focus-visible{outline:3px solid var(--brand);outline-offset:4px}
-.drop{width:100%;border:1.5px dashed #80a8ed;background:var(--soft);border-radius:17px;padding:22px 10px;display:flex;flex-direction:column;gap:5px;font-weight:600;color:var(--brand);margin:20px 0}
-.drop.drag{background:var(--blue);border-style:solid}
+.drop{width:100%;border:1.5px dashed var(--brand);background:var(--soft);border-radius:17px;padding:22px 10px;display:flex;flex-direction:column;gap:5px;font-weight:600;color:var(--brand);margin:20px 0}
+.drop.drag{background:var(--selection);border-style:solid}
 #filename{max-width:100%;overflow-wrap:anywhere}
 .drop .hint{font-weight:400}
 .label{margin-top:9px;font-size:15px;font-weight:600}
@@ -92,7 +92,7 @@ footer p{user-select:text}
 <linearGradient id="tile" x1=".15" y1="0" x2=".65" y2="1">
 <stop stop-color="#1b3349"/><stop offset=".54" stop-color="#101f31"/><stop offset="1" stop-color="#091321"/></linearGradient>
 <linearGradient id="ember" x1=".32" y1="0" x2=".58" y2="1">
-<stop stop-color="#ffdf73"/><stop offset=".46" stop-color="#ffad24"/><stop offset="1" stop-color="#ff631b"/></linearGradient></defs><rect rx="230" width="42" height="42" aria-hidden="true" fill="url(#tile)"/><g fill="#f7faff"><path fill-rule="evenodd" d="M146 515 Q143 443 220 385 L536 148 Q618 86 700 148 L822 240 Q870 276 817 302 L712 354 Q697 361 679 345 A206 206 0 0 0 403 395 L268 575 Q256 591 238 582 L164 545 Q147 537 146 515 Z"/><path fill-rule="evenodd" d="M762 388 L849 345 Q896 322 896 376 L896 584 Q896 693 798 742 L565 858 Q489 896 451 820 L432 782 Q422 762 441 748 L471 725 Q486 708 504 714 A206 206 0 0 0 753 427 Q741 398 762 388Z"/><path fill-rule="evenodd" d="M130 692 A40 40 0 0 1 166 620 L219 647 Q230 653 241 644 A96 96 0 0 1 340 627 Q351 632 361 624 L377 612 Q396 598 410 617 L434 649 Q448 668 429 682 L410 696 Q400 703 400 716 A96 96 0 0 1 212 744 Q209 731 197 725 Z M260 716 A44 44 0 1 0 348 716 A44 44 0 1 0 260 716Z"/></g><circle cx="568" cy="518" r="136" fill="url(#ember)"/></svg>GLaDiOS <span data-i18n="subtitle">Windows Signing Assistant</span>
+<stop stop-color="#ffdf73"/><stop offset=".46" stop-color="#ffad24"/><stop offset="1" stop-color="#ff631b"/></linearGradient></defs><rect rx="230" width="1024" height="1024" fill="url(#tile)"/><g fill="#f7faff"><path fill-rule="evenodd" d="M146 515 Q143 443 220 385 L536 148 Q618 86 700 148 L822 240 Q870 276 817 302 L712 354 Q697 361 679 345 A206 206 0 0 0 403 395 L268 575 Q256 591 238 582 L164 545 Q147 537 146 515 Z"/><path fill-rule="evenodd" d="M762 388 L849 345 Q896 322 896 376 L896 584 Q896 693 798 742 L565 858 Q489 896 451 820 L432 782 Q422 762 441 748 L471 725 Q486 708 504 714 A206 206 0 0 0 753 427 Q741 398 762 388Z"/><path fill-rule="evenodd" d="M130 692 A40 40 0 0 1 166 620 L219 647 Q230 653 241 644 A96 96 0 0 1 340 627 Q351 632 361 624 L377 612 Q396 598 410 617 L434 649 Q448 668 429 682 L410 696 Q400 703 400 716 A96 96 0 0 1 212 744 Q209 731 197 725 Z M260 716 A44 44 0 1 0 348 716 A44 44 0 1 0 260 716Z"/></g><circle cx="568" cy="518" r="136" fill="url(#ember)"/></svg>GLaDiOS <span data-i18n="subtitle">Windows Signing Assistant</span>
 </div>
 <div class="head-right">
 <div class="quiet"><svg width="16" height="18" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="7" width="12" height="10" rx="2"/><path d="M4 7V5a4 4 0 0 1 8 0v2M8 11v2"/></svg><span data-i18n="localOnly">Processed locally, files never leave your PC</span></div>
