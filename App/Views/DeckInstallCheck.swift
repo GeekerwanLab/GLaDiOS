@@ -5,6 +5,7 @@ import SwiftUI
 /// User-initiated checks work without launching a process from the PC.
 struct DeckInstallCheck: View {
     @State private var report: [String: Any]?
+    @State private var copyFeedback = DeckInstallSummary.Feedback.ready
     @State private var testingIcon = false
     @State private var notificationStatus: String?
 
@@ -19,12 +20,25 @@ struct DeckInstallCheck: View {
         .accessibilityElement(children: .combine)
     }
 
+    // A controller may retain this action across checks. Read the current
+    // state on invocation instead of capturing a particular receipt.
+    private func copySummary() {
+        copyFeedback = DeckInstallSummary.copy(report) { text in
+            let board = UIPasteboard.general
+            let previous = board.changeCount
+            board.setObjects([text as NSString], localOnly: true, expirationDate: nil)
+            return board.changeCount != previous
+        }
+        AccessibilityNotification.Announcement(copyFeedback.note).post()
+    }
+
     var body: some View {
         BCDSettingsGroup {
             BCDSettingsActionRow(id: BCDSettingsID.control(.about, "installation"),
                                  title: deckText("安装自检", "Installation Check"), note: deckText("检查扩展、内存授权和屏幕适配，完成后可测试通知图标。结果仅保存在本机。",
                                          "Check extensions, memory access and display settings. You can also test the notification icon. Results stay on this device."),
                                  symbol: "checkmark.shield") {
+                copyFeedback = .ready
                 report = DeckDeviceReport.checkInstallation()
             }
         }
@@ -67,6 +81,15 @@ struct DeckInstallCheck: View {
             }
             .bcdCard(padding: 16)
             BCDSettingsGroup {
+                BCDSettingsActionRow(id: BCDSettingsID.control(.about, "copyInstallation"),
+                                     title: DeckInstallSummary.title, note: copyFeedback.note,
+                                     symbol: "doc.on.doc", action: copySummary)
+                    .task(id: copyFeedback) {
+                        guard copyFeedback != .ready else { return }
+                        try? await Task.sleep(for: .seconds(4))
+                        if !Task.isCancelled { copyFeedback = .ready }
+                    }
+                    .onDisappear { copyFeedback = .ready }
                 BCDSettingsActionRow(id: BCDSettingsID.control(.about, "notificationIcon"),
                                      title: deckText("测试通知图标", "Test Notification Icon"),
                                      note: notificationStatus ?? deckText("使用已有权限，5 秒后发送一条静音通知。无需下载或启动游戏。",
