@@ -150,7 +150,16 @@ def settings(read,files,replace,section):
     patch('''        order = ids
         guard focusFirst, let first = ids.first else { return }''','''        // A filter or the detail page can remove a recycled row without another onDisappear.
         if let focus, let id = focus.focused, retainsLazyRow(id), !ids.contains(id) {
-            focus.focused = nil
+            // In the overrides list the add form is hidden. Resetting a
+            // focused row removes it. Stay on the next row, the previous one
+            // at the end, or the switch when the last override is gone.
+            let filter = BCDSettingsID.control(.all, "overrides")
+            if selected == .all, focus.controllerActive, ids.contains(filter),
+               !ids.contains(BCDSettingsID.control(.all, "add")), let index = order.firstIndex(of: id) {
+                focus.focused = ids[min(index, ids.count - 1)]
+            } else {
+                focus.focused = nil
+            }
         }
         order = DeckFocusLayout.unique(ids)
         guard focusFirst, let first = navigationOrder.first else { return }''')

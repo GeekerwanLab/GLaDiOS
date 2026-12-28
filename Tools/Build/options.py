@@ -69,10 +69,12 @@ def integrate(read,files,replace,section,pairs):
     unit="BCDSettingsAll"
     def edit(a,b):replace(unit,a,b)
     edit('    @State private var query = ""','''    @State private var query = ""
+    @State private var overridesOnly = false
     @State private var guide = DeckOptionGuide()
     @State private var technicalNotes = false''')
     edit('        let shown = backend.entries.filter { matches($0) }','''        let term = DeckOptionGuide.searchKey(query.trimmingCharacters(in:.whitespacesAndNewlines))
-        let shown = guide.entries(backend.entries, matching: term)''')
+        let shown = guide.entries(backend.entries, matching: term,
+                                  overrides: overridesOnly ? backend.values : nil)''')
     edit('            if !model.allQuery.isEmpty { query = model.allQuery }','''            if !model.allQuery.isEmpty { query = model.allQuery }
             #if IDECK_PREVIEW
             if let sample = UserDefaults.standard.string(forKey:"DeckOptionQuery") { query = sample }
@@ -95,12 +97,6 @@ def integrate(read,files,replace,section,pairs):
     # twice, or as a stray text box when returning to the template.
     edit('!backend.catalogKeys.contains(key)',
          '!backend.catalogKeys.contains(key) && !DeckFEXOptions.keys.contains(key)')
-    edit('            searchField(count: shown.count)','''            searchField(count: shown.count)
-            BCDSettingsGroup {
-                BCDSettingsActionRow(id: BCDSettingsID.control(.all, "guide"),
-                    title: "选项说明", detail: technicalNotes ? deckText("技术原文", "Full") : deckText("简体中文", "Compact"),
-                    symbol: "character.bubble") { technicalNotes.toggle() }
-            }''')
     edit('BCDEyebrow(text: title)','BCDEyebrow(text: guide.category(title))')
     # English technical notes range up to several thousand characters.
     # Offer full descriptions in the same control as the Chinese guide.
@@ -169,13 +165,11 @@ def integrate(read,files,replace,section,pairs):
 
     fileprivate func applySettings(_ values: [String: String]) { self.values = values }''')
 
-    edit('BCDSettingsID.control(.all, "search"), BCDSettingsID.control(.all, "reset-defaults")',
-         'BCDSettingsID.control(.all, "search"), BCDSettingsID.control(.all, "guide"), BCDSettingsID.control(.all, "reset-defaults")')
     # Keep actual matches above the fold while filtering, particularly on phones.
     # The global reset affects invisible rows too. Only present it in the full list.
     edit('        let unlisted = unlistedKeys','''        let unlisted = unlistedKeys
         let results = lines(shown)
-        let filtering = !term.isEmpty''')
+        let filtering = overridesOnly || !term.isEmpty''')
     # Keep the same TextField mounted when typing or clearing the first character.
     edit('            Text("大部分选项', '''            if !filtering {
                 Text("大部分选项''')
@@ -196,7 +190,31 @@ def integrate(read,files,replace,section,pairs):
                     .bcdSettingsControl(BCDSettingsID.control(.all, "guide"),cornerRadius:23) { technicalNotes.toggle() }
                 }
             }
+            if !filtering {
+                BCDSettingsGroup {
+                    BCDSettingsActionRow(id: BCDSettingsID.control(.all, "guide"),
+                        title: "选项说明", detail: technicalNotes ? deckText("技术原文", "Full") : deckText("简体中文", "Compact"),
+                        symbol: "character.bubble") { technicalNotes.toggle() }
+                }
+            }
+            BCDSettingsGroup {
+                BCDSettingsToggleRow(id: BCDSettingsID.control(.all, "overrides"),
+                                     title: DeckOptionGuide.overridesTitle,
+                                     isOn: overridesOnly) { overridesOnly = $0 }
+                    .accessibilityValue(Text(verbatim: DeckOptionGuide.overridesState(overridesOnly)))
+            }
             if !filtering {''')
+    # Keep the filter mounted while changing scope. Hide both whole-page
+    # reset and the add form (including their controller actions) in this mode.
+    edit('            addEntry', '            if !overridesOnly { addEntry }')
+    edit('            if shown.isEmpty && unlisted.isEmpty {', '''            if shown.isEmpty && unlisted.isEmpty {
+                if overridesOnly {
+                    Text(verbatim: term.isEmpty ? DeckOptionGuide.overridesEmpty : DeckOptionGuide.overridesUnmatched)
+                        .font(BCDStyle.body(15)).foregroundStyle(BCDStyle.textSoft)
+                } else {''')
+    edit('            if !unlisted.isEmpty {', '            }\n            if !unlisted.isEmpty {')
+    edit('            if !query.isEmpty {', '            if overridesOnly || !query.isEmpty {')
+    edit('                Button { editQuery("") }', '            }\n            if !query.isEmpty {\n                Button { editQuery("") }')
     edit('            if backend.changed', '            }\n            if backend.changed')
     edit('ForEach(lines(shown))','ForEach(results)')
     edit('order(shown, unlisted)','order(results, unlisted, filtering:filtering)')
@@ -204,14 +222,17 @@ def integrate(read,files,replace,section,pairs):
     edit('        var out: [Line] = []','''        let grouped = Dictionary(grouping:shown,by: { $0.category })
         var out: [Line] = []
         out.reserveCapacity(shown.count + grouped.count)''')
-    section(unit,'    private func order(_ shown:','            + unlisted.map(BCDConfigRow.focusID)', '''    private func order(_ results:[Line], _ unlisted:[String], filtering:Bool) -> [String] {
-        var first = [BCDSettingsID.control(.all, "search"), BCDSettingsID.control(.all, "guide")]
-        if !filtering { first.append(BCDSettingsID.control(.all, "reset-defaults")) }
-        let rows = results.compactMap { item -> String? in
-            if case .option(let entry, _, _) = item { return BCDConfigRow.focusID(entry.key) }
-            return nil
+    section(unit,'    private func order(_ shown:', '    // MARK: Search', '''    private func order(_ results:[Line], _ unlisted:[String], filtering:Bool) -> [String] {
+        var ids = ["search", "guide", "overrides"].map { BCDSettingsID.control(.all, $0) }
+        if !filtering { ids.append(BCDSettingsID.control(.all, "reset-defaults")) }
+        for case .option(let entry, _, _) in results { ids.append(BCDConfigRow.focusID(entry.key)) }
+        ids += unlisted.map(BCDConfigRow.focusID)
+        if !overridesOnly {
+            ids += ["new-key", "new-value", "add"].map { BCDSettingsID.control(.all, $0) }
         }
-        return first + rows
+        return ids
+    }
+
 ''')
     edit('Text(BCDSettingsText.scrub(entry.note))','Text(verbatim:entry.note).lineLimit(fullNotes ? nil : 5)')
     replace('BCDSettingsLive','var schedHints = BCDSchedHints.mode(MadeiraConfig.get(BCDSchedHints.key)).rawValue',

@@ -42,10 +42,26 @@ final class DeckOptionGuide {
     private static let translation = translationEntries(
         profile: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String)
 
-    func entries(_ catalog: [BCDConfigEntry], matching term: Data) -> [BCDConfigEntry] {
-        let original = term.isEmpty ? catalog : catalog.filter { matches($0, term: term) }
+    /// Use the same presence test as the row badge. An explicit empty value
+    /// or a value equal to the default still counts as an override.
+    func entries(_ catalog: [BCDConfigEntry], matching term: Data,
+                 overrides: [String: String]? = nil) -> [BCDConfigEntry] {
+        func included(_ entry: BCDConfigEntry) -> Bool {
+            if let overrides, overrides[entry.key] == nil { return false }
+            return matches(entry, term: term)
+        }
+        let original = term.isEmpty && overrides == nil ? catalog : catalog.filter(included)
         guard !Self.translation.isEmpty else { return original }
-        return original + Self.translation.filter { matches($0, term: term) }
+        return original + Self.translation.filter(included)
+    }
+
+    static var overridesTitle: String { deckText("仅看已设置", "Show Overrides Only") }
+    static func overridesState(_ enabled: Bool) -> String {
+        enabled ? deckText("开启", "On") : deckText("关闭", "Off")
+    }
+    static var overridesEmpty: String { deckText("本页暂无已设置的选项。", "No overrides on this page.") }
+    static var overridesUnmatched: String {
+        deckText("没有匹配的已设置选项。试试关闭筛选。", "No matching overrides. Try turning off the filter.")
     }
 
     /// Normalize both sides before matching UTF-8. Build the needle only once per

@@ -53,7 +53,7 @@ extension BCDSettingsSection {
         case .vcruntime: "依赖 VC++ vcredist dependencies"
         case .gecko: "运行库 HTML 浏览器 runtime HTML browser"
         case .appearance: "颜色 主题 配置文件 深蓝 瓷白 橙眼 经典紫 color theme profile midnight porcelain orange classic violet"
-        case .all: "全部设置 环境变量 all settings environment variables"
+        case .all: "全部设置 环境变量 仅看已设置 all settings environment variables Show Overrides Only"
         case .developer: "调试 手柄测试 debug gamepad controller test"
         case .logs: "报错 故障 排查 崩溃 自动优化 自动调优 性能探索 稳帧 低帧 error troubleshooting crash auto-tune autotune auto tune performance tuning optimization frame pacing low fps"
         case .feedback: "帮助 问题 help issue"

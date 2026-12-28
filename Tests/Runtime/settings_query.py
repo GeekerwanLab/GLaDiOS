@@ -45,6 +45,7 @@ extension EnvironmentValues {
     $request
     var appeared = 0, left = 0, mounts = 0
     var input: Binding<String>!
+    var scope: Binding<Bool>!
     var clear: (() -> Void)!
     func refresh() { appeared += 1 }
 }
@@ -59,7 +60,7 @@ struct Search: View {
     var body: some View {
         let input: Binding<String> = $binding
         let clear = { $clear }
-        let _ = (model.input = input, model.clear = clear)
+        let _ = (model.input = input, model.clear = clear, model.scope = $scope)
         let term = query, shown = [String](), unlisted = [String]()
 $header        }
         $events
@@ -160,6 +161,21 @@ $header        }
                 failed = true
                 print(split ? "split" : "stacked", "Search field mounts", mounted, "->", model.mounts)
             }
+            precondition(!model.scope.wrappedValue)
+            model.scope.wrappedValue = true
+            expect("show overrides", "Di")
+            model.clear()
+            expect("clear within overrides", "")
+            precondition(model.scope.wrappedValue)
+            model.input.wrappedValue = "Dx"
+            expect("type within overrides", "Dx")
+            model.scope.wrappedValue = false
+            expect("leave overrides", "Dx")
+            precondition(model.mounts == mounted)
+            model.scope.wrappedValue = true
+            reopen()
+            precondition(!model.scope.wrappedValue)
+            model.scope = nil
             model.input = nil
             model.clear = nil
             window.contentView = nil
@@ -171,7 +187,8 @@ $header        }
 }
 """).substitute(
     request=span(settings, "@Published var allQuery", "\n"),
-    state=span(page, "@State private var query", "\n"),
+    state=span(page, "@State private var query", "    @State private var guide"),
+    scope="$overridesOnly",
     focus=span(page, "@FocusState private var typing:", "    /// A line of the list"),
     header=header,
     search=search,
