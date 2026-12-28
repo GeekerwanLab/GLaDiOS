@@ -112,6 +112,41 @@ import XCTest
         XCTAssertFalse(filter.snapshot.hasPatch)
     }
 
+    func testOriginalsExcludePatchesBeforeChoosingSearchThreshold() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = base.appendingPathComponent("Game/Data")
+        try fm.createDirectory(at: folder.appendingPathComponent("Mods.XDELTA"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        let root = try DeckFileRoot(base: base, relative: DeckFilePath("Game"), windows: "C:\\Game")
+        let path = try DeckFilePath("Data")
+        for name in ["A.XDELTA", "B.Xdelta3", "C.vCdIfF", "原件 ÉTÉ.dat"] {
+            try Data().write(to: folder.appendingPathComponent(name))
+        }
+        for i in 1...127 {
+            try Data().write(to: folder.appendingPathComponent("file\(i).dat"))
+            guard i >= 126 else { continue }
+            let filter = DeckFileFilter()
+            let all = try root.list(path).items
+            let snapshot = try DeckFileFilter.Snapshot(originalsIn: root, at: path)
+            XCTAssertEqual(snapshot.path, path)
+            XCTAssertFalse(snapshot.hasPatch)
+            XCTAssertEqual(snapshot.items.count, i + 2)
+            XCTAssertEqual(snapshot.items.first?.name, "Mods.XDELTA")
+            filter.replace(snapshot)
+            for query in ["fiLE", "e\u{301}té", "原件", " ", "xdelta", "VCDIFF", ""] {
+                filter.query = query
+                XCTAssertEqual(filter.requestID != nil, !query.isEmpty && i == 127)
+                if filter.requestID != nil { XCTAssertTrue(filter.rows.isEmpty) }
+                await filter.search()
+                let expected = all.filter { !$0.patch && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }
+                XCTAssertEqual(filter.rows.map(\.path), expected.map(\.path))
+                XCTAssertEqual(filter.rows.map(\.stamp), expected.map(\.stamp))
+            }
+            assertSameStorage(filter.rows, snapshot.items)
+        }
+    }
+
     func testEmptyAndRepeatedReadsReuseStorageWithoutMatchingAgain() async throws {
         let calls = OSAllocatedUnfairLock(initialState: 0)
         let filter = DeckFileFilter { name, query in

@@ -31,6 +31,16 @@ import Observation
             self.items = items
             hasPatch = items.contains(where: \.patch)
         }
+
+        // The patch picker only offers originals. Check extensions once on the directory reader.
+        init(originalsIn root: DeckFileRoot, at path: DeckFilePath) throws {
+            self.path = path
+            items = try root.list(path).items.filter { item in
+                try Task.checkCancellation()
+                return !item.patch
+            }
+            hasPatch = false
+        }
     }
 
     private(set) var snapshot = Snapshot([])

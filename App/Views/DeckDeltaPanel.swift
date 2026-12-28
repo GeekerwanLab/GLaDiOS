@@ -14,7 +14,7 @@ struct DeckDeltaPanel: View {
     @State private var loading = true
     @State private var problem: String?
     @State private var package: DeckDeltaPackage?
-    @State private var target: DeckDeltaPackage.Mapping?
+    @State private var target: DeckDeltaSelection?
     @State private var confirm = false
 
     var body: some View {
@@ -67,10 +67,12 @@ struct DeckDeltaPanel: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(deckText("返回", "Back")) { dismiss() } } }
             .task { await read() }
             .sheet(item: $target) { row in
-                if let root = package?.root {
+                if let root = package?.root, let patch = row.single {
                     DeckPatchPicker(root: root) { selected in
-                        guard let index = package?.mappings.firstIndex(where: { $0.id == row.id }) else { return }
-                        package?.mappings[index].target = selected
+                        guard target?.id == row.id else { return }
+                        if let selected, let index = package?.mappings.firstIndex(where: { $0.id == patch.id }) {
+                            package?.mappings[index].target = selected
+                        }
                         target = nil
                     }
                 }
@@ -87,7 +89,7 @@ struct DeckDeltaPanel: View {
 
     private func row(_ mapping: DeckDeltaPackage.Mapping, index: Int) -> some View {
         Section {
-            Button { target = mapping } label: {
+            Button { target = DeckDeltaSelection(single: mapping.patch) } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(verbatim: mapping.patch.path.string).font(.subheadline).foregroundStyle(.primary)
@@ -123,21 +125,26 @@ struct DeckDeltaPanel: View {
 
 private struct DeckPatchPicker: View {
     let root: DeckFileRoot
-    let select: (DeckFileItem) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var path = DeckFilePath.root
-    @State private var items: [DeckFileItem] = []
-    @State private var query = ""
+    let select: (DeckFileItem?) -> Void
+    @State private var filter = DeckFileFilter()
     @State private var problem: String?
+
     var body: some View {
+        @Bindable var current = filter
+        let path = current.snapshot.path, query = current.query
         NavigationStack {
             List {
                 Text(verbatim: root.windowsPath(path)).font(.footnote.monospaced())
-                if !path.isRoot { Button(deckText("上一级", "Up One Level")) { path = path.parent } }
+                if !path.isRoot {
+                    Button(deckText("上一级", "Up One Level")) {
+                        if filter === current { open(path.parent) }
+                    }
+                }
                 if let problem { Text(problem).foregroundStyle(DeckInk.danger) }
-                ForEach(items.filter { !$0.patch && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }) { item in
+                ForEach(current.rows) { item in
                     Button {
-                        if item.folder { path = item.path }
+                        guard filter === current, current.query == query, current.requestID == nil else { return }
+                        if item.folder { open(item.path) }
                         else { select(item) }
                     } label: {
                         Label(item.name, systemImage: item.folder ? "folder" : "doc")
@@ -146,19 +153,28 @@ private struct DeckPatchPicker: View {
             }
             .deckToolList()
             .navigationTitle(deckText("选择原文件", "Select Original")).navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: deckText("筛选当前目录", "Filter this folder"))
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(deckText("取消", "Cancel")) { dismiss() } } }
-            .task(id: path) {
-                let folder = path, location = root
-                query = ""
-                items = []
-                problem = nil
+            .searchable(text: $current.query, prompt: deckText("筛选当前目录", "Filter this folder"))
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(deckText("取消", "Cancel")) { select(nil) } } }
+            .task(id: current.requestID) { await current.search() }
+            .task(id: ObjectIdentifier(current)) {
+                let location = root
                 do {
-                    let task = Task.detached { try location.list(folder) }
-                    let data = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
-                    if !Task.isCancelled { items = data.items }
-                } catch { if !Task.isCancelled { problem = DeckFileError.text(error) } }
+                    let task = Task.detached { try DeckFileFilter.Snapshot(originalsIn: location, at: path) }
+                    let data = try await withTaskCancellationHandler(operation: { try await task.value },
+                                                                    onCancel: { task.cancel() })
+                    if !Task.isCancelled, filter === current { current.replace(data) }
+                } catch {
+                    if !Task.isCancelled, filter === current { problem = DeckFileError.text(error) }
+                }
             }
         }
+    }
+
+    // Invalidate old rows, bindings and pending reads synchronously, even on a rapid round trip.
+    private func open(_ path: DeckFilePath) {
+        let next = DeckFileFilter()
+        next.replace(.init([], at: path))
+        filter = next
+        problem = nil
     }
 }
