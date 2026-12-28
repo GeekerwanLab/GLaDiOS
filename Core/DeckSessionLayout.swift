@@ -4,14 +4,14 @@ import Foundation
 /// Positions are saved as fractions of the window, compatible with the previous
 /// floating menu button. UIKit and SwiftUI use the very same resulting rectangle.
 struct DeckPlayLayout {
-    enum Tool: String { case fold, keyboard, pad, layouts, edit, help, menu }
+    enum Tool: String { case fold, keyboard, pad, layouts, edit, help, escape, menu }
     let tools: [Tool]
     let frame: CGRect
     static let button: CGFloat = 44
 
     init(viewport: CGSize, safe: CGRect, anchor: CGPoint, shift: CGSize = .zero,
          collapsed: Bool, layouts: Bool, help: Bool = false,
-         highlightHelp: Bool = false, avoiding: [CGRect] = []) {
+         highlightHelp: Bool = false, escape: Bool = false, noticeOnly: Bool = false, avoiding: [CGRect] = []) {
         var keys: [Tool] = [.fold]
         if !collapsed {
             keys += [.keyboard, .pad]
@@ -19,7 +19,18 @@ struct DeckPlayLayout {
             keys.append(.edit)
         }
         if help && (!collapsed || highlightHelp) { keys.append(.help) }
+        // On narrow screens Esc remains available in the menu. Always
+        // keep an actual menu button, including when a service needs help.
+        let slots = Int(min(8, max(0, safe.width - 4) / Self.button))
+        if escape && !collapsed && keys.count + 2 <= slots { keys.append(.escape) }
         keys.append(.menu)
+        if escape && keys.count > slots {
+            for extra in [Tool.edit, .layouts, .keyboard, .pad, .help] where keys.count > slots {
+                if extra == .help && highlightHelp { continue }
+                keys.removeAll { $0 == extra }
+            }
+        }
+        if noticeOnly { keys = [.help] }
         tools = keys
         // Only the glyphs draw pixels. Do not expand invisible hit areas on iPad.
         let width = CGFloat(keys.count) * Self.button

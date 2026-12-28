@@ -73,6 +73,7 @@ struct DeckPlayBar: View {
     let visible: Bool
     let showsLayouts: Bool
     var menuSendsEscape = false
+    var escape: (() -> Void)?
     var obstacles: [CGRect] = []
     let report: (CGRect) -> Void
     let keyboard: () -> Void
@@ -82,6 +83,7 @@ struct DeckPlayBar: View {
     let menu: () -> Void
     var help: (() -> Void)? = nil
     var highlightHelp = false
+    var noticeOnly = false
 
     @AppStorage("bcdMenuButtonX") private var nx = 0.5
     @AppStorage("bcdMenuButtonY") private var ny = 0.0
@@ -102,7 +104,8 @@ struct DeckPlayBar: View {
                           height: max(0, viewport.height - insets.top - insets.bottom))
         return DeckPlayLayout(viewport: viewport, safe: safe, anchor: anchor,
                               shift: shift, collapsed: folded, layouts: showsLayouts, help: help != nil,
-                              highlightHelp: highlightHelp, avoiding: obstacles)
+                              highlightHelp: highlightHelp, escape: escape != nil, noticeOnly: noticeOnly,
+                              avoiding: obstacles)
     }
 
     var body: some View {
@@ -150,6 +153,7 @@ struct DeckPlayBar: View {
         case .help:
             item = (highlightHelp ? "info.circle.fill" : "info.circle",
                     highlightHelp ? "Steam 服务提示和运行帮助" : "Mac 游戏运行帮助", { help?() })
+        case .escape: item = ("escape", "发送 Esc 键", { escape?() })
         case .menu: item = ("line.3.horizontal", menuSendsEscape ? "发送 Esc 键" : "游戏菜单", menu)
         }
         return Button {
@@ -157,7 +161,7 @@ struct DeckPlayBar: View {
             item.action()
         } label: {
             Group {
-                if tool == .menu && menuSendsEscape {
+                if tool == .escape || (tool == .menu && menuSendsEscape) {
                     Text(verbatim: "Esc").font(.system(size: 14, weight: .semibold))
                 } else {
                     Image(systemName: item.symbol)

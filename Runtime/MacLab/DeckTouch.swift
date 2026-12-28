@@ -11,8 +11,15 @@ import GameController
     private var pad = TouchGamepadState()
     private var external: GCExtendedGamepad?
     private var physical = GamepadSample()
+    private var waitingForRelease = false
     var mappingPaused = false {
-        didSet { if mappingPaused != oldValue { readExternal() } }
+        didSet {
+            guard mappingPaused != oldValue else { return }
+            if mappingPaused { releaseButtons() }
+            waitingForRelease = external != nil
+            updateOwnership(force: true)
+            readExternal()
+        }
     }
     private var hasController = false
     private var prompt = false
@@ -26,10 +33,10 @@ import GameController
     }
 
     private func updateOwnership(force: Bool = false) {
-        let direct = prompt && hasController && !pad.hasActiveTouches && latch.isEmpty && vector == .zero
+        let direct = !mappingPaused && prompt && hasController && !pad.hasActiveTouches && latch.isEmpty && vector == .zero
         guard force || direct != acceptsPromptTap else { return }
         acceptsPromptTap = direct
-        target?.setControllerActive(hasController && !direct)
+        target?.setControllerActive(mappingPaused || (hasController && !direct))
     }
 
     private var held: Set<DeckMacButton> = []
@@ -55,6 +62,7 @@ import GameController
     }
 
     func send(_ event: BCDTouchEvent) {
+        guard !mappingPaused else { return }
         switch event {
         case .toggleKeyboard: keyboard?.toggle()
         case let .wheel(amount): target?.scroll(CGPoint(x: 0, y: CGFloat(amount) / 120))
@@ -80,7 +88,7 @@ import GameController
     }
 
     func touch(owner: UUID, control: UUID, value: GamepadSample?) {
-        guard target?.window?.isKeyWindow == true || value == nil else { return }
+        guard !mappingPaused, target?.window?.isKeyWindow == true || value == nil else { return }
         pad.update(owner: owner, control: control, value: value)
         if prompt { updateOwnership() }
         applyPad()
@@ -91,6 +99,7 @@ import GameController
     func follow(_ profile: GCExtendedGamepad?) {
         guard profile !== external else { return }
         external = profile
+        waitingForRelease = false
         readExternal()
         updateLink()
     }
@@ -99,6 +108,10 @@ import GameController
         var next = GamepadSample()
         if let external, !mappingPaused, keyboard?.isFirstResponder != true {
             next = .physical(external)
+            #if !IDECK_MAC_LAB
+            // The menu chord must not also send Tab and Escape.
+            if next.buttons & 0x30 == 0x30 { waitingForRelease = true }
+            #endif
             // A resting physical trigger or stick must not drag the mouse.
             // Leave the touch surface's own dead zones unchanged.
             if next.lt <= 30 { next.lt = 0 }
@@ -112,6 +125,10 @@ import GameController
             let scale = length <= 8689 ? 0 : min(1, (length - 8689) / (32767 - 8689)) / length
             next.rx = GamepadSample.axis(Double(next.rx) * scale)
             next.ry = GamepadSample.axis(Double(next.ry) * scale)
+            if waitingForRelease {
+                if next == GamepadSample() { waitingForRelease = false }
+                else { next = GamepadSample() }
+            }
         }
         guard next != physical else { return }
         physical = next

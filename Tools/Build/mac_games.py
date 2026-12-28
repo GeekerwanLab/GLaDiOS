@@ -183,6 +183,10 @@ def integrate(replace, read):
 ''' + warning)
     replace("BCDGamePageLive", '        case "language":', '''        case "edition":
             if let id = appID(game) { DeckMacPorts.setEdition(value, appID: id) }
+        case "deckMacBar":
+            if let id = appID(game), let gameID = UInt32(exactly: id) {
+                DeckMacPad.setBar(value.isEmpty ? nil : on, for: gameID)
+            }
         case "deckMacPadKeys":
             if let id = appID(game), let gameID = UInt32(exactly: id) {
                 DeckMacPad.setMapping(on, for: gameID)
@@ -190,6 +194,7 @@ def integrate(replace, read):
         case "language":''')
     replace("BCDGamePage", '    var canRepair = false', '''    var deckMacInstall = false
     var deckMacAttempt = false
+    var deckMacNeedsJIT = false
     var deckEdition: BCDGameSetting?
     var deckMacCheckAvailable = false
     var canRepair = false''')
@@ -201,6 +206,18 @@ def integrate(replace, read):
         switch retry ? .queued : game.state {''')
     replace("BCDGamePage", '        if playable {', '''        if playable && details.deckMacInstall {
             notes += details.blockers.map { Note(text: $0, warning: true) }
+            if details.blockers.isEmpty && details.deckMacNeedsJIT {
+                if system.jit == .off {
+                    notes.append(Note(text: "JIT is off. Games need it to start.", warning: true,
+                                      fix: Choice(action: .enableJIT, title: "Turn on JIT", symbol: "bolt.fill")))
+                } else if system.jit == .waiting {
+                    notes.append(Note(text: "Turning on JIT…", warning: false))
+                }
+                if !system.increasedMemoryLimit {
+                    notes.append(Note(text: "当前签名没有提高内存上限的权限，大型游戏可能提前退出。",
+                                      warning: true, memoryGuide: true))
+                }
+            }
             if let note = details.storeNote { notes.append(Note(text: note, warning: false)) }
             if !details.blockers.isEmpty, main?.action == .play {
                 main = others.isEmpty ? nil : others.removeFirst()
@@ -557,12 +574,31 @@ def integrate(replace, read):
     integrate_session_downloads(replace, read, owned)
     # The store and classic library use the same ContentView Play closure.
     # A Mac install never passes through SteamPlayCheck, Wine or the Dock.
+    replace("BCDLiveStore", """        starting = true
+        settled { [weak self] in
+            self?.starting = false
+            self?.start(game)
+        }""", """        starting = true
+        let cover = DeckMacPlayer.coverForDismissal(game)
+        settled { [weak self] in
+            self?.starting = false
+            DeckMacPlayer.handOver(cover) { self?.start(game) }
+        }""")
     blocker = '            if let blocker = SteamPlayCheck.blocker(entry) {'
     replace("BCDLiveStore", blocker, '''            if DeckMacPorts.installed(installed, owned: SteamOwnedLibrary.shared.game(appID)) {
                 launch(entry)
                 return
             }
 ''' + blocker)
+    # A Mac session never sets LibraryModel.current. Its menu, not the
+    # library behind it, must receive a controller command during play.
+    # A closing cloud prompt and onboarding keep their existing priority.
+    command = '        guard (library.current == nil || library.desktopHome), !onboarding.presented else { return }'
+    replace("BCDLiveFrontEnd", command, command + '\n        if DeckMacPlayer.routeCommand(name) { return }')
+    # The JIT setup sheet and error alerts live on the original window.
+    # On success the cover stays in place until the game has its own window.
+    replace("ContentView", '            DeckJITNetwork.shared.finish(reason:"launch.canceled")',
+            '            DeckMacPlayer.jitCanceled()\n            DeckJITNetwork.shared.finish(reason:"launch.canceled")')
     entry = "    private func launchLibraryEntry(_ entry: LibraryEntry) {"
     replace("ContentView", entry, '''    private func startMac(_ install: DeckMacPlayer.Install) {
         guard launchAfterJIT == nil, !DeckJITNetwork.shared.busy, !DeckPartnerInstaller.shared.busy else { return }
@@ -575,6 +611,7 @@ def integrate(replace, read):
                 DeckMacPlayer.play(install, prepared: prepared) { Self.wineSequenceStarted = true }
             }
             if jitReadyForLaunch(entry: install.entry.id, then: play) { play() }
+            else if launchAfterJIT == nil { DeckMacPlayer.jitCanceled() }
         }
         // check sets busy synchronously only when it accepted this install.
         if DeckMacPlayer.busy { DeckDockRequest.supersede() }

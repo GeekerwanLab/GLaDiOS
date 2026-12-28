@@ -37,40 +37,57 @@ struct DeckPlayLive: View {
     }
 }
 
+extension DeckMenuHold {
+    static func install(on surface: UIView) {
+        install(on: surface, eligible: { _ in
+            let library = LibraryModel.shared
+            return library.current != nil && !library.deckBar.visible && !library.menu &&
+                !library.launching && !library.desktopHome && !TouchControlsModel.shared.editing
+        }, open: { LibraryModel.shared.showMenu() })
+    }
+}
+#endif
+
+#if !IDECK_PREVIEW || DECK_MAC_PREVIEW
+import UIKit
 /// Attached to the existing game view. No invisible SwiftUI button or input
 /// window is left behind when the player hides the bar.
 @MainActor final class DeckMenuHold: UILongPressGestureRecognizer, UIGestureRecognizerDelegate {
-    static func install(on surface: UIView) {
-        if let hold = surface.gestureRecognizers?.first(where: { $0 is DeckMenuHold }) {
-            hold.cancelsTouchesInView = true
+    private var eligible: ((CGPoint) -> Bool)?
+    private var open: (() -> Void)?
+
+    static func install(on surface: UIView, delay: Bool = false,
+                        eligible: @escaping (CGPoint) -> Bool, open: @escaping () -> Void) {
+        if let hold = surface.gestureRecognizers?.first(where: { $0 is DeckMenuHold }) as? DeckMenuHold {
+            hold.eligible = eligible
+            hold.open = open
+            hold.delaysTouchesBegan = delay
             return
         }
         let hold = DeckMenuHold(target: nil, action: nil)
         hold.numberOfTouchesRequired = 2
         hold.minimumPressDuration = 0.5
         hold.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        hold.delaysTouchesBegan = false
+        hold.eligible = eligible
+        hold.open = open
+        hold.delaysTouchesBegan = delay
         hold.delaysTouchesEnded = false
         hold.delegate = hold
         hold.addTarget(hold, action: #selector(showMenu))
         surface.addGestureRecognizer(hold)
     }
 
-    private var enabledForGame: Bool {
-        let library = LibraryModel.shared
-        return library.current != nil && !library.deckBar.visible && !library.menu &&
-            !library.launching && !library.desktopHome && !TouchControlsModel.shared.editing
-    }
-
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard enabledForGame, let view else { return false }
-        return DeckPlayVisibility.acceptsTouch(y: touch.location(in: view).y, safeTop: view.safeAreaInsets.top)
+        guard let view else { return false }
+        let point = touch.location(in: view)
+        return DeckPlayVisibility.acceptsTouch(y: point.y, safeTop: view.safeAreaInsets.top) && eligible?(point) == true
     }
 
     @objc private func showMenu() {
-        guard state == .began, numberOfTouches == 2, enabledForGame else { return }
+        guard state == .began, numberOfTouches == 2,
+              (0..<2).allSatisfy({ eligible?(location(ofTouch: $0, in: view)) == true }) else { return }
         BCDTouchHaptic.tap()
-        LibraryModel.shared.showMenu()
+        open?()
     }
 }
 #endif

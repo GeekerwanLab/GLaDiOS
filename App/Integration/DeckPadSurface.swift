@@ -5,11 +5,11 @@
 import SwiftUI
 import UIKit
 
-#if !IDECK_PREVIEW
+#if !IDECK_PREVIEW || DECK_MAC_PREVIEW
 @MainActor protocol DeckPadSink: AnyObject {
     func touch(owner: UUID, control: UUID, value: GamepadSample?)
 }
-#if !IDECK_MAC_LAB
+#if !IDECK_MAC_LAB && !IDECK_PREVIEW
 extension GamepadInput: DeckPadSink {}
 #endif
 extension DeckTouch: DeckPadSink {}
@@ -17,7 +17,7 @@ extension DeckTouch: DeckPadSink {}
 /// The app's two consumers have separate queues and share only the conversion
 /// from view points to the virtual controller. Positive gamepad Y is up.
 struct TouchPadSurface: View {
-    #if IDECK_MAC_LAB
+    #if IDECK_MAC_LAB || IDECK_PREVIEW
     let sink: DeckPadSink
     #else
     var sink: DeckPadSink = GamepadInput.shared

@@ -16,7 +16,12 @@ struct DeckGameOptions {
             note: (required ? "为避免这款游戏启动时崩溃，手柄通过键鼠操作游戏。" :
                 "默认由游戏直接读取手柄。游戏不支持手柄时可开启映射，下次启动生效。") +
                 "左摇杆控制 WASD，右摇杆移动鼠标，左右扳机分别为右键和左键，A 确认，B 返回。")
-        return BCDGameSettingGroup(id: "controls", title: "操控", symbol: "gamecontroller", settings: [row])
+        let bar = BCDGameSetting(id: "deckMacBar", title: "游戏悬浮栏", kind: .choice([
+            BCDGameChoice(value: "", label: DeckPlayVisibility.global ? "跟随默认（显示）" : "跟随默认（隐藏）"),
+            BCDGameChoice(value: "1", label: "显示"),
+            BCDGameChoice(value: "0", label: "隐藏")
+        ]), value: DeckMacPad.barOverride(game).map { $0 ? "1" : "0" } ?? "", note: DeckPlayVisibility.hint)
+        return BCDGameSettingGroup(id: "controls", title: "操控", symbol: "gamecontroller", settings: [bar, row])
     }
 
     static func title(_ group:BCDGameSettingGroup,in details:BCDGameDetails) -> String {

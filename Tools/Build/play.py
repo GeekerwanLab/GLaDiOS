@@ -118,6 +118,30 @@ def integrate(read, files, replace, section):
                     guard DockInstallers.restartDue() else { offered = false; continue }''')
     replace('MadeiraDockModel', 'the session still runs 45 s after the installs ended (a program they started); the restart is offered now',
             'the installer session is ready for a restart')
+    # Keep the original store art when available. Local games without
+    # artwork use the same fallback on both platforms.
+    replace(start, '        BCDGameArt(game: info.game, kind: .hero, showTitle: false)',
+            """        Group {
+            if info.game.heroArt.isEmpty && info.game.headerArt.isEmpty && info.game.coverArt.isEmpty {
+                DeckLaunchBackdrop(wide: wide)
+            } else {
+                BCDGameArt(game: info.game, kind: .hero, showTitle: false)
+            }
+        }""")
+    # The Mac launch owns its own cancellation, with no Windows session.
+    replace(start, '    var canSkip = false', '''    var canSkip = false
+    var preparationButton: String?
+    var stepProgress: Double?
+    var stepTitle: String?''')
+    replace(start, 'return min(1, (Double(index) + 0.5) / Double(steps.count))',
+            'return min(1, (Double(index) + (stepProgress ?? 0.5)) / Double(steps.count))')
+    replace(start, '            if info.canSkip { pill("Skip"',
+            '''            if let button = info.preparationButton {
+                pill(button, info.failure == nil ? "xmark.circle" : "chevron.backward",
+                     primary: info.failure != nil) { act(.close) }
+                    .accessibilityIdentifier(info.failure == nil ? "start.cancel" : "start.library")
+            }
+            if info.canSkip { pill("Skip"''')
     replace(start, '    var canClose = false',
             '''    var canClose = false
     var installRestartDue = false
@@ -137,7 +161,7 @@ def integrate(read, files, replace, section):
             '''    @ObservedObject var feed: BCDStartingFeed
     @State private var confirmingRestart = false
     @State private var confirmingStop = false''')
-    replace(start, 'Text(info.step.word)', 'Text(info.canRestartInstall ? "请重开 GLaDiOS" : info.step.word)')
+    replace(start, 'Text(info.step.word)', 'Text(info.stepTitle ?? (info.canRestartInstall ? "请重开 GLaDiOS" : info.step.word))')
     replace(start, 'let any = info.canClose ||', 'let any = info.canRestartInstall || info.canClose ||')
     replace(start, '            if info.canClose { pill("Close session"',
             '''            if info.canRestartInstall {
