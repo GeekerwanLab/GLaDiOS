@@ -34,24 +34,34 @@ def single_language(app):
         if key.endswith("UsageDescription"):
             if key not in chinese:raise ValueError("Untranslated purpose string: "+key)
             info[key]=chinese[key]
-    write(app/"Info.plist",info)
-    for root in (app,app/"Settings.bundle"):
+    # Keep both English tables available for validation on a retry.
+    system=app/'Settings.bundle'
+    english=[]
+    for root in (app,system):
         en=root/"en.lproj"
         zh=root/"zh-Hans.lproj"
         if en.exists():
-            for old in en.iterdir():
+            files=list(en.iterdir())
+            for old in files:
                 target=zh/old.name
                 if not old.is_file() or old.suffix!='.strings' or not target.is_file():
                     raise ValueError("Unknown language asset: "+str(old))
                 missing=read(old).keys()-read(target).keys()
                 if missing:raise ValueError("Missing keys: "+str(sorted(missing)[:3]))
-            for old in en.iterdir():old.unlink()
-            en.rmdir()
+            english.append((en,files))
     # Settings.app loads its own bundle independently of the host app.
     # Provide an unlocalized fallback for systems without a language match.
-    system=app/'Settings.bundle'
-    if system.is_dir():
-        shutil.copyfile(system/'zh-Hans.lproj/Root.strings',system/'Root.strings')
+    fallback=system/'zh-Hans.lproj/Root.strings' if system.is_dir() else None
+    if fallback is not None and not fallback.is_file():
+        raise FileNotFoundError(fallback)
+
+    # A failed fallback copy must not remove the inputs needed on retry.
+    if fallback is not None:
+        shutil.copyfile(fallback,system/'Root.strings')
+    write(app/"Info.plist",info)
+    for en,files in english:
+        for old in files:old.unlink()
+        en.rmdir()
 
 def compile_locale(app,*,preview=False):
     if preview:
