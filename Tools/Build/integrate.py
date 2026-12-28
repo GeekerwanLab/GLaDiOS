@@ -446,6 +446,21 @@ replace('ContentView','''        // All deferred starts must be based on the ori
         guard jitReadyForLaunch(entry: originalProfile?.id,
                                 then: { startDock(game, compactPool: compactPool, profile: originalProfile) }) else { return }''',
 '''        guard launchAfterJIT == nil, !DeckJITNetwork.shared.busy, !DeckPartnerInstaller.shared.busy else { return }''')
+# Make the normal admission checks before replacing a Play. A paused Steam
+# session cannot check cloud saves or resolve an uncached launch option.
+dockEntry = '    private func startDock(_ game: DockGame, compactPool: Bool, profile originalProfile: LibraryEntry? = nil'
+replace('ContentView', dockEntry + ') {', dockEntry + ', requestedAt: Double? = nil) {')
+dockCloud = '        guard cloudClear(game.id, name: dockTitle, retry: { startDock(game, compactPool: compactPool, profile: originalProfile) }) else { return }'
+replace('ContentView', dockCloud + '\n', '')
+replace('ContentView', '            guard cloudClear(appID, name: entry.title, retry: { launchLibraryEntry(entry) }) else { return }\n', '')
+replace('ContentView', '        startLibraryEntry(entry)\n    }',
+        '''        if let appID = entry.steamAppID {
+            let retry = { launchLibraryEntry(entry) }
+            guard DeckDockRequest.canCheckSteam(now: ProcessInfo.processInfo.systemUptime, retry: retry),
+                  cloudClear(appID, name: entry.title, retry: retry) else { return }
+        }
+        startLibraryEntry(entry)
+    }''')
 # Both the ordinary iPhone/iPad shell and the optional Duo shell use this
 # presenter. A prompt on the Duo-only controller menu leaves other phones waiting.
 replace("BCDLiveFrontEnd", '            .sheet(item: sheetShown, onDismiss: appSheetClosed) { sheet in screen(sheet) }',
@@ -454,24 +469,45 @@ replace("BCDLiveFrontEnd", '            .sheet(item: sheetShown, onDismiss: appS
 replace('ContentView','''            let options = await SteamOwnedLibrary.shared.launchOptions(appID: game.id)
             let installFolder''','''            let installFolder''')
 replace('ContentView','''        let profile = originalProfile.map { BCDLocalFXLive.session($0) }''',
-'''        DockStartScreen.launchGate.begin(now: ProcessInfo.processInfo.systemUptime)
+'''        // Waiting for a previous handoff counts towards this Play's 60 seconds.
+        let since = requestedAt ?? ProcessInfo.processInfo.systemUptime
+        guard DeckDockRequest.canCheckSteam(now: since, retry: {
+            startDock(game, compactPool: compactPool, profile: originalProfile, requestedAt: since)
+        }) else { return }
+''' + dockCloud + '''
+        let request = DeckDockRequest()
+        DockStartScreen.launchGate.begin(now: since)
         Task { @MainActor in
+            guard request.resumeIfCurrent() else { return }
             let options = await SteamOwnedLibrary.shared.launchOptions(appID: game.id)
+            guard request.resumeIfCurrent() else { return }
             let needsWeb = await DeckPartnerInstaller.needsWeb(game, options:options, profile:originalProfile)
+            guard request.resumeIfCurrent() else { return }
             DockStartScreen.launchGate.end()
             guard !Task.isCancelled, library.current == nil, wine_process_is_running() == 0,
                   wineserver_is_running() == 0, launchAfterJIT == nil else { return }
             guard DeckPartnerInstaller.shared.prepare(game, title:dockTitle, needsWeb:needsWeb,
                     retry:{ startDock(game, compactPool:compactPool, profile:originalProfile) }) else { return }
             DeckJITNetwork.record("steam.preflight.done")
-            let play = { startPreparedDock(game, compactPool:compactPool, profile:originalProfile, options:options, dockTitle:dockTitle) }
+            let play = {
+                guard request.resumeIfCurrent() else { return }
+                startPreparedDock(game, compactPool:compactPool, profile:originalProfile, options:options,
+                                  dockTitle:dockTitle, request:request)
+            }
             guard jitReadyForLaunch(entry:originalProfile?.id, then:play) else { return }
             play()
         }
     }
 
-    private func startPreparedDock(_ game: DockGame, compactPool: Bool, profile originalProfile: LibraryEntry?, options: [SteamLaunchOption]?, dockTitle:String) {
+    private func startPreparedDock(_ game: DockGame, compactPool: Bool, profile originalProfile: LibraryEntry?,
+                                   options: [SteamLaunchOption]?, dockTitle:String, request:DeckDockRequest) {
         let profile = originalProfile.map { BCDLocalFXLive.session($0) }''')
+replace('ContentView','''        Task { @MainActor in
+            // Resolve the original config.launch key''','''        Task { @MainActor in
+            guard request.resumeIfCurrent() else { return }
+            // Resolve the original config.launch key''')
+replace('ContentView', '            await SteamOwnedLibrary.shared.prepareDock()',
+        '            guard await request.prepareSteam() else { return }')
 replace('ContentView','''        func fail(_ error: Error) {
             DockStartScreen.launchGate.end()''','''        func fail(_ error: Error) {
             DeckJITNetwork.shared.finish(reason:"steam.preflight.failed")
@@ -850,6 +886,14 @@ import touch_controls
 touch_controls.integrate(read, files, replace, section)
 import game_files
 game_files.integrate(replace)
+# A local Play can change both globals and then fail before library.begin.
+# Measure once, after the final suspension, even when Dock has no profile.
+view = read('ContentView')
+start = view.index('            // madeira-bcd exe-window-auto', view.index('    private func startPreparedDock('))
+folder = view[start:view.index('            let launchOption = dockLaunch.index', start)]
+replace('ContentView', folder, '')
+export = '            let dockTuned = exportDockLayer()'
+replace('ContentView', export, folder + export)
 import branding
 branding.integrate(read, files, replace)
 import auto_tune

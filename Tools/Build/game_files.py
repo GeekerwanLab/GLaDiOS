@@ -112,6 +112,37 @@ def integrate(replace):
     replace('ContentView', 'profile.applyEnvironment(dockGame: keepInstallScript ? nil : dockGame)',
             '''profile.applyEnvironment(dockGame: keepInstallScript ? nil : dockGame, temporary: toolFolder != nil)
                 if let toolFolder { setenv("BCD_GAME_FOLDER", toolFolder, 1) }''')
+    # Only the synchronous local preflight can safely roll back its own export.
+    local = '        let launchLayer = BCDLaunch.applyLibrary(entry, sessionLog: false)'
+    replace('ContentView', local, local + '''
+        defer {
+            if !submitted { BCDLaunch.applyExtras(avx: false, wineVCRT: false, nvidia: false, profile: nil) }
+        }''')
+
+    # Keep monitor sync before the wait. Publish the layer only after the last
+    # throwing step, so an aborted Dock start never clears another start's settings.
+    replace('ContentView', '''        let dockTuned: Set<String>
+        if let profile {
+            BCDAspectRatioModsLive.followMonitor(profile)
+            let layer = BCDLaunch.applyLibrary(profile, sessionLog: false)''',
+            '''        if let profile { BCDAspectRatioModsLive.followMonitor(profile) }
+        @MainActor func exportDockLayer() -> Set<String> {
+            guard let profile else { return [] }
+            let layer = BCDLaunch.applyLibrary(profile, sessionLog: false, dockFolderPrepared: true)''')
+    replace('ContentView', '''            dockTuned = eaBrowser
+                ? Set(layer.keys).subtracting(AutoTune.userKeys(profile)) : []
+        } else { dockTuned = [] }''', '''            return eaBrowser
+                ? Set(layer.keys).subtracting(AutoTune.userKeys(profile)) : []
+        }''')
+    configure = '            MadeiraDock.configure(game, launchOption: launchOption, arguments: profile?.arguments ?? "")'
+    replace('ContentView', configure, '            let dockTuned = exportDockLayer()\n' + configure)
+
+    # The Dock already measured the installation folder and chose WinTypes.
+    # Do not reset those results using the library entry's parent folder.
+    signature = 'static func applyLibrary(_ entry: LibraryEntry, sessionLog: Bool = true'
+    replace('LibraryBCD', signature, signature + ', dockFolderPrepared: Bool = false')
+    logged = '        if sessionLog { LogStore.shared.startSessionLog(program: program) }'
+    replace('LibraryBCD', logged, logged + '\n        if dockFolderPrepared { return launchLayer }')
     replace('ContentView', 'dockTuned: Set<String> = [], dockEA: Bool = false) {',
             '''dockTuned: Set<String> = [], dockEA: Bool = false,
                                      windowsDock: DeckWindowsSession.DockTarget? = nil) {''')

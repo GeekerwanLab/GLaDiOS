@@ -13,17 +13,29 @@ game = (app / "MadeiraDock.swift").read_text()
 entry = (app / "SwiftSteam/Library/SteamAppInfo.swift").read_text()
 view = (app / "ContentView.swift").read_text()
 order = [view.index(key, view.index("private func startDock(")) for key in (
+    "let request = DeckDockRequest()", "DockStartScreen.launchGate.begin(",
     "await SteamOwnedLibrary.shared.launchOptions(", "await DeckPartnerInstaller.needsWeb(",
     "DockStartScreen.launchGate.end()", "DeckPartnerInstaller.shared.prepare(",
-    "guard jitReadyForLaunch(", "await SteamOwnedLibrary.shared.prepareDock()",
-    "DockInstallers.prepare(",
+    "guard jitReadyForLaunch(", "guard await request.prepareSteam() else { return }",
+    "try MadeiraDock.writeHandoff(", "StikJITHelper.exeWindowAutoMB = 0",
+    "BCDWinTypesAuto.prepare(folder: installFolder,", "let dockTuned = exportDockLayer()", "DockInstallers.prepare(",
     "runWineFullSequence(profile: profile, keepInstallScript: DockInstallers.script != nil,")]
 assert order == sorted(order)
+dock = view[view.index("private func startDock("):order[0]]
+assert dock.index("DeckDockRequest.canCheckSteam(now: since") < dock.index("guard cloudClear(game.id")
+assert "requestedAt: since" in dock and "launchGate.begin(now: since)" in view
+direct = view[view.index("private func launchLibraryEntry("):view.index("private func startLibraryEntry(")]
+assert direct.index("DeckDockRequest.canCheckSteam(") < direct.index("cloudClear(appID,")
+lookup = view[order[1]:order[4]]
+for wait in ("await SteamOwnedLibrary.shared.launchOptions(", "await DeckPartnerInstaller.needsWeb("):
+    assert lookup[lookup.index(wait):].splitlines()[1].strip() == "guard request.resumeIfCurrent() else { return }"
+mac = view[view.index("private func startMac("):view.index("private func launchLibraryEntry(")]
+assert mac.index("DeckMacPlayer.check(install)") < mac.index("if DeckMacPlayer.busy { DeckDockRequest.supersede() }")
 assert "dockGame: DockInstallers.installsOnly ? nil : game.id" in view
 assert "Set(layer.keys).subtracting(AutoTune.userKeys(profile))" in view
 assert "let eaBrowser = !layer.isEmpty && DeckPartnerPlan.usesInstalledEABrowser(" in view
 assert "app: game.id, ea: DeckPartnerPlan.usesEA(options, app: game.id))" in view
-assert "dockTuned = eaBrowser" in view
+assert "return eaBrowser" in view
 assert "dockTuned: dockTuned," in view
 assert "dockEA: DeckPartnerPlan.usesEA(options, app: game.id, selected: launchOption)" in view
 assert 'if dockLaunch.dock, let dockGame {' in view
@@ -138,9 +150,29 @@ enum MadeiraDock {
                     root / "Tests/Runtime/DockLicence.swift", "-o", out], check=True)
     subprocess.run([out], check=True)
 
+    # Use the restored gates and session reconciliation with controlled waiters.
+    owned = (app / "SteamOwnedLibrary.swift").read_text()
+    gates = Path(temp) / "Gates.swift"
+    screen = (app / "DockStartScreen.swift").read_text()
+    changed = part(owned, "    private func signInChanged()", "        cloudAccessRevision")
+    assert changed.index("guard now != signedIn") < changed.index("resumeAfterSession.removeAll()")
+    ended = part(owned, "outcome: outcome, queueEmpty: queue.isEmpty)", "        pump()").split("\n", 1)[1]
+    gates.write_text("import Foundation\n" + part(screen, "struct DockLaunchGate {", "\n}") + "\n}\n"
+                     + part(owned, "@MainActor final class SteamConnectionGate {", "\n}") + "\n}\n"
+                     + "extension SteamOwnedLibrary {\n"
+                     + part(owned, "    func sessionChanged(active running:", "    /// Before Madeira Dock writes")
+                     + part(owned, "    func pauseForBackground() {", "    // MARK: Downloads")
+                     + part(owned, "    func pause(_ appID: Int) {", "\n    }") + "\n    }\n"
+                     + "    func downloadEnded() {\n        active = nil\n" + ended + "    }\n"
+                     + part(owned, "    func dockEnded() {", "\n    }") + "\n    }\n"
+                     + part(owned, "    private var sessionRunning: Bool", "    private func startTimer()") + "}\n")
+    subprocess.run(["xcrun", "swiftc", "-O", "-j", "1", "-num-threads", "1", "-parse-as-library", gates,
+                    root / "App/Integration/DeckDockRequest.swift",
+                    root / "Tests/Runtime/DockRequests.swift", "-o", out], check=True)
+    subprocess.run([out], check=True)
+
     # Exercise the same cloud dialog and errors a launcher displays before
     # handing off to Steam. Keep the hold states and actions distinct.
-    owned = (app / "SteamOwnedLibrary.swift").read_text()
     library = (app / "Library.swift").read_text()
     alert = (app / "AutoTuneViews.swift").read_text()
     assert "copy.title = BCDLiveSessionArt.displayTitle(entry)" in alert

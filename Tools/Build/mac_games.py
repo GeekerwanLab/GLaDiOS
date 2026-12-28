@@ -554,6 +554,7 @@ def integrate(replace, read):
                                                      deckMacOnDemand: onDemand,
                                                      customExecutables: false)''')
     integrate_pack_source(replace, owned, download)
+    integrate_session_downloads(replace, read, owned)
     # The store and classic library use the same ContentView Play closure.
     # A Mac install never passes through SteamPlayCheck, Wine or the Dock.
     blocker = '            if let blocker = SteamPlayCheck.blocker(entry) {'
@@ -575,6 +576,8 @@ def integrate(replace, read):
             }
             if jitReadyForLaunch(entry: install.entry.id, then: play) { play() }
         }
+        // check sets busy synchronously only when it accepted this install.
+        if DeckMacPlayer.busy { DeckDockRequest.supersede() }
     }
 
 ''' + entry + '''
@@ -587,6 +590,10 @@ def integrate(replace, read):
 ''' + dock)
     session = 'LibraryModel.shared.current != nil || wine_process_is_running() != 0 || wineserver_is_running() != 0'
     replace(owned, session, 'DeckMacPlayer.running || ' + session)
+    # Both a direct session end and the foreground timer can race prepareDock's
+    # first wait, before heldForDock is set. The last waiter reconciles again.
+    replace(owned, 'guard gate.reopen(sessionRunning: false)',
+            'guard gate.reopen(sessionRunning: DeckDockRequest.preparingSteam)')
     details = '        guard game.state.isInstalled, let entry = entry(for: game) else { return d }'
     replace("BCDGamePageLive", details, details + '''
         if let id, let owned = steam.game(id), owned.deckMacOffer?.hasWindows == true,
@@ -620,6 +627,39 @@ def integrate(replace, read):
     update = '            } else if account.updateAvailable(appID: item.id, installedBuild:'
     replace("BCDLiveStore", update, '''            } else if (!DeckMacPorts.installed(installed, owned: item.owned) || DeckMacPorts.canInstall(item.owned)),
                       account.updateAvailable(appID: item.id, installedBuild:''')
+
+
+def integrate_session_downloads(replace, read, owned):
+    # A cancelled download can outlive both the Steam wait and its replacement.
+    # Keep user pauses effective and drain the queue once run() relinquishes active.
+    replace(owned, 'if let current = active {', 'if let current = active, !current.task.isCancelled {')
+    # A cancelled worker may outlive iOS's grace period. Keep the session
+    # queue paused until the normal foreground callback, even if the other
+    # background list is empty or its worker has not unwound yet.
+    field = '    private var resumeAfterSession = Set<Int>()'
+    replace(owned, field, field + '\n    private var backgroundExpired = false')
+    pause = '    func pauseForBackground() {'
+    replace(owned, pause, pause + '\n        backgroundExpired = true')
+    awake = '    func resumeAfterBackground() {'
+    replace(owned, awake, awake + '\n        backgroundExpired = false\n        defer { resumeSessionDownloads() }')
+    # signInChanged has already checked for an actual account change.
+    replace(owned, '        signedIn = now', '        signedIn = now\n        resumeAfterSession.removeAll()')
+    source = read(owned)
+    resume = source.index('            let resume = resumeAfterSession.sorted()')
+    end = source.index('            // Steam records the session', resume)
+    replace(owned, source[resume:end], '            resumeSessionDownloads()\n')
+    dock = '    /// Before Madeira Dock writes'
+    replace(owned, dock, r'''    private func resumeSessionDownloads() {
+        guard !inSession, !backgroundExpired, active == nil, !resumeAfterSession.isEmpty else { return }
+        let resume = resumeAfterSession.sorted().filter { downloads[$0]?.state == .paused }
+        resumeAfterSession.removeAll()
+        for id in resume { install(id) }
+        if !resume.isEmpty { SteamLog.event("[steam-depot] resumed after a game session count=\(resume.count)") }
+    }
+
+''' + dock)
+    ended = 'outcome: outcome, queueEmpty: queue.isEmpty)'
+    replace(owned, ended, ended + '\n        resumeSessionDownloads()')
 
 
 def integrate_pack_source(replace, owned, download):
