@@ -92,6 +92,18 @@ final class GameFilesTests: XCTestCase {
         XCTAssertEqual(nested.skipped, 1)
     }
 
+    @MainActor
+    func testCancelledEmptyListingStillAllowsRollbackEnumeration() async throws {
+        let location = try XCTUnwrap(root)
+        let (listing, names) = await Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return (Result { try location.list(.root) },
+                    Result { try location.withRoot(DeckFileRoot.names) })
+        }.value
+        XCTAssertThrowsError(try listing.get()) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(try names.get(), [])
+    }
+
     func testWindowsNamesAndLinkBoundary() throws {
         for name in ["", ".", "..", "a/../file", "/tmp", #"\\server\share"#, "d:\\drive", "dir//entry",
                      ".IDECK-changes", "a\0b", "nUL.foo", "com¹.bat", "LPT2", "game:stream", "a.","a ", "C?",
