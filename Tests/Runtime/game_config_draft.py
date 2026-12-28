@@ -2,18 +2,25 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 GeekerwanLab
 # Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
-"""Exercise the restored game config editor with an in-memory backend."""
+"""Exercise the restored game config editor in memory and with a temporary profile."""
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
-page = (Path(sys.argv[1]) / "app/Madeira/BCDGamePage.swift").read_text()
+app = Path(sys.argv[1]) / "app/Madeira"
+page = (app / "BCDGamePage.swift").read_text()
+live = (app / "BCDGamePageLive.swift").read_text()
+profiles = (app / "GameProfiles.swift").read_text()
 
 
 def between(source, start, end):
     first = source.index(start) + len(start)
     return source[first:source.index(end, first)]
+
+
+def span(source, start, end):
+    return start + between(source, start, end)
 
 
 def action(source, name):
@@ -27,11 +34,49 @@ appear = between(editor, "        .onAppear {", "\n        }")
 change = between(editor, "TextEditor(text: Binding(get: { draft }, set: { text in", "\n            }))")
 if ".onChange(of: draft)" in editor:
     raise AssertionError("A delayed draft observer can undo Cancel")
+# Keep the real config accessors, blocking just the write/delete for a failed attempt.
+profile = span(profiles, "    var text: String {", "    /// key -> value")
+profile = profile.replace("nonmutating set {", "nonmutating set {\n            Self.writes += 1\n            if Self.reject { return }")
 fixture = """
+import Foundation
+typealias BCDGame = Int
 enum Action { case saveConfig(String) }
-final class Model {
+enum BCDGameText {
+""" + span(page, "    static func settings(_ count:", "    static func storeLine(") + \
+    span(page, "    static func configCount(_ text:", "\n    }") + """
+    }
+}
+@MainActor protocol BCDGameDetailBackend: AnyObject {
+""" + span(page, "    func configText(for game:", "    /// Find on Steam:") + """
+}
+""" + span(page, "extension BCDGameDetailBackend {", "    func knownStoreGames(") + """
+}
+struct Entry { let id = 1, windowsPath = "sample.cfg" }
+@MainActor final class LibraryModel {
+    static let shared = LibraryModel()
+    let entries = [Entry()]
+    func save(_ entry: Entry) { fatalError() }
+    func saveEditedConfig(_ entry: Entry) -> Bool { entries.contains { $0.id == entry.id } }
+}
+@MainActor struct GameProfile {
+    static var reject = false
+    static var writes = 0
+    let windowsPath: String
+    var url: URL? { URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(windowsPath) }
+""" + profile + """
+}
+@MainActor final class Live: BCDGameDetailBackend {
+    func entry(for game: BCDGame) -> Entry? { Entry() }
+""" + span(live, "    func configText(for game:", "    func knownStoreGames(") + """
+}
+@MainActor final class Model: BCDGameDetailBackend {
     var configDraft: String?
-    var backend: Model? { self }
+    var messages: [String: String] = [:]
+    var disk: Live?
+    var backend: (any BCDGameDetailBackend)? {
+        if let disk { return disk }
+        return self
+    }
     var saved: String
     var reads = 0
     var writes: [String] = []
@@ -40,14 +85,18 @@ final class Model {
         reads += 1
         return saved
     }
+    func saveConfig(_ value: String, for game: Int) {
+        saved = value
+        writes.append(value)
+    }
     func request(_ action: Action) {
-        if case .saveConfig(let value) = action {
-            saved = value
-            writes.append(value)
+        let game = 1
+        switch action {
+""" + span(page, "        case .saveConfig(let text):", "        case .useStoreMatch(") + """
         }
     }
 }
-final class Editor {
+@MainActor final class Editor {
     let game = 1
     let model: Model
     var text: String { draft }
@@ -59,12 +108,13 @@ final class Editor {
     func edit(_ text: String) {
 """ + change + """
     }
-    func done() { keepConfigDraft() }
+    var exits = 0
+    func done() { exits += 1; keepConfigDraft() }
 """ + action(page, "keepConfigDraft") + action(editor, "save") + action(editor, "cancel") + """
 }
 
-func check(_ original: String, _ edits: [String], _ writes: [String],
-           rebuild: Bool = false, leave: (Editor) -> Void = { $0.keepConfigDraft() }) {
+@MainActor func check(_ original: String, _ edits: [String], _ writes: [String],
+           rebuild: Bool = false, leave: @MainActor (Editor) -> Void = { $0.keepConfigDraft() }) {
     let model = Model(original)
     var view = Editor(model)
     precondition(view.text == original && model.configDraft == nil)
@@ -113,6 +163,78 @@ let restored = Editor(model)
 precondition(restored.text == "B" && model.configDraft == nil)
 restored.keepConfigDraft()
 precondition(model.writes.isEmpty && model.reads == 2)
+""" + r"""
+let file = GameProfile(windowsPath: Entry().windowsPath)
+let old = "key = old\n"
+for save in [true, false] {
+    for text in ["key = new", ""] {
+        file.text = old
+        let m = Model("")
+        m.disk = Live()
+        let view = Editor(m)
+        view.edit(text)
+        GameProfile.reject = true
+        if save { view.save() } else { view.keepConfigDraft() }
+        precondition(view.exits == 0 && file.text == old && m.configDraft == text)
+        precondition(m.messages["config"] == nil && m.messages["configError"]?.isEmpty == false)
+        let retry = Editor(m)
+        precondition(retry.text == text)
+        GameProfile.reject = false
+        retry.save()
+        precondition(retry.exits == 1 && m.configDraft == nil && m.messages["configError"] == nil)
+        precondition(FileManager.default.fileExists(atPath: file.url!.path) == !text.isEmpty)
+        precondition(file.text == (text.isEmpty ? "" : text + "\n"))
+        precondition(m.messages["config"] == (text.isEmpty ? "Saved: no settings" : "Saved: 1 setting"))
+    }
+}
+
+// Saving the visible text must not rewrite a BOM, even with a failing setter.
+for reject in [false, true] {
+    let bytes = Data("\u{FEFF}key = 旧\n".utf8)
+    try bytes.write(to: file.url!)
+    let m = Model("")
+    m.disk = Live()
+    let view = Editor(m)
+    let writes = GameProfile.writes
+    GameProfile.reject = reject
+    view.save()
+    GameProfile.reject = false
+    let after = try Data(contentsOf: file.url!)
+    precondition(view.exits == 1 && m.messages["configError"] == nil)
+    precondition(after == bytes && GameProfile.writes == writes)
+}
+
+// Canonically equivalent spellings are distinct user edits.
+try Data("\u{FEFF}key = \u{E9}\n".utf8).write(to: file.url!)
+let changed = Model("")
+changed.disk = Live()
+let edit = Editor(changed)
+let decomposed = "key = e\u{301}\n"
+edit.edit(decomposed)
+edit.save()
+let result = try Data(contentsOf: file.url!)
+precondition(edit.exits == 1 && result == Data(decomposed.utf8))
+
+// A failed UTF-8 read looks empty. Never erase the original, even if the next read succeeds.
+for mode in ["untouched", "modified", "recovered"] {
+    let bytes = old.data(using: .utf16)!
+    try bytes.write(to: file.url!)
+    let m = Model("")
+    m.disk = Live()
+    let view = Editor(m)
+    precondition(view.text.isEmpty)
+    if mode == "recovered" { file.text = old }
+    if mode == "modified" { view.edit("key = new") }
+    view.save()
+    precondition(m.messages["config"] == nil)
+    if mode == "modified" {
+        precondition(m.messages["configError"] != nil && m.configDraft == view.text && view.exits == 0)
+        view.cancel()
+    }
+    let stored = try Data(contentsOf: file.url!)
+    precondition(stored == (mode == "recovered" ? Data(old.utf8) : bytes))
+    precondition(view.exits == 1 && m.configDraft == nil && m.messages["configError"] == nil)
+}
 """
 
 with tempfile.TemporaryDirectory(prefix="game-config-") as tmp:
@@ -120,4 +242,4 @@ with tempfile.TemporaryDirectory(prefix="game-config-") as tmp:
     source.write_text(fixture)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-j1", "-num-threads", "1",
                     source, "-o", exe], check=True)
-    subprocess.run([exe], check=True, timeout=30)
+    subprocess.run([exe, tmp], check=True, timeout=30)
