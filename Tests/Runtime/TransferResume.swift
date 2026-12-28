@@ -2,6 +2,7 @@
 // Copyright (c) 2026 GeekerwanLab
 // Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 // Run with python3 -B Tests/Runtime/transfer_resume.py <restored source root>.
+import Combine
 import Foundation
 
 enum BCDStoreFront: String { case steam, gog, epic, ea, amazon, local }
@@ -10,7 +11,7 @@ struct Download {
     let state: State
 }
 @MainActor final class Library<ID: Hashable> {
-    var downloads = [ID: Download]()
+    @Published var downloads = [ID: Download]()
 }
 @MainActor enum SteamOwnedLibrary {
     static let enabled = true, shared = Library<Int>()
@@ -136,7 +137,73 @@ private struct Question {
             check(name + " failure changed", retry) { _ in publish(source, .failed("second")) }
             check(name + " paused after failure", retry) { _ in publish(source, .paused) }
         }
+
+        // A controller action can outlive its snapshot. The menu also runs the
+        // accepted action after closing, when the queue may have changed again.
+        func stop(_ name: String, _ job: BCDDownload, present: Bool = true, cancel: Bool = false,
+                  change: (Store) -> Void) {
+            cases += 1
+            let store = Store(), menu = Menu(), actions = Actions()
+            store.actions = actions
+            store.downloads = [job]
+            publish(job.store, present ? (job.paused ? .paused : .active) : nil)
+            Row(job: job, store: store, menu: menu).ask()
+            let confirmed = menu.accept
+            menu.accept = nil
+            change(store)
+            confirmed?()
+            if (confirmed != nil) != present || actions.events != (cancel ? ["cancel-" + job.id] : []) {
+                print("FAIL stop", name, actions.events)
+                failures += 1
+            }
+        }
+        var active = paused
+        active.paused = false
+        active.bytesPerSecond = 20
+        stop("finished before controller press", active, present: false) { _ in publish(.steam, .active) }
+        stop("finished before menu closed", active) { _ in publish(.steam, nil) }
+        stop("same ID requeued", active) { _ in
+            publish(.steam, nil)
+            publish(.steam, .queued)
+            publish(.steam, .active)
+        }
+        stop("replaced row", active) { $0.downloads = [sample(.steam, "2")] }
+        stop("changed store", active) { $0.downloads[0].store = .ea }
+        stop("progress and reordering", active, cancel: true) { store in
+            store.downloads[0].doneBytes += 20
+            store.downloads[0].bytesPerSecond = 0
+            store.downloads.insert(sample(.steam, "2"), at: 0)
+            SteamOwnedLibrary.shared.downloads[2] = .init(state: .queued)
+            SteamOwnedLibrary.shared.downloads[2] = nil
+        }
+        stop("same task changes state", paused, cancel: true) { store in
+            publish(.steam, .active)
+            publish(.steam, .paused)
+            publish(.steam, .failed("offline"))
+            store.downloads[0] = sample(.steam, failed: "offline")
+        }
+        for source in [BCDStoreFront.ea, .amazon, .gog, .epic] {
+            stop(source.rawValue, sample(source), cancel: true) { _ in }
+        }
+        for decline in [false, true] {
+            let store = Store(), actions = Actions()
+            store.actions = actions
+            store.downloads = [active]
+            publish(.steam, .active)
+            var menu: Menu? = Menu()
+            weak var released: Menu?
+            released = menu
+            Row(job: active, store: store, menu: menu).ask()
+            precondition(menu?.accept != nil)
+            if decline { menu?.accept = nil }
+            menu = nil
+            cases += 1
+            if released != nil || !actions.events.isEmpty {
+                print("FAIL stop menu retained or acted after dismissal", decline)
+                failures += 1
+            }
+        }
         if failures > 0 { exit(1) }
-        print("PASS transfer resume confirmation (\(cases) checks)")
+        print("PASS transfer resume and stop confirmations (\(cases) checks)")
     }
 }

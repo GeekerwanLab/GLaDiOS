@@ -2,9 +2,42 @@
 // Copyright (c) 2026 GeekerwanLab
 // Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 
+import Combine
+
 /// The panel coalesces progress updates. Recheck the owning queue on the main
-/// actor before a confirmed resume can close Windows, even if the row is unchanged.
+/// actor before acting on a confirmation, even if the row is unchanged.
 @MainActor enum DeckTransferQueue {
+    /// Steam can finish before the installed games list catches up. Cancelling
+    /// by app ID then could delete a finished install or stop a subsequent job.
+    @MainActor final class StopRequest {
+        #if !IDECK_PREVIEW
+        private var steamID: Int?
+        private var removal: AnyCancellable?
+        private var removed = false
+        #endif
+
+        init?(_ job: BCDDownload) {
+            #if !IDECK_PREVIEW
+            guard job.store == .steam else { return }
+            guard case .steam(let id)? = BCDLiveID.parse(job.id),
+                  SteamOwnedLibrary.shared.downloads[id] != nil else { return nil }
+            steamID = id
+            // The queue has no per-install ID. Remember the first removal,
+            // even if the same app reappears before the menu closes.
+            removal = SteamOwnedLibrary.shared.$downloads
+                .first { $0[id] == nil }
+                .sink { [weak self] _ in self?.removed = true }
+            #endif
+        }
+
+        var isCurrent: Bool {
+            #if !IDECK_PREVIEW
+            if let steamID { return !removed && SteamOwnedLibrary.shared.downloads[steamID] != nil }
+            #endif
+            return true
+        }
+    }
+
     static func canResume(_ job: BCDDownload) -> Bool {
         #if IDECK_PREVIEW
         // The preview only has the rows provided by the sample store.
