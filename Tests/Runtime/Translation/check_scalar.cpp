@@ -256,6 +256,8 @@ int main(int argc, char** argv) {
     const bool disk = !strcmp(argv[2], "disk");
     const bool record = !strcmp(argv[2], "map");
     if (probe && (timed || fault || disk)) fail("invalid isolated fixture");
+    const bool single = !strncmp(it->name, "hit-", 4);
+    if (single && (!probe || strcmp(argv[2], "noafp"))) fail("invalid single-option request");
 #ifndef FEX_GUEST_WINDOW
     // SMC checks materialize the guest PC in the emitted code. Different
     // ASLR slides can change its instruction count even for identical builds.
@@ -311,14 +313,20 @@ int main(int argc, char** argv) {
     Threads::Thread::SetInternalPointers({worker, [] {}});
     Config::Initialize();
 #ifdef FEX_GUEST_WINDOW
-    if (!timed && strcmp(it->name, "wow32") && strcmp(it->name, "registers") &&
+    if (single && (!windowBase || strncmp(it->name, "hit-32-", 7))) fail("wrong i686 fixture");
+    if (!single && !timed && strcmp(it->name, "wow32") && strcmp(it->name, "registers") &&
         strncmp(it->name, "wow-lanes-", 10) && strcmp(it->name, "wow-masks") &&
         strcmp(it->name, "wow-absolute")) fail("wrong i686 fixture");
     Config::Set(Config::CONFIG_IS64BIT_MODE, "0");
     Config::Set(Config::CONFIG_GUEST32BASE, std::to_string(windowBase).c_str());
 #else
+    if (single && strncmp(it->name, "hit-64-", 7)) fail("wrong x64 fixture");
     Config::Set(Config::CONFIG_IS64BIT_MODE, "1");
 #endif
+    if (single) {
+        Config::Set(Config::CONFIG_DISKCACHE, "0");
+        Config::Set(Config::CONFIG_SMCCHECKS, "0");
+    }
     if (disk) {
         Config::Set(Config::CONFIG_DISKCACHEPATH, "disk/");
         Config::Set(Config::CONFIG_DISKCACHEPRUNESTALEENTRIES, "0");
@@ -326,7 +334,7 @@ int main(int argc, char** argv) {
     }
     if (!strcmp(argv[2], "smc")) Config::Set(Config::CONFIG_SMCCHECKS, "2");
     if (!strcmp(argv[2], "tso")) Config::Set(Config::CONFIG_VECTORTSOENABLED, "1");
-    if (!strcmp(argv[2], "gpr-tso") || !strcmp(argv[2], "no-tso")) {
+    if (single || !strcmp(argv[2], "gpr-tso") || !strcmp(argv[2], "no-tso")) {
         Config::Set(Config::CONFIG_TSOENABLED, !strcmp(argv[2], "gpr-tso") ? "1" : "0");
         Config::Set(Config::CONFIG_VECTORTSOENABLED, "0");
     }
@@ -368,6 +376,22 @@ int main(int argc, char** argv) {
 #if defined(CHECK_WOW_ABSOLUTE) && defined(FEX_GUEST_WINDOW)
     host.FoldWow64Absolute = probe ? !strcmp(probe, "absolute") : folds && strcmp(argv[2], "smc");
 #endif
+#ifdef CHECK_SCALAR_MASK
+    if (single) {
+        // Only the negative control requests a mask without the scalar prerequisite.
+        host.FoldScalarInserts = !host.SupportsAFP && (!strcmp(probe, "scalar") || !strcmp(probe, "mask"));
+        host.FoldScalarMask = !strcmp(probe, "mask") || !strcmp(probe, "mask-only");
+    } else {
+        host.FoldScalarMask = host.FoldScalarInserts && strcmp(argv[2], "smc");
+    }
+#endif
+#ifdef CHECK_INTEGER_FOLDS
+    const bool combined = folds && strcmp(argv[2], "smc");
+    host.FoldNarrowCompare = single ? !strcmp(probe, "compare") : combined;
+    host.FoldNarrowShift = single ? !strcmp(probe, "extract") : combined;
+    host.FoldShiftALU = single ? !strcmp(probe, "shift") : combined;
+    host.FoldProductALU = single ? !strcmp(probe, "product") : combined;
+#endif
     host.FoldLEA = folds && host.ProcessFeatures.Is64BitMode;
 #ifndef FEX_GUEST_WINDOW
     host.FoldBranchMoves = host.FoldSetCC = folds && strcmp(argv[2], "smc");
@@ -384,9 +408,11 @@ int main(int argc, char** argv) {
     ctx->SetSignalDelegator(&signals);
     ctx->SetSyscallHandler(&handler);
     if (!ctx->InitCore()) fail("core");
-    if (!strcmp(argv[2], "gpr-tso") || !strcmp(argv[2], "no-tso")) {
+    if (single || !strcmp(argv[2], "gpr-tso") || !strcmp(argv[2], "no-tso")) {
         ctx->SetHardwareTSOSupport(false);
         auto* impl = static_cast<Context::ContextImpl*>(ctx.get());
+        if (single && (impl->DiskCache.IsReadingDiskCache() || impl->DiskCache.IsWritingDiskCache()))
+            fail("unexpected disk cache");
         if (impl->IsAtomicTSOEnabled() != !strcmp(argv[2], "gpr-tso") || impl->IsVectorAtomicTSOEnabled())
             fail("unexpected TSO configuration");
     }

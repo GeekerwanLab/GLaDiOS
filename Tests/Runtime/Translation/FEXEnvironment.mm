@@ -69,10 +69,13 @@ struct Features {
     bool SupportsSVE() const { return ProcessFeatures.SupportsSVE128 || ProcessFeatures.SupportsSVE256; }
     bool FoldScalarInserts{}, FoldBitfields{}, FoldSIMD{}, FoldLEA{}, FoldBranchMoves{}, FoldSetCC{}, FoldRIPLoads{};
     bool FoldMovmskps{}, FoldBlendMask{}, FoldWow64Absolute{};
+    bool FoldScalarMask{}, FoldNarrowCompare{}, FoldNarrowShift{}, FoldShiftALU{}, FoldProductALU{};
     unsigned mask() const {
         return FoldScalarInserts + 2 * FoldBitfields + 4 * FoldSIMD +
                8 * FoldLEA + 16 * FoldBranchMoves + 32 * FoldSetCC + 64 * FoldRIPLoads +
-               128 * FoldMovmskps + 256 * FoldBlendMask + 512 * FoldWow64Absolute;
+               128 * FoldMovmskps + 256 * FoldBlendMask + 512 * FoldWow64Absolute +
+               1024 * FoldScalarMask + 2048 * FoldNarrowCompare + 4096 * FoldNarrowShift +
+               8192 * FoldShiftALU + 16384 * FoldProductALU;
     }
 };
 
@@ -84,6 +87,13 @@ static unsigned ec(Features HostFeatures = {}, bool BcdCommon = true) {
 static unsigned wow(Features HostFeatures = {}, bool active = true) {
 #include "wow.inc"
     return HostFeatures.mask();
+}
+
+static unsigned expected(unsigned input, unsigned supported, bool afp = false) {
+    unsigned mask = input & supported;
+    if (afp) mask &= ~1u;
+    if (!(mask & 1u)) mask &= ~1024u; // Scalar masks require an effective scalar fold.
+    return mask;
 }
 
 #endif
@@ -109,6 +119,15 @@ int main() {
         for (auto key : names) unsetenv(key);
         endSession();
         loadSettings();
+        // Check the raw requests too. A stray scalar-mask request with no
+        // scalar prerequisite would otherwise disappear in the PE policy.
+        unsigned requestedBit = 1;
+        for (auto name : names) {
+            const char* value = getenv(name);
+            if (requests & requestedBit) assert(value && !strcmp(value, "1"));
+            else assert(!value);
+            requestedBit <<= 1;
+        }
 #ifdef CHECK_STANDARD_FEX
         assert(ec() == requests && wow() == requests);
         assert(ec({.SupportsAFP=true}) == (requests & ~1u));
@@ -177,6 +196,15 @@ int main() {
         }
         loadSettings();
         assert(ec() == requests && wow() == requests);
+        for (auto invalid : {"", "0", "01", "+1", "1 ", "true"}) {
+            for (auto name : names) setenv(name, invalid, 1);
+            assert(!ec() && !wow());
+            setenv("GLADIOS_FEX_SCALAR_MASK", "1", 1);
+            assert(!ec() && !wow());
+            setenv("GLADIOS_FEX_SCALAR_MASK", invalid, 1);
+            setenv("GLADIOS_FEX_SCALAR", "1", 1);
+            assert(ec() == 1 && wow() == 1);
+        }
 #endif
         for (auto name : names) {
             setenv(name, "01", 1);
@@ -187,20 +215,22 @@ int main() {
 #endif
         endSession();
         gl_test_game_overrides(loadSettings);
-        constexpr unsigned count = 1u << (sizeof(names) / sizeof(*names));
-        constexpr unsigned alternate = 0x2aa;
-        for (unsigned mask = 0; mask < count; ++mask) {
+        constexpr unsigned all = (1u << (sizeof(names) / sizeof(*names))) - 1;
+        for (unsigned mask : inputs) {
+            // Keep the original global/game split for the ten-key matrix.
+            const unsigned alternate = mask < 1024 ? 0x2aau :
+                ((mask ^ (mask >> 1)) & 1 ? 0xaaaaaaaau : 0x55555555u) & all;
             // Invert alternate global options. A game overrides just those
             // keys, with a duplicate line to check the last value wins.
-            writeSettings("bcd.cfg", mask ^ alternate, count - 1);
+            writeSettings("bcd.cfg", mask ^ alternate, all);
             writeSettings("game.cfg", mask, alternate);
             setenv("MADEIRA_CFG_GAME", "game.cfg", 1);
             loadSettings();
             checkExports(mask);
 #ifdef CHECK_STANDARD_FEX
-            assert(ec() == (mask & supportedEC) && wow() == (mask & supportedWoW));
-            assert(ec({.SupportsAFP=true}) == (mask & supportedEC & ~1u));
-            assert(wow({.SupportsAFP=true}) == (mask & supportedWoW & ~1u));
+            assert(ec() == expected(mask, supportedEC) && wow() == expected(mask, supportedWoW));
+            assert(ec({.SupportsAFP=true}) == expected(mask, supportedEC, true));
+            assert(wow({.SupportsAFP=true}) == expected(mask, supportedWoW, true));
             assert(!ec({}, false) && !wow({}, false) && !wow({.avx=true}));
             Features sve;
             sve.ProcessFeatures.SupportsSVE128 = true;
@@ -208,7 +238,7 @@ int main() {
             sve.ProcessFeatures = {false, true};
             assert(!ec(sve) && !wow(sve));
             GuestWindow::Base = false;
-            assert(!wow() && ec() == (mask & supportedEC));
+            assert(!wow() && ec() == expected(mask, supportedEC));
             GuestWindow::Base = true;
             validation = true;
             assert(!ec() && !wow());
@@ -224,11 +254,12 @@ int main() {
             loadSettings();
             checkExports(mask ^ alternate);
 #ifdef CHECK_STANDARD_FEX
-            assert(ec() == ((mask ^ alternate) & supportedEC) && wow() == ((mask ^ alternate) & supportedWoW));
+            assert(ec() == expected(mask ^ alternate, supportedEC) && wow() == expected(mask ^ alternate, supportedWoW));
 #endif
             endSession();
         }
-        printf("PASS %u FEX option combinations, game overrides, Wine filters and app session cleanup\n", count);
+        printf("PASS %zu FEX option combinations, game overrides, Wine filters and app session cleanup\n",
+               sizeof(inputs) / sizeof(*inputs));
 #ifdef CHECK_STANDARD_FEX
         puts("PASS ARM64EC and WoW64 feature eligibility");
 #endif

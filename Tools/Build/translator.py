@@ -33,6 +33,8 @@ RESEARCH_SHA256 = {
     'scalar-rip': '1abb4540946f7cd0e2cb1d23e164bce6bab6e29e7c837f2b515ed512c9c87e42',
     'vector': '5a9cf216fc90035a5a1cbe631eaf31dd8a8fb1469d98632aac01930439c9c263',
     'wow64-absolute': 'fc387b79a4415d5020b205266e367ab2a0d25dc303230b83db009657f09f32d0',
+    'scalar-mask': '6fb84013fa63c60fb30b9da69584d2eb0d4b68ec81199b997ef82ee49139fcad',
+    'integer': '22a136495f9f0237310d967f1ea758ba3c72312dd8747847f77e7156e738bf8f',
 }
 SERIES_SHA256 = '674c283d4e82a92dda8652f50f4e1b5b7f25f42df796abf13f1ecc65cdf1084c'
 # Keep the earlier, independently pinned checkout usable for paired runs.

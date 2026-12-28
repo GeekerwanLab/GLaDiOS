@@ -3,8 +3,9 @@
 # Copyright (c) 2026 GeekerwanLab
 # Additional permission under GPL-3.0 section 7. See legal/LICENSE-EXCEPTION.md.
 """Exercise the restored Wine configuration reader and the FEX options on macOS."""
-from pathlib import Path
 import argparse
+from itertools import combinations
+from pathlib import Path
 import plistlib
 import subprocess
 import sys
@@ -20,21 +21,45 @@ def between(text, begin, end, pos=0):
     return text[start:text.index(end, start)]
 
 
+# Private probe bits, independent of the HostFeatures ABI and UI row order.
+LEGACY = ('SCALAR', 'BITFIELDS', 'SIMD', 'LEA', 'BRANCH_MOVES', 'SETCC',
+          'RIP_LOADS', 'MOVMSKPS', 'BLEND_MASK', 'WOW64_ABSOLUTE_LOADS')
+NAMES = tuple('GLADIOS_FEX_' + key for key in LEGACY + (
+    'SCALAR_MASK', 'NARROW_COMPARE', 'MOVZX_SHR', 'SHIFT_ALU', 'PRODUCT_ALU'))
+
+
+def input_masks(profiles):
+    """Keep all original cases and exhaust each selectable profile separately."""
+    bits = {name: 1 << i for i, name in enumerate(NAMES)}
+    groups = {(1 << len(LEGACY)) - 1}
+    groups.update(sum(bits[name] for name in rows) for _, rows in profiles.values())
+    cases = {0}
+    for group in groups:
+        subset = group
+        while subset:
+            cases.add(subset)
+            subset = (subset - 1) & group
+    # A stale profile can contain unrelated keys. Try every pair on its
+    # own and absent against all other keys, including incompatible kits.
+    all_keys = sum(bits.values())
+    for size in range(3):
+        for selected in combinations(bits.values(), size):
+            value = sum(selected)
+            cases.update((value, all_keys ^ value))
+    return sorted(cases)
+
+
 def controls(kit):
-    # Probe bits are private to this fixture. Keep RIP at 64 even in builds
-    # that do not support it. The application uses only setting names.
-    suffixes = ('SCALAR', 'BITFIELDS', 'SIMD', 'LEA', 'BRANCH_MOVES', 'SETCC',
-                'RIP_LOADS', 'MOVMSKPS', 'BLEND_MASK', 'WOW64_ABSOLUTE_LOADS')
-    names = ['GLADIOS_FEX_' + suffix for suffix in suffixes]
     keys, profiles = translator.options.fex_profiles()
-    if keys != {'env.' + name for name in names}:
+    if keys != {'env.' + name for name in NAMES}:
         raise ValueError('Update the independent FEX environment probes')
     rows = profiles[kit.profile][1] if kit else {}
     def mask(kind):
-        return sum(1 << bit for bit, key in enumerate(names) if rows.get(key) in ('both', kind))
+        return sum(1 << bit for bit, key in enumerate(NAMES) if rows.get(key) in ('both', kind))
     requests = {'research-scalar': 1, 'research-scalar-rip': 1, 'research-vector': 384}
-    lines = ['static constexpr const char *names[] = {', *(f'    "{name}",' for name in names), '};',
+    lines = ['static constexpr const char *names[] = {', *(f'    "{name}",' for name in NAMES), '};',
              f'static constexpr unsigned requests = {requests.get(kit.profile, 0) if kit else 0};',
+             'static constexpr unsigned inputs[] = {' + ','.join(map(str, input_masks(profiles))) + '};',
              f'static constexpr unsigned supportedEC = {mask("arm64ec")};',
              f'static constexpr unsigned supportedWoW = {mask("wow64")};']
     return '\n'.join(lines)

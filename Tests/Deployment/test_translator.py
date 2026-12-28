@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -66,11 +67,12 @@ class TranslationTests(unittest.TestCase):
 
     def test_research_uses_a_distinct_directory_and_pin_for_each_variant(self):
         manifest, _, _ = self.kit()
-        self.assertEqual(set(fex.RESEARCH_SHA256), {'scalar', 'scalar-rip', 'vector', 'wow64-absolute'})
+        self.assertEqual(set(fex.RESEARCH_SHA256),
+                         {'scalar', 'scalar-rip', 'vector', 'wow64-absolute', 'scalar-mask', 'integer'})
         all_pins = {fex.STANDARD_SHA256, fex.SERIES_SHA256, fex.PREVIOUS_SERIES_SHA256,
                     *fex.RESEARCH_SHA256.values()}
         self.assertEqual(len(all_pins), 3 + len(fex.RESEARCH_SHA256))
-        for variant in ('', '../standard', 'standard', 'other'):
+        for variant in ('', '../standard', 'standard', 'other', 'scalar-mask-integer', 'Integer'):
             with self.assertRaises(ValueError):
                 fex.SourceKit(self.root, research=variant)
         with self.assertRaises(ValueError):
@@ -94,6 +96,9 @@ class TranslationTests(unittest.TestCase):
             shutil.copyfile(base / 'scalar' / 'series.json', base / 'scalar-rip' / 'series.json')
             with self.assertRaisesRegex(ValueError, 'SHA-256.*series.json'):
                 fex.SourceKit(self.root, research='scalar-rip')
+            shutil.copyfile(base / 'integer' / 'series.json', base / 'scalar-mask' / 'series.json')
+            with self.assertRaisesRegex(ValueError, 'SHA-256.*series.json'):
+                fex.SourceKit(self.root, research='scalar-mask')
             (base / 'scalar' / 'edit.patch').write_bytes(b'wrong source')
             with self.assertRaisesRegex(ValueError, 'SHA-256.*edit.patch'):
                 fex.SourceKit(self.root, research='scalar')
@@ -104,6 +109,8 @@ class TranslationTests(unittest.TestCase):
         ec = shared | {'LEA', 'BRANCH_MOVES', 'SETCC'}
         vector = {'MOVMSKPS', 'BLEND_MASK'}
         absolute = {'WOW64_ABSOLUTE_LOADS'}
+        mask = {'SCALAR_MASK'}
+        integer = {'NARROW_COMPARE', 'MOVZX_SHR', 'SHIFT_ALU', 'PRODUCT_ALU'}
         expected = {
             'standard': (ec, shared),
             'standard-apple-m1': (ec, shared),
@@ -112,9 +119,11 @@ class TranslationTests(unittest.TestCase):
             'research-scalar-rip': (ec | {'RIP_LOADS'}, shared),
             'research-vector': (ec | vector, shared | vector),
             'research-wow64-absolute': (ec, shared | absolute),
+            'research-scalar-mask': (ec | mask, shared | mask),
+            'research-integer': (ec | integer, shared | integer),
         }
         self.assertEqual(set(profiles), set(expected))
-        self.assertEqual(keys, {'env.GLADIOS_FEX_' + n for n in ec | {'RIP_LOADS'} | vector | absolute})
+        self.assertEqual(keys, {'env.GLADIOS_FEX_' + n for n in ec | {'RIP_LOADS'} | vector | absolute | mask | integer})
         for profile, groups in expected.items():
             default, rows = profiles[profile]
             self.assertEqual(default, '1' if profile == 'experimental' else '0')
@@ -131,6 +140,26 @@ class TranslationTests(unittest.TestCase):
         with patch.object(fex, 'RESEARCH_SHA256', {'scalar': '0' * 64}):
             with self.assertRaisesRegex(ValueError, 'manifest pins differ'):
                 fex.research_variants()
+
+    def test_environment_covers_each_kit_and_foreign_pairs(self):
+        path = Path(__file__).resolve().parents[1] / 'Runtime/Translation/check_environment.py'
+        with patch.object(sys, 'path', list(sys.path)):
+            probe = runpy.run_path(str(path))
+        _, profiles = fex.options.fex_profiles()
+        names = probe['NAMES']
+        cases = set(probe['input_masks'](profiles))
+        self.assertTrue(set(range(1024)) <= cases)
+        self.assertLess(len(cases), 4096)
+        for _, group in profiles.values():
+            expected = {0}
+            for name in group:
+                expected |= {item | (1 << names.index(name)) for item in expected}
+            self.assertTrue(expected <= cases)
+        all_keys = (1 << len(names)) - 1
+        for i in range(len(names)):
+            for j in range(i + 1):
+                pair = (1 << i) | (1 << j)
+                self.assertTrue({pair, all_keys ^ pair} <= cases)
 
     def test_standard_and_experimental_kits_are_separate(self):
         # A single checkout may contain both kits. Selecting a different
