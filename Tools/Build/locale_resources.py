@@ -67,9 +67,11 @@ def compile_locale(app,*,preview=False):
             rule['words'] = [signing_advice(word) for word in rule['words']]
     table={k:base[k] for k in ("exact","phrases")}
     strings={**table["exact"],**base["other"]}
-    messages=ROOT/'Tools/Localization/Runtime.zh-Hans.json'
-    if messages.is_file():
-        for key,label in json.loads(messages.read_text()).items():
+
+    def merge_messages(messages, *, defaults=False):
+        for key,label in messages.items():
+            if defaults and (key in strings or key.replace('{}','%@') in strings):
+                continue
             parts=key.split("{}")
             words=label.split("{}")
             assert label and len(parts)==len(words)
@@ -80,10 +82,25 @@ def compile_locale(app,*,preview=False):
                 elif parts[-1]:group="s"+str(parts[-1].encode()[-1])
                 else:group="m"
                 rules=table['phrases'].setdefault(group,[])
+                if defaults and any(parts==r["parts"] for r in rules):
+                    continue
                 assert all(parts!=r["parts"] for r in rules),key
                 rules.append(dict(parts=parts,words=words,numbers=[False]*(len(parts)-1)))
                 fmt=key.replace('{}','%@')
                 strings.setdefault(fmt,label.replace('{}','%@'))
+
+    messages=ROOT/'Tools/Localization/Runtime.zh-Hans.json'
+    if messages.is_file():
+        merge_messages(json.loads(messages.read_text()))
+
+    # Keep upstream and local entries. A library alert also includes the OS error.
+    retry = "The config was reset, but the library wasn't saved. Choose “Reset to Recommended” to retry."
+    translated = "配置文件已重置，但游戏库保存失败。请点按「恢复推荐设置」重试。"
+    merge_messages({
+        retry: translated,
+        retry + '\n{}': translated + '\n{}',
+        "The recommendation list is up to date.": "推荐清单已是最新。",
+    }, defaults=True)
     write(app/'BCDDisplay.plist',table)
     write(app/'zh-Hans.lproj/Localizable.strings',strings)
     for path in app.glob("*.lproj/InfoPlist.strings"):
