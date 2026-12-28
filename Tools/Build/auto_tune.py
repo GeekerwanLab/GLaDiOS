@@ -91,11 +91,11 @@ def integrate(replace, section, read):
     patch("    static func exportLayer(for entry: LibraryEntry) -> [String: String] {",
           """    static func exportLayer(for entry: LibraryEntry, measure: Bool = true) -> [String: String] {
         DeckTuneLive.clearPreparation(for: entry)""")
-    replace("LibraryBCD", "static func applyLibrary(_ entry: LibraryEntry, sessionLog: Bool = true)",
-            "static func applyLibrary(_ entry: LibraryEntry, sessionLog: Bool = true, measure: Bool = true)")
+    replace("LibraryBCD", "static func applyLibrary(_ entry: LibraryEntry, sessionLog: Bool = true, dockFolderPrepared: Bool = false)",
+            "static func applyLibrary(_ entry: LibraryEntry, sessionLog: Bool = true, measure: Bool = true, dockFolderPrepared: Bool = false)")
     replace("LibraryBCD", "AutoTune.exportLayer(for: entry)", "AutoTune.exportLayer(for: entry, measure: measure)")
-    replace("ContentView", "let layer = BCDLaunch.applyLibrary(profile, sessionLog: false)",
-            "let layer = BCDLaunch.applyLibrary(profile, sessionLog: false, measure: originalProfile != nil)")
+    replace("ContentView", "let layer = BCDLaunch.applyLibrary(profile, sessionLog: false, dockFolderPrepared: true)",
+            "let layer = BCDLaunch.applyLibrary(profile, sessionLog: false, measure: originalProfile != nil, dockFolderPrepared: true)")
     replace("ContentView", "        let launchLayer = BCDLaunch.applyLibrary(entry, sessionLog: false)",
             """        let launchLayer = BCDLaunch.applyLibrary(entry, sessionLog: false)
         let preparation = DeckTuneLive.preparationID""")
@@ -103,16 +103,9 @@ def integrate(replace, section, read):
             catch {""", """            do { try entry.prepareServicesScript() }
             catch {
                 DeckTuneLive.cancelPreparation(path: entry.windowsPath, id: preparation)""")
-    replace("ContentView", "        } else { dockTuned = [] }",
-            """        } else { dockTuned = [] }
-        let preparation = DeckTuneLive.preparationID""")
-    replace("ContentView", """            } catch { fail(error); return }
-            MadeiraDock.configure(game,""", """            } catch {
-                if let profile { DeckTuneLive.cancelPreparation(path: profile.windowsPath, id: preparation) }
-                fail(error)
-                return
-            }
-            MadeiraDock.configure(game,""")
+    replace("ContentView", "            let dockTuned = exportDockLayer()",
+            """            let dockTuned = exportDockLayer()
+            let preparation = DeckTuneLive.preparationID""")
     replace("ContentView", "        library.begin(savedEntry, remember: !BCDLaunchersLive.isSetup(savedEntry))",
             """        DeckTuneLive.checkSteamLaunch(preparation)
         library.begin(savedEntry, remember: !BCDLaunchersLive.isSetup(savedEntry))""")
