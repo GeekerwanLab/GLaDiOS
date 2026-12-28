@@ -40,6 +40,9 @@ private extension DeckOptionGuide {
             let page = DeckOptionGuide()
             let rows = DeckOptionGuide.translationEntries(profile:profile)
             precondition(rows.map(\.key) == controls + extra)
+            let stored = [controls[0]:"", controls[1]:value, rip[0]:"0", wow[0]:"1"]
+            precondition(page.entries(rows, matching: Data(), overrides: stored) ==
+                         rows.filter { stored.keys.contains($0.key) })
             for row in rows {
                 precondition(row.kind == .toggle && row.defaultValue == value && row.category == "x86 emulation (FEX)")
                 let display = page.display(row,technical:false)
@@ -115,8 +118,32 @@ private extension DeckOptionGuide {
         precondition(DeckOptionGuide.searchKey("CAFÉ") == DeckOptionGuide.searchKey("cafe\u{301}"))
         precondition(page.matches(probe,term:"ASYNC-Submit"))
         precondition(page.matches(probe,term:""))
+        // Filtering is a read-only view over current global keys. Never infer
+        // presence from a value, a translated name, or an earlier query.
+        var overrides = ["async-submit": probe.defaultValue, "env.MADEIRA_XINPUT": "",
+                         "user.custom": "1", "env.GLADIOS_FEX_SCALAR": "0"]
+        let saved = overrides
+        let empty = Data()
+        precondition(page.entries(all, matching: empty, overrides: [:]).isEmpty)
+        precondition(page.entries(all, matching: empty, overrides: overrides) ==
+                     all.filter { $0.key == "async-submit" || $0.key == "env.MADEIRA_XINPUT" })
+        for text in ["异步提交", "asynchronous submission", "ASYNC-SUBMIT"] {
+            precondition(page.entries(all, matching: DeckOptionGuide.searchKey(text), overrides: overrides) == [probe])
+        }
+        let xinput = DeckOptionGuide.searchKey("env.xinput")
+        precondition(page.entries(all, matching: xinput, overrides: overrides).map(\.key) == ["env.MADEIRA_XINPUT"])
+        precondition(page.entries(all, matching: DeckOptionGuide.searchKey("user.custom"), overrides: overrides).isEmpty)
+        precondition(overrides == saved)
+        overrides.removeValue(forKey: "env.MADEIRA_XINPUT")
+        precondition(page.entries(all, matching: xinput, overrides: overrides).isEmpty)
+        precondition(page.entries(all, matching: empty, overrides: overrides) == [probe])
+        precondition(page.entries(all, matching: empty) == all)
         let sampleTerms = ["异步提交","direct3d 12","env.xinput","手柄","dxmt","线程","steam","_","x86","音量","调试","画质","nvapi"]
         for pattern in sampleTerms {
+            let term = DeckOptionGuide.searchKey(pattern)
+            let matching = page.entries(all, matching: term)
+            precondition(page.entries(all, matching: term, overrides: saved) ==
+                         matching.filter { saved.keys.contains($0.key) })
             for entry in all {
                 let ui=page.display(entry,technical:false)
                 let aliases=[entry.key,BCDSettingsText.key(entry.key),entry.title,entry.note,

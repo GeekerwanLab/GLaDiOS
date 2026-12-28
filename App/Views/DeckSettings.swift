@@ -47,7 +47,7 @@ extension BCDSettingsSection {
         case .vcruntime: "VC++ vcredist 依赖"
         case .gecko: "运行库 HTML 浏览器"
         case .appearance: "颜色 主题 配置文件"
-        case .all: "全部设置 环境变量"
+        case .all: "全部设置 环境变量 仅看已设置 Show Overrides Only"
         case .developer: "调试 手柄测试"
         case .logs: "报错 故障 排查 崩溃 自动优化 自动调优 性能探索 稳帧 低帧"
         case .feedback: "帮助 问题"
