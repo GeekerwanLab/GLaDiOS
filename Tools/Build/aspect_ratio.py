@@ -134,6 +134,88 @@ def integrate(read, files, replace, section):
             BCDLaunch.applyLibrary(profile, sessionLog: false)
         }''')
 
+    # Each import owns a UUID staging directory. Release only that URL on
+    # a serial queue, without retaining the draft's potentially large file list.
+    replace('BCDMods/BCDModsLive', '    func discard(_ draft: BCDModDraft) { BCDModImport.cleanup(draft) }',
+            '''    private static let discardQueue = DispatchQueue(label: "org.gladios.mods.discard", qos: .utility)
+
+    func discard(_ draft: BCDModDraft) {
+        guard let root = draft.stagedRoot else { return }
+        Self.discardQueue.async {
+            try? FileManager.default.removeItem(at: root)
+        }
+    }''')
+
+    # An import may finish after Back. The child presentations still own their
+    # drafts, so only cancel the read on a real exit from the parent.
+    replace(ui, '    @State private var preparing = false',
+            '''    @State private var preparingTask: Task<Void, Never>?
+    private var preparing: Bool { preparingTask != nil }
+    @State private var closing = false''')
+    for action in ('run: close)', 'perform: close)', 'title: "Back"), close)])'):
+        replace(ui, action, action.replace('close', 'leaveMods'))
+    replace(ui, '            if workshop == nil { focus.closeLayer(Self.layer) }',
+            '''            if workshop == nil {
+                if !picking, !pickingArchive, draft == nil { preparingTask?.cancel() }
+                focus.closeLayer(Self.layer)
+            }''')
+    replace(ui, '    private func refresh() {',
+            '''    private func leaveMods() {
+        closing = true
+        preparingTask?.cancel()
+        if let draft {
+            backend?.discard(draft)
+            self.draft = nil
+        }
+        close()
+    }
+
+    private func refresh() {''')
+    replace(ui, '''            guard let backend, let source = try result.get().first else { return }
+            notice = nil
+            preparing = true
+            Task { @MainActor in
+                defer { preparing = false }''',
+            '''            guard !closing, !preparing, draft == nil,
+                  let backend, let source = try result.get().first else { return }
+            notice = nil
+            preparingTask = Task { @MainActor in
+                defer { preparingTask = nil }
+                guard !Task.isCancelled else { return }''')
+    replace(ui, '                    let prepared = try await backend.prepare(source)',
+            '''                    let prepared = try await backend.prepare(source)
+                    guard !Task.isCancelled else {
+                        backend.discard(prepared)
+                        return
+                    }''')
+    # Wait for this import's cleanup. streamCopy only writes staging files.
+    replace('BCDMods/BCDModsLive', '''        return try await Task.detached(priority: .userInitiated) {
+            try BCDModImport.read(source, scratch: scratch)
+        }.value''',
+            '''        let worker = Task.detached(priority: .userInitiated) {
+            try BCDModImport.read(source, scratch: scratch)
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }''')
+    replace('BCDMods/BCDModImport', '            let chunk = try input.read(upToCount: chunkSize) ?? Data()',
+            '''            try Task.checkCancellation()
+            let chunk = try input.read(upToCount: chunkSize) ?? Data()''')
+    replace(ui, '''                    draft = prepared
+                } catch { notice = error.localizedDescription }''',
+            '''                    draft = prepared
+                } catch {
+                    if Task.isCancelled, error is CancellationError { return }
+                    notice = error.localizedDescription
+                }''')
+    replace(ui, '                        perform { try $0.install(game, draft: draft, parent: destination, name: newName) }',
+            '''                        perform { backend in
+                            do { try backend.install(game, draft: draft, parent: destination, name: newName) }
+                            catch { backend.discard(draft); throw error }
+                        }''')
+
     # Keep file-picker state separate from the generic mod importer. Both
     # local and remote sources require the same explicit risk confirmation.
     replace(ui, '    @State private var aspectBusy = false',
