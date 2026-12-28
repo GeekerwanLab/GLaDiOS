@@ -305,6 +305,23 @@ enum EpicSaveWriter {
         date: Date,
         guid: () -> [UInt32] = randomGUID
     ) throws -> Package {
+        try package(paths: files.map(\.path), appName: appName, accountID: accountID,
+                    saveFolder: saveFolder, date: date, guid: guid) { index in
+            let data = files[index].data
+            return (data, EpicCodec.sha1(data))
+        }
+    }
+
+    /// Sort the names first so an upload only needs one source file alongside the packed chunks.
+    fileprivate static func package(
+        paths: [String],
+        appName: String,
+        accountID: String,
+        saveFolder: String,
+        date: Date,
+        guid: () -> [UInt32] = randomGUID,
+        load: (Int) throws -> (data: Data, digest: Data)
+    ) throws -> Package {
         struct SliceRef {
             var guid: [UInt32]
             var offset: Int
@@ -316,7 +333,7 @@ enum EpicSaveWriter {
             var slices: [SliceRef]
         }
 
-        let ordered = files.sorted { $0.path.lowercased() < $1.path.lowercased() }
+        let ordered = paths.indices.sorted { paths[$0].lowercased() < paths[$1].lowercased() }
         var entries: [PackedEntry] = []
         var chunks: [BuiltChunk] = []
         var activeGUID: [UInt32]?
@@ -329,7 +346,8 @@ enum EpicSaveWriter {
             staging.removeAll(keepingCapacity: true)
         }
 
-        for file in ordered {
+        for index in ordered {
+            let file = try load(index)
             var slices: [SliceRef] = []
             var cursor = 0
             while cursor < file.data.count {
@@ -342,7 +360,7 @@ enum EpicSaveWriter {
                     try sealStaging()
                 }
             }
-            entries.append(PackedEntry(path: file.path, sha1: EpicCodec.sha1(file.data), slices: slices))
+            entries.append(PackedEntry(path: paths[index], sha1: file.digest, slices: slices))
         }
         try sealStaging()
 
@@ -822,22 +840,25 @@ enum EpicCloudSaves {
             throw EpicContentError.invalid("There are no saves to upload.")
         }
 
-        var loaded: [EpicSaveWriter.SaveFile] = []
-        for item in saves {
-            let bytes = try Data(contentsOf: item.url)
-            guard EpicSaveScan.hex(EpicCodec.sha1(bytes)) == item.sha else {
-                throw EpicContentError.invalid("A save file changed while it was being read. Try again when the game is not writing.")
-            }
-            loaded.append(EpicSaveWriter.SaveFile(path: item.path, data: bytes))
+        // Preflight in caller order, keeping only each verified digest.
+        let changed = EpicContentError.invalid("A save file changed while it was being read. Try again when the game is not writing.")
+        let digests = try saves.map { item in
+            let digest = EpicCodec.sha1(try Data(contentsOf: item.url))
+            guard EpicSaveScan.hex(digest) == item.sha else { throw changed }
+            return digest
         }
-
         let pkg = try EpicSaveWriter.package(
-            files: loaded,
+            paths: saves.map(\.path),
             appName: app,
             accountID: accountID,
             saveFolder: config.folder,
             date: date
-        )
+        ) { index in
+            let bytes = try Data(contentsOf: saves[index].url)
+            let digest = EpicCodec.sha1(bytes)
+            guard digest == digests[index] else { throw changed }
+            return (bytes, digest)
+        }
         let targets = try await transport.writeTargets(app: app, paths: pkg.uploads.map(\.path))
         let targetMap = Dictionary(targets.map { ($0.path, $0) }, uniquingKeysWith: { _, latest in latest })
 
