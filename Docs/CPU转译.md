@@ -8,6 +8,7 @@
 | 选择 | 读取的输入 | 指令优化 | 代码缓存 |
 | --- | --- | --- | --- |
 | 省略 FEX 参数 | 1023 原始源码与[编译配置](../Tools/Build/FEX/build.json) | 构建时优化，不提供研究开关 | 原版 |
+| `--fex-lto` | 普通版加[分目标的链接优化](../Tools/Build/FEX/lto.json) | 构建时选择，不提供研究开关 | 原版 |
 | `--template-fex` | 原 iv 模板 | 隐藏这些设置 | 原版 |
 | `--fex-link-lifetime CHECKOUT` | 原始 1023 与[块链接页回收清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/f1e64bf5b7815bd1a5eb8ec9cd0da82039dbefa4/GLaDiOS/1023/research/block-links-lifetime/series.json) | 普通编译配置，另测最终回收，不提供指令开关 | 原版 |
 | `--standard-fex CHECKOUT` | [标准候选清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/series.json) | 默认关闭，可独立开启 | 保留原版文件名、版本与失效逻辑 |
@@ -34,6 +35,18 @@ python3 -B Tools/Build/device.py --build fexiv02 --template-fex
 两种架构各有 60 个核心编译单元使用 `-mtune=apple-m1`，保留现有目标 CPU、ARMv8-A 和 CRC。只给译码、寄存器分配、标志消除、指令分派和 ARM64 发射五个单元增加 [Clang 分支计数](../Tools/Build/FEX/README.md)。构建器校验计数、编译选项、模块摘要、Wine 标记和导入导出，再写入临时应用。校验失败会停止，使用新构建号与 `--template-fex` 可直接回退。
 
 本配置只改变转译器本身的编译方式。应用不会采集游戏数据，不改变客体代码缓存的格式或失效规则。旧版 IPA 仍使用原来打包的转译器。要试用新的客体指令改写或逐游戏手选，需要另选对应的源码构建。
+
+### 按目标试用链接时优化
+
+给 `device.py` 加上 `--fex-lto` 可单独试用。无需下载其他源码或采集游戏数据。对照时保持同一个提交、缓存和其余参数，另选构建号。省略 `--fex-lto` 即回到上面的普通构建。
+
+~~~sh
+python3 -B Tools/Build/device.py --build fexlto01 --fex-lto
+~~~
+
+保留普通版的 M1 排程、五个反馈单元和目标指令集，仅在选定的核心编译单元上启用完整 LTO。ARM64EC 选择寄存器分配和 IR 属性查询两个单元。WoW64 选择 57 个，保留磁盘缓存、解释器回退和浮点状态三个单元的原生对象。两个 Windows 模块的编译选项、位码来源与成品摘要分别检查。见[适用范围与验证](../Tools/Build/FEX/README.md#链接时优化)。
+
+这项试验旨在缩短首次转译时间。部分已编译入口的再次查找可能变慢，打包耗时和内存需求也可能增加。不能依据首编结果推算游戏帧率。与其他 FEX 构建参数互斥。
 
 ### 共享表关闭时回收块链接页
 
@@ -193,7 +206,7 @@ python3 -B Tests/Runtime/Translation/check.py --research-fex "$RESEARCH_FEX" --v
 
 构建器检查补丁的目标文件、模板 DLL 摘要、架构、Wine 内置标志、混合架构元数据和导入导出。两个目标都通过后才写入临时应用目录。封包阶段核对三份模块的 SHA-256。安装模板、引擎缓存、`engine.lock.json`、签名身份与依赖版本保持原样。
 
-在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 区分 `optimized`、`block-links-lifetime`、`standard`、`standard-apple-m1`、`experimental` 和各个 `research-*` 构建，`GLaDiOSFEXSeries` 记录所用清单的 SHA-256。普通构建使用编译配置清单的 SHA-256。回收试验使用独立清单和成品摘要。两种标准候选的清单摘要相同。`--template-fex` 不写这两个字段。
+在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 区分 `optimized`、`optimized-lto`、`block-links-lifetime`、`standard`、`standard-apple-m1`、`experimental` 和各个 `research-*` 构建，`GLaDiOSFEXSeries` 记录所用清单的 SHA-256。普通构建使用编译配置清单的 SHA-256。链接和回收试验各有独立清单和成品摘要。两种标准候选的清单摘要相同。`--template-fex` 不写这两个字段。
 
 ## 运行时开关
 

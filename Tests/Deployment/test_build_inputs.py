@@ -89,6 +89,11 @@ class BuildInputTests(unittest.TestCase):
                          ['--standard-fex', folder, '--mac-steam-usb', '--windows-kit'],
                          ['--source-fex', folder, '--template-fex'], ['--standard-fex', folder, '--template-fex'],
                          ['--fex-apple-tune'], ['--template-fex', '--fex-apple-tune'],
+                         ['--fex-lto', '--template-fex'], ['--fex-lto', '--fex-apple-tune'],
+                         ['--fex-lto', '--fex-link-lifetime', folder],
+                         ['--fex-lto', '--standard-fex', folder], ['--fex-lto', '--source-fex', folder],
+                         ['--fex-lto', '--research-fex', folder, '--variant', 'scalar'],
+                         ['--fex-lto', '--variant', 'vector'],
                          ['--fex-link-lifetime'], ['--fex-link-lifetime', folder, '--template-fex'],
                          ['--fex-link-lifetime', folder, '--standard-fex', folder],
                          ['--fex-link-lifetime', folder, '--source-fex', folder],
@@ -138,7 +143,7 @@ class BuildInputTests(unittest.TestCase):
             host.assert_not_called()
 
     def test_default_optimizes_without_a_checkout_and_template_is_a_build_time_rollback(self):
-        for flags, optimized in (([], True), (['--template-fex'], False)):
+        for flags, profile in (([], 'optimized'), (['--fex-lto'], 'optimized-lto'), (['--template-fex'], None)):
             with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
                 stack.enter_context(patch.object(sys, 'argv', ['device.py', '--offline', '--windows-kit',
                                                                '--out', str(Path(tmp) / 'build'), *flags]))
@@ -150,9 +155,10 @@ class BuildInputTests(unittest.TestCase):
                 assembly = stack.enter_context(patch.object(device, 'assemble'))
                 device.main()
                 plan = assembly.call_args.kwargs['source_fex']
-                if optimized:
+                if profile:
                     self.assertIsInstance(plan, device.translator.DefaultBuild)
-                    self.assertEqual(plan.profile, 'optimized')
+                    self.assertEqual(plan.profile, profile)
+                    self.assertEqual(isinstance(plan, device.translator.LTOBuild), profile == 'optimized-lto')
                 else:
                     self.assertIsNone(plan)
                 self.assertTrue(assembly.call_args.args[6])

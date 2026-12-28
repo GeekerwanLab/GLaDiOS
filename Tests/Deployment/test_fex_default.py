@@ -81,6 +81,87 @@ class DefaultBuildTests(unittest.TestCase):
                          'output': f'obj/FEXCore_object.dir/{i}.obj'})
         return rows
 
+    def test_lto_configuration_extends_only_the_pinned_base(self):
+        plan = fex.LTOBuild()
+        self.assertNotIn(plan.profile, fex.options.fex_profiles()[1])
+        self.assertNotEqual(plan.series_sha256, self.plan.series_sha256)
+        self.assertEqual(plan.counts, self.plan.counts)
+        self.assertEqual(plan.sources, self.plan.sources)
+        self.assertEqual(plan.targets, self.plan.targets)
+        self.assertTrue(plan.script.startswith(self.plan.script))
+        self.assertEqual({k: v['count'] for k, v in plan.link_targets.items()}, {'arm64ec': 2, 'wow64': 57})
+        for kind in fex.MODULES:
+            self.assertNotEqual(plan.link_targets[kind]['module'], self.plan.targets[kind]['module'])
+            self.assertNotEqual(plan.link_targets[kind]['module'], fex.LinkLifetimeKit.modules[kind])
+        shutil.copytree(Path(fex.__file__).with_name('FEX'), self.root / 'FEX')
+        with patch.object(fex, '__file__', str(self.root / 'translator.py')):
+            for name in ('lto.json', 'lto.cmake'):
+                path = self.root / 'FEX' / name
+                original = path.read_bytes()
+                path.write_bytes(original + b' ')
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'SHA-256'):
+                    fex.LTOBuild()
+                self.assertEqual(fex.DefaultBuild().script, self.plan.script)
+                path.write_bytes(original)
+            path = self.root / 'FEX' / 'lto.json'
+            obj = json.loads(path.read_bytes())
+            obj['base'] = 'f' * 64
+            path.write_text(json.dumps(obj))
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            with patch.object(fex.LTOBuild, 'recipe_sha256', digest), self.assertRaisesRegex(ValueError, 'configuration'):
+                fex.LTOBuild()
+
+    def test_lto_rejects_wrong_modes_changed_units_and_wrong_binary(self):
+        build = self.root / 'out'
+        build.mkdir()
+        plan = fex.LTOBuild()
+        kind = 'arm64ec'
+        rows = self.commands(build, kind)
+        # The fixture's first five rows receive profile feedback. Add the
+        # other IR source so the selected pair straddles that boundary.
+        ir = build.parent / 'FEX/FEXCore/Source/Interface/IR'
+        rows[5]['file'] = str(ir / 'IRDumper.cpp')
+        for row in rows:
+            obj = build / row['output']
+            obj.parent.mkdir(parents=True, exist_ok=True)
+            args = shlex.split(row['command'])[:-2]
+            if Path(row['file']).name in ('RegisterAllocationPass.cpp', 'IRDumper.cpp'):
+                args.append('-flto=full')
+                obj.write_bytes(b'BC\xc0\xde')
+            else:
+                obj.write_bytes(b'COFF')
+            row['command'] = shlex.join([*args, '-o', row['output'], '-c', row['file']])
+        table = build / 'compile_commands.json'
+        table.write_text(json.dumps(rows))
+        data = b'test module'
+        plan.link_targets[kind]['module'] = hashlib.sha256(data).hexdigest()
+        plan.check(build, kind, data)
+        with self.assertRaisesRegex(ValueError, 'LTO translator'):
+            plan.check(build, kind, data + b'x')
+        with self.assertRaisesRegex(ValueError, 'optimized translator'):
+            self.plan.check(build, kind, data)
+        target = rows[5]
+        for source in ('Other.cpp', 'Passes/RegisterAllocationPass.cpp'):
+            name = str(ir / source)
+            command = shlex.join([*shlex.split(target['command'])[:-1], name])
+            table.write_text(json.dumps([*rows[:5], dict(target, file=name, command=command), *rows[6:]]))
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'LTO source'):
+                plan.check(build, kind, data)
+        for change in (dict(file=str(ir / 'Other.cpp')),
+                       dict(command=target['command'].replace('-flto=full', '-flto=thin')),
+                       dict(command=target['command'] + ' -fno-lto'),
+                       dict(output='../unexpected.obj')):
+            table.write_text(json.dumps([*rows[:5], dict(target, **change), *rows[6:]]))
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                plan.check(build, kind, data)
+        table.write_text(json.dumps(rows + [dict(target, output='wrapper.obj')]))
+        with self.assertRaisesRegex(ValueError, 'outside'):
+            plan.check(build, kind, data)
+        table.write_text(json.dumps(rows))
+        (build / target['output']).write_bytes(b'COFF')
+        with self.assertRaisesRegex(ValueError, 'LTO mode'):
+            plan.check(build, kind, data)
+
     def test_lifetime_trial_reuses_feedback_but_never_the_ordinary_module_pin(self):
         with patch.object(fex.LinkLifetimeKit, '_load'):
             trial = fex.LinkLifetimeKit(self.root)
