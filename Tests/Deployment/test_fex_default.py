@@ -110,6 +110,29 @@ class DefaultBuildTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     trial.check(build, kind, data)
 
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS scratch aliases')
+    def test_cmake_may_shorten_only_the_system_scratch_prefix(self):
+        for short in (Path('/tmp'), Path('/var')):
+            private = Path('/private') / short.name
+            if short.resolve() != private:
+                continue
+            with self.subTest(root=short):
+                kind = 'arm64ec'
+                build = private / 'work' / kind / 'out'
+                alias = short / build.relative_to(private)
+                rows = self.commands(alias, kind)
+                with patch.object(fex, 'check_apple_tune', return_value=rows):
+                    self.plan.check_commands(build, kind)
+                    rows[0]['command'] = self.commands(build, kind)[0]['command']
+                    self.plan.check_commands(build, kind)
+                    for field in ('file', 'command'):
+                        original = rows[0][field]
+                        for path in ('other', 'work/../work', 'work-copy'):
+                            rows[0][field] = original.replace('/work/', '/' + path + '/')
+                            with self.assertRaises(ValueError):
+                                self.plan.check_commands(build, kind)
+                        rows[0][field] = original
+
     def test_only_expected_sources_receive_feedback_and_only_exact_dll_is_accepted(self):
         for kind in fex.MODULES:
             build = self.root / kind / 'out'

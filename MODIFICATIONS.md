@@ -9,6 +9,14 @@ headers, `BCD Material` notices, and upstream licenses are preserved intact.
 
 > Includes work from BCD by thebcd69 (`https://github.com/thebcd69/bcd-games`) and Madeira by Will Faust.
 
+## 2026-12-28 · Steam RDR2 integration (#127)
+
+- The application writes eight temporary settings for the tested 8 GB profile,
+  restores launch variables and bounds the lifetime of log scanner allocations.
+- The build checks paired runtime deltas, rebuilds affected objects and the
+  game-specific FEX modules, and verifies the resulting package. The dependency
+  releases retain their original notices. See [integration notes](Docs/RDR2.md).
+
 ## Summary of GeekerwanLab Modifications (2026-12-26)
 
 1. **Application, UI, Core & Localization (`App/`, `Core/`, `Assets/`, `Tools/Localization/`)**:

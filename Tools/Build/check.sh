@@ -47,6 +47,29 @@ PY
 xcrun clang -std=c11 -O2 -Wall -Werror -I "$tmp" "$tests/PoolReadout.c" -o "$tmp/pool-readout"
 "$tmp/pool-readout"
 app="$native/app/Madeira"
+bash "$tests/rdr2_session.sh" "$native"
+rdr2=$(python3 -B - "$native" <<'PY3'
+from pathlib import Path
+import sys
+from Tools.Build import rdr2_runtime as runtime
+native = Path(sys.argv[1])
+pair = runtime.locked()
+assert bool(pair) == (native / 'app/Madeira/DeckRDRTranslator.h').is_file()
+if pair:
+    for name in pair:
+        root = native if name == runtime.BCD else native / 'dxmt'
+        assert runtime.fingerprint(root, name) in runtime.RESTORED[name].values()
+    print('--rdr2-runtime')
+PY3
+)
+if [[ -n "$rdr2" ]]; then
+    python3 -B "$tests/check_fex_service.py" "$native"
+    # The standalone UI fixtures use BCD strings and an OpenStep project.
+    # rdr2_session.sh exercises the bilingual app and XML target above.
+    for check in swap-cap swap-coverage; do
+        python3 -B "$native/tests/host/check-$check.py"
+    done
+fi
 # Compile the real list navigation against the restored model, without drawing a view.
 sed '/^struct BCDDownload:/,$d' "$app/BCDStore.swift" > "$tmp/GridModel.swift"
 {
@@ -180,7 +203,7 @@ PY
 xcrun swiftc Core/DeckLanguage.swift -parse-as-library Core/DeckProductText.swift Core/DeckTune*.swift "$app"/{AutoTuneCore,AutoTuneRules.generated}.swift \
     "$tmp/Headline.swift" "$tests/AutoTuneExit.swift" -o "$tmp/ending"
 for language in en zh-Hans; do
-    "$tmp/ending" -GLaDiOS.interfaceLanguage "$language"
+    "$tmp/ending" -GLaDiOS.interfaceLanguage "$language" $rdr2
 done
 python3 -B Tests/Runtime/date_labels.py "$native"
 bash Tests/Runtime/tune_session.sh "$app"

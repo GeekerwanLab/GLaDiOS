@@ -12,7 +12,7 @@ extension DeckTuneLive {
         guard let (entry, profile) = preparedOverlay(id) else { return }
         let pool = entry.steamAppID == 2358720 ||
             (entry.steamAppID == DeckPoolLayout.phantomID && dockGame == entry.steamAppID)
-        let partner = ea || dockGame == 447040
+        let partner = ea || dockGame == 447040 || dockGame == DeckPartnerPlan.redDead
         guard installing || pool || partner else { return }
         if !installing, let url = AutoTune.launchURL {
             let launch = DeckPoolLayout.settings(entry.gameConfigText, steamID: entry.steamAppID, active: url,
