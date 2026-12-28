@@ -43,8 +43,11 @@ if "Text(verbatim: BCDGameText.configSaveFailure)" not in editor:
 fixture = """
 import Foundation
 typealias BCDGame = Int
-enum Action { case saveConfig(String) }
-""" + span(page, "private func deckText<", "    static func saves(") + \
+enum Action: Equatable { case saveConfig(String), reloadConfig(UUID, request: UUID) }
+typealias BCDGameAction = Action
+""" + span(page, "struct BCDGameQuestion:", "extension BCDGameAction {") + \
+    span(page, "struct BCDGamePending:", "/// The page's state that is not layout:") + \
+    span(page, "enum BCDConfigSource:", "    static func saves(") + \
     span(page, "    static func settings(_ count:", "    static func storeLine(") + \
     span(page, "    static func configCount(_ text:", "\n    }") + """
     }
@@ -54,12 +57,14 @@ enum Action { case saveConfig(String) }
 }
 """ + span(page, "extension BCDGameDetailBackend {", "    func knownStoreGames(") + """
 }
-struct Entry { let id = 1, windowsPath = "sample.cfg" }
+struct Entry { var id = 1, windowsPath = "sample.cfg" }
+typealias LibraryEntry = Entry
 @MainActor final class LibraryModel {
     static let shared = LibraryModel()
-    let entries = [Entry()]
+    var entries = [Entry()]
+    var reject = false
     func save(_ entry: Entry) { fatalError() }
-    func saveEditedConfig(_ entry: Entry) -> Bool { entries.contains { $0.id == entry.id } }
+    func saveEditedConfig(_ entry: Entry) -> Bool { !reject && entries.contains { $0.id == entry.id } }
 }
 @MainActor struct GameProfile {
     static var reject = false
@@ -69,11 +74,13 @@ struct Entry { let id = 1, windowsPath = "sample.cfg" }
 """ + profile + """
 }
 @MainActor final class Live: BCDGameDetailBackend {
-    func entry(for game: BCDGame) -> Entry? { Entry() }
+    func entry(for game: BCDGame) -> Entry? { LibraryModel.shared.entries.first }
 """ + span(live, "    func configText(for game:", "    func knownStoreGames(") + """
 }
 @MainActor final class Model: BCDGameDetailBackend {
-    var configDraft: String?
+    var pending: BCDGamePending?
+    var game: BCDGame? = 1
+""" + span(page, "    var configDraft: String?", "    let gameID: String").replace("@Published ", "") + """
     var messages: [String: String] = [:]
     var disk: Live?
     var backend: (any BCDGameDetailBackend)? {
@@ -94,8 +101,25 @@ struct Entry { let id = 1, windowsPath = "sample.cfg" }
     }
     func request(_ action: Action) {
         let game = 1
+""" + span(page, "        if case .reloadConfig(let id, _) = action {", "        if let question = action.question(for:") + """
+        if case .reloadConfig = action {
+            pending = BCDGamePending(action: action, question: BCDGameText.configReloadQuestion)
+            return
+        }
+        run(action, game)
+    }
+    func answer(_ asked: BCDGamePending, _ yes: Bool) {
+        let model = self
+""" + between(page, "answerAlternative: { model.answerAlternative() }) { yes in", "\n                    }") + """
+    }
+    func answer(_ yes: Bool) {
+        guard let asked = pending else { return }
+        pending = nil
+        if yes { run(asked.action, 1) }
+    }
+    func run(_ action: Action, _ game: BCDGame) {
         switch action {
-""" + span(page, "        case .saveConfig(let text):", "        case .useStoreMatch(") + """
+""" + span(page, "        case .reloadConfig(let id, _):", "        case .useStoreMatch(") + """
         }
     }
 }
@@ -110,6 +134,16 @@ struct Entry { let id = 1, windowsPath = "sample.cfg" }
     }
     func edit(_ text: String) {
 """ + change + """
+    }
+    func closePanel() {
+        enum Options { case config }
+        let options: Options? = .config
+        let visible = true
+""" + span(page, "        guard options != nil else { return }\n        if options == .config {", "        withAnimation") + """
+        exits += 1
+    }
+    func reload() {
+""" + between(editor, "                let reload = {", "\n                }") + """
     }
     var exits = 0
     func done() { exits += 1; keepConfigDraft() }
@@ -173,6 +207,8 @@ let system = DeckLanguage.Preference.system.resolve(Locale.preferredLanguages)
 let change = CommandLine.arguments.contains("--switch")
 if change { DeckLanguage.select(.system) }
 precondition((DeckLanguage.current == system) == change)
+precondition(BCDGameText.configChanged.contains("草稿") == DeckLanguage.isChinese)
+precondition(BCDGameText.configReloadQuestion.confirm.contains("放弃") == DeckLanguage.isChinese)
 #endif
 let file = GameProfile(windowsPath: Entry().windowsPath)
 let old = "key = old\n"
@@ -258,6 +294,171 @@ edit.edit(decomposed)
 edit.save()
 let result = try Data(contentsOf: file.url!)
 precondition(edit.exits == 1 && result == Data(decomposed.utf8))
+
+// The source belongs to the draft, not to a particular view. Keep old and new
+// versions separate even after a refused write and a rebuild.
+let library = LibraryModel.shared
+let other = GameProfile(windowsPath: "other.cfg")
+let original = Data("key = \u{E9}\n".utf8)
+let external = Data("key = new\n".utf8)
+for kind in ["changed", "deleted", "created", "path", "owner", "bom", "unicode"] {
+    for edit in ["key = mine", ""] {
+        if kind == "created" && edit.isEmpty { continue }
+        for retry in [false, true] {
+            library.entries = [Entry()]
+            try original.write(to: file.url!)
+            if kind == "created" { try FileManager.default.removeItem(at: file.url!) }
+            let m = Model("")
+            m.disk = Live()
+            let first = Editor(m)
+            first.edit(edit)
+            if retry {
+                GameProfile.reject = true
+                first.save()
+                GameProfile.reject = false
+                precondition(m.configDraft == edit && m.configConflict == nil)
+            }
+            var disk: Data? = original
+            switch kind {
+            case "changed", "created": disk = external
+            case "deleted": disk = nil
+            case "path":
+                library.entries[0].windowsPath = other.windowsPath
+                try original.write(to: other.url!)
+            case "owner": library.entries[0].id += 1
+            case "bom": disk = Data("\u{FEFF}".utf8) + original
+            case "unicode": disk = Data("key = e\u{301}\n".utf8)
+            default: fatalError()
+            }
+            if let disk { try disk.write(to: file.url!, options: .atomic) }
+            else { try FileManager.default.removeItem(at: file.url!) }
+            let view = Editor(m)
+            first.cancel()
+            first.edit("stale")
+            first.save()
+            let writes = GameProfile.writes
+            view.keepConfigDraft()
+            view.closePanel()
+            view.save()
+            precondition(m.configConflict != nil && m.configDraft == edit && view.exits == 0)
+            precondition(m.messages["config"] == nil && m.messages["configError"] == BCDGameText.configChanged)
+            let target = kind == "path" ? other : file
+            let stored = try? Data(contentsOf: target.url!)
+            precondition(stored == disk && GameProfile.writes == writes)
+            view.reload()
+            let ask = m.pending!
+            precondition(ask.displayQuestion.destructive)
+            #if CONFIG_LANGUAGE
+            precondition(ask.displayQuestion.title.contains("草稿") == DeckLanguage.isChinese)
+            precondition(BCDGameText.configChanged.contains("草稿") == DeckLanguage.isChinese)
+            let previous = DeckLanguage.preference
+            DeckLanguage.select(DeckLanguage.isChinese ? .english : .chinese)
+            precondition(ask.displayQuestion != ask.question && m.configDraft == edit)
+            precondition(BCDGameText.configReload.contains("重新") == DeckLanguage.isChinese)
+            DeckLanguage.select(previous)
+            #endif
+            view.edit("behind popup")
+            view.save()
+            view.cancel()
+            view.keepConfigDraft()
+            precondition(m.pending == ask && m.configDraft == edit && view.exits == 0)
+            m.answer(ask, false)
+            precondition(m.configDraft == edit && m.pending == nil)
+            view.reload()
+            let next = m.pending!
+            m.answer(ask, true)
+            precondition(m.pending == next && m.configDraft == edit)
+            try Data("key = latest\n".utf8).write(to: target.url!, options: .atomic)
+            m.answer(next, true)
+            precondition(m.configDraft == edit && m.configConflict != nil)
+            view.reload()
+            m.answer(true)
+            let refreshed = Editor(m)
+            view.edit("stale")
+            view.save()
+            view.cancel()
+            precondition(refreshed.text == "key = latest\n" && m.configDraft == nil)
+            precondition(m.configConflict == nil && m.messages["configError"] == nil && GameProfile.writes == writes)
+        }
+    }
+}
+library.entries = [Entry()]
+
+// The game temporarily disappears, causing closeOptions while a confirmation is visible.
+try original.write(to: file.url!)
+let transient = Model("")
+transient.disk = Live()
+let active = Editor(transient)
+active.edit("key = mine")
+try external.write(to: file.url!)
+active.closePanel()
+precondition(active.exits == 0 && transient.configDraft == "key = mine")
+active.reload()
+let late = transient.pending!
+transient.game = nil
+active.closePanel()
+precondition(active.exits == 1 && transient.pending == nil)
+transient.game = 1
+transient.answer(late, true)
+active.cancel()
+let resumed = Editor(transient)
+precondition(resumed.text == "key = mine" && transient.configConflict != nil)
+resumed.cancel()
+let preserved = try Data(contentsOf: file.url!)
+precondition(preserved == external && transient.configDraft == nil)
+
+// A temporary read failure blocks a save or a confirmed reload. Never discard the
+// draft on a failed read, and permit a retry when the expected bytes reappear.
+for reload in [false, true] {
+    try original.write(to: file.url!)
+    let m = Model("")
+    m.disk = Live()
+    let view = Editor(m)
+    view.edit("key = mine")
+    if reload {
+        try external.write(to: file.url!)
+        view.save()
+        view.reload()
+        precondition(m.pending != nil)
+    }
+    let writes = GameProfile.writes
+    try Data([0xff]).write(to: file.url!)
+    if reload { m.answer(true) } else { view.keepConfigDraft() }
+    precondition(m.configDraft == "key = mine" && m.messages["configError"] != nil && GameProfile.writes == writes)
+    let retry = Editor(m)
+    if reload {
+        precondition(m.configReloadFailed && m.messages["configError"] == BCDGameText.configReadFailure)
+        #if CONFIG_LANGUAGE
+        precondition(BCDGameText.configReadFailure.contains("草稿") == DeckLanguage.isChinese)
+        #endif
+        try external.write(to: file.url!)
+        retry.reload()
+        m.answer(true)
+        precondition(Editor(m).text == "key = new\n" && GameProfile.writes == writes)
+    } else {
+        try original.write(to: file.url!)
+        retry.save()
+        precondition(retry.exits == 1 && file.text == "key = mine\n")
+    }
+    precondition(m.configDraft == nil && m.messages["configError"] == nil)
+}
+
+// A successful file write followed by a refused library update must still be retryable.
+for edit in ["key = mine", ""] {
+    try original.write(to: file.url!)
+    let m = Model("")
+    m.disk = Live()
+    let view = Editor(m)
+    view.edit(edit)
+    library.reject = true
+    view.save()
+    library.reject = false
+    let writes = GameProfile.writes
+    precondition(m.configDraft == edit && m.configConflict == nil)
+    let retry = Editor(m)
+    retry.save()
+    precondition(retry.exits == 1 && m.configDraft == nil && GameProfile.writes == writes)
+}
 
 // A failed UTF-8 read looks empty. Never erase the original, even if the next read succeeds.
 for mode in ["untouched", "modified", "recovered"] {
