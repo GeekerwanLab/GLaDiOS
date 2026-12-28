@@ -7,10 +7,11 @@
 #include <string.h>
 
 typedef int LONG;
-typedef unsigned UINT, D3D12_QUERY_TYPE;
+typedef int64_t LONG64;
+typedef unsigned UINT, UINT32, D3D12_QUERY_TYPE;
 typedef uint64_t UINT64, ULONG_PTR, obj_handle_t;
-typedef struct mad_queryheap { struct { UINT Count; } desc; UINT64 results[8]; int refs; } ID3D12QueryHeap;
-typedef struct mad_resource { UINT64 *cpu; UINT64 size; int refs; } ID3D12Resource;
+typedef struct mad_queryheap { struct { UINT Count; } desc; UINT64 results[8]; void *ts_cpu; obj_handle_t ts_buf; volatile LONG sw_ts_pending; int refs; } ID3D12QueryHeap;
+typedef struct mad_resource { UINT64 *cpu; UINT64 size; int refs; obj_handle_t buffer; UINT64 buf_off; } ID3D12Resource;
 typedef struct { UINT64 counters[11]; } D3D12_QUERY_DATA_PIPELINE_STATISTICS;
 enum { D3D12_QUERY_TYPE_OCCLUSION, D3D12_QUERY_TYPE_BINARY_OCCLUSION, D3D12_QUERY_TYPE_TIMESTAMP,
        D3D12_QUERY_TYPE_PIPELINE_STATISTICS, MC_QUERY_END, MC_QUERY_RESOLVE };
@@ -18,15 +19,17 @@ struct mad_cmd {
     int kind;
     union { struct { ID3D12QueryHeap *heap; UINT type, index, count; ID3D12Resource *dst; UINT64 off; } query; } u;
 };
-typedef struct mad_list { struct mad_cmd cmds[16]; unsigned n; UINT64 ring_batch; } ID3D12GraphicsCommandList;
+typedef struct mad_list { struct mad_cmd cmds[16]; unsigned n; UINT32 flags; UINT64 ring_batch; } ID3D12GraphicsCommandList;
 struct mad_ringchunk { UINT64 *cpu, buf, serial; };
 struct mad_device {
     struct mad_vis_batch **vis_pending;
     unsigned vis_pending_cap, nvis_pending, nring_pool, ring_pool_cap;
     struct mad_ringchunk *ring_pool;
+    void *m4life;
+    int mtl4_record_guard;
     obj_handle_t mtl_queue, gpu_event;
 };
-struct mad_queue { struct mad_device *device; struct mad_vis_batch *vis; UINT64 open_cb, batches, open_ticket; };
+struct mad_queue { struct mad_device *device; struct mad_vis_batch *vis; UINT64 open_cb, batches, open_ticket; LONG64 open_cb_waited_mtl4; UINT64 open_cb_gate_val; };
 struct mad_pso { const char *vs_name; };
 struct mad_exec {
     struct mad_queue *q;
@@ -45,10 +48,18 @@ static double gpu_times[8][2];
 
 #define STDMETHODCALLTYPE
 #define MAD_ARG_RING_BYTES 65536
+#define MAD_LIST_HAS_M3_EDGE 4u
+#define MAD_MTL4_VCB_HANDLE 0x4d34434200000001ull
+#define mad_mtl4_ts_native_on() 0
+#define mad_m4_stopped(d) ((void)(d), 0)
+#define mad_m4_watch_m3(q, cb) ((void)(q), (void)(cb), 1)
+#define mad_mtl4_sync_open_mtl3_gated(q, cb, g) ((void)(q), (void)(cb), (void)(g), (LONG64)0)
+#define mad_mtl4_exec_query_end_hw(e, c) ((void)(e), (void)(c), 0)
+#define mad_mtl4_exec_query_resolve_hw(e, c) ((void)(e), (void)(c), 0)
 #define EnterCriticalSection(lock) ((void)0)
 #define LeaveCriticalSection(lock) ((void)0)
-#define NSObject_retain(cb) ((void)0)
-#define NSObject_release(cb) ((void)0)
+static void NSObject_retain(obj_handle_t cb) { (void)cb; }
+static void NSObject_release(obj_handle_t cb) { (void)cb; }
 #define InterlockedIncrement(p) (++*(p))
 #define InterlockedDecrement(p) (--*(p))
 #define InterlockedExchangeAdd(p, n) (*(p) += (n))
@@ -144,11 +155,11 @@ int main(void) {
     exec_query_end(&e, &list.cmds[1]);
     exec_query_resolve(&e, &list.cmds[2]);
     mad_queue_flush(&queue);
-    assert(!waits && !reads && heap.refs == 3 && dst.refs == 1 && data[1] == 1000 && data[2] == 1);
+    assert(!waits && !reads && heap.refs == 3 && dst.refs == 1 && heap.sw_ts_pending == 2 && data[1] == 1000 && data[2] == 1);
     gpu_times[1][0] = 1.0; gpu_times[1][1] = 1.5;
     gpu_times[2][0] = 1.5; gpu_times[2][1] = 1.625;
     mad_vis_retire_ex(&device, 2, 0); // Even early fences need the GPU measurement.
-    assert(waits == 2 && reads == 2 && !heap.refs && !dst.refs && !device.nvis_pending);
+    assert(waits == 2 && reads == 2 && !heap.refs && !dst.refs && !heap.sw_ts_pending && !device.nvis_pending);
     assert(data[0] == 999 && data[1] == 1500000000 && data[2] == 1625000000);
     // Resolve before and after reusing a slot. Two markers in a normal batch
     // have the same Metal completion time and share one read.
@@ -163,7 +174,7 @@ int main(void) {
     mad_vis_retire_ex(&device, 3, 1);
     assert(reads == 3 && data[1] == 1500000000 && data[2] == 1625000000);
     assert(data[3] == 1750000000 && data[4] == data[3] && data[5] == 1);
-    assert(!heap.refs && !dst.refs && !g_vis_resolved && !g_vis_nonzero);
+    assert(!heap.refs && !dst.refs && !heap.sw_ts_pending && !g_vis_resolved && !g_vis_nonzero);
     gpu_times[3][1] = NAN;
     assert(!ideck_gpu_end_ns(3));
     gpu_times[3][1] = 1;

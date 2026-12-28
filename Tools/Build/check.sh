@@ -388,7 +388,7 @@ xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O1 -g \
     -IRuntime/Graphics "$tmp/mtl4_mode_parity.m" \
     -framework Foundation -framework Metal -framework MetalFX -o "$tmp/mtl4-mode-parity"
 "$tmp/mtl4-mode-parity"
-# Cross-layer op 52/56/59/63 test using the REAL queue table, madeira_mtl4_ctl,
+# Cross-layer op 52/56/58/59/61/62/63 test using the real WMT translator, queue table, madeira_mtl4_ctl,
 # and outer madeira_ctl switch extracted from restored winemetal_unix.c.
 python3 -B - "$native/dxmt/src/winemetal/unix/winemetal_unix.c" "$tmp/mtl4_op63_dispatch.m" <<'PY'
 from pathlib import Path
@@ -407,15 +407,15 @@ harness = r'''#import <Foundation/Foundation.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#define WINEMETAL_API
+#include "winemetal_thunks.h"
+#define DECK_MTL4_ENABLE_WMT_TRANSLATOR 1
 #include "DeckMetal4Backend.h"
-struct madeira_ctl_args { uint32_t op; uint32_t ret; uint64_t ptr; uint64_t len; char name[64]; };
 static os_unfair_lock g_wmt_resset_lock = OS_UNFAIR_LOCK_INIT;
 static inline int wmtr_enabled(void) { return 0; }
 static inline int madeira_cfg_get(const char *k, char *buf, size_t n) { (void)k; (void)buf; (void)n; return 0; }
 static inline void *deck_arch_global(void) { return NULL; }
 static inline void deck_arch_maybe_async_warmup(void *a, id<MTLDevice> d) { (void)a; (void)d; }
-static inline int deck_mtl4_execute_wmt_batch(DeckMTL4Queue *q, DeckMTL4WmtBatchReq *r) { (void)q; (void)r; return 0; }
-static inline uint32_t deck_mtl4_prepare_wmt_batch(DeckMTL4Queue *q, DeckMTL4WmtBatchReq *r) { (void)q; (void)r; return 0; }
 ''' + real_ctl + r'''
 static void dispatch_outer(struct madeira_ctl_args *a) {
     a->ret = 0;
@@ -537,8 +537,60 @@ int main(void) {
         memset(&a, 0, sizeof(a)); a.op = DECK_MTL4_CTL_GET_FEEDBACK; a.ptr = (uint64_t)(uintptr_t)&fq; a.len = sizeof(fq);
         dispatch_outer(&a); assert(a.ret == 1 && fq.batches_silent_stalls == 0);
 
+        /* Exercise both WMT paths. M3 publishes a CPU serial and then a
+         * GPU-only event. M4 waits on the latter and advances CPU retirement. */
+        uint64_t qh4 = create_q(dev);
+        id<MTLCommandQueue> m3 = [dev newCommandQueue];
+        id<MTLSharedEvent> cpu = [dev newSharedEvent];
+        id<MTLEvent> gpu = [dev newEvent];
+        struct wmtcmd_blit_copy_from_buffer_to_buffer copy = {
+            .type = WMTBlitCommandCopyFromBufferToBuffer, .copy_length = 256,
+            .src = DECK_MTL4_OBJ_HANDLE(src), .dst = DECK_MTL4_OBJ_HANDLE(dst)
+        };
+        DeckMTL4WmtSegment seg = {.kind = DECK_MTL4_WMT_SEG_BLIT, .cmd_head_ptr = (uintptr_t)&copy};
+        for (int split = 0; split < 2; split++) {
+            uint64_t s = 2 * split + 1;
+            id<MTLCommandBuffer> writer = [m3 commandBuffer];
+            id<MTLBlitCommandEncoder> enc = [writer blitCommandEncoder];
+            [enc fillBuffer:src range:NSMakeRange(0, 256) value:0x70 + split];
+            [enc endEncoding];
+            [writer encodeSignalEvent:cpu value:s];
+            [writer encodeSignalEvent:gpu value:s];
+            [writer commit];
+            DeckMTL4WmtBatchReq wr = {
+                .queue_handle = qh4, .segments_ptr = (uintptr_t)&seg, .segment_count = 1,
+                .flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY | DECK_MTL4_BATCH_FLAG_PREVALIDATED,
+                .wait_event_handle = DECK_MTL4_OBJ_HANDLE(gpu), .wait_value = s,
+                .signal_event_handle = DECK_MTL4_OBJ_HANDLE(cpu), .signal_value = s + 1,
+            };
+            a = (struct madeira_ctl_args){.op = split ? 61 : 58, .ptr = (uintptr_t)&wr, .len = sizeof(wr)};
+            dispatch_outer(&a);
+            assert(a.ret && !wr.out_fallback_reason);
+            if (split) {
+                DeckMTL4CommitPreparedReq cr = {.queue_handle = qh4, .prepared_token = a.ret,
+                    .wait_event_handle = wr.wait_event_handle, .wait_value = s,
+                    .signal_event_handle = wr.signal_event_handle, .signal_value = s + 1};
+                a = (struct madeira_ctl_args){.op = 62, .ptr = (uintptr_t)&cr, .len = sizeof(cr)};
+                dispatch_outer(&a);
+                assert(a.ret == 1);
+            }
+            assert([cpu waitUntilSignaledValue:s+1 timeoutMS:5000]);
+            [writer waitUntilCompleted];
+            assert(!writer.error && !memcmp(src.contents, dst.contents, 256));
+            assert(((uint8_t *)dst.contents)[0] == 0x70 + split);
+            assert(deck_mtl4_queue_drain_feedback(deck_mtl4_lookup_qhandle(qh4), 5000, 2000));
+            fq = (DeckMTL4FeedbackQuery){.queue_handle = qh4, .lookup_serial = s+1};
+            a = (struct madeira_ctl_args){.op = 63, .ptr = (uintptr_t)&fq, .len = sizeof(fq)};
+            dispatch_outer(&a);
+            assert(a.ret && fq.lookup_found && !fq.lookup_error_code && !fq.faulted);
+            assert(fq.batches_completed == (uint64_t)split+1);
+        }
+        a = (struct madeira_ctl_args){.op = 52, .ptr = qh4};
+        dispatch_outer(&a);
+        assert(a.ret);
+        [gpu release]; [cpu release]; [m3 release];
         deck_mtl4_bb_destroy(&bb);
-        printf("Cross-layer real-table op 52/56/59/63 OK (in-flight retired completed=1, silent_stalls reset OK)\n");
+        printf("Cross-layer real-table op 52/56/58/59/61/62/63 OK (WMT dual signal, drain and reset)\n");
     }
     return 0;
 }
@@ -548,7 +600,7 @@ PY
 xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fno-objc-arc -O1 -g \
     -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
     -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -IRuntime/Graphics "$tmp/mtl4_op63_dispatch.m" \
+    -IRuntime/Graphics -I"$native/dxmt/src/winemetal" "$tmp/mtl4_op63_dispatch.m" \
     -framework Foundation -framework Metal -framework MetalFX -o "$tmp/mtl4-op63-dispatch"
 MTL_DEBUG_LAYER=1 "$tmp/mtl4-op63-dispatch"
 cmp Runtime/Graphics/DeckDXMTOptPolicy.hpp "$native/dxmt/src/dxmt/dxmt_opt_policy.hpp"
@@ -593,10 +645,54 @@ xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O1 -g \
     -IRuntime/Graphics Tests/Graphics/DeckMetal4Test.m \
     -framework Foundation -framework Metal -framework MetalFX -o "$tmp/metal4-test"
 MTL_DEBUG_LAYER=1 "$tmp/metal4-test" --correctness-only
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O1 -g \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -IRuntime/Graphics Tests/Graphics/DeckMetal4FailureTest.m \
+    -framework Foundation -framework Metal -o "$tmp/metal4-failures"
+MTL_DEBUG_LAYER=1 "$tmp/metal4-failures"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fno-objc-arc -O1 -g \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -IRuntime/Graphics Tests/Graphics/DeckMetal4WaitTest.m \
+    -framework Foundation -framework Metal -o "$tmp/metal4-waits"
+MTL_DEBUG_LAYER=1 "$tmp/metal4-waits" --smoke
 printf '#import <Foundation/Foundation.h>\n#import <Metal/Metal.h>\n#define DECK_MTL4_ENABLE_METALFX 1\n#include "DeckMetal4Backend.h"\nvoid deck_mtl4_mrc_check(void) { (void)sizeof(DeckMTL4FeedbackQuery); }\n' > "$tmp/mtl4_mrc_check.m"
 xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fno-objc-arc -O1 -g \
     -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
     -IRuntime/Graphics -c "$tmp/mtl4_mrc_check.m" -o "$tmp/mtl4_mrc_check.o"
+python3 -B Tests/Graphics/Metal4PE/run.py "$native" --mode asan
+python3 -B Tests/Graphics/Metal4PE/run.py "$native" --mode tsan
+python3 -B - "$native/dxmt/src/winemetal/unix/winemetal_unix.c" "$tmp/mtl4_unix_table.inc" <<'PY'
+from pathlib import Path
+import sys
+unix = Path(sys.argv[1]).read_text()
+tbl_start = unix.index('#define DECK_MTL4_MAX_QUEUES')
+tbl_end = unix.index('/* ---- Cross-package memory pressure notification contract')
+Path(sys.argv[2]).write_text(unix[tbl_start:tbl_end])
+PY
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fno-objc-arc -O1 -g \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -fsanitize=thread -fno-sanitize-recover=all \
+    -IRuntime/Graphics -I"$native/dxmt/src/winemetal" \
+    -DDECK_MTL4_UNIX_TABLE_INC="\"$tmp/mtl4_unix_table.inc\"" \
+    Tests/Graphics/DeckMetal4ConcurrencyTest.m \
+    -framework Foundation -framework Metal -framework MetalFX -o "$tmp/metal4-concurrency-tsan"
+MTL_SHADER_CACHE_DISABLE=1 MTL_DISABLE_SHADER_CACHE=1 \
+    TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" "$tmp/metal4-concurrency-tsan"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O2 \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -IRuntime/Graphics -I"$native/dxmt/src/winemetal" \
+    -DDECK_MTL4_ENABLE_WMT_TRANSLATOR=1 -DDECK_MTL4_ENABLE_METALFX=1 \
+    Tests/Graphics/DeckMetal4CompatTest.m \
+    -framework Foundation -framework Metal -framework MetalFX -framework IOSurface \
+    -o "$tmp/metal4-compat"
+MTL_DEBUG_LAYER=1 "$tmp/metal4-compat"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O2 \
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-deprecated-declarations \
+    -IRuntime/Graphics Tests/Graphics/DeckMetal4PegaProofTest.m \
+    -framework Foundation -framework Metal -o "$tmp/metal4-pega-proof"
+MTL_DEBUG_LAYER=1 "$tmp/metal4-pega-proof"
 xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O2 -g \
     -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     Tests/Graphics/DeckFrameGenFlowTest.m \
