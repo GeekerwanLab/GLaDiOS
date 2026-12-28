@@ -397,3 +397,188 @@ def integrate(replace):
     ]:
         key = 'SessionForceEnd.' + field
         replace('BCDSessionLive', key, f'model.deckTool != nil ? "{text}" : {key}')
+    # Confirm each legacy setting in its destination before dropping it from the entry.
+    replace('BCDGamePageLive', r'''        if entry.avx == true { LibraryPrefs.setAVX(true, for: path); moved.append("avx") }
+        if entry.reportNVIDIA == true { LibraryPrefs.setNvidia(true, for: path); moved.append("nvidia") }
+        if #available(iOS 26.0, *) {
+            if entry.frameGeneration == true, file.get("env.MADEIRA_FRAMEGEN") == nil {
+                file.set("env.MADEIRA_FRAMEGEN", "1"); moved.append("framegen")
+            }
+        }
+        if let factor = entry.metalFXUpscale, file.get("metalfx-upscale") == nil {
+            file.set("metalfx-upscale", factor == factor.rounded() ? String(Int(factor)) : String(factor))
+            moved.append("metalfx")
+        }
+        if let config = entry.config, !config.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // The entry's lines first, the file's after: a key both set keeps the file's value.
+            let old = file.text
+            file.text = config + (config.hasSuffix("\n") ? "" : "\n") + old
+            moved.append("config")
+        }
+        guard !moved.isEmpty else { return false }
+        entry.avx = nil
+        entry.reportNVIDIA = nil
+        if moved.contains("framegen") { entry.frameGeneration = nil }
+        entry.metalFXUpscale = nil
+        entry.config = nil''', r'''        if entry.avx == true {
+            LibraryPrefs.setAVX(true, for: path)
+            if LibraryPrefs.avx(path) { entry.avx = nil; moved.append("avx") }
+        }
+        if entry.reportNVIDIA == true {
+            LibraryPrefs.setNvidia(true, for: path)
+            if LibraryPrefs.nvidia(path) { entry.reportNVIDIA = nil; moved.append("nvidia") }
+        }
+        // The usual text getter treats every read error as an empty profile.
+        func readProfile() -> String? {
+            guard let url = file.url else { return nil }
+            do { return String(data: try Data(contentsOf: url), encoding: .utf8) }
+            catch let error as CocoaError where error.code == .fileReadNoSuchFile { return "" }
+            catch { return nil }
+        }
+        var frame = false
+        if #available(iOS 26.0, *) { frame = entry.frameGeneration == true }
+        let switches = frame || entry.metalFXUpscale != nil
+        let config: String? = entry.config.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        if switches || config != nil, let old = readProfile() {
+            var text = old
+            var pending: [String] = []
+            let values = switches ? GameProfile.parse(old) : [:]
+            func copySwitch(_ key: String, _ value: String, _ name: String) {
+                if let current = values[key], !current.isEmpty {
+                    if current == value { moved.append(name) }
+                    return
+                }
+                if text.isEmpty { text = "# BCD settings for \(path)\n# bcd.cfg syntax; keys here win over bcd.cfg.\n" }
+                if text.utf8.last != 0x0A { text += "\n" }
+                text += "\(key) = \(value)\n"
+                pending.append(name)
+            }
+            if frame { copySwitch("env.MADEIRA_FRAMEGEN", "1", "framegen") }
+            if let factor = entry.metalFXUpscale {
+                copySwitch("metalfx-upscale", factor == factor.rounded() ? String(Int(factor)) : String(factor), "metalfx")
+            }
+            if let config {
+                // The profile may have been written before a failed library save.
+                let prefix = config.utf8.last == 0x0A ? config : config + "\n"
+                if old.utf8.starts(with: prefix.utf8) || old.utf8.elementsEqual(config.utf8) {
+                    moved.append("config")
+                } else {
+                    text = prefix + text  // Existing settings still win.
+                    pending.append("config")
+                }
+            }
+            if !pending.isEmpty {
+                if !text.hasSuffix("\n") { text += "\n" }
+                file.text = text
+                if let stored = readProfile(), stored.utf8.elementsEqual(text.utf8) { moved += pending }
+            }
+        }
+        guard !moved.isEmpty else { return false }
+        if moved.contains("framegen") { entry.frameGeneration = nil }
+        if moved.contains("metalfx") { entry.metalFXUpscale = nil }
+        if moved.contains("config") { entry.config = nil }''')
+
+
+def integrate_config_edits(read, replace):
+    # A successful full-file edit supersedes a pending migration, including keys
+    # the user removed. Do not run automatic recommendations on that same edit.
+    anchor = """    func remove(_ id: UUID) {
+        persist(entries.filter { $0.id != id })
+    }"""
+    replace("Library", anchor, anchor + r"""
+
+    func saveEditedConfig(_ entry: LibraryEntry, verifying text: String? = nil, onlyUpscale: Bool = false) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else {
+            save(entry)
+            return entries.contains { $0.id == entry.id }
+        }
+        var row = entries[index]
+        guard row.config != nil || row.frameGeneration == true || row.metalFXUpscale != nil else { return true }
+        if let text {
+            guard let url = GameProfile(windowsPath: row.windowsPath).url else { return false }
+            let stored: Data?
+            do { stored = try Data(contentsOf: url) }
+            catch let error as CocoaError where error.code == .fileReadNoSuchFile { stored = nil }
+            catch { return false }
+            let clear = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let expected: Data? = clear ? nil : Data((text.hasSuffix("\n") ? text : text + "\n").utf8)
+            guard stored == expected || (!clear && stored == Data(text.utf8)) else { return false }
+        }
+        if onlyUpscale {
+            // A failed migration can also leave this switch in the old inline text.
+            if let config = row.config, !config.isEmpty {
+                let lines = config.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+                var kept = ""
+                for line in lines where GameProfile.parse(String(line))["metalfx-upscale"] == nil {
+                    let end = line.endIndex == config.endIndex ? line.endIndex : config.index(after: line.endIndex)
+                    kept += config[line.startIndex..<end]
+                }
+                row.config = kept.isEmpty ? nil : kept
+            }
+        } else {
+            row.config = nil
+            if row.frameGeneration == true { row.frameGeneration = nil }
+        }
+        row.metalFXUpscale = nil
+        var next = entries
+        next[index] = row
+        return persist(next)
+    }""")
+    page = "BCDGamePageLive"
+    anchor = '        if (file.get(key) ?? "") != value { file.set(key, value.isEmpty ? nil : value) }'
+    replace(page, anchor, """        // An explicit Off also supersedes an old scale that has not reached the file.
+        if key == "metalfx-upscale",
+           entry.metalFXUpscale != nil || entry.config.flatMap({ GameProfile.parse($0)[key] }) != nil,
+           LibraryModel.shared.entries.contains(where: { $0.id == entry.id }) {
+            guard let url = file.url else { return }
+            func storedScale() -> String? {
+                do { return GameProfile.parse(try String(contentsOf: url, encoding: .utf8))[key] ?? "" }
+                catch let error as CocoaError where error.code == .fileReadNoSuchFile { return "" }
+                catch { return nil }
+            }
+            guard let current = storedScale() else { return }
+            if current != value {
+                file.set(key, value.isEmpty ? nil : value)
+                guard storedScale() == value else { return }
+            }
+            _ = LibraryModel.shared.saveEditedConfig(entry, onlyUpscale: true)
+            return
+        }
+""" + anchor)
+    last = "        if !LibraryModel.shared.entries.contains(where: { $0.id == entry.id }) { LibraryModel.shared.save(entry) }"
+    end = "\n    }\n\n    func knownStoreGames("
+    if "    func saveConfigChecked(" in read(page):
+        # The checked editor already verified the file, including deletion.
+        replace(page, last + end,
+                "        guard LibraryModel.shared.saveEditedConfig(entry) else { throw CocoaError(.fileWriteUnknown) }" + end)
+    else:
+        replace(page, "        if profile.text != text { profile.text = text }\n" + last + end,
+                """        if !profile.text.utf8.elementsEqual(text.utf8) { profile.text = text }
+        _ = LibraryModel.shared.saveEditedConfig(entry, verifying: text)""" + end)
+
+    policy = "GameRecommendationsApply"
+    source = read(policy)
+    if "static func reset(_ entry: inout LibraryEntry, to rec:" not in source:
+        # The original reset clears entry.config before attempting the file.
+        # Move that cleanup (and any other pending choices) after confirmation.
+        start = source.index("        entry.config = nil\n")
+        guard = source.index("        guard let rec = recommendation(for: entry) else { clear(", start)
+        stop = source.index("\n    }", guard)
+        replace(policy, source[start:stop], """        let rec = recommendation(for: entry)
+        if let rec {
+            guard put(rec, to: entry.windowsPath, .reset, title: entry.title) else { return nil }
+        } else {
+            clear(entry.windowsPath, title: entry.title)
+            guard let url = GameProfile(windowsPath: entry.windowsPath).url else { return nil }
+            do { _ = try Data(contentsOf: url); return nil }
+            catch let error as CocoaError where error.code == .fileReadNoSuchFile {}
+            catch { return nil }
+        }
+""" + source[start:guard] + """        if let rec { takeEntryFields(rec, &entry) }
+        return rec""")
+        replace(policy, "        put(rec, to: windowsPath, .reset, title: title)",
+                "        guard put(rec, to: windowsPath, .reset, title: title) else { return nil }")
+    for indent in ("        ", "            "):
+        anchor = "\n" + indent + "entry.config = nil"
+        replace(policy, anchor, anchor + "\n" + indent + "if entry.frameGeneration == true { entry.frameGeneration = nil }"
+                + "\n" + indent + "entry.metalFXUpscale = nil")

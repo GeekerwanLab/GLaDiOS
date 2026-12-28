@@ -884,6 +884,7 @@ import game_files
 game_files.integrate(replace)
 import branding
 branding.integrate(read, files, replace)
+game_files.integrate_config_edits(read, replace)
 import auto_tune
 auto_tune.integrate(replace, section)
 emit()
