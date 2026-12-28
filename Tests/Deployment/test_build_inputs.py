@@ -127,7 +127,27 @@ class BuildInputTests(unittest.TestCase):
             tools.assert_not_called()
             host.assert_not_called()
 
-    def test_source_builds_require_an_explicit_checkout(self):
+    def test_default_optimizes_without_a_checkout_and_template_is_a_build_time_rollback(self):
+        for flags, optimized in (([], True), (['--template-fex'], False)):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+                stack.enter_context(patch.object(sys, 'argv', ['device.py', '--offline', '--windows-kit',
+                                                               '--out', str(Path(tmp) / 'build'), *flags]))
+                for method in ('resolve_font', 'configure', 'compile_host', 'run'):
+                    stack.enter_context(patch.object(device, method))
+                stack.enter_context(patch.object(engine_cache, 'runtime_key', return_value=engine_cache.RUNTIME_KEY))
+                stack.enter_context(patch.object(device.fetch_inputs, 'resolve', return_value=(1, 2, 3, 4, 5)))
+                stack.enter_context(patch.object(device.kosmickrisp, 'resolve'))
+                assembly = stack.enter_context(patch.object(device, 'assemble'))
+                device.main()
+                plan = assembly.call_args.kwargs['source_fex']
+                if optimized:
+                    self.assertIsInstance(plan, device.translator.DefaultBuild)
+                    self.assertEqual(plan.profile, 'optimized')
+                else:
+                    self.assertIsNone(plan)
+                self.assertTrue(assembly.call_args.args[6])
+
+    def test_downstream_builds_require_an_explicit_checkout(self):
         with patch.object(device, 'resolve_font'), patch.object(device, 'run'), \
              patch.object(device.kosmickrisp, 'resolve'), \
              patch.object(device.fetch_inputs, 'resolve', return_value=(1, 2, 3, 4, 5)), \

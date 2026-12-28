@@ -1,0 +1,3043 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 GeekerwanLab
+# Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+# Clang front-end instrumentation counts for the fixed synthetic training set.
+_ZN10ARMEmitter11IsImmAddSubEy
+# Func Hash:
+6353823
+# Num Counters:
+4
+# Counter Values:
+10926
+8
+0
+0
+
+_ZN10ARMEmitter7Emitter10ASIMD3SameITkNS_14IsQOrDRegisterENS_9QRegisterEEEvjNS_10SubRegSizeEjT_S4_S4_
+# Func Hash:
+13
+# Num Counters:
+2
+# Counter Values:
+4418
+0
+
+_ZN10ARMEmitter7Emitter10IsADRRangeEx
+# Func Hash:
+6350749
+# Num Counters:
+3
+# Counter Values:
+1442
+1442
+1442
+
+_ZN10ARMEmitter7Emitter12IsImmLogicalEyjPjS1_S1_
+# Func Hash:
+561428907610174352
+# Num Counters:
+21
+# Counter Values:
+7890
+0
+3896
+0
+7890
+3896
+7890
+7890
+1950
+3994
+3994
+5976
+0
+1111
+786
+449
+422
+1676
+1832
+1832
+1832
+
+_ZN10ARMEmitter7Emitter16CompareAndBranchEjNS_4SizeENS_8RegisterEj
+# Func Hash:
+863
+# Num Counters:
+2
+# Counter Values:
+3306
+3297
+
+_ZN10ARMEmitter7Emitter17LoadStoreUnsignedINS_8RegisterEEEvjjjT_S2_j
+# Func Hash:
+2895086547646417
+# Num Counters:
+4
+# Counter Values:
+36
+0
+0
+0
+
+_ZN10ARMEmitter7Emitter17LoadStoreUnsignedINS_9WRegisterEEEvjjjT_NS_8RegisterEj
+# Func Hash:
+2895086547646417
+# Num Counters:
+4
+# Counter Values:
+642
+0
+0
+0
+
+_ZN10ARMEmitter7Emitter17LoadStoreUnsignedINS_9XRegisterEEEvjjjT_NS_8RegisterEj
+# Func Hash:
+2895086547646417
+# Num Counters:
+4
+# Counter Values:
+5521
+0
+0
+0
+
+_ZN10ARMEmitter7Emitter1bEPKNS_13BackwardLabelE
+# Func Hash:
+184148300667651160
+# Num Counters:
+6
+# Counter Values:
+412
+412
+412
+412
+412
+412
+
+_ZN10ARMEmitter7Emitter1bEPNS_18BiDirectionalLabelE
+# Func Hash:
+11045778961
+# Num Counters:
+2
+# Counter Values:
+1654
+412
+
+_ZN10ARMEmitter7Emitter23DataProcessing_MoveWideEjNS_4SizeENS_8RegisterEjj
+# Func Hash:
+863
+# Num Counters:
+2
+# Counter Values:
+9534
+5378
+
+_ZN10ARMEmitter7Emitter25DataProcessing_AddSub_ImmEjNS_4SizeENS_8RegisterES2_jb
+# Func Hash:
+865887010810783553
+# Num Counters:
+8
+# Counter Values:
+7886
+1
+1
+1
+1
+1
+0
+3573
+
+_ZN10ARMEmitter7Emitter26DataProcessing_Logical_ImmEjNS_4SizeENS_8RegisterES2_jjj
+# Func Hash:
+863
+# Num Counters:
+2
+# Counter Values:
+5023
+1543
+
+_ZN10ARMEmitter7Emitter26DataProcessing_Shifted_RegEjNS_4SizeENS_8RegisterES2_S2_NS_9ShiftTypeEj
+# Func Hash:
+625804702455212615
+# Num Counters:
+5
+# Counter Values:
+27941
+0
+10843
+0
+17098
+
+_ZN10ARMEmitter7Emitter27DataProcessing_Extended_RegEjNS_4SizeENS_8RegisterES2_S2_NS_12ExtendedTypeEj
+# Func Hash:
+863
+# Num Counters:
+2
+# Counter Values:
+184
+0
+
+_ZN10ARMEmitter7Emitter3addENS_4SizeENS_8RegisterES2_S2_NS_9ShiftTypeEj
+# Func Hash:
+14353
+# Num Counters:
+2
+# Counter Values:
+9282
+0
+
+_ZN10ARMEmitter7Emitter3adrENS_8RegisterEPKNS_13BackwardLabelE
+# Func Hash:
+172590168
+# Num Counters:
+2
+# Counter Values:
+1440
+1440
+
+_ZN10ARMEmitter7Emitter3eorENS_4SizeENS_8RegisterES2_y
+# Func Hash:
+209
+# Num Counters:
+2
+# Counter Values:
+80
+0
+
+_ZN10ARMEmitter7Emitter3ldpILNS_9IndexTypeE0EEEvNS_9XRegisterES3_NS_8RegisterEi
+# Func Hash:
+559645389375099997
+# Num Counters:
+9
+# Counter Values:
+3190
+0
+3190
+3190
+3190
+3190
+0
+0
+0
+
+_ZN10ARMEmitter7Emitter3stpILNS_9IndexTypeE2EEEvNS_9XRegisterES3_NS_8RegisterEi
+# Func Hash:
+559645389375099997
+# Num Counters:
+9
+# Counter Values:
+1141
+0
+1141
+1141
+1141
+1141
+0
+0
+0
+
+_ZN10ARMEmitter7Emitter4BindEPKNS_12ForwardLabel9ReferenceE
+# Func Hash:
+290957275030500859
+# Num Counters:
+33
+# Counter Values:
+9285
+9285
+2
+0
+0
+0
+0
+0
+1251
+0
+1251
+1251
+1251
+1251
+7
+0
+7
+7
+7
+7
+7927
+98
+0
+8025
+8025
+8025
+8025
+0
+0
+0
+0
+0
+0
+
+_ZN10ARMEmitter7Emitter4BindEPNS_12ForwardLabelE
+# Func Hash:
+11043886168
+# Num Counters:
+3
+# Counter Values:
+20459
+6216
+3069
+
+_ZN10ARMEmitter7Emitter4BindEPNS_13BackwardLabelE
+# Func Hash:
+914520
+# Num Counters:
+2
+# Counter Values:
+15813
+0
+
+_ZN10ARMEmitter7Emitter4BindEPNS_18BiDirectionalLabelE
+# Func Hash:
+174662744
+# Num Counters:
+2
+# Counter Values:
+14373
+14373
+
+_ZN10ARMEmitter7Emitter4and_ENS_4SizeENS_8RegisterES2_y
+# Func Hash:
+209
+# Num Counters:
+2
+# Counter Values:
+1378
+0
+
+_ZN10ARMEmitter7Emitter4ldXrILNS_9IndexTypeE0EEEvNS_9XRegisterENS_8RegisterEi
+# Func Hash:
+694155750441335336
+# Num Counters:
+8
+# Counter Values:
+1248
+0
+1248
+1248
+0
+0
+0
+0
+
+_ZN10ARMEmitter7Emitter4movkENS_4SizeENS_8RegisterEjj
+# Func Hash:
+3745789905
+# Num Counters:
+3
+# Counter Values:
+3622
+0
+0
+
+_ZN10ARMEmitter7Emitter4movzENS_4SizeENS_8RegisterEjj
+# Func Hash:
+3745789905
+# Num Counters:
+3
+# Counter Values:
+5400
+0
+0
+
+_ZN10ARMEmitter7Emitter4stXrILNS_9IndexTypeE2EEEvNS_9XRegisterENS_8RegisterEi
+# Func Hash:
+694155750441335336
+# Num Counters:
+8
+# Counter Values:
+276
+0
+276
+276
+0
+0
+0
+0
+
+_ZN10ARMEmitter7Emitter6IsIntNEjx
+# Func Hash:
+2952352220899163
+# Num Counters:
+4
+# Counter Values:
+1873
+0
+1750
+0
+
+_ZN7FEXCore14GuestToHostMap9FindBlockEyRKNS_24LookupCacheReadLockTokenE
+# Func Hash:
+172590168
+# Num Counters:
+2
+# Counter Values:
+4606
+2880
+
+_ZN7FEXCore25LookupCacheWriteLockTokenD2Ev
+# Func Hash:
+42129
+# Num Counters:
+2
+# Counter Values:
+2945
+2945
+
+_ZN7FEXCore2IR15NodeWrapperBaseINS0_11OrderedNodeEE10SetInvalidEv
+# Func Hash:
+209
+# Num Counters:
+2
+# Counter Values:
+120
+0
+
+_ZN7FEXCore2IR15NodeWrapperBaseINS0_11OrderedNodeEE12SetImmediateEj
+# Func Hash:
+57479377
+# Num Counters:
+3
+# Counter Values:
+168162
+0
+0
+
+_ZN7FEXCore2IR15QuickBackwardOKERKNS0_10IRListViewEPNS0_11OrderedNodeE
+# Func Hash:
+567813989462589198
+# Num Counters:
+4
+# Counter Values:
+28726
+815545
+28726
+0
+
+_ZN7FEXCore2IR16ControlFlowGraph10RecordEdgeEjNS0_15NodeWrapperBaseINS0_11OrderedNodeEEE
+# Func Hash:
+862785368265828664
+# Num Counters:
+10
+# Counter Values:
+18138
+0
+0
+0
+0
+0
+0
+0
+18138
+0
+
+_ZN7FEXCore2IR16ControlFlowGraph3GetEj
+# Func Hash:
+468357263006059934
+# Num Counters:
+4
+# Counter Values:
+146457
+0
+0
+0
+
+_ZN7FEXCore2IR17ConstrainedRAPass13DecodeSRANodeEPKNS0_11IROp_HeaderEPNS0_11OrderedNodeE
+# Func Hash:
+505631927929926021
+# Num Counters:
+10
+# Counter Values:
+717425
+246534
+470891
+470891
+470891
+470891
+148167
+16187
+313049
+306537
+
+_ZN7FEXCore2IR17ConstrainedRAPass14TryPostRAMergeEPNS0_11OrderedNodeES3_PNS0_11IROp_HeaderE
+# Func Hash:
+269486858376808198
+# Num Counters:
+51
+# Counter Values:
+105182
+1128
+1728
+1128
+1128
+1128
+1128
+1128
+1128
+1128
+1128
+1128
+1128
+1128
+1128
+1128
+1128
+1128
+1128
+3184
+1544
+1544
+1544
+1544
+1544
+1544
+1544
+120
+120
+120
+100870
+100750
+120
+120
+120
+120
+0
+0
+0
+0
+0
+0
+0
+2524
+39091
+2524
+0
+4904
+2524
+3748
+2524
+
+_ZN7FEXCore2IR17ConstrainedRAPass3RunEPNS0_9IREmitterE
+# Func Hash:
+153286586062768172
+# Num Counters:
+42
+# Counter Values:
+1440
+0
+12930
+77580
+0
+12930
+321586
+0
+138199
+134490
+22
+206496
+185553
+169242
+12930
+321586
+60237
+290567
+261349
+138199
+52302
+8
+0
+0
+0
+0
+0
+0
+206496
+20943
+165630
+149319
+0
+149319
+199900
+149319
+138033
+5196
+105182
+5196
+0
+0
+
+_ZN7FEXCore2IR17ConstrainedRAPass6SetRegEPNS0_11OrderedNodeENS0_16PhysicalRegisterE
+# Func Hash:
+14289
+# Num Counters:
+2
+# Counter Values:
+149327
+0
+
+_ZN7FEXCore2IR17ConstrainedRAPass7FreeRegENS0_16PhysicalRegisterE
+# Func Hash:
+13969
+# Num Counters:
+2
+# Counter Values:
+149327
+0
+
+_ZN7FEXCore2IR17ConstrainedRAPass8RemapRegEPNS0_11OrderedNodeENS0_16PhysicalRegisterE
+# Func Hash:
+2733201
+# Num Counters:
+2
+# Counter Values:
+149335
+149327
+
+_ZN7FEXCore2IR17ConstrainedRAPass9AssignRegEPNS0_11IROp_HeaderEPNS0_14IROp_CodeBlockEPNS0_11OrderedNodeES3_
+# Func Hash:
+743691847007451889
+# Num Counters:
+20
+# Counter Values:
+149327
+149319
+134468
+134468
+0
+0
+0
+0
+0
+0
+240
+1880
+240
+240
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore2IR17IRTopoNoteCheckedEv
+# Func Hash:
+2749585
+# Num Counters:
+2
+# Counter Values:
+28726
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder10CondJUMPOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+949866592273032615
+# Num Counters:
+14
+# Counter Values:
+6848
+0
+0
+0
+0
+0
+0
+0
+6848
+0
+0
+0
+6848
+6848
+
+_ZN7FEXCore2IR17OpDispatchBuilder10GetSegmentEjjb
+# Func Hash:
+408481221569684289
+# Num Counters:
+16
+# Counter Values:
+78595
+78595
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder10IMUL1SrcOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+2006082727216521
+# Num Counters:
+7
+# Counter Values:
+214
+214
+0
+0
+214
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder10IMUL2SrcOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+2006082727216521
+# Num Counters:
+7
+# Counter Values:
+307
+307
+0
+0
+307
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder10InsertNZCVEjPNS0_11OrderedNodeEib
+# Func Hash:
+950679132463678973
+# Num Counters:
+14
+# Counter Values:
+2981
+0
+0
+0
+0
+2981
+2981
+2981
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder11IsNonTSORegENS0_16MemoryAccessTypeEh
+# Func Hash:
+6350815
+# Num Counters:
+3
+# Counter Values:
+20377
+20377
+4022
+
+_ZN7FEXCore2IR17OpDispatchBuilder12IsOperandMemERKNS_9X86Tables14DecodedOperandEb
+# Func Hash:
+1664739767258
+# Num Counters:
+8
+# Counter Values:
+74612
+67945
+11065
+74612
+67945
+67945
+67945
+67945
+
+_ZN7FEXCore2IR17OpDispatchBuilder12LoadRegCacheEyhNS0_8RegClassENS0_6OpSizeE
+# Func Hash:
+1068507952808030920
+# Num Counters:
+16
+# Counter Values:
+87721
+0
+0
+20701
+0
+0
+84672
+0
+0
+84672
+84672
+20055
+0
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder12SetNZ_ZeroCVENS0_6OpSizeEPNS0_11OrderedNodeEb
+# Func Hash:
+85136313544160695
+# Num Counters:
+4
+# Counter Values:
+4388
+4188
+1821
+200
+
+_ZN7FEXCore2IR17OpDispatchBuilder12StoreContextEhPNS0_11OrderedNodeE
+# Func Hash:
+629000308394289456
+# Num Counters:
+8
+# Counter Values:
+83300
+0
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder13AcidTestFlagsEjjjjjj
+# Func Hash:
+411361576467365427
+# Num Counters:
+14
+# Counter Values:
+6438
+6438
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder13DecodeAddressERKPKNS_9X86Tables11DecodedInstERKNS2_14DecodedOperandENS0_16MemoryAccessTypeEb
+# Func Hash:
+429968570397530464
+# Num Counters:
+41
+# Counter Values:
+78547
+0
+78547
+78547
+6667
+4578
+4578
+4578
+56880
+489
+1612
+12899
+12899
+0
+0
+1750
+11149
+11149
+1750
+0
+1750
+0
+0
+11149
+0
+0
+7214
+0
+10965
+7125
+11149
+7125
+0
+0
+0
+0
+7127
+7127
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder13StoreRegisterEhbPNS0_11OrderedNodeE
+# Func Hash:
+13
+# Num Counters:
+2
+# Counter Values:
+83300
+15851
+
+_ZN7FEXCore2IR17OpDispatchBuilder14CondForNZCVBitEjb
+# Func Hash:
+1013906081309047560
+# Num Counters:
+11
+# Counter Values:
+1889
+0
+0
+0
+0
+0
+1289
+280
+600
+600
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder14HandleNZCV_RMWEv
+# Func Hash:
+2679953
+# Num Counters:
+4
+# Counter Values:
+184
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder14SHLImmediateOpEPKNS_9X86Tables11DecodedInstEb
+# Func Hash:
+863
+# Num Counters:
+2
+# Counter Values:
+412
+360
+
+_ZN7FEXCore2IR17OpDispatchBuilder14SHRImmediateOpEPKNS_9X86Tables11DecodedInstEb
+# Func Hash:
+123743
+# Num Counters:
+2
+# Counter Values:
+1230
+56
+
+_ZN7FEXCore2IR17OpDispatchBuilder14SecondaryALUOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+306945478254510019
+# Num Counters:
+23
+# Counter Values:
+3417
+3417
+0
+118
+0
+1852
+0
+0
+0
+249
+0
+169
+0
+641
+0
+1
+0
+387
+0
+0
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder15GetNewJumpBlockEy
+# Func Hash:
+13400
+# Num Counters:
+2
+# Counter Values:
+3090
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder15LoadGPRRegisterEjNS0_6OpSizeEhb
+# Func Hash:
+689073918136327126
+# Num Counters:
+8
+# Counter Values:
+64238
+7826
+319
+63919
+63919
+30866
+319
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder15_GetRelocatedPCERKPKNS_9X86Tables11DecodedInstExb
+# Func Hash:
+1549
+# Num Counters:
+2
+# Counter Values:
+1750
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder15_LoadMemAutoTSOENS0_8RegClassENS0_6OpSizeERKNS0_11AddressModeES3_
+# Func Hash:
+1096326811467649281
+# Num Counters:
+6
+# Counter Values:
+8813
+3390
+2468
+0
+0
+2468
+
+_ZN7FEXCore2IR17OpDispatchBuilder16EmitCachedWritesEy
+# Func Hash:
+290375133100506606
+# Num Counters:
+29
+# Counter Values:
+108458
+83012
+34730
+83012
+34730
+20505
+11926
+15851
+15851
+15851
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder16GetConstantShiftEPKNS_9X86Tables11DecodedInstEb
+# Func Hash:
+45243507799569
+# Num Counters:
+3
+# Counter Values:
+1645
+47
+400
+
+_ZN7FEXCore2IR17OpDispatchBuilder16ResetWorkingListEv
+# Func Hash:
+11178443864
+# Num Counters:
+2
+# Counter Values:
+1440
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder16StoreGPRRegisterEjPNS0_11OrderedNodeENS0_6OpSizeEh
+# Func Hash:
+188950053438751889
+# Num Counters:
+5
+# Counter Values:
+35018
+7074
+752
+34266
+34266
+
+_ZN7FEXCore2IR17OpDispatchBuilder16_StoreMemAutoTSOENS0_8RegClassENS0_6OpSizeERKNS0_11AddressModeEPNS0_11OrderedNodeES3_
+# Func Hash:
+1096326811467649281
+# Num Counters:
+6
+# Counter Values:
+3935
+1446
+1084
+0
+0
+1084
+
+_ZN7FEXCore2IR17OpDispatchBuilder18FlushRegisterCacheEbb
+# Func Hash:
+1134594596822941596
+# Num Counters:
+9
+# Counter Values:
+108458
+39452
+2524928
+2524928
+2524928
+2524928
+108458
+69006
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder18RectifyCarryInvertEb
+# Func Hash:
+399301599438551023
+# Num Counters:
+6
+# Counter Values:
+40396
+778
+778
+778
+778
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder19AppendSegmentOffsetEPNS0_11OrderedNodeEjjb
+# Func Hash:
+2696280
+# Num Counters:
+2
+# Counter Values:
+48
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder19DecodeNZCVConditionEh
+# Func Hash:
+914080410892535825
+# Num Counters:
+19
+# Counter Values:
+8333
+0
+0
+0
+740
+716
+1724
+1724
+3449
+1652
+200
+560
+8
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder21LoadSource_WithOpSizeENS0_8RegClassERKPKNS_9X86Tables11DecodedInstERKNS3_14DecodedOperandENS0_6OpSizeEjRKNS0_17LoadSourceOptionsE
+# Func Hash:
+1096741366581339581
+# Num Counters:
+25
+# Counter Values:
+74612
+56880
+8
+0
+0
+0
+20701
+0
+17621
+0
+8
+65799
+65799
+11065
+8813
+8813
+0
+0
+0
+7091
+0
+0
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder22StoreResult_WithOpSizeENS0_8RegClassEPKNS_9X86Tables11DecodedInstERKNS3_14DecodedOperandEPNS0_11OrderedNodeENS0_6OpSizeESC_NS0_16MemoryAccessTypeE
+# Func Hash:
+750859281058735032
+# Num Counters:
+27
+# Counter Values:
+47688
+43753
+0
+0
+0
+0
+15851
+0
+0
+0
+0
+0
+18836
+27902
+18836
+8540
+0
+0
+0
+0
+752
+0
+0
+2409
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder31StoreGPRResultWithZExtSemanticsEjPNS0_11OrderedNodeENS0_6OpSizeE
+# Func Hash:
+2878486313563345
+# Num Counters:
+5
+# Counter Values:
+42
+42
+42
+42
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder4ARefEPNS0_11OrderedNodeE
+# Func Hash:
+11045778961
+# Num Counters:
+2
+# Counter Values:
+9292
+3361
+
+_ZN7FEXCore2IR17OpDispatchBuilder5ALUOpEPKNS_9X86Tables11DecodedInstENS0_5IROpsES6_jb
+# Func Hash:
+940947996156504102
+# Num Counters:
+59
+# Counter Values:
+9190
+2782
+2782
+2782
+2782
+2782
+2782
+2782
+9190
+2782
+5002
+0
+0
+200
+0
+200
+200
+200
+0
+0
+200
+200
+0
+0
+0
+0
+0
+0
+0
+0
+42
+2221
+0
+0
+0
+0
+0
+0
+0
+3459
+0
+0
+0
+0
+0
+0
+3459
+0
+0
+6408
+3787
+642
+0
+0
+573
+1406
+0
+42
+6366
+
+_ZN7FEXCore2IR17OpDispatchBuilder5CMPOpEPKNS_9X86Tables11DecodedInstEjb
+# Func Hash:
+2696401
+# Num Counters:
+2
+# Counter Values:
+5248
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder5DECOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+489391436407976392
+# Num Counters:
+7
+# Counter Values:
+30
+0
+0
+0
+0
+0
+30
+
+_ZN7FEXCore2IR17OpDispatchBuilder5DIVOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+859343257035985967
+# Num Counters:
+6
+# Counter Values:
+120
+0
+0
+0
+0
+120
+
+_ZN7FEXCore2IR17OpDispatchBuilder5INCOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+835485051733536634
+# Num Counters:
+6
+# Counter Values:
+1259
+0
+0
+0
+0
+1259
+
+_ZN7FEXCore2IR17OpDispatchBuilder5LEAOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+7644701645066893
+# Num Counters:
+5
+# Counter Values:
+2164
+2164
+0
+735
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder5NEGOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+539567313
+# Num Counters:
+2
+# Counter Values:
+176
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder5NOTOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+810258747244257321
+# Num Counters:
+11
+# Counter Values:
+80
+0
+80
+80
+0
+0
+0
+0
+0
+80
+80
+
+_ZN7FEXCore2IR17OpDispatchBuilder5RETOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+2749585
+# Num Counters:
+2
+# Counter Values:
+1640
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder5SBBOpEPKNS_9X86Tables11DecodedInstEjb
+# Func Hash:
+580057798507573737
+# Num Counters:
+5
+# Counter Values:
+184
+0
+0
+0
+184
+
+_ZN7FEXCore2IR17OpDispatchBuilder6CMOVOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+45238104696017
+# Num Counters:
+3
+# Counter Values:
+981
+981
+981
+
+_ZN7FEXCore2IR17OpDispatchBuilder6IsNZCVEj
+# Func Hash:
+99227
+# Num Counters:
+3
+# Counter Values:
+37301
+37301
+4870
+
+_ZN7FEXCore2IR17OpDispatchBuilder6JUMPOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+886994138699881962
+# Num Counters:
+10
+# Counter Values:
+1650
+0
+0
+0
+0
+0
+0
+0
+1650
+1650
+
+_ZN7FEXCore2IR17OpDispatchBuilder6TESTOpEPKNS_9X86Tables11DecodedInstEjb
+# Func Hash:
+821265204303828609
+# Num Counters:
+12
+# Counter Values:
+2173
+0
+0
+2173
+2173
+725
+0
+0
+1448
+722
+725
+722
+
+_ZN7FEXCore2IR17OpDispatchBuilder7GetNZCVEv
+# Func Hash:
+174662744
+# Num Counters:
+2
+# Counter Values:
+680
+680
+
+_ZN7FEXCore2IR17OpDispatchBuilder7SETccOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+2696401
+# Num Counters:
+2
+# Counter Values:
+504
+504
+
+_ZN7FEXCore2IR17OpDispatchBuilder8ArithRef3BfeEjj
+# Func Hash:
+11045778961
+# Num Counters:
+2
+# Counter Values:
+8540
+3353
+
+_ZN7FEXCore2IR17OpDispatchBuilder8ArithRef3RefEv
+# Func Hash:
+1549
+# Num Counters:
+2
+# Counter Values:
+8540
+3353
+
+_ZN7FEXCore2IR17OpDispatchBuilder8ArithRef7BfiIntoEPNS0_11OrderedNodeEjj
+# Func Hash:
+246325047670122731
+# Num Counters:
+8
+# Counter Values:
+752
+8
+8
+8
+8
+0
+0
+8
+
+_ZN7FEXCore2IR17OpDispatchBuilder8FinalizeEv
+# Func Hash:
+981938144375889
+# Num Counters:
+4
+# Counter Values:
+1440
+0
+12930
+12930
+
+_ZN7FEXCore2IR17OpDispatchBuilder8GetRFLAGEjb
+# Func Hash:
+1011618930430181552
+# Num Counters:
+8
+# Counter Values:
+1889
+1889
+1289
+0
+0
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder8SaveNZCVENS0_5IROpsE
+# Func Hash:
+275724257367936805
+# Num Counters:
+12
+# Counter Values:
+680
+680
+280
+400
+0
+0
+0
+0
+0
+0
+0
+680
+
+_ZN7FEXCore2IR17OpDispatchBuilder8SetRFLAGEPNS0_11OrderedNodeEjjb
+# Func Hash:
+63530222572712090
+# Num Counters:
+9
+# Counter Values:
+35412
+2981
+0
+32431
+32431
+20505
+11926
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder9IndexNZCVEj
+# Func Hash:
+128458718162486793
+# Num Counters:
+7
+# Counter Values:
+2981
+0
+47
+2934
+0
+0
+0
+
+_ZN7FEXCore2IR17OpDispatchBuilder9XCHGRAXOpEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+455024537692708152
+# Num Counters:
+6
+# Counter Values:
+36
+36
+36
+36
+0
+0
+
+_ZN7FEXCore2IR32DeadFlagCalculationEliminination10FoldBranchEPNS0_9IREmitterERNS0_10IRListViewEPNS0_13IROp_CondJumpEPNS0_11OrderedNodeE
+# Func Hash:
+410524604414883601
+# Num Counters:
+17
+# Counter Values:
+4562
+0
+4562
+4562
+4562
+4562
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore2IR32DeadFlagCalculationEliminination12ProcessBlockEPNS0_9IREmitterERNS0_10IRListViewEPNS0_11OrderedNodeERNS0_16ControlFlowGraphE
+# Func Hash:
+79149254233073038
+# Num Counters:
+26
+# Counter Values:
+15796
+0
+0
+9306
+4850
+478163
+0
+442191
+88584
+62935
+44196
+51065
+44196
+21610
+11870
+6869
+4438
+9672
+4438
+80
+200
+80
+200
+200
+44388
+15796
+
+_ZN7FEXCore2IR32DeadFlagCalculationEliminination21FlagsForCondClassTypeENS0_9CondClassE
+# Func Hash:
+857658002032552401
+# Num Counters:
+25
+# Counter Values:
+12053
+0
+0
+8
+0
+4340
+2862
+2316
+1207
+0
+0
+0
+440
+600
+280
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore2IR32DeadFlagCalculationEliminination3RunEPNS0_9IREmitterE
+# Func Hash:
+561083909992102003
+# Num Counters:
+51
+# Counter Values:
+1440
+0
+12930
+6848
+4442
+12930
+11490
+0
+12930
+18138
+0
+0
+12930
+12930
+0
+12930
+0
+0
+12930
+0
+0
+1440
+1440
+1440
+1440
+1440
+1440
+1440
+1440
+1440
+1440
+1440
+1440
+1440
+1440
+15796
+0
+15796
+15796
+0
+0
+11544
+15047
+0
+0
+12930
+6848
+4562
+4562
+4562
+0
+
+_ZN7FEXCore2IR32DeadFlagCalculationEliminination8ClassifyEPNS0_11IROp_HeaderE
+# Func Hash:
+1094941246982362120
+# Num Counters:
+21
+# Counter Values:
+442191
+417557
+0
+2226
+0
+0
+0
+9306
+0
+521
+0
+3277
+9304
+0
+0
+0
+0
+521
+9304
+0
+0
+
+_ZN7FEXCore2IR32DualIntrusiveAllocatorThreadPool18ReownOrClaimBufferEv
+# Func Hash:
+11178443864
+# Num Counters:
+2
+# Counter Values:
+1440
+0
+
+_ZN7FEXCore2IR8FlagInfo4PackENS0_16FlagInfoUnpackedE
+# Func Hash:
+856
+# Num Counters:
+2
+# Counter Values:
+24634
+0
+
+_ZN7FEXCore2IR9IREmitter10CreateNodeEPNS0_11IROp_HeaderE
+# Func Hash:
+2696280
+# Num Counters:
+2
+# Counter Values:
+418804
+391504
+
+_ZN7FEXCore2IR9IREmitter10InlineZeroENS0_6OpSizeEPNS0_11OrderedNodeE
+# Func Hash:
+44976132142609
+# Num Counters:
+4
+# Counter Values:
+17772
+176
+176
+176
+
+_ZN7FEXCore2IR9IREmitter12InlineAddSubENS0_6OpSizeEPNS0_11OrderedNodeE
+# Func Hash:
+702535513617
+# Num Counters:
+4
+# Counter Values:
+7369
+0
+0
+0
+
+_ZN7FEXCore2IR9IREmitter12SubWithFlagsENS0_6OpSizeEPNS0_11OrderedNodeES4_
+# Func Hash:
+11045778961
+# Num Counters:
+2
+# Counter Values:
+8518
+1471
+
+_ZN7FEXCore2IR9IREmitter13InlineLogicalENS0_6OpSizeEPNS0_11OrderedNodeE
+# Func Hash:
+702535513617
+# Num Counters:
+4
+# Counter Values:
+14812
+3711
+4184
+3711
+
+_ZN7FEXCore2IR9IREmitter17InlineLargeAddSubENS0_6OpSizeEPNS0_11OrderedNodeE
+# Func Hash:
+2877317011551761
+# Num Counters:
+5
+# Counter Values:
+22683
+10065
+10433
+10425
+10065
+
+_ZN7FEXCore2IR9IREmitter17SetTrueJumpTargetENS1_7WrapperINS0_13IROp_CondJumpEEEPNS0_11OrderedNodeE
+# Func Hash:
+14289
+# Num Counters:
+2
+# Counter Values:
+6848
+0
+
+_ZN7FEXCore2IR9IREmitter18InlineSubtractZeroENS0_6OpSizeEPNS0_11OrderedNodeES4_
+# Func Hash:
+1549
+# Num Counters:
+2
+# Counter Values:
+7047
+0
+
+_ZN7FEXCore2IR9IREmitter18ReownOrClaimBufferEv
+# Func Hash:
+11178443864
+# Num Counters:
+2
+# Counter Values:
+1440
+0
+
+_ZN7FEXCore2IR9IREmitter18SetFalseJumpTargetENS1_7WrapperINS0_13IROp_CondJumpEEEPNS0_11OrderedNodeE
+# Func Hash:
+14289
+# Num Counters:
+2
+# Counter Values:
+6848
+0
+
+_ZN7FEXCore2IR9IREmitter3AddENS0_6OpSizeEPNS0_11OrderedNodeES4_
+# Func Hash:
+11045778961
+# Num Counters:
+2
+# Counter Values:
+2907
+0
+
+_ZN7FEXCore2IR9IREmitter3SubENS0_6OpSizeEPNS0_11OrderedNodeES4_
+# Func Hash:
+11045778961
+# Num Counters:
+2
+# Counter Values:
+360
+360
+
+_ZN7FEXCore2IR9IREmitter6AddsubENS0_6OpSizeENS0_5IROpsES3_PNS0_11OrderedNodeEy
+# Func Hash:
+2952344584660056
+# Num Counters:
+5
+# Counter Values:
+7706
+4320
+493
+493
+493
+
+_ZN7FEXCore2IR9IREmitter8ConstantExNS0_8ConstPadEi
+# Func Hash:
+19458657686616
+# Num Counters:
+3
+# Counter Values:
+33492
+54625
+11628
+
+_ZN7FEXCore2IR9IREmitter9InlineAnyENS0_6OpSizeEPNS0_11OrderedNodeE
+# Func Hash:
+702535513617
+# Num Counters:
+4
+# Counter Values:
+3349
+1709
+1709
+0
+
+_ZN7FEXCore2IR9IREmitter9InlineMemENS0_6OpSizeEPNS0_11OrderedNodeENS0_13MemOffsetTypeERhb
+# Func Hash:
+889170350848474602
+# Num Counters:
+16
+# Counter Values:
+12788
+6183
+12788
+6605
+6605
+6605
+0
+0
+0
+6605
+6605
+6525
+6245
+6605
+0
+0
+
+_ZN7FEXCore3CPU12Arm64JITCore10ResetStackEv
+# Func Hash:
+2952352217244881
+# Num Counters:
+3
+# Counter Values:
+1640
+1640
+0
+
+_ZN7FEXCore3CPU12Arm64JITCore11b_OrRestartITkN10ARMEmitter7IsLabelENS3_18BiDirectionalLabelEEEvPT_
+# Func Hash:
+720789115089
+# Num Counters:
+3
+# Counter Values:
+1650
+1650
+0
+
+_ZN7FEXCore3CPU12Arm64JITCore13BindOrRestartITkN10ARMEmitter7IsLabelENS3_12ForwardLabelEEEvPT_
+# Func Hash:
+185317267063248401
+# Num Counters:
+4
+# Counter Values:
+4320
+4320
+0
+0
+
+_ZN7FEXCore3CPU12Arm64JITCore13BindOrRestartITkN10ARMEmitter7IsLabelENS3_18BiDirectionalLabelEEEvPT_
+# Func Hash:
+185317267063248401
+# Num Counters:
+4
+# Counter Values:
+14370
+14370
+0
+0
+
+_ZN7FEXCore3CPU12Arm64JITCore13adr_OrRestartITkN10ARMEmitter7IsLabelENS3_13BackwardLabelEEEvNS3_8RegisterEPT_
+# Func Hash:
+322114460979631818
+# Num Counters:
+5
+# Counter Values:
+1440
+0
+0
+0
+1440
+
+_ZN7FEXCore3CPU12Arm64JITCore14EmitEntryPointERN10ARMEmitter13BackwardLabelEbb
+# Func Hash:
+894681497058154663
+# Num Counters:
+5
+# Counter Values:
+1440
+0
+0
+0
+1440
+
+_ZN7FEXCore3CPU12Arm64JITCore25EmitSuspendInterruptCheckEv
+# Func Hash:
+45228644447313
+# Num Counters:
+3
+# Counter Values:
+1848
+0
+0
+
+_ZN7FEXCore5Utils18WritePriorityMutex5Mutex11lock_sharedEv
+# Func Hash:
+431691374943757876
+# Num Counters:
+12
+# Counter Values:
+7486
+0
+7486
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore5Utils18WritePriorityMutex5Mutex13unlock_sharedEv
+# Func Hash:
+2895582296929425
+# Num Counters:
+5
+# Counter Values:
+7486
+0
+0
+0
+0
+
+_ZN7FEXCore5Utils18WritePriorityMutex5Mutex15try_lock_sharedEv
+# Func Hash:
+122954608331142118
+# Num Counters:
+7
+# Counter Values:
+7486
+0
+0
+7486
+7486
+0
+7486
+
+_ZN7FEXCore5Utils18WritePriorityMutex5Mutex4lockEv
+# Func Hash:
+980276048135790342
+# Num Counters:
+11
+# Counter Values:
+2945
+2945
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore5Utils18WritePriorityMutex5Mutex6unlockEv
+# Func Hash:
+1091871375676185560
+# Num Counters:
+6
+# Counter Values:
+2945
+0
+0
+2945
+0
+0
+
+_ZN7FEXCore5Utils18WritePriorityMutex5Mutex8try_lockEv
+# Func Hash:
+2696280
+# Num Counters:
+2
+# Counter Values:
+2945
+2945
+
+_ZN7FEXCore5Utils8vl64pair14can_encode_vl8Eyy
+# Func Hash:
+1147771956906538985
+# Num Counters:
+8
+# Counter Values:
+32459
+11414
+30179
+21045
+0
+2321
+18724
+18724
+
+_ZN7FEXCore5Utils8vl64pair15can_encode_vl16Exx
+# Func Hash:
+1147771956906538985
+# Num Counters:
+8
+# Counter Values:
+13735
+722
+13735
+13013
+0
+0
+13013
+13013
+
+_ZN7FEXCore5Utils8vl64pair15can_encode_vl32Exx
+# Func Hash:
+139014512982864193
+# Num Counters:
+7
+# Counter Values:
+722
+0
+722
+722
+0
+722
+722
+
+_ZN7FEXCore5Utils8vl64pair6EncodeEPhyy
+# Func Hash:
+520824749784781573
+# Num Counters:
+4
+# Counter Values:
+32459
+18724
+13013
+722
+
+_ZN7FEXCore8Frontend7Decoder10DecodeLoopEPKhy
+# Func Hash:
+83073298594312847
+# Num Counters:
+76
+# Counter Values:
+1440
+1440
+1440
+11745
+13185
+13185
+1440
+11745
+0
+0
+0
+464
+0
+8985
+464
+464
+464
+0
+8985
+0
+0
+69006
+0
+0
+0
+57240
+0
+57449
+57240
+196
+241
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+69006
+69006
+69006
+69006
+0
+11745
+10138
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+12930
+0
+
+_ZN7FEXCore8Frontend7Decoder14DecodeModRM_64EPNS_9X86Tables14DecodedOperandENS2_12ModRMDecodedE
+# Func Hash:
+1054707655409311739
+# Num Counters:
+33
+# Counter Values:
+15687
+7677
+639
+1750
+7371
+1750
+15687
+11661
+11661
+0
+184
+5093
+184
+5093
+5093
+11661
+0
+0
+3005
+1439
+5093
+0
+6752
+0
+5997
+2278
+1750
+0
+249
+1680
+1680
+0
+718
+
+_ZN7FEXCore8Frontend7Decoder14NormalOpHeaderEPKNS_9X86Tables11X86InstInfoEt
+# Func Hash:
+1023160757693277406
+# Num Counters:
+51
+# Counter Values:
+69006
+0
+0
+0
+0
+59687
+0
+0
+9049
+9319
+9049
+270
+270
+270
+0
+0
+270
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore8Frontend7Decoder15AddBranchTargetEy
+# Func Hash:
+388224281596963259
+# Num Counters:
+16
+# Counter Values:
+15346
+1441
+0
+968
+0
+13905
+1185
+5836
+7021
+5836
+0
+1185
+0
+5829
+12256
+5829
+
+_ZN7FEXCore8Frontend7Decoder16DecodeREXIfValidEa
+# Func Hash:
+784492764901026405
+# Num Counters:
+9
+# Counter Values:
+69006
+0
+33728
+33728
+33728
+7310
+19395
+3005
+16754
+
+_ZN7FEXCore8Frontend7Decoder17DecodeInstructionEy
+# Func Hash:
+67919465438760552
+# Num Counters:
+25
+# Counter Values:
+69006
+0
+69006
+69006
+69006
+69006
+0
+0
+0
+0
+0
+69006
+69006
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore8Frontend7Decoder20CheckRangeExecutableEyy
+# Func Hash:
+539957067040620091
+# Num Counters:
+13
+# Counter Values:
+292315
+0
+0
+0
+0
+0
+0
+0
+3
+292318
+292315
+0
+0
+
+_ZN7FEXCore8Frontend7Decoder21DecodeInstructionImplEy
+# Func Hash:
+954827246555464363
+# Num Counters:
+56
+# Counter Values:
+69006
+116769
+0
+47763
+24177
+0
+0
+0
+0
+0
+480
+480
+0
+0
+0
+480
+0
+528
+528
+0
+23169
+4699
+7056
+11414
+0
+0
+200
+11214
+0
+0
+3461
+3461
+3461
+7753
+0
+0
+6463
+0
+0
+0
+316
+0
+0
+0
+0
+0
+0
+200
+7056
+0
+0
+78557
+33728
+33728
+33728
+0
+
+_ZN7FEXCore8Frontend7Decoder30SetupDecodeInstructionsAtEntryEPNS_4Core19InternalThreadStateEyy
+# Func Hash:
+362946861049085686
+# Num Counters:
+9
+# Counter Values:
+1440
+0
+1440
+0
+0
+0
+1440
+1440
+0
+
+_ZN7FEXCore8Frontend7Decoder8NormalOpEPKNS_9X86Tables11X86InstInfoEtNS1_13DecodedHeaderE
+# Func Hash:
+122745089349738340
+# Num Counters:
+129
+# Counter Values:
+69006
+0
+0
+0
+0
+0
+0
+56856
+0
+0
+0
+0
+61696
+0
+0
+19196
+19196
+19748
+19196
+18940
+18940
+19748
+18940
+19196
+0
+19748
+19196
+18940
+0
+19748
+18940
+0
+0
+0
+0
+0
+0
+69006
+0
+0
+0
+0
+0
+69006
+0
+0
+0
+43698
+53017
+43698
+2287
+0
+18940
+0
+0
+966
+1446
+480
+480
+23831
+46813
+46813
+0
+46813
+46813
+39743
+22982
+39743
+39743
+3048
+200
+14596
+0
+0
+966
+1094
+128
+128
+24151
+50196
+45596
+0
+45596
+45596
+42806
+26045
+42886
+42806
+5809
+0
+0
+0
+8
+0
+1928
+0
+0
+571
+0
+0
+4609
+0
+0
+0
+0
+0
+69006
+0
+0
+53017
+29308
+0
+0
+0
+0
+18193
+69006
+18193
+0
+13050
+5145
+402
+2
+11106
+0
+0
+0
+0
+0
+
+_ZN7FEXCore8Frontend7Decoder8PeekByteEh
+# Func Hash:
+720789124625
+# Num Counters:
+2
+# Counter Values:
+263872
+263872
+
+_ZN7FEXCore8Frontend7Decoder8ReadByteEv
+# Func Hash:
+45039699461208
+# Num Counters:
+4
+# Counter Values:
+206632
+0
+206632
+206632
+
+_ZN7FEXCore8Frontend7Decoder8ReadDataEh
+# Func Hash:
+702019378750789478
+# Num Counters:
+13
+# Counter Values:
+28443
+0
+28443
+28443
+28443
+0
+0
+0
+0
+0
+0
+0
+0
+
+_ZN7FEXCore9X86Tables11DecodeFlags11PopOpAddrIfEPjj
+# Func Hash:
+176236049
+# Num Counters:
+2
+# Counter Values:
+3461
+0
+
+_ZNK7FEXCore12HostFeatures11SupportsSVEEv
+# Func Hash:
+1551
+# Num Counters:
+3
+# Counter Values:
+22
+22
+22
+
+_ZNK7FEXCore2IR10IRListView11GetListDataEv
+# Func Hash:
+1549
+# Num Counters:
+2
+# Counter Values:
+2650416
+2650416
+
+_ZNK7FEXCore2IR10IRListView5GetOpINS0_11IROp_HeaderEEEPT_PNS0_11OrderedNodeE
+# Func Hash:
+174662744
+# Num Counters:
+2
+# Counter Values:
+277851
+0
+
+_ZNK7FEXCore2IR10IRListView5GetOpINS0_13IROp_IRHeaderEEEPT_PNS0_11OrderedNodeE
+# Func Hash:
+45786557387864
+# Num Counters:
+3
+# Counter Values:
+31650
+31650
+0
+
+_ZNK7FEXCore2IR10IRListView5GetOpINS0_14IROp_CodeBlockEEEPT_PNS0_11OrderedNodeE
+# Func Hash:
+45786557387864
+# Num Counters:
+3
+# Counter Values:
+156746
+156746
+0
+
+_ZNK7FEXCore2IR10IRListView5GetOpINS0_9IROp_PushEEEPT_PNS0_11OrderedNodeE
+# Func Hash:
+45786557387864
+# Num Counters:
+3
+# Counter Values:
+2256
+2256
+0
+
+_ZNK7FEXCore2IR10IRListView7GetDataEv
+# Func Hash:
+1549
+# Num Counters:
+2
+# Counter Values:
+623495
+623495
+
+_ZNK7FEXCore2IR15NodeWrapperBaseINS0_11IROp_HeaderEE9IsPointerEv
+# Func Hash:
+6350490
+# Num Counters:
+3
+# Counter Values:
+2599985
+2599985
+2599985
+
+_ZNK7FEXCore2IR15NodeWrapperBaseINS0_11OrderedNodeEE12GetImmediateEv
+# Func Hash:
+13400
+# Num Counters:
+2
+# Counter Values:
+179540
+0
+
+_ZNK7FEXCore2IR15NodeWrapperBaseINS0_11OrderedNodeEE9IsPointerEv
+# Func Hash:
+6350490
+# Num Counters:
+3
+# Counter Values:
+9359416
+9359416
+9359416
+
+_ZNK7FEXCore2IR16ControlFlowGraph17PredecessorDigestEv
+# Func Hash:
+4749333592
+# Num Counters:
+3
+# Counter Values:
+2880
+25860
+36276
+
+_ZNK7FEXCore2IR17ConstrainedRAPass12DecodeSRARegEPKNS0_11IROp_HeaderEPNS0_11OrderedNodeE
+# Func Hash:
+1090924781836973651
+# Num Counters:
+12
+# Counter Values:
+409153
+151743
+6450
+257410
+250960
+4438
+250960
+246522
+0
+60165
+0
+60165
+
+_ZNK7FEXCore2IR17ConstrainedRAPass16IsInRegisterFileEPNS0_11OrderedNodeE
+# Func Hash:
+235441022943
+# Num Counters:
+4
+# Counter Values:
+149319
+0
+149319
+149319
+
+_ZNK7FEXCore2IR17ConstrainedRAPass9IsTrivialEPNS0_11OrderedNodeEPKNS0_11IROp_HeaderE
+# Func Hash:
+229468271061896404
+# Num Counters:
+9
+# Counter Values:
+261349
+0
+4552
+0
+0
+4312
+82174
+50581
+119730
+
+_ZNK7FEXCore2IR17OpDispatchBuilder10GetDstSizeEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+3464627288
+# Num Counters:
+4
+# Counter Values:
+43586
+0
+43586
+43586
+
+_ZNK7FEXCore2IR17OpDispatchBuilder10GetSrcSizeEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+3464627288
+# Num Counters:
+4
+# Counter Values:
+90020
+0
+90020
+90020
+
+_ZNK7FEXCore2IR17OpDispatchBuilder12GetGPROpSizeEv
+# Func Hash:
+1549
+# Num Counters:
+2
+# Counter Values:
+573657
+573657
+
+_ZNK7FEXCore2IR17OpDispatchBuilder12IsTSOEnabledENS0_8RegClassE
+# Func Hash:
+280950329824283842
+# Num Counters:
+4
+# Counter Values:
+12748
+0
+0
+7912
+
+_ZNK7FEXCore2IR17OpDispatchBuilder15DestIsLockedMemEPKNS_9X86Tables11DecodedInstE
+# Func Hash:
+99232
+# Num Counters:
+3
+# Counter Values:
+24077
+84
+0
+
+_ZNK7FEXCore2IR17OpDispatchBuilder20GetGuestVectorLengthEv
+# Func Hash:
+99150
+# Num Counters:
+4
+# Counter Values:
+160861
+0
+0
+0
+
+_ZNK7FEXCore2IR9IREmitter15IsValueConstantENS0_15NodeWrapperBaseINS0_11OrderedNodeEEEPy
+# Func Hash:
+2952337203496024
+# Num Counters:
+3
+# Counter Values:
+137890
+41216
+41216
+
+_ZNK7FEXCore3CPU12Arm64JITCore16IsInlineConstantERKNS_2IR15NodeWrapperBaseINS2_11OrderedNodeEEEPy
+# Func Hash:
+1135450963495734051
+# Num Counters:
+4
+# Counter Values:
+51239
+31316
+19923
+19923
+
+_ZNK7FEXCore3CPU12Arm64JITCore24IsInlineEntrypointOffsetERKNS_2IR15NodeWrapperBaseINS2_11OrderedNodeEEEPy
+# Func Hash:
+637574707007913982
+# Num Counters:
+5
+# Counter Values:
+1640
+1640
+0
+0
+0
+
+_ZNK7FEXCore3CPU12Arm64JITCore6GetRegENS_2IR16PhysicalRegisterE
+# Func Hash:
+274873609344310109
+# Num Counters:
+6
+# Counter Values:
+128586
+0
+27362
+0
+101224
+27362
+
+_ZNK7FEXCore3CPU12Arm64JITCore7GetVRegENS_2IR16PhysicalRegisterE
+# Func Hash:
+274873609344310109
+# Num Counters:
+6
+# Counter Values:
+37884
+0
+3136
+0
+34748
+3136
+
+_ZNK7FEXCore7Context11ContextImpl18AreMonoHacksActiveEv
+# Func Hash:
+1550
+# Num Counters:
+3
+# Counter Values:
+80584
+80584
+0
+
+_ZNK7FEXCore8Frontend7Decoder12GetGPROpSizeEv
+# Func Hash:
+1549
+# Num Counters:
+2
+# Counter Values:
+17630
+17630
+
+_ZNK7FEXCore8Frontend7Decoder15InstCanContinueEv
+# Func Hash:
+1145734590378054171
+# Num Counters:
+6
+# Counter Values:
+69006
+4253
+57261
+0
+0
+0
+
+_ZNK7FEXCore9X86Tables14DecodedOperand7LiteralEv
+# Func Hash:
+848984
+# Num Counters:
+4
+# Counter Values:
+26691
+0
+0
+0
