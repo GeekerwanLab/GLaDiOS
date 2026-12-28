@@ -23,9 +23,11 @@
 
 ## 链接时优化
 
-`--fex-lto` 在原配方后附加 [lto.cmake](lto.cmake)。仅给选定的核心单元加 `-flto=full`，只向对应 Windows DLL 的链接步骤传入 LTO 参数。ARM64EC 将 `RegisterAllocationPass.cpp` 与定义 IR 属性查询函数的 `IRDumper.cpp` 一起优化，保留混合架构的其他边界。WoW64 选择除 `DiskCache.cpp`、`InterpreterFallbacks.cpp` 和 `FPState.cpp` 以外的 57 个核心单元。全局 LTO、Windows 封装和第三方库保持原有设置。
+[默认清单](default.json)按架构分别记录编译清单的 SHA-256。ARM64EC 固定为 [build.json](build.json)，WoW64 固定为 [lto.json](lto.json)。`--no-fex-lto` 对两个目标都使用 `build.json`，`--fex-lto` 则都使用 `lto.json`。回收试验仍使用 `build.json` 的编译参数和自己的成品摘要。
 
-[lto.json](lto.json) 固定普通编译配方、附加脚本和每个目标的实际范围。`sources` 按完整编译命令及对应对象提取位码源文件名，以 `FEXCore/Source/` 为根，路径用斜线分隔。按字典顺序排列，每行含一个 UTF-8 路径和末尾的 LF，记录整个列表的 SHA-256。`module` 为完整 DLL 的 SHA-256。中间位码可能含不同的编译目录和行位置，不能代替成品核对。
+选择链接时优化的目标在基础配方后附加 [lto.cmake](lto.cmake)。仅给选定的核心单元加 `-flto=full`，只向对应 Windows DLL 的链接步骤传入 LTO 参数。ARM64EC 将 `RegisterAllocationPass.cpp` 与定义 IR 属性查询函数的 `IRDumper.cpp` 一起优化，保留混合架构的其他边界。WoW64 选择除 `DiskCache.cpp`、`InterpreterFallbacks.cpp` 和 `FPState.cpp` 以外的 57 个核心单元。全局 LTO、Windows 封装和第三方库保持原有设置。
+
+[lto.json](lto.json) 固定基础编译配方、附加脚本和每个目标的实际范围。`sources` 按完整编译命令及对应对象提取位码源文件名，以 `FEXCore/Source/` 为根，路径用斜线分隔。按字典顺序排列，每行含一个 UTF-8 路径和末尾的 LF，记录整个列表的 SHA-256。`module` 为完整 DLL 的 SHA-256。中间位码可能含不同的编译目录和行位置，不能代替成品核对。
 
 更新时在两个不同长度的干净路径重新编译。比较两份完整 DLL、导入库、模板的有序导入和导出、ARM64EC 混合入口与跳板，分别确认 60 个核心单元、五个反馈单元和两个目标的位码范围。不要跳过普通版或可选版的校验。首遍转译和命中查询应分开复测，另核对生成代码、双向页映射和用户程序的输出。
 

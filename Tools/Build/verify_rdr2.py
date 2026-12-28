@@ -13,12 +13,12 @@ import translator
 import universal
 
 
-def verify(path, cache, offline):
+def verify(path, cache, offline, *, no_fex_lto=False):
     pair = runtime.locked()
     runtime.require(pair, 'deps.lock.json')
     runtime.resolve(cache, offline, pair)
     kit = rdr2_fex.resolve(cache, offline)
-    primary = translator.DefaultBuild()
+    primary = translator.ProfiledBuild() if no_fex_lto else translator.DefaultBuild()
     sums = (path.parent / runtime.SUMS).read_text().splitlines()
     hits = [row[:64] for row in sums if row[64:] == '  ' + path.name]
     runtime.require(len(hits) == 1 and re.fullmatch('[0-9a-f]{64}', hits[0]), path.name)
@@ -42,5 +42,7 @@ if __name__ == '__main__':
     parser.add_argument('ipa', type=Path)
     parser.add_argument('--cache', type=Path, default=runtime.fetch_inputs.CACHE)
     parser.add_argument('--offline', action='store_true', help='仅从缓存读取依赖。 Use cached releases only.')
+    parser.add_argument('--no-fex-lto', action='store_true',
+                        help='校验关闭链接优化的配套包。 Expect the profiled build without LTO.')
     args = parser.parse_args()
-    verify(args.ipa, args.cache, args.offline)
+    verify(args.ipa, args.cache, args.offline, no_fex_lto=args.no_fex_lto)

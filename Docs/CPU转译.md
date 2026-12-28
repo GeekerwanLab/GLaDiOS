@@ -3,14 +3,15 @@
 
 # Windows CPU 转译器的构建与验证
 
-**普通构建默认优化 Windows 转译器。** 用已校验的 1023 源码重建 ARM64EC 和 WoW64，采用 Apple M1 指令排程，并仅在五个编译单元使用分支反馈。主转译器不需要另备检出或应用内设置。配套构建还会自动核验并按需下载 [Steam 版《荒野大镖客 2》的专用输入](RDR2.md)。重建会增加打包时间和临时空间。使用 `--template-fex` 可原样保留 iv 转译器。
+**普通版只为 WoW64 默认启用链接时优化。** ARM64EC 和 WoW64 均从已校验的 1023 源码重建，采用 Apple M1 指令排程和五个编译单元的分支反馈。主转译器无需另备检出或应用内设置。配套构建还会自动核验并按需下载 [Steam 版《荒野大镖客 2》的专用输入](RDR2.md)。重建会增加打包时间和临时空间。
 
 | 选择 | 读取的输入 | 指令优化 | 代码缓存 |
 | --- | --- | --- | --- |
-| 省略 FEX 参数 | 1023 原始源码与[编译配置](../Tools/Build/FEX/build.json) | 构建时优化，不提供研究开关 | 原版 |
-| `--fex-lto` | 普通版加[分目标的链接优化](../Tools/Build/FEX/lto.json) | 构建时选择，不提供研究开关 | 原版 |
+| 省略 FEX 参数 | 1023 原始源码与[默认目标清单](../Tools/Build/FEX/default.json) | 两个目标均用排程和反馈，WoW64 另加链接时优化 | 原版 |
+| `--no-fex-lto` | 1023 原始源码与[基础编译配置](../Tools/Build/FEX/build.json) | 两个目标只用排程和反馈 | 原版 |
+| `--fex-lto` | 1023 原始源码与[链接优化配置](../Tools/Build/FEX/lto.json) | 在默认配置上另给 ARM64EC 两个单元启用链接时优化 | 原版 |
 | `--template-fex` | 原 iv 模板 | 隐藏这些设置 | 原版 |
-| `--fex-link-lifetime CHECKOUT` | 原始 1023 与[块链接页回收清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/f1e64bf5b7815bd1a5eb8ec9cd0da82039dbefa4/GLaDiOS/1023/research/block-links-lifetime/series.json) | 普通编译配置，另测最终回收，不提供指令开关 | 原版 |
+| `--fex-link-lifetime CHECKOUT` | 原始 1023 与[块链接页回收清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/f1e64bf5b7815bd1a5eb8ec9cd0da82039dbefa4/GLaDiOS/1023/research/block-links-lifetime/series.json) | 基础配置不加链接优化，另测最终回收，不提供指令开关 | 原版 |
 | `--standard-fex CHECKOUT` | [标准候选清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/series.json) | 默认关闭，可独立开启 | 保留原版文件名、版本与失效逻辑 |
 | `--standard-fex CHECKOUT --fex-apple-tune` | 同一标准候选，试用 Apple M1 指令排程 | 六项默认关闭，仅支持配置文件和高级设置 | 与标准候选相同 |
 | `--source-fex CHECKOUT` | [第二轮实验清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/series.json)或[第一轮](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8a49c630d35a2340189f13acae5cb1fb4287aefe/GLaDiOS/1023/series.json) | 条件满足时默认开启，可独立关闭 | 使用独立进程键与 FXCC 版本 |
@@ -25,10 +26,11 @@
 
 ## 普通构建与回退
 
-在[新 Mac 构建环境](Mac构建.md)使用以下命令。两份包采用同一应用提交。第一份采用默认编译配置，第二份提供原始模块对照。
+在[新 Mac 构建环境](Mac构建.md)使用以下命令，选择未使用的构建号。第一份采用默认配置。第二份只关闭 WoW64 的链接时优化，保留两种架构的排程和反馈。第三份保留 iv 模板中的原始模块。
 
 ~~~sh
 python3 -B Tools/Build/device.py --build fexopt01
+python3 -B Tools/Build/device.py --build fexbase01 --no-fex-lto
 python3 -B Tools/Build/device.py --build fexiv02 --template-fex
 ~~~
 
@@ -36,23 +38,23 @@ python3 -B Tools/Build/device.py --build fexiv02 --template-fex
 
 本配置只改变转译器本身的编译方式。应用不会采集游戏数据，不改变客体代码缓存的格式或失效规则。旧版 IPA 仍使用原来打包的转译器。要试用新的客体指令改写或逐游戏手选，需要另选对应的源码构建。
 
-### 按目标试用链接时优化
+### 按目标选择链接时优化
 
-给 `device.py` 加上 `--fex-lto` 可单独试用。对照时保持同一个提交、缓存和其余参数，另选构建号。省略 `--fex-lto` 即回到上面的普通构建。
+普通版和只关闭链接优化的 `--no-fex-lto` 版都保留[指定游戏的专用转译器](RDR2.md)。从 Steam Dock 启动《荒野大镖客 2》时，两者默认选用相同的专用模块。`--fex-lto`、回收试验与其他显式试验包不附带第二套 DLL。对照链接优化或回收成本时请用其他游戏。
 
-普通构建按[配套运行时的规则](RDR2.md)额外打包 Steam 版《荒野大镖客 2》的专用模块。与其他显式转译器试验一样，`--fex-lto` 不附带第二套 DLL，不适合用该游戏比较两套编译选项。
+普通版在 WoW64 的 57 个核心单元启用完整 LTO，保留磁盘缓存、解释器回退和浮点状态三个单元的原生对象。ARM64EC 的两个 DLL 沿用基础配置的成品。给 `device.py` 加上 `--fex-lto` 可让 ARM64EC 的寄存器分配和 IR 属性查询也一起优化。对照时保持同一个提交、缓存和其余参数，另选构建号。
 
 ~~~sh
 python3 -B Tools/Build/device.py --build fexlto01 --fex-lto
 ~~~
 
-保留普通版的 M1 排程、五个反馈单元和目标指令集，仅在选定的核心编译单元上启用完整 LTO。ARM64EC 选择寄存器分配和 IR 属性查询两个单元。WoW64 选择 57 个，保留磁盘缓存、解释器回退和浮点状态三个单元的原生对象。两个 Windows 模块的编译选项、位码来源与成品摘要分别检查。见[适用范围与验证](../Tools/Build/FEX/README.md#链接时优化)。
+两套目标的编译选项、位码来源与成品摘要分别检查。若链接优化校验失败，构建会停止。要单独撤销链接时优化，可用 `--no-fex-lto` 重新构建。这些选择只影响打包。见[适用范围与验证](../Tools/Build/FEX/README.md#链接时优化)。
 
-这项试验旨在缩短首次转译时间。部分已编译入口的再次查找可能变慢，打包耗时和内存需求也可能增加。不能依据首编结果推算游戏帧率。与其他 FEX 构建参数互斥。
+在 Mac 上，用 Darwin 转译核心对照[原有排程和反馈版](https://github.com/GeekerwanLab/GLaDiOS/pull/153)的 Apple 链接程序。测量同一批入口的首遍转译加 1、8、64、256 或 1,024 遍重查的线程 CPU 时间。WoW64 对应的主机配置在两种输入（DLL、EXE）和两种排列（顺序、打乱）下，20 项中位节时为 4.15% 至 7.42%。单看第一次重查，合计慢 1.14%。x64 两单元版在打乱的 DLL 输入重查 1,024 遍后合计慢 1.97%，因此保留为试验。链接时优化可能增加打包耗时和内存需求。不能用这些耗时推算手机游戏帧率。
 
 ### 共享表关闭时回收块链接页
 
-这是单独的构建选项。只有在最后一份共享表引用释放时，才销毁当前块链接表并归还它独占的资源页。退出单个线程后，其他线程仍可能持有同一张表。这里不改变运行中的清空和查找路径，也不降低资源在使用过程中的峰值。
+回收试验沿用排程和分支反馈。比较时请用 `--no-fex-lto` 单独构建对照包。只有在最后一份共享表引用释放时，才销毁当前块链接表并归还它独占的资源页。退出单个线程后，其他线程仍可能持有同一张表。这里不改变运行中的清空和查找路径，也不降低资源在使用过程中的峰值。
 
 先准备[新 Mac 构建环境](Mac构建.md)，然后在应用项目运行以下命令。锁定的[个人研究输入](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/7)单独检出，不能叠加其他 FEX 构建参数。去掉 `--fex-link-lifetime` 及其路径、换一个构建号即可回到普通优化版。
 
@@ -208,7 +210,7 @@ python3 -B Tests/Runtime/Translation/check.py --research-fex "$RESEARCH_FEX" --v
 
 构建器检查补丁的目标文件、模板 DLL 摘要、架构、Wine 内置标志、混合架构元数据和导入导出。两个目标都通过后才写入临时应用目录。封包阶段核对三份模块的 SHA-256。安装模板、引擎缓存、`engine.lock.json`、签名身份与依赖版本保持原样。
 
-在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 区分 `optimized`、`optimized-lto`、`block-links-lifetime`、`standard`、`standard-apple-m1`、`experimental` 和各个 `research-*` 构建，`GLaDiOSFEXSeries` 记录所用清单的 SHA-256。普通构建使用编译配置清单的 SHA-256。链接和回收试验各有独立清单和成品摘要。两种标准候选的清单摘要相同。`--template-fex` 不写这两个字段。
+在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 对普通构建为 `optimized-wow64-lto`，对 `--no-fex-lto` 为 `optimized`，对 `--fex-lto` 为 `optimized-lto`。其余构建使用 `block-links-lifetime`、`standard`、`standard-apple-m1`、`experimental` 或 `research-*`。`GLaDiOSFEXSeries` 记录对应清单的 SHA-256。普通构建使用 `default.json`，其中固定了每个目标的编译清单摘要。两种标准候选的清单摘要相同。`--template-fex` 不写这两个字段。
 
 ## 运行时开关
 

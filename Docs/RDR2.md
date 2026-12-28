@@ -17,9 +17,9 @@
 | [DXMT #3](https://github.com/GeekerwanLab/dxmt/pull/3) 与 / and #50 | 按进程余量调节资源回收。HUD 和跟踪记录可过滤隐藏窗口，保留原始呈现与暂停计数。Scale resource reclamation with headroom. Filter hidden frames from HUD and traces while preserving raw presents and pause accounting. |
 | 主仓 / App | 逐次启动生成临时配置，分块释放日志扫描的临时对象，校验并重编依赖。Apply settings per session, release temporary objects per log chunk and verify the rebuilt components. |
 
-普通构建保留默认优化版 FEX。在配套依赖就绪后，构建工具从[公开的 1023 清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/tree/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023)读取经过校验的补丁，用原工具链重编第二套 DLL。仅 Steam Dock 的 1174180 游戏启动选用第二套。安装器和其他游戏继续使用默认路径。需要对照时可在游戏配置写入 `rdr2-fex = 0`，删除该行恢复自动选择。显式指定转译器或模板的研究构建不额外打包。
+普通构建保留默认优化版 FEX。在配套依赖就绪后，构建工具从[公开的 1023 清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/tree/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023)读取经过校验的补丁，用原工具链重编第二套 DLL。仅 Steam Dock 的 1174180 游戏启动选用第二套。安装器和其他游戏继续使用默认路径。需要对照时可在游戏配置写入 `rdr2-fex = 0`，删除该行恢复自动选择。只加 `--no-fex-lto` 撤销 WoW64 链接优化时，仍会打包并选择这套专用模块。验收回退包时也要给 `verify_rdr2.py` 加 `--no-fex-lto`。显式指定 `--fex-lto`、其他转译器试验或模板时不额外打包。
 
-A normal paired build keeps the optimized FEX modules. The build reads only verified inputs from the [public 1023 manifest](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/tree/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023) and recompiles a second set. Only Steam Dock game 1174180 selects it. Installers and other games retain the normal route. Set `rdr2-fex = 0` in this game's config to compare with the default and remove the line to restore automatic selection. Explicit translator and template builds omit the secondary set.
+A normal paired build keeps the optimized FEX modules. The build reads only verified inputs from the [public 1023 manifest](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/tree/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023) and recompiles a second set. Only Steam Dock game 1174180 selects it. Installers and other games retain the normal route. Set `rdr2-fex = 0` in this game's config to compare with the default and remove the line to restore automatic selection. The `--no-fex-lto` rollback retains the secondary set. Pass the same flag to `verify_rdr2.py` when checking that package. The explicit `--fex-lto` trial, other translator trials and template builds omit the secondary set.
 
 ### 8 GB 设备 · 8 GB devices
 
