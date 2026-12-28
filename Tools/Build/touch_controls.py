@@ -63,6 +63,114 @@ def integrate(read, files, replace, section):
     replace("BCDTouchLayouts", '                BCDTouchSliderRow(title: "Opacity", value: state.opacity,',
             '''                if let d = state.rightStickDiameter { DeckStickDisclosure(prefix: focusPrefix, diameter: d) }
                 BCDTouchSliderRow(title: "Opacity", value: state.opacity,''')
+    # A failed save leaves the in-memory presets newer than the file.
+    replace("TouchControlPresets", "    private(set) var readOnly = false", """    private(set) var readOnly = false
+    private var pendingWrite = false
+    private var verifyBeforeWrite = false
+    private var savedData: Data?""")
+    loaded = "            store = try ControlPresetStore.decoded(d)"
+    replace("TouchControlPresets", loaded, loaded + "\n            savedData = d")
+    # Imports and keep-before-switch must reach disk before publishing.
+    # A failed proposal leaves any earlier unsaved edit pending for retry.
+    replace("TouchControlPresets", "private func persist() -> Bool {",
+            """private func persist(_ proposed: ControlPresetStore? = nil) -> Bool {
+        let store = proposed ?? self.store""")
+    replace("TouchControlPresets", """            try store.encoded().write(to: Self.url, options: .atomic)
+            return true
+        } catch {""", """            // Only a change already in memory should be retried on editor exit.
+            if proposed == nil { pendingWrite = true }
+            if verifyBeforeWrite {
+                // A rejected import or keep request can also be retried after an external change.
+                let disk: Data?
+                do { disk = try Data(contentsOf: Self.url) }
+                catch let error as CocoaError where error.code == .fileReadNoSuchFile { disk = nil }
+                guard disk == savedData else {
+                    log("write deferred: layout file changed")
+                    return false
+                }
+            }
+            let data = try store.encoded()
+            try data.write(to: Self.url, options: .atomic)
+            savedData = data
+            pendingWrite = false
+            verifyBeforeWrite = false
+            return true
+        } catch {
+            verifyBeforeWrite = true""")
+    replace("TouchControlPresets", "func keepCurrent() -> Bool {",
+            "func keepCurrent(requireWrite: Bool = false) -> Bool {")
+    replace("TouchControlPresets", """        store = s
+        m.layoutID = id
+        persist()""", """        guard !requireWrite || persist(s) else { return false }
+        store = s
+        m.layoutID = id
+        if !requireWrite { persist() }""")
+    replace("TouchControlPresets", """        guard case .created(let id) = s.save(name: name, controls: controls) else { return nil }
+        store = s
+        persist()""", """        guard case .created(let id) = s.save(name: name, controls: controls), persist(s) else { return nil }
+        store = s""")
+    keep = "        if keepCurrentFirst { presets.keepCurrent() }"
+    for name, count in (("BCDTouchLive", 2), ("BCDSettingsLive", 1)):
+        source = read(name)
+        if source.count(keep) != count:
+            raise ValueError(f"Unexpected keep-before-switch calls in {name}")
+        failure = "return false" if name == "BCDTouchLive" else "return"
+        files[name] = source.replace(keep, "        if keepCurrentFirst, !presets.keepCurrent(requireWrite: true) { " + failure + " }")
+    # Leave the current question open when saving fails. Only a successful action closes the picker.
+    replace("BCDTouchLayouts", "        question = nil\n        switch then {", "        switch then {")
+    for signature, call in (("chooseLayout(_ id: String, keepCurrentFirst: Bool)", "chooseLayout(id, keepCurrentFirst: keep)"),
+                            ("newLayout(keepCurrentFirst: Bool)", "newLayout(keepCurrentFirst: keep)")):
+        for unit in ("BCDTouchLayouts", "BCDTouchLive"):
+            replace(unit, "    func " + signature, "    @discardableResult func " + signature + " -> Bool")
+        replace("BCDTouchLayouts", "            actions." + call,
+                "            guard actions." + call + " else { return }\n            question = nil")
+    chosen = "        if editing { model.editing = true } else { profileChanged() }"
+    replace("BCDTouchLive", chosen, chosen + "\n        return model.layoutID == id")
+    replace("BCDTouchLive", """        if presets.createLayout() {
+            if !editing { profileChanged() }
+        } else if editing {
+            model.editing = true
+        }""", """        let created = presets.createLayout()
+        if created {
+            if !editing { profileChanged() }
+        } else if editing {
+            model.editing = true
+        }
+        return created""")
+    # These exits skip the custom layout save below. Retry the pending store only.
+    for branch in ("        guard let id = m.layoutID else {", "        if ControlPresetStore.isBuiltIn(id) {"):
+        replace("TouchControlPresets", branch, branch + "\n            if pendingWrite { persist() }")
+    replace("TouchControlPresets", r'''        var s = store
+        guard !readOnly, s.overwrite(id: id, controls: m.controls) else { return }
+        store = s
+        persist()
+        log("saved custom layout controls=\(m.controls.count)")
+        if baseline != m.controls {
+            syncSharedLayoutToGames(from: baseline, layoutID: id, to: m.controls, newLayoutID: id)
+        }''', r'''        guard !readOnly else { return }
+        let controls = m.controls
+        // A spelling-only change belongs in the layout file without resetting game profiles.
+        func sameLabelBytes(_ other: [TouchControl]) -> Bool {
+            zip(controls, other).allSatisfy {
+                ($0.face?.text ?? "").utf8.elementsEqual(($1.face?.text ?? "").utf8)
+            }
+        }
+        let semanticEdit = baseline != controls
+        let edited = semanticEdit || !sameLabelBytes(baseline)
+        guard edited || pendingWrite, let saved = store.user.first(where: { $0.id == id }) else { return }
+        // Save As already updated the store. Still sync genuine edits to shared games.
+        if edited && (saved.controls != controls || !sameLabelBytes(saved.controls)) {
+            var s = store
+            guard s.overwrite(id: id, controls: controls) else { return }
+            store = s
+            if persist() { log("saved custom layout controls=\(controls.count)") }
+        } else if pendingWrite {
+            // The restored screen can predate another game's edit. Retry only the store.
+            persist()
+        }
+        if semanticEdit {
+            syncSharedLayoutToGames(from: baseline, layoutID: id, to: controls, newLayoutID: id)
+        }''')
     content = "ContentView"
     # Resolve the layout directly, not from whether the controller happens
     # to be suspended for a menu, auto-hide, rotation or an editor transition.
