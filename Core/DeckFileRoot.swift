@@ -55,8 +55,11 @@ struct DeckFilePath: Hashable, Sendable {
     private init(valid: [String] = []) { parts = valid }
 
     static func fold(_ text: String) -> String {
-        text.precomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive],
-                                                           locale: Locale(identifier: "en_US_POSIX"))
+        // ASCII is already normalized and its POSIX case fold equals locale-independent lowercasing.
+        let ascii = text.utf8.withContiguousStorageIfAvailable { bytes in bytes.allSatisfy { $0 < 128 } }
+        if ascii == true { return text.lowercased() }
+        return text.precomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive],
+                                                                  locale: Locale(identifier: "en_US_POSIX"))
     }
 
     static func component(_ raw: String) throws -> String {
@@ -261,16 +264,18 @@ struct DeckFileRoot: Sendable {
     }
 
     static func names(_ dir: Int32) throws -> [String] {
-        try names(dir, limit: 100_000)
+        // Rollback still needs to check directory contents after cancellation.
+        try names(dir, cancellable: false)
     }
 
-    static func names(_ dir: Int32, limit: Int) throws -> [String] {
+    static func names(_ dir: Int32, limit: Int = 100_000, cancellable: Bool = false) throws -> [String] {
         let fd = openat(dir, ".", directoryFlags)
         guard fd >= 0 else { throw DeckFileError.system }
         guard let stream = fdopendir(fd) else { close(fd); throw DeckFileError.storage }
         defer { closedir(stream) }
         var names = [String]()
         while true {
+            if cancellable { try Task.checkCancellation() }
             errno = 0
             guard let entry = readdir(stream) else {
                 if errno != 0 { throw DeckFileError.system }
@@ -296,7 +301,7 @@ struct DeckFileRoot: Sendable {
         try withFolder(path) { dir in
             var items = [DeckFileItem]()
             var skipped = 0
-            for name in try Self.names(dir) {
+            for name in try Self.names(dir, cancellable: true) {
                 try Task.checkCancellation()
                 guard let child = try? path.child(name), (try? check(child)) != nil,
                       let stamp = try? Self.stamp(dir, name) else {
@@ -308,11 +313,13 @@ struct DeckFileRoot: Sendable {
                 items.append(.init(path: child, stamp: stamp))
             }
             if forDisplay {
-                items.sort {
+                try items.sort {
+                    try Task.checkCancellation()
                     if $0.folder != $1.folder { return $0.folder }
                     return $0.name.localizedStandardCompare($1.name) == .orderedAscending
                 }
             }
+            try Task.checkCancellation()
             return DeckFileListing(items: items, skipped: skipped, free: forDisplay ? Self.free(dir) : nil)
         }
     }

@@ -188,6 +188,56 @@ def interface(tool, dll, kind):
     return imports
 
 
+class DefaultBuild:
+    """Rebuild the two original 1023 Windows targets with fixed compiler options."""
+
+    profile = 'optimized'
+    series_sha256 = '1759470bd87987f48e385a82399250a6f7d5f3a76a7aad0afb5140b5ea0d5e0f'
+
+    def __init__(self):
+        directory = Path(__file__).with_name('FEX')
+        recipe = SourceKit._read(directory / 'build.json', self.series_sha256)
+        plan = json.loads(recipe)
+        if plan['archive'] != fetch_inputs.SOURCE_SHA256 or plan['toolchain'] != fetch_inputs.MINGW_SHA256:
+            raise ValueError('FEX build recipe targets a different source or compiler')
+        self.targets = plan['targets']
+        self.sources = set(plan['units'])
+        self.script = SourceKit._read(directory / 'build.cmake', plan['cmake'])
+        self.counts = {kind: SourceKit._read(directory / (kind + '.txt'), self.targets[kind]['counts'])
+                       for kind in MODULES}
+
+    def prepare(self, build, kind, mingw, env):
+        # Use the checked bytes, even if files are replaced during the build.
+        build.mkdir()
+        (build / 'build.cmake').write_bytes(self.script)
+        (build / 'CMakeCache.txt').write_text('CMAKE_PROJECT_FEX_INCLUDE:STRING=../out/build.cmake\n')
+        counts = build / 'counts.txt'
+        counts.write_bytes(self.counts[kind])
+        profile = build / 'cold.profdata'
+        subprocess.run([mingw / 'llvm-profdata', 'merge', '-o', profile, counts],
+                       cwd=build, env=env, check=True)
+        fetch_inputs._verify(profile, self.targets[kind]['profile'])
+
+    def check(self, build, kind, data):
+        selected = set()
+        expected = ['-fprofile-instr-use=' + str(build / 'cold.profdata'),
+                    '-Werror=profile-instr-out-of-date', '-Werror=profile-instr-unprofiled']
+        for row in check_apple_tune(build, kind, count=60):
+            args = shlex.split(row['command'])
+            flags = [flag for flag in args if flag.startswith(('-fprofile-', '-fcs-profile-', '-Werror=profile-instr-'))]
+            if not flags:
+                continue
+            source = Path(row['file']).relative_to(build.parent / 'FEX/FEXCore/Source/Interface').as_posix()
+            if ('FEXCore_object.dir' not in Path(row['output']).parts or source in selected
+                    or source not in self.sources or flags != expected):
+                raise ValueError(f'Unexpected FEX profile options for {kind}: {source}')
+            selected.add(source)
+        if selected != self.sources:
+            raise ValueError(f'Missing profiled FEX sources for {kind}')
+        if hashlib.sha256(data).hexdigest() != self.targets[kind]['module']:
+            raise ValueError(f'Unexpected optimized translator for {kind}. Use --template-fex for the original build.')
+
+
 def prepare_apple_tune(build):
     # Bootstrap only the fresh private cache. The pinned script stays intact.
     # project(FEX) resolves this fixed path from its sibling source directory.
@@ -196,14 +246,15 @@ def prepare_apple_tune(build):
     (build / 'CMakeCache.txt').write_text('CMAKE_PROJECT_FEX_INCLUDE:STRING=../out/fex-apple.cmake\n')
 
 
-def check_apple_tune(build, kind):
+def check_apple_tune(build, kind, *, count=57):
     """Verify the pinned 1023 compile commands before staging either PE."""
     expected = ['-march=armv8-a+crc']
     if kind == 'arm64ec':
         expected.append('-mcpu=cortex-a78')
     expected.append('-mtune=apple-m1')
     core = []
-    for row in json.loads((build / 'compile_commands.json').read_bytes()):
+    commands = json.loads((build / 'compile_commands.json').read_bytes())
+    for row in commands:
         flags = [arg for arg in shlex.split(row['command']) if arg.startswith(('-march=', '-mcpu=', '-mtune='))]
         if 'FEXCore_object.dir' in Path(row['output']).parts:
             if flags != expected:
@@ -211,8 +262,9 @@ def check_apple_tune(build, kind):
             core.append(row['output'])
         elif any(arg.startswith('-mtune=') for arg in flags):
             raise ValueError(f'Unexpected tuning outside FEXCore_object for {kind}')
-    if len(core) != 57 or len(set(core)) != 57:
-        raise ValueError(f'Expected 57 distinct FEXCore_object outputs for {kind}')
+    if len(core) != count or len(set(core)) != count:
+        raise ValueError(f'Expected {count} distinct FEXCore_object outputs for {kind}')
+    return commands
 
 
 def stage(work, app, cache, kit):
@@ -229,13 +281,18 @@ def stage(work, app, cache, kit):
                JOBS=str(min(8, os.cpu_count() or 1)), PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
                GIT_CEILING_DIRECTORIES=str(folder), SOURCE_DATE_EPOCH='0')
     products = {}
+    default = isinstance(kit, DefaultBuild)
     apple_tune = kit.profile == APPLE_TUNE_PROFILE
     for kind, paths in MODULES.items():
         print('从源码编译 Windows 转译器', kind, flush=True)
         root = folder / kind
         source_tree(work / 'native', work / 'bcd-0.1.1023', root, kind)
-        kit.apply(root, kind)
         build = root / 'out'
+        if default:
+            # The default uses the verified 1023 sources without a downstream overlay.
+            kit.prepare(build, kind, mingw, env)
+        else:
+            kit.apply(root, kind)
         if apple_tune:
             prepare_apple_tune(build)
         subprocess.run(['bash', BASE / 'fex-make.sh', kind], cwd=root,
@@ -247,11 +304,14 @@ def stage(work, app, cache, kit):
         data = dll.read_bytes()
         if any(os.fsencode(p) in data for p in (work, Path.home())):
             raise ValueError(f'Local build path in {dll.name}')
-        markers = (b'GLaDiOS: scalar fold=', b'GLaDiOS: branch moves=') if kind == 'arm64ec' else (b'GLaDiOS: WoW64 bitfields=',)
-        if not all(marker in data for marker in markers):
-            raise ValueError(f'Missing GLaDiOS code generation settings: {kind}')
-        if apple_tune or kit.profile.startswith('research-'):
-            check_research_controls(kit.profile, kind, data)
+        if default:
+            kit.check(build, kind, data)
+        else:
+            markers = (b'GLaDiOS: scalar fold=', b'GLaDiOS: branch moves=') if kind == 'arm64ec' else (b'GLaDiOS: WoW64 bitfields=',)
+            if not all(marker in data for marker in markers):
+                raise ValueError(f'Missing GLaDiOS code generation settings: {kind}')
+            if apple_tune or kit.profile.startswith('research-'):
+                check_research_controls(kit.profile, kind, data)
         for path in paths:
             reference = app / path
             fetch_inputs._verify(reference, pinned[reference.name])

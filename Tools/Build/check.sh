@@ -21,6 +21,8 @@ python3 -B "$tests/check_jit_alias_slots.py" "$native"
 python3 -B "$tests/check_fault_state.py" "$native"
 python3 -B "$tests/check_wine_returns.py" "$native"
 python3 -B "$tests/Translation/check_environment.py" "$native" "${@:2}"
+python3 -B "$tests/game_profile_read.py" "$native"
+python3 -B "$tests/game_config_migration.py" "$native"
 python3 -B "$native/tests/host/check-touch-gamepad.py"
 python3 -B "$native/tests/host/check-gamepad.py"
 python3 -B "$native/tests/host/check-hidpad.py"
@@ -58,10 +60,25 @@ xcrun clang -std=c11 -O2 -Wall -Werror -I"$app" "$tests/StartMenuBrand.c" -o "$t
 "$tmp/start-menu-brand" "$tmp/start-menu-fixture"
 xcrun clang -std=c11 -fshort-wchar -O2 -Wall -Wextra -Werror "$tests/ToolHost.c" -o "$tmp/tool-host"
 "$tmp/tool-host"
+xcrun swiftc -swift-version 6 -O -parse-as-library "$app"/BCDEpic/{EpicFormats,EpicCloudSaves}.swift \
+    "$tests/EpicCloudUpload.swift" -o "$tmp/epic-cloud-upload"
+"$tmp/epic-cloud-upload"
 xcrun swiftc -parse-as-library -swift-version 6 -O \
     Core/{DeckFileRoot,DeckFileBatch,DeckFileChanges,DeckPatchDownload}.swift \
     "$tests/FileDownload.swift" -o "$tmp/file-download"
 python3 -B "$tests/download_files.py" "$tmp/file-download"
+if [[ -f Core/DeckLanguage.swift ]]; then
+    xcrun swiftc -swift-version 6 -O -parse-as-library -D EPIC_BACKUP_LANGUAGE_TEST Core/DeckLanguage.swift \
+        "$app"/BCDEpic/{EpicFormats,EpicCloudSaves}.swift "$tests/EpicCloudBackup.swift" -o "$tmp/backup-language"
+    for lang in en zh-Hans; do
+        HOME="$tmp" CFFIXED_USER_HOME="$tmp" "$tmp/backup-language" --switch -AppleLanguages "($lang)"
+        HOME="$tmp" CFFIXED_USER_HOME="$tmp" "$tmp/backup-language" -AppleLanguages "($lang)"
+    done
+else
+    xcrun swiftc -swift-version 6 -O -parse-as-library "$app"/BCDEpic/{EpicFormats,EpicCloudSaves}.swift \
+        "$tests/EpicCloudBackup.swift" -o "$tmp/epic-cloud-backup"
+    "$tmp/epic-cloud-backup"
+fi
 # Cancel a finished staging job before its plan reaches the main actor.
 xcrun swiftc -swift-version 6 -O -parse-as-library \
     Core/{DeckFileRoot,DeckFileBatch,DeckFileChanges,DeckFileFilter}.swift \

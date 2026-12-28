@@ -169,23 +169,48 @@ struct BCDGame {
               "stop during automatic refresh preserves success")
         check(model.writable && model.filter.rows.map(\.name) == ["a", "b", "c"] &&
               latest?.record.title == "second" && model.history?.id == latest?.id, "listing matches latest receipt")
+        try Data().write(to: model.game.root.url.appendingPathComponent("d"))
         model.load(model.path)
         check(model.canStop, "manual refresh allows cancellation")
         model.stop()
         try await idle(model)
-        check(model.writable && model.history?.id == latest?.id, "manual refresh keeps the last receipt")
+        check(model.writable && model.history?.id == latest?.id && model.feedback == "已取消" &&
+              model.filter.rows.map(\.name) == ["a", "b", "c"], "cancelled refresh keeps the listing and receipt")
 
         let reopened = DeckFileModel(model.game)
         reopened.load()
         check(reopened.root == nil && reopened.canStop, "first read waits for a snapshot and allows cancellation")
         reopened.stop()
         try await wait { !reopened.busy }
-        // A small directory can finish before the worker observes cancellation.
-        let loaded = reopened.filter.rows.count == 3 && reopened.history?.id == latest?.id
-        check(reopened.writable ? loaded : reopened.problem != nil, "first read either completes or offers retry")
+        check(reopened.root == nil && reopened.problem == DeckFileError.text(CancellationError()) &&
+              !reopened.writable && reopened.history == nil, "cancelled first read offers retry")
         reopened.load()
         try await idle(reopened)
-        check(reopened.writable && reopened.filter.rows.count == 3, "manual read restores the listing")
+        check(reopened.writable && reopened.filter.rows.count == 4 && reopened.history?.id == latest?.id,
+              "manual read restores the listing and receipt")
+    }
+
+    static func cancelNavigation(_ base: URL) async throws {
+        let model = try await fixture(base, name: "navigation")
+        let parent = try DeckFilePath("parent")
+        let child = try parent.child("child")
+        try fm.createDirectory(at: model.game.root.url.appendingPathComponent(child.string), withIntermediateDirectories: true)
+        model.load(parent)
+        try await idle(model)
+        model.filter.query = "chi"
+        // No actor yield between starting the empty read and pressing Cancel.
+        model.load(child)
+        check(model.busy && model.canStop && model.progress != nil, "navigation offers cancellation")
+        model.stop()
+        try await idle(model)
+        check(model.writable && model.path == parent && model.feedback == "已取消" &&
+              model.filter.query == "chi" && model.filter.rows.map(\.name) == ["child"],
+              "cancelled navigation preserves the visible path, filter and rows")
+        model.load(child)
+        try await idle(model)
+        model.stop()
+        check(model.path == child && model.filter.query.isEmpty && model.filter.rows.isEmpty &&
+              model.feedback == nil, "stop after publication leaves completed navigation intact")
     }
 
     static func finishHistory(_ base: URL, undo: Bool) async throws {
@@ -240,6 +265,7 @@ struct BCDGame {
         try await cancel(base, conflict: true)
         try await confirm(base)
         try await refresh(base)
+        try await cancelNavigation(base)
         try await finishHistory(base, undo: true)
         try await finishHistory(base, undo: false)
         try await missingFolder(base)
