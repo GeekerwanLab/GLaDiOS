@@ -615,6 +615,47 @@ def integrate(replace):
     replace('ContentView', anchor, '''            DeckWindowsSession.apply(profile, tool: toolProgram, dock: windowsDock,
                                      installing: keepInstallScript && dockGame == nil)
 ''' + anchor)
+    # Commit the matching rows together before touching any of their covers.
+    anchor = '    /// Install size and graphics API, at most once a day per entry.'
+    replace('Library', anchor, '''    func removeFolderEntries(where matches: (LibraryEntry) -> Bool) -> [LibraryEntry] {
+        var kept: [LibraryEntry] = [], removed: [LibraryEntry] = []
+        for entry in entries {
+            if matches(entry) { removed.append(entry) } else { kept.append(entry) }
+        }
+        guard !removed.isEmpty, persist(kept) else { return [] }
+        return removed
+    }
+
+''' + anchor)
+    replace('BCDSettingsLive', r'''        var removed: [String] = []
+        for entry in library.entries where entry.desktop != true && entry.steamAppID == nil {
+            let p = entry.relativePath.replacingOccurrences(of: "\\", with: "/").lowercased()
+            if p == clean || p.hasPrefix(prefix) {
+                removed.append(entry.title)
+                if let cover = entry.coverFile, cover.hasPrefix(entry.id.uuidString) {
+                    try? FileManager.default.removeItem(at: artFolder.appendingPathComponent(URL(fileURLWithPath: cover).lastPathComponent))
+                }
+                library.remove(entry.id)
+            }
+        }
+        return removed''', r'''        let removed = library.removeFolderEntries { entry in
+            guard entry.desktop != true, entry.steamAppID == nil else { return false }
+            let p = entry.relativePath.replacingOccurrences(of: "\\", with: "/").lowercased()
+            return p == clean || p.hasPrefix(prefix)
+        }
+        guard !removed.isEmpty else { return [] }
+        let retained = Set(library.entries.lazy.compactMap(\.coverFile).map {
+            ($0 as NSString).lastPathComponent.lowercased()
+        })
+        for entry in removed {
+            guard let cover = entry.coverFile, cover.hasPrefix(entry.id.uuidString) else { continue }
+            let name = URL(fileURLWithPath: cover).lastPathComponent
+            if !retained.contains(name.lowercased()) {
+                try? FileManager.default.removeItem(at: artFolder.appendingPathComponent(name))
+            }
+        }
+        return removed.map(\.title)''')
+
     replace('Library', 'func applyEnvironment(dockGame: Int? = nil)',
             'func applyEnvironment(dockGame: Int? = nil, temporary: Bool = false)')
     replace('Library', '            watchNoInputHint()',
