@@ -105,8 +105,9 @@ struct DeckDownloadPanel: View {
             Form {
                 if let file = download.result {
                     Section {
-                        TextField(deckText("保存名称", "Save As"), text: $download.filename, axis: .vertical)
+                        TextField(String(), text: $download.filename, axis: .vertical)
                             .autocorrectionDisabled().textInputAutocapitalization(.never)
+                            .deckFileLabel(deckText("保存名称", "Save As"))
                         if (try? DeckFilePath.component(download.filename)) == nil {
                             Text(DeckFileError.path.localizedDescription).foregroundStyle(DeckInk.danger)
                         }
@@ -133,7 +134,7 @@ struct DeckDownloadPanel: View {
                         // Keep the long URL editable as a single text field,
                         // and show only the source host during the transfer.
                         if !download.busy {
-                            TextField(deckText("粘贴下载直链", "Paste a direct download link"), text: $download.address)
+                            TextField(deckTitle: deckText("粘贴下载直链", "Paste a direct download link"), text: $download.address)
                                 .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
                                 .focused($editingAddress).submitLabel(.go)
                                 .onSubmit { if !download.address.isEmpty { begin(false) } }

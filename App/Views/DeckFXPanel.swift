@@ -243,7 +243,7 @@ struct DeckFXPanel: View {
         return layout {
             Text(verbatim:title).font(.subheadline.weight(.medium))
             if !stacked { Spacer(minLength:4) }
-            TextField(hint,text:binding,prompt:Text(verbatim:hint).foregroundStyle(DeckInk.dim))
+            TextField(deckTitle: hint, text: binding)
                 .font(.body.monospacedDigit()).multilineTextAlignment(.trailing)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
                 .keyboardType(key==FX.input ? .asciiCapable : .decimalPad)

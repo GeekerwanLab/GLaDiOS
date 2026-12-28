@@ -68,6 +68,18 @@ enum DeckInk {
     }
 }
 
+extension TextField where Label == Text {
+    /// Keep the accessible title when giving a dark tool sheet a brighter prompt.
+    init(deckTitle title: String, text: Binding<String>, axis: Axis? = nil) {
+        let prompt = Text(verbatim: title).foregroundStyle(DeckInk.dim)
+        if let axis {
+            self.init(title, text: text, prompt: prompt, axis: axis)
+        } else {
+            self.init(title, text: text, prompt: prompt)
+        }
+    }
+}
+
 /// The same optical bounds on every navigation surface.
 struct DeckMark: View {
     var decorative = true
@@ -341,6 +353,16 @@ extension View {
     /// and the software keyboard agree on the colors of the same sheet.
     func deckDarkPresentation() -> some View {
         environment(\.colorScheme, .dark).preferredColorScheme(.dark)
+    }
+
+    /// A prefilled file name needs a label even when the placeholder is hidden.
+    func deckFileLabel(_ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: title).font(.subheadline.weight(.medium))
+                .foregroundStyle(DeckInk.muted).accessibilityHidden(true)
+            self.textFieldStyle(.roundedBorder)
+                .accessibilityLabel(Text(verbatim: title))
+        }
     }
 
     func deckToolList() -> some View {

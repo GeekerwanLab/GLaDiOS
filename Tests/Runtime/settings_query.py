@@ -28,10 +28,10 @@ header = header.replace(span(header, ".font(BCDStyle.body(layout", ".fixedSize("
 header = header.replace(span(header, "BCDSettingsGroup {", "            if let resetResult"), 'Text("Reset")\n')
 header = header.replace(span(header, "            if let resetResult", "\n"), "")
 search = span(page, "    // MARK: Search", "    // MARK: A line")
-field = span(search, "TextField(", "\n")
 search = search[:search.index("        .bcdArcadeGlass")] + "    }\n"
 search = search.replace(".textInputAutocapitalization(.never)", "")
 search = search.replace("BCDStyle.textSoft", "Color.gray").replace("BCDStyle.body(16)", ".body").replace("BCDStyle.label(13)", ".caption")
+field = span(search, "TextField(", "\n")
 search = search.replace(field, field + "\n                .onAppear { model.mounts += 1 }")
 source = page[:page.index("import SwiftUI")] + Template("""
 import SwiftUI
@@ -192,7 +192,7 @@ $header        }
     focus=span(page, "@FocusState private var typing:", "    /// A line of the list"),
     header=header,
     search=search,
-    binding=field.split(", text: ", 1)[1].removesuffix(")"),
+    binding=field.split(", text: ", 1)[1].split(", prompt: ", 1)[0],
     clear=span(search, "Button {", "} label:").removeprefix("Button {"),
     events=span(page, "        .onAppear {\n            backend.refresh()", "\n    }"),
 )

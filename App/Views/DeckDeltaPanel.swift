@@ -103,7 +103,7 @@ struct DeckDeltaPanel: View {
                     Text(verbatim: expected).font(.caption.monospaced()).textSelection(.enabled)
                 }
             } else {
-                TextField(deckText("可粘贴原件 SHA-256", "Paste original SHA-256 (optional)"), text: Binding(get: { package?.mappings[index].expected ?? "" },
+                TextField(deckTitle: deckText("可粘贴原件 SHA-256", "Paste original SHA-256 (optional)"), text: Binding(get: { package?.mappings[index].expected ?? "" },
                                                        set: { package?.mappings[index].expected = $0.trimmingCharacters(in: .whitespacesAndNewlines) }))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Text(deckText("未提供原件校验值时，必须通过补丁的输出校验。", "Without an original checksum, the output must pass the patch’s verification.")).font(.footnote).foregroundStyle(DeckInk.warning)

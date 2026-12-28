@@ -88,7 +88,8 @@ def integrate(read,files,replace,section,pairs):
     }
 
     private func searchField(count: Int)''')
-    edit('text: $query)', 'text: Binding(get: { query }, set: { editQuery($0) }))')
+    edit('TextField("Find an option", text: $query)', """let hint = "Find an option"
+            TextField(hint, text: Binding(get: { query }, set: { editQuery($0) }), prompt: Text(verbatim: hint).foregroundStyle(BCDStyle.textSoft))""")
     edit('Button { query = "" }', 'Button { editQuery("") }')
     section(unit,'    private func matches(_ entry: BCDConfigEntry)','    private var unlistedKeys:', '')
     section(unit,'            Text("Every option BCD reads','                .font(BCDStyle.body', '''            Text("大部分选项在重开 GLaDiOS 后生效。选择默认值会移除对应配置，也可在手柄上按 Y 恢复。内存开关位于「内存与性能」。")
@@ -257,7 +258,7 @@ def integrate(read,files,replace,section,pairs):
         'Reset All Settings to Defaults?':'恢复此页所有选项的默认值？',
         'Restore Defaults':'恢复默认值','These settings already use their defaults.':'所有选项已是默认值。',
         'Default settings restored.':'已恢复默认设置。','BCD could not reset bcd.cfg. Check that the file is writable and try again.':'无法重置全局配置，请确认配置文件可写后重试。',
-        'Find an option':'搜索中文说明、英文或配置键','Clear the search':'清除搜索',
+        'Find an option':'搜索选项或配置键','Clear the search':'清除搜索',
         'Other lines in bcd.cfg':'其他全局配置','Add a line':'添加配置',
         'For an option the list does not have, such as env.FEX_TSOENABLED = 1. A key as this list shows it works too.':'可输入未列出的环境变量或配置键，也可使用上方显示的简写。请先确认兼容层支持该选项。',
         'key, or env.NAME':'配置键或 env.NAME','value':'值','Add to bcd.cfg':'写入全局配置',

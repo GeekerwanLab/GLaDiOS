@@ -111,6 +111,7 @@ def integrate(read, files, replace, section):
                 'case .violet: return deckText("跟随主题", "Follow Theme")')
 
     controls(replace, section)
+    prompts(replace)
     starting(replace, section)
     # Inline icons and link text require the readable accent, particularly
     # on the white surface. Keep the fill colors for buttons and progress.
@@ -122,6 +123,30 @@ def integrate(read, files, replace, section):
         if source.count(old) != expected:
             raise ValueError(f'Unexpected color roles in {unit}')
         files[unit] = source.replace(old, new)
+
+
+def prompts(replace):
+    # Keep SwiftUI localization keys and the original accessibility labels.
+    # The system placeholder ink is too faint on porcelain and midnight.
+    for unit, label, field in (
+        ('BCDLibraryView', '"Find a game"', '$query'),
+        ('BCDRecommendedCatalogView', '"Find a game"', '$query'),
+        ('BCDWorkshopView', '"Search the Workshop"', '$query'),
+        ('BCDSettingsSections', '"Port"', '$portText'),
+        ('BCDModsView', '"Existing folder (optional)"', '$parent'),
+        ('BCDModsView', 'draft.isFolder ? "New folder name" : "New filename"', '$name'),
+        ('BCDSettingsAppearance', '"方案名称"', '$profileName'),
+        ('BCDGamePage', '"游戏名或 AppID"', '$query'),
+        ('BCDSettingsAll', 'prompt', 'text'),
+        ('BCDAddGame', 'info.title', '$name'),
+    ):
+        start = f'TextField({label}, text: {field}'
+        replace(unit, start + ')', start + f', prompt: Text({label}).foregroundStyle(BCDStyle.textSoft))')
+    replace('BCDGamePage', 'TextField(prompt, text: $draft, axis: .vertical)',
+            'TextField(prompt, text: $draft, prompt: Text(verbatim: prompt).foregroundStyle(BCDStyle.textSoft), axis: .vertical)')
+    replace('BCDSettingsAll', 'TextField(entry.defaultValue.isEmpty ? "默认" : BCDSettingsText.scrub(entry.defaultValue), text: $draft)',
+            """let hint = entry.defaultValue.isEmpty ? "默认" : BCDSettingsText.scrub(entry.defaultValue)
+            TextField(hint, text: $draft, prompt: Text(verbatim: hint).foregroundStyle(BCDStyle.textSoft))""")
 
 
 def controls(replace, section):

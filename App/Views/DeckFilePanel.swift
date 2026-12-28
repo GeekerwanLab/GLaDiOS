@@ -447,7 +447,7 @@ struct DeckFilePanel: View {
                         .foregroundStyle(DeckInk.muted).accessibilityHidden(true)
                 }
                 let label = deckText("筛选当前目录", "Filter this folder")
-                TextField(label, text: $filter.query, prompt: Text(verbatim: label).foregroundStyle(DeckInk.dim))
+                TextField(deckTitle: label, text: $filter.query)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .multilineTextAlignment(stacked ? .leading : .trailing).textCase(nil)
                     .focused($focused)
@@ -661,8 +661,9 @@ private struct DeckNamePanel: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField(deckText("名称", "Name"), text: $name).textInputAutocapitalization(.never)
+                TextField(String(), text: $name).textInputAutocapitalization(.never)
                     .autocorrectionDisabled().focused($focused)
+                    .deckFileLabel(deckText("名称", "Name"))
                 if !name.isEmpty, (try? DeckFilePath.component(name)) == nil {
                     Text(DeckFileError.path.localizedDescription).foregroundStyle(DeckInk.danger)
                 }

@@ -34,7 +34,7 @@ struct DeckToolPanel: View {
                     }
                     Text(files.root?.windowsPath(directory == .program ? item.path.parent : .root) ?? "")
                         .font(.footnote.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                    TextField(deckText("命令行参数（可选）", "Command-line arguments (optional)"), text: $arguments, axis: .vertical)
+                    TextField(deckTitle: deckText("命令行参数（可选）", "Command-line arguments (optional)"), text: $arguments, axis: .vertical)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                         .lineLimit(1...4)
                         .privacySensitive()

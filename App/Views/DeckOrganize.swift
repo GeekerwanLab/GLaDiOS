@@ -58,7 +58,7 @@ struct DeckOrganize: View {
                 }
             }
             DeckSheetGroup {
-                TextField(renaming == nil ? deckText("新合集名称", "New collection name") : deckText("合集名称", "Collection name"),text:$title)
+                TextField(deckTitle: renaming == nil ? deckText("新合集名称", "New collection name") : deckText("合集名称", "Collection name"),text:$title)
                     .focused($editing).submitLabel(.done).onSubmit(save)
                     .frame(minHeight:44)
                     .deckFocus(prefix+"name") { editing=true }
