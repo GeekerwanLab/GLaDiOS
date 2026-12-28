@@ -1027,6 +1027,15 @@ struct pega_arg {
     int role; /* 0 = M4 producer, 1 = gated M3 opener/flusher/abandoner + gate-event rotator */
 };
 static volatile LONG g_pega_m3_alive, g_pega_m4_alive;
+static void mt_wait_gpu_serial(LONG64 target, DWORD max_ms) {
+    DWORD tw0 = mt_tick_ms();
+    unsigned spins = 0;
+    while (__atomic_load_n(&g_sim.gpu_completed, __ATOMIC_ACQUIRE) < target &&
+           (DWORD)(mt_tick_ms() - tw0) < max_ms && !mad_m4_stopped(&g_dev)) {
+        if (spins++ < 32u) sched_yield();
+        else usleep(200);
+    }
+}
 static void *pega_worker_fn(void *p) {
     struct pega_arg *a = (struct pega_arg *)p;
     struct mad_queue *q = &g_qs[a->idx];
@@ -1036,17 +1045,17 @@ static void *pega_worker_fn(void *p) {
         if (mad_m4_stopped(&g_dev)) break;
         if (a->role == 0) {
             if (i >= 60 && __atomic_load_n(&g_sim.m4_commits, __ATOMIC_ACQUIRE) >= 60 &&
+                __atomic_load_n(&g_dev.mtl4_pega_gpu_signals, __ATOMIC_ACQUIRE) >= 20 &&
                 __atomic_load_n(&g_pega_m3_alive, __ATOMIC_ACQUIRE) == 0) break;
             /* M4 producer running concurrently with open gated M3 CBs on queues 2 & 3! */
-            LONG64 m3 = __atomic_load_n(&g_dev.mtl3_last_serial, __ATOMIC_ACQUIRE);
-            DWORD tw0 = mt_tick_ms();
-            while (__atomic_load_n(&g_sim.gpu_completed, __ATOMIC_ACQUIRE) < m3 &&
-                   (DWORD)(mt_tick_ms() - tw0) < 100u && !mad_m4_stopped(&g_dev))
-                sched_yield();
+            mt_wait_gpu_serial(__atomic_load_n(&g_dev.mtl3_last_serial, __ATOMIC_ACQUIRE), 2000u);
             struct mad_list l = { .closed = 1, .script = "RCB", .ncmds = 3, .refs = 2, .m4_work_score = 160 };
             struct mad_list *lp = &l;
             mad_ecl_run(q, 1, &lp);
-            if (q->open_cb) mad_queue_flush(q);
+            if (q->open_cb) {
+                mad_queue_flush(q);
+                mt_wait_gpu_serial(__atomic_load_n(&g_dev.mtl3_last_serial, __ATOMIC_ACQUIRE), 2000u);
+            }
             if ((i % 24) == 23) mad_m4_collect(&g_dev, 0);
             struct mad_m4_life *ml = __atomic_load_n(&g_dev.m4life, __ATOMIC_ACQUIRE);
             if (ml && __atomic_load_n(&ml->receipts, __ATOMIC_ACQUIRE) >= 96) {
@@ -1054,6 +1063,10 @@ static void *pega_worker_fn(void *p) {
                 sched_yield();
             }
         } else {
+            LONG64 cur_m3 = __atomic_load_n(&g_dev.mtl3_last_serial, __ATOMIC_ACQUIRE);
+            LONG64 cur_done = __atomic_load_n(&g_sim.gpu_completed, __ATOMIC_ACQUIRE);
+            if (cur_m3 - cur_done > 8)
+                mt_wait_gpu_serial(cur_m3 - 4, 500u);
             /* Gated M3 queue: hold open_cb across concurrent M4 commits, flush, occasionally
              * abandon a transient CB without CPU-signaling gv, and rotate/retire m4_gate_event! */
             if ((i % 13) == 12) {
@@ -1080,10 +1093,13 @@ static void *pega_worker_fn(void *p) {
                  * commits under PEGA (guarantees op 62 SIGNAL_ONLY + overtake-guard contention). */
                 if ((i % 4) == 0) {
                     DWORD tw0 = mt_tick_ms();
+                    unsigned spins = 0;
                     while (__atomic_load_n(&g_dev.mtl4_last_serial, __ATOMIC_ACQUIRE) == m4_before &&
                            __atomic_load_n(&g_pega_m4_alive, __ATOMIC_ACQUIRE) > 0 &&
-                           (DWORD)(mt_tick_ms() - tw0) < 50u && !mad_m4_stopped(&g_dev))
-                        sched_yield();
+                           (DWORD)(mt_tick_ms() - tw0) < 200u && !mad_m4_stopped(&g_dev)) {
+                        if (spins++ < 32u) sched_yield();
+                        else usleep(200);
+                    }
                 } else {
                     sched_yield();
                 }
