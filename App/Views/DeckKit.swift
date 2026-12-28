@@ -253,6 +253,7 @@ struct DeckBlank: View {
 #if !IDECK_MAC_LAB
 extension DeckInk {
     static func since(_ date: Date, now: Date = Date()) -> String {
+        guard DeckDateLabels.canDisplay(date), DeckDateLabels.canDisplay(now) else { return "—" }
         let elapsed = max(0, now.timeIntervalSince(date))
         guard elapsed < 86400 * 30 else {
             let dates = DeckDateLabels.interface(fallback: DeckDateLabels.simplifiedChinese)
@@ -276,6 +277,7 @@ extension DeckDateLabels {
 
     func record(_ date: Date, includeTime: Bool = true) -> String {
         let instant = date.wholeSecond
+        guard Self.canDisplay(instant) else { return "—" }
         let c = BCDFormat.civil(instant)
         let suffix = includeTime ? (language.languageCode == "en" ? " at " : " ") + clock(c.hour, c.minute) : ""
         switch language.languageCode {
@@ -293,8 +295,10 @@ extension DeckDateLabels {
 
     func finished(_ date: Date, in zone: TimeZone) -> String {
         let instant = date.wholeSecond
+        guard Self.canDisplay(instant) else { return "—" }
         // SwiftUI supplies the display zone. Apply its offset at the event only once.
         let local = instant.addingTimeInterval(Double(zone.secondsFromGMT(for: instant)))
+        guard Self.canDisplay(local) else { return "—" }
         let c = BCDFormat.civil(local, utc: true)
         return clock(c.hour, c.minute, completion: true)
     }

@@ -36,11 +36,15 @@ struct DeckDateLabels {
         }
     }
 
-    func tune(_ date: Date, seconds: Bool) -> String {
-        // Match the local Gregorian day used by the rest of the app. Avoid
-        // assigning a real date to corrupt or out-of-range event times.
+    // Match BCDFormat.civil's range before its fallback loses the distinction
+    // between a corrupt timestamp and a genuine date at the Unix epoch.
+    static func canDisplay(_ date: Date) -> Bool {
         let stamp = date.timeIntervalSince1970
-        guard stamp.isFinite, abs(stamp) < 1e13 else { return "—" }
+        return stamp.isFinite && abs(stamp) < 1e13
+    }
+
+    func tune(_ date: Date, seconds: Bool) -> String {
+        guard Self.canDisplay(date) else { return "—" }
         let c = Calendar(identifier: .gregorian).dateComponents(
             [.year, .month, .day, .hour, .minute, .second], from: date)
         guard let y = c.year, let m = c.month, let d = c.day,
