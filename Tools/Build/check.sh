@@ -58,6 +58,9 @@ xcrun clang -std=c11 -O2 -Wall -Werror -I"$app" "$tests/StartMenuBrand.c" -o "$t
 "$tmp/start-menu-brand" "$tmp/start-menu-fixture"
 xcrun clang -std=c11 -fshort-wchar -O2 -Wall -Wextra -Werror "$tests/ToolHost.c" -o "$tmp/tool-host"
 "$tmp/tool-host"
+xcrun swiftc -swift-version 6 -O -parse-as-library "$app"/BCDEpic/{EpicFormats,EpicCloudSaves}.swift \
+    "$tests/EpicCloudUpload.swift" -o "$tmp/epic-cloud-upload"
+"$tmp/epic-cloud-upload"
 xcrun swiftc -parse-as-library -swift-version 6 -O \
     Core/{DeckFileRoot,DeckFileBatch,DeckFileChanges,DeckPatchDownload}.swift \
     "$tests/FileDownload.swift" -o "$tmp/file-download"
