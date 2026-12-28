@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -125,6 +126,75 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runtime.cached(alias, sha, 'unused', True)
             download.assert_not_called()
+
+    def asset_fixture(self):
+        dep = self.pins[runtime.BCD]
+        sha = runtime.digest(b'good')
+        dep['rdr2_runtime'] = {'tag': 'release.1', 'sha256': {runtime.SUMS: sha}}
+        asset = {'id': 17, 'state': 'uploaded', 'name': runtime.SUMS, 'size': 4, 'digest': 'sha256:' + sha}
+        release = {'tag_name': 'release.1', 'draft': False, 'assets': [asset]}
+        return dep, sha, asset, release
+
+    def test_public_api_retry_only_after_transport_failure(self):
+        dep, sha, _, release = self.asset_fixture()
+        api = 'https://api.github.com/repos/GeekerwanLab/bcd-games/releases/'
+        path = self.path / runtime.SUMS
+        releases = {}
+
+        def retry():
+            return runtime.public_asset(dep, runtime.SUMS, releases)
+
+        def curl(args, **opts):
+            if args[-1] == 'primary':
+                return subprocess.CompletedProcess(args, 28)
+            self.assertEqual(opts['env'], {})
+            self.assertIn('-q', args)
+            self.assertFalse(any('authorization' in flag.lower() for flag in args))
+            if args[-1] == api + 'tags/release.1':
+                return subprocess.CompletedProcess(args, 0, json.dumps(release).encode())
+            self.assertEqual(args[-1], api + 'assets/17')
+            self.assertIn('Range: bytes=0-3', args)
+            self.assertIn('Accept: application/octet-stream', args)
+            return subprocess.CompletedProcess(args, 0, b'good')
+
+        with patch.object(runtime.fetch_inputs.time, 'sleep'), patch.object(subprocess, 'run', side_effect=curl) as run:
+            with self.assertRaises(ValueError):
+                runtime.cached(path, sha, 'primary', True, retry=retry)
+            run.assert_not_called()
+            self.assertEqual(runtime.cached(path, sha, 'primary', False, retry=retry), b'good')
+            self.assertEqual(run.call_count, 3)
+            self.assertEqual(runtime.cached(path, sha, 'primary', True, retry=retry), b'good')
+            path.write_bytes(b'evil')
+            with self.assertRaises(ValueError):
+                runtime.cached(path, sha, 'primary', False, retry=retry)
+            self.assertEqual(run.call_count, 3)
+            self.assertEqual(path.read_bytes(), b'evil')
+
+    def test_no_retry_on_wrong_primary_bytes(self):
+        def curl(args, **opts):
+            Path(args[args.index('--output') + 1]).write_bytes(b'evil')
+            return subprocess.CompletedProcess(args, 0)
+        path = self.path / runtime.SUMS
+        with patch.object(subprocess, 'run', side_effect=curl), self.assertRaisesRegex(ValueError, 'SHA-256'):
+            runtime.cached(path, runtime.digest(b'good'), 'primary', False, retry=lambda: self.fail('retried'))
+        self.assertFalse(path.exists())
+
+    def test_reject_wrong_api_release_filename_size_or_hash(self):
+        dep, _, asset, release = self.asset_fixture()
+        invalid = [dict(release, tag_name='other'), dict(release, draft=True),
+                   dict(release, assets=[asset, asset]), {}, []]
+        for change in ({'id': True}, {'name': 'other'}, {'size': 0}, {'size': 524289},
+                       {'state': 'new'}, {'digest': 'sha256:' + 'a' * 64}):
+            invalid.append(dict(release, assets=[dict(asset, **change)]))
+        for raw in [b'<html>', *(json.dumps(item).encode() for item in invalid)]:
+            with self.subTest(raw=raw), patch.object(runtime.engine_download, '_request', return_value=raw) as read:
+                with self.assertRaises(ValueError):
+                    runtime.public_asset(dep, runtime.SUMS, {})
+                read.assert_called_once()
+        for raw in [b'goo', b'evil']:
+            with patch.object(runtime.engine_download, '_request', side_effect=[json.dumps(release), raw]):
+                with self.assertRaises(ValueError):
+                    runtime.public_asset(dep, runtime.SUMS, {})
 
     def test_no_partial_restore_or_symlinks(self):
         with self.assertRaises(ValueError):

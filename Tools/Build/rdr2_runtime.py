@@ -2,6 +2,7 @@
 # Copyright (c) 2026 GeekerwanLab
 # Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 """Apply the two reviewed runtime deltas to a disposable, restored BCD tree."""
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -9,8 +10,9 @@ import re
 import subprocess
 
 if __package__:
-    from . import fetch_inputs
+    from . import engine_download, fetch_inputs
 else:
+    import engine_download
     import fetch_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -108,23 +110,51 @@ def verify_release(name, dep, data):
     return sums
 
 
-def cached(path, sha, url, offline):
+def cached(path, sha, url, offline, *, retry=None):
     if not offline and not path.exists() and not path.is_symlink():
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fetch_inputs._fetch(path, sha, url=url)
+        fetch_inputs._fetch(path, sha, url=url, small_asset_retry=retry)
     require(path.is_file() and not path.is_symlink(), path.name)
     data = path.read_bytes()
     require(digest(data) == sha, path.name)
     return data
 
 
+def public_asset(dep, filename, releases):
+    # Use the same public release through the assets API on transport failure.
+    # Never follow a metadata-supplied URL or pass account credentials to curl.
+    repo, pin = dep['repo'], dep['rdr2_runtime']
+    tag, sha = pin['tag'], pin['sha256'][filename]
+    require(repo in ('GeekerwanLab/' + name for name in BASE) and filename in ASSETS, filename)
+    base = f'https://api.github.com/repos/{repo}/releases/'
+    url = base + 'tags/' + tag
+    if url not in releases:
+        try:
+            info = json.loads(engine_download._request(url, {}))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ValueError('发行信息无法解析。 Invalid GitHub release metadata.') from None
+        require(isinstance(info, dict) and info.get('tag_name') == tag and info.get('draft') is False
+                and isinstance(info.get('assets'), list), repo)
+        releases[url] = info['assets']
+    matches = [a for a in releases[url] if isinstance(a, dict) and a.get('name') == filename]
+    require(len(matches) == 1, filename)
+    asset = matches[0]
+    require(type(asset.get('id')) is int and asset['id'] > 0 and asset.get('state') == 'uploaded'
+            and type(asset.get('size')) is int and 0 < asset['size'] <= 512 * 1024
+            and asset.get('digest') == 'sha256:' + sha, filename)
+    data = engine_download._request(base + 'assets/' + str(asset['id']), {}, (0, asset['size'] - 1))
+    require(len(data) == asset['size'] and digest(data) == sha, filename)
+    return data
+
+
 def resolve(cache, offline, pair):
-    result = {}
+    result, releases = {}, {}
     for name, dep in pair.items():
         pin = dep['rdr2_runtime']
         prefix = f"https://github.com/{dep['repo']}/releases/download/{pin['tag']}/"
         folder = cache / 'rdr2' / name / pin['sha256'][SUMS]
-        data = {asset: cached(folder / asset, pin['sha256'][asset], prefix + asset, offline) for asset in ASSETS}
+        data = {asset: cached(folder / asset, pin['sha256'][asset], prefix + asset, offline,
+                              retry=partial(public_asset, dep, asset, releases)) for asset in ASSETS}
         verify_release(name, dep, data)
         result[name] = data[DELTA]
     return result
