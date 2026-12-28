@@ -84,7 +84,7 @@ final class TuneFEXTests: XCTestCase {
         XCTAssertEqual(both.ordinary, ordinary)
         XCTAssertEqual(both.manual?.available, DeckTuneFEX.allCases.filter { $0 != .lea })
         XCTAssertEqual(both.count, ordinary.count + 5)
-        XCTAssertTrue(both.detail.contains("5 项 FEX"))
+        XCTAssertTrue(both.detail.contains(deckText("5 项 FEX", "Manual FEX tests: 5")))
         XCTAssertEqual(reads, 1)
         state.change(.select(try XCTUnwrap(ordinary.first)))
         XCTAssertNil(state.trialChoices(fex: context(64)).manual)
@@ -94,7 +94,7 @@ final class TuneFEXTests: XCTestCase {
         for _ in ordinary { state.change(.skip) }
         let manual = state.trialChoices(fex: context(64))
         XCTAssertEqual(manual.count, 6)
-        XCTAssertTrue(manual.detail.contains("6 项 FEX"))
+        XCTAssertTrue(manual.detail.contains(deckText("6 项 FEX", "manual selection: 6")))
         XCTAssertEqual(state.trialChoices(fex: context(32)).count, 0)
         XCTAssertEqual(state.trialChoices(fex: nil).count, 0)
         XCTAssertEqual(state.trialChoices(fex: context(64, keys: Set(DeckTuneFEX.allCases.map(\.key)))).count, 0)

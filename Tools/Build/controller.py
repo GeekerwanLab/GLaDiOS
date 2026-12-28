@@ -56,11 +56,12 @@ def integrate(read,files,replace,section):
         content
             .overlay {
                 if isFocused {
-                    let edge = editing ? DeckInk.green : Color(red:0.41,green:0.82,blue:1)
-                    RoundedRectangle(cornerRadius:max(0,cornerRadius + (row ? 0 : 3)),style:.continuous)
-                        .strokeBorder(edge,lineWidth:editing ? 3.25 : 2.75)
+                    let edge = editing ? DeckInk.shell : DeckInk.active
+                    let ring = RoundedRectangle(cornerRadius:max(0,cornerRadius + (row ? 0 : 3)),style:.continuous)
+                    ring.strokeBorder(edge,lineWidth:editing ? 3.25 : 2.75)
+                        .background(ring.strokeBorder(DeckInk.base,lineWidth:editing ? 4.75 : 4.25))
                         .padding(row ? 0 : -3)
-                        .shadow(color:edge.opacity(0.28),radius:5)
+                        .shadow(color:DeckInk.base.opacity(0.7),radius:2)
                         .background(DeckFocusReveal(key:id,animate:true))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)

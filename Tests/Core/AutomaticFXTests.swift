@@ -13,7 +13,7 @@ final class AutomaticFXTests: XCTestCase {
         XCTAssertEqual(session,[FX.key:"auto",FX.source:"ngx","env.OTHER":"1"])
         XCTAssertEqual(Policy.effective(initial,component:nil),initial)
         var draft = DeckFXDraft(session)
-        XCTAssertEqual(draft.friendly,"自动")
+        XCTAssertEqual(draft.friendly,DeckLanguage.isChinese ? "自动" : "Automatic")
         XCTAssertTrue(draft.enabled && draft.ngx)
         draft.mode = ""
         let text = try DeckFXFile.merged("env.OTHER = 1\n",expected:[:],draft:draft,resolution:"1158x756",screen:panel)

@@ -15,8 +15,36 @@ struct DeckFilePlan: Sendable, Identifiable {
         var tree: [String: DeckFileStamp]? = nil
     }
 
+    // Original journal spellings stay stable across upgrades and UI changes.
+    enum Operation: String, Sendable {
+        case saveDownload = "保存下载"
+        case delta = "应用差分补丁"
+        case delete = "删除"
+        case extract = "解压"
+        case rename = "重命名"
+        case folder = "新建文件夹"
+        case receive = "导入文件"
+        case move = "移动"
+        case copy = "复制"
+
+        var displayTitle: String {
+            switch self {
+            case .saveDownload: deckText(rawValue, "Save Download")
+            case .delta: deckText(rawValue, "Apply Delta Patch")
+            case .delete: deckText(rawValue, "Delete")
+            case .extract: deckText(rawValue, "Extract")
+            case .rename: deckText(rawValue, "Rename")
+            case .folder: deckText(rawValue, "New Folder")
+            case .receive: deckText(rawValue, "Import Files")
+            case .move: deckText(rawValue, "Move")
+            case .copy: deckText(rawValue, "Copy")
+            }
+        }
+    }
+
     struct Record: Codable, Sendable {
         let title: String
+        var displayTitle: String { Operation(rawValue: title)?.displayTitle ?? title }
         let created: Date
         let changes: [Change]
     }
@@ -144,7 +172,7 @@ struct DeckFilePlan: Sendable, Identifiable {
     }
 
     func commit(overwrite: Bool) throws {
-        guard count > 0 else { throw DeckFileError.message("没有可写入的文件。") }
+        guard count > 0 else { throw DeckFileError.message(deckText("没有可写入的文件。", "No writable files.")) }
         guard overwrite || conflicts.isEmpty else { throw DeckFileError.duplicate }
         let data = try JSONEncoder().encode(record)
         guard data.count <= Self.maxRecord else { throw DeckFileError.limit }

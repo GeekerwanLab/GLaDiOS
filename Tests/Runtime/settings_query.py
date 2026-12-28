@@ -28,14 +28,18 @@ header = header.replace(span(header, ".font(BCDStyle.body(layout", ".fixedSize("
 header = header.replace(span(header, "BCDSettingsGroup {", "            if let resetResult"), 'Text("Reset")\n')
 header = header.replace(span(header, "            if let resetResult", "\n"), "")
 search = span(page, "    // MARK: Search", "    // MARK: A line")
-field = span(search, "TextField(", "\n")
 search = search[:search.index("        .bcdArcadeGlass")] + "    }\n"
 search = search.replace(".textInputAutocapitalization(.never)", "")
 search = search.replace("BCDStyle.textSoft", "Color.gray").replace("BCDStyle.body(16)", ".body").replace("BCDStyle.label(13)", ".caption")
+field = span(search, "TextField(", "\n")
 search = search.replace(field, field + "\n                .onAppear { model.mounts += 1 }")
 source = page[:page.index("import SwiftUI")] + Template("""
 import SwiftUI
 import AppKit
+
+extension EnvironmentValues {
+    @Entry var deckFullOptionNotes = true
+}
 
 @MainActor final class Model: ObservableObject {
     $request
@@ -49,6 +53,7 @@ import AppKit
 struct Search: View {
     @EnvironmentObject private var model: Model
     private var backend: Model { model }
+    @State private var technicalNotes = false
     $state
     $focus
     $search
@@ -187,7 +192,7 @@ $header        }
     focus=span(page, "@FocusState private var typing:", "    /// A line of the list"),
     header=header,
     search=search,
-    binding=field.split(", text: ", 1)[1].removesuffix(")"),
+    binding=field.split(", text: ", 1)[1].split(", prompt: ", 1)[0],
     clear=span(search, "Button {", "} label:").removeprefix("Button {"),
     events=span(page, "        .onAppear {\n            backend.refresh()", "\n    }"),
 )
@@ -196,5 +201,5 @@ with tempfile.TemporaryDirectory() as tmp:
     swift, binary = Path(tmp) / "Query.swift", Path(tmp) / "check"
     swift.write_text(source)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-j1",
-                    "-num-threads", "1", "-whole-module-optimization", swift, "-o", binary], check=True)
+                    "-num-threads", "1", "-whole-module-optimization", swift, Path(__file__).resolve().parents[2] / "Core/DeckLanguage.swift", "-o", binary], check=True)
     sys.exit(subprocess.run([binary], timeout=30).returncode)

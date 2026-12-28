@@ -2,6 +2,7 @@
 static NSString *const mainPath = @"Baldur's Gate 3.app/Contents/MacOS/Baldur's Gate 3";
 static NSString *const gameFolder = @"Baldurs Gate 3";
 static NSString *const title = @"博德之门 3";
+static NSString *const englishTitle = @"Baldur's Gate 3";
 static const char *profile = "baldurs-gate-3";
 
 // USB file copying does not carry framework symlinks reliably. Reconstruct

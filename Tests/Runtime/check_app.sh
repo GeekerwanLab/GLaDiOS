@@ -32,10 +32,11 @@ run() {
 }
 
 if [[ $group != views ]]; then
-    for name in settings_save session_feel menu_save game_config_draft game_profile_read \
+    for name in settings_save session_feel menu_save game_profile_read \
                 game_program_choice dock_profile steam_entry_size library_batch transfer_resume; do
         run "$name.py" "$native"
     done
+    run game_config_draft.py "$native" "$tests/../../Core/DeckLanguage.swift"
     run library_sources.sh
     run memory_pressure.sh "$native"
 fi

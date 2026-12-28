@@ -102,6 +102,17 @@ def integrate(read, files, replace):
     replace(wizard, r'GLaDiOS 会在 Windows 游戏运行时实时转译 x86 代码，iOS 要求启用 JIT 才能转译。请选择此 \(device) 启用 JIT 的方式。',
             r'运行 Windows 游戏和使用内置 Mac 运行环境的游戏需要 JIT。请选择此 \(device) 开启 JIT 的方式。')
 
+    # The welcome checklist still needs room for the language menu and
+    # the two fixed actions on a 375-point phone.
+    for original, short in (
+        ('下面将介绍各项设置。每一步都可以跳过，稍后可随时回来设置。', '每一步都可以跳过，稍后可在「设置」中继续。'),
+        ('选择此设备启用 JIT 的方式', '选择开启 JIT 的方式'),
+        ('获取 GLaDiOS Dock 所需的 Steam 客户端文件', '为 GLaDiOS Dock 获取 Steam 文件'),
+        ('为 .NET 游戏添加 Wine Mono', '为 .NET 游戏安装 Wine Mono'),
+        ('获取大多数游戏所需的微软 Visual C++ 运行库', '获取微软 Visual C++ 运行库'),
+    ):
+        replace(wizard, '"' + original + '"', '"' + short + '"')
+
     # Settings, Quick Access and the recovery sheet opened from Play use a
     # different page. Keep its action, focus identifiers and dismissal intact.
     replace("BCDSectionKit", '        let title: String\n        var subtitle: String? = nil\n        var showsTitle = true',
@@ -132,6 +143,9 @@ def integrate(read, files, replace):
     # confusing its private symbols with a copy of the former app logo.
     replace("BCDComponents", "private struct BCDLogoImage<", "private struct DeckGameArtworkImage<")
     replace("BCDComponents", "BCDLogoImage(urls:", "DeckGameArtworkImage(urls:")
+    # Preserve the mixed-case wordmark in account and developer headings.
+    replace("BCDComponents", "Text(text.uppercased())",
+            'Text(text.contains("GLaDiOS") ? text : text.uppercased())')
     replace("ContentView", '.navigationTitle("BCD")', '.navigationTitle("GLaDiOS")')
     replace("BCDInputActions", 'add("BCD", ["menu", "keyboard", "keybar"])',
             'add("GLaDiOS", ["menu", "keyboard", "keybar"])')
@@ -146,7 +160,6 @@ def integrate(read, files, replace):
         }
         return scrub(key)
     }''')
-    replace("BCDThemeCore", 'id: "bcd-violet", name: "BCD Violet"', 'id: "bcd-violet", name: "经典紫"')
     # New wallpaper exports use the product name. Existing profiles still
     # read their saved paths and old bitmaps are not renamed or deleted.
     for unit in ("BCDGameSetup/BCDGamePageLiveSetup", "BCDGameSetupPage"):
@@ -203,7 +216,11 @@ JIT_MESSAGES = {
 }
 
 
-def bundle_names(info):
+def configure_host(info):
+    """Apply the same scene settings to the Xcode target and the packaged template."""
+    # A continuously resizable iPad scene rejects BCDOrientation's request
+    # for a specific landscape side during play (UISceneError 101).
+    info['UIRequiresFullScreen~ipad'] = True
     info['CFBundleDisplayName'] = info['CFBundleName'] = 'GLaDiOS'
     for entry in info.get('CFBundleURLTypes', []):
         if entry.get('CFBundleURLName') == 'iDeck JIT return':
@@ -221,7 +238,7 @@ def prepare_targets(folder):
         path = folder / name / 'Info.plist'
         info = read(path)
         if name == 'Madeira':
-            bundle_names(info)
+            configure_host(info)
             for key in info:
                 if key.endswith('UsageDescription'):
                     info[key] = brand(info[key])
@@ -236,6 +253,23 @@ def prepare_targets(folder):
             raise ValueError('Review JIT helper wording: ' + old)
         source = source.replace('"' + old + '"', '"' + new + '"')
     helper.write_text('// Modified for GLaDiOS: localized user-facing responses.\n' + source)
+    # Responses are sent by a separate extension. Keep the existing payload
+    # and translate only the helper's own fixed strings at the receiving end.
+    host = folder / 'Madeira/JITBuiltInHost.swift'
+    text = host.read_text()
+    boundary = '        end(.success(response))'
+    if text.count(boundary) != 1:
+        raise ValueError('Review JIT helper response decoding')
+    labels = json.dumps({zh: brand(en, False) for en, zh in JIT_MESSAGES.items()}, ensure_ascii=False, indent=12)
+    localized = """        if !DeckLanguage.isChinese {
+            let labels: [String:String] = [""" + labels[1:-1] + """        ]
+            if let message = labels[response.message] {
+                end(.success(.init(success: response.success, message: message, txmPresent: response.txmPresent)))
+                return
+            }
+        }
+"""
+    host.write_text(text.replace(boundary, localized + boundary))
     update_theme(folder / 'Madeira')
     report = folder / 'Madeira/MemoryHostTest.m'
     previous = report.read_text()
@@ -346,6 +380,7 @@ def convert(app):
             'BCD Settings':'GLaDiOS 设置','BCD Log':'GLaDiOS 日志','BCD logs':'GLaDiOS 日志',
             'BCD Memory':'GLaDiOS 内存助手','About BCD':'关于 GLaDiOS','ABOUT BCD':'关于 GLaDiOS',
             'BCD Updates':'上游更新','BCD Update':'上游更新','BCD version':'GLaDiOS 版本'}
+    extras.update({brand(k,False):v for k,v in extras.items()})
     for key,label in list(table['exact'].items()):
         if OLD.search(key) or 'iDeck' in key:table['exact'].setdefault(brand(key,False),label)
     table['exact'].update(extras)
@@ -364,7 +399,7 @@ def convert(app):
         write(file,values)
     file=app/'Info.plist'
     info=read(file)
-    bundle_names(info)
+    configure_host(info)
     for k,v in list(info.items()):
         if k.endswith('UsageDescription') and isinstance(v,str):info[k]=display(v,'privacy')
     write(file,info)

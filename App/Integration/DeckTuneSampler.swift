@@ -49,11 +49,13 @@ import SwiftUI
     var feedback: BCDMenuRow? {
         guard let run, !run.applied.isEmpty, LibraryModel.shared.current == game else { return nil }
         let rejected = run.rejectedByPlayer == true
-        let setting = run.fex?.title ?? run.trial?.title ?? "已验证组合"
-        return BCDMenuRow(id: "mm.tune.reject", title: "标记本次性能调整有问题",
+        let setting = run.fex?.title ?? run.trial?.title ?? deckText("已验证组合", "Verified settings")
+        return BCDMenuRow(id: "mm.tune.reject", title: deckText("标记本次性能调整有问题", "Report a problem with this change"),
                           detail: setting + (rejected
-                            ? " · 退出后撤回，暂停新试验。本局保持不变。"
-                            : " · 遇到画面、声音或操控异常时开启，即使帧率提高也不保留。"),
+                            ? deckText(" · 退出后撤回，暂停新试验。本局保持不变。",
+                                    " · Revert on exit and pause new tests. This session won’t change.")
+                            : deckText(" · 遇到画面、声音或操控异常时开启，即使帧率提高也不保留。",
+                                    " · Turn on if graphics, sound or controls are affected, even if FPS improves.")),
                           symbol: "exclamationmark.triangle", kind: .toggle(rejected), enabled: true)
     }
 
@@ -67,15 +69,17 @@ import SwiftUI
     var row: BCDMenuRow? {
         guard let run, run.source == .scene, !run.repair, run.blocked == nil,
               LibraryModel.shared.current == game else { return nil }
-        let name = run.fex?.title ?? run.trial?.title ?? (run.kept.isEmpty ? "原配置" : "已验证组合")
+        let name = run.fex?.title ?? run.trial?.title ?? (run.kept.isEmpty ? deckText("原配置", "Original settings") : deckText("已验证组合", "Verified settings"))
         let detail: String
         if let result, !result.interrupted {
-            detail = "\(name) · \(result.rates)。再次采样将替换本次结果。"
+            detail = deckText("\(name) · \(result.rates)。再次采样将替换本次结果。",
+                    "\(name) · \(result.rates). A new sample will replace this result.")
         } else {
-            detail = "\(name) · 返回游戏 3 秒后开始，采集 45 秒。请沿同一路线游玩，打开菜单会中断采样。"
+            detail = deckText("\(name) · 返回游戏 3 秒后开始，采集 45 秒。请沿同一路线游玩，打开菜单会中断采样。",
+                    "\(name) · Recording starts 3 seconds after you resume and lasts 45 seconds. Follow the same route. Opening the menu interrupts sampling.")
         }
-        return BCDMenuRow(id: "mm.tune.scene", title: result == nil ? "开始场景采样" : "重新采样",
-                          detail: BCDPauseLive.paused ? "请先恢复游戏。" : detail,
+        return BCDMenuRow(id: "mm.tune.scene", title: result == nil ? deckText("开始场景采样", "Start Scene Sample") : deckText("重新采样", "Sample Again"),
+                          detail: BCDPauseLive.paused ? deckText("请先恢复游戏。", "Resume the game first.") : detail,
                           symbol: "waveform.path.ecg", kind: .action(), enabled: !BCDPauseLive.paused)
     }
 
@@ -89,7 +93,7 @@ import SwiftUI
         made = bcd_frame_made_reader_start()
         top = 0
         count = 0
-        banner = "3 秒后开始场景采样"
+        banner = deckText("3 秒后开始场景采样", "Sampling starts in 3 seconds")
         observer = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification,
                                                            object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.interrupt() }
@@ -126,7 +130,7 @@ import SwiftUI
               UIApplication.shared.applicationState == .active, !LibraryModel.shared.menu,
               !BCDPauseLive.paused, t - start < 90 else { interrupt(); return }
         if t < start {
-            banner = "\(Int(ceil(start - t))) 秒后开始场景采样"
+            banner = deckText("\(Int(ceil(start - t))) 秒后开始场景采样", "Sampling starts in \(Int(ceil(start - t))) s")
             return
         }
         if cpu == nil {
@@ -156,7 +160,7 @@ import SwiftUI
         }
         guard let window, !window.interrupted else { interrupt(); return }
         guard window.end != nil else {
-            banner = "场景采样 · \(Int(window.seconds)) / 45 秒"
+            banner = deckText("场景采样 · \(Int(window.seconds)) / 45 秒", "Scene sample · \(Int(window.seconds)) / 45 s")
             return
         }
         var sample = window.sample()
@@ -167,7 +171,7 @@ import SwiftUI
         }
         result = sample
         stop()
-        banner = "采样完成 · " + sample.rates
+        banner = deckText("采样完成 · ", "Sample complete · ") + sample.rates
         let id = run?.id
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             if self?.run?.id == id, self?.timer == nil { self?.banner = nil }

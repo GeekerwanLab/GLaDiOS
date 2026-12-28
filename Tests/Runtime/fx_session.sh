@@ -27,6 +27,6 @@ cd "$root"
     sed -n '/^    static func session(_ original: LibraryEntry, option:/,/^    }/p' "$app/BCDPresentFXLive.swift"
     echo '}'
 } >"$tmp/Launch.swift"
-xcrun swiftc -parse-as-library Core/Deck{MetalFXPlan,AutomaticFX,FXProfile,FrameMode}.swift \
+xcrun swiftc Core/DeckLanguage.swift -parse-as-library Core/Deck{MetalFXPlan,AutomaticFX,FXProfile,FrameMode}.swift \
     "$app/BCDGraphicsScan.swift" "$tmp/Launch.swift" Tests/Runtime/FXSession.swift -o "$tmp/check"
 "$tmp/check" "$tmp"

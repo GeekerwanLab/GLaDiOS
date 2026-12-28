@@ -43,6 +43,13 @@ struct Session:View {
 }
 @main @MainActor enum Appear {
     static func main() throws {
+        // Manual language selection must also apply to byte counts, including empty files.
+        for size: Int64 in [0, 1, 2, 999] {
+            let zh = DeckFileModel.size(size, in: .chinese)
+            let en = DeckFileModel.size(size, in: .english)
+            precondition(zh.filter { !$0.isWhitespace } == "\(size)字节")
+            precondition(en.filter { !$0.isWhitespace } == "\(size)" + (size == 1 ? "byte" : "bytes"))
+        }
         _=NSApplication.shared.setActivationPolicy(.prohibited)
         let fm=FileManager.default
         let base=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true).appendingPathComponent(UUID().uuidString)
@@ -79,7 +86,7 @@ struct Session:View {
         model.filter.query="fresh"
         log("selected")
         let finish=DispatchSemaphore(value:0)
-        model.stage("complete") { b,p in
+        model.stage(.receive) { b,p in
             try b.file(p.child("fresh.dat"),size:1) { try $0.write(contentsOf:Data([7])) }
             guard finish.wait(timeout:.now()+25) == .success else { throw DeckFileError.busy }
         }

@@ -3,7 +3,8 @@
 // Only format the value when the corresponding row defines its meaning.
 enum DeckFactText {
     static func title(_ key: String) -> String {
-        switch key {
+        guard DeckLanguage.isChinese else { return key }
+        return switch key {
         case "Last played": "上次游玩"
         case "Play time": "游玩时长"
         case "Size": "占用空间"
@@ -19,6 +20,7 @@ enum DeckFactText {
     }
 
     static func value(_ text: String, for key: String) -> String {
+        guard DeckLanguage.isChinese else { return text }
         switch key {
         case "Program":
             for bits in ["32", "64"] {

@@ -16,7 +16,7 @@ enum DeckFontBridge {
         guard wineserver_is_running() == 0, wine_process_is_running() == 0 else { throw DeckFileError.busy }
         guard let resource = Bundle.main.url(forResource: "NotoSansCJKsc-Regular", withExtension: "otf",
                                               subdirectory: "fonts-ea") else {
-            throw DeckFileError.message("缺少内置中文字体。请安装完整版 GLaDiOS。")
+            throw DeckFileError.message(deckText("缺少内置中文字体。请安装完整版 GLaDiOS。", "The built-in Chinese font is missing. Install the full version of GLaDiOS."))
         }
         let prefix = BCDGameSetup.prefix
         let fm = FileManager.default
@@ -27,7 +27,7 @@ enum DeckFontBridge {
         }
         try DeckWineFonts.prepare(prefix: prefix, resource: resource)
         #else
-        throw DeckFileError.message("界面预览没有 Windows 环境。")
+        throw DeckFileError.message(deckText("界面预览没有 Windows 环境。", "The UI preview doesn’t include a Windows environment."))
         #endif
     }
 
@@ -38,9 +38,10 @@ enum DeckFontBridge {
             let granted = url.startAccessingSecurityScopedResource()
             defer { if granted { url.stopAccessingSecurityScopedResource() } }
             let face = try DeckWineFonts.add(prefix: BCDGameSetup.prefix, from: url)
-            return "已安装 \(face.name)。" + (face.chinese ? "常用中文字形检查通过。" : "缺少部分中文字形，已保留内置中文回退。")
+            return deckText("已安装 \(face.name)。", "Installed \(face.name). ") + (face.chinese ? deckText("常用中文字形检查通过。", "Common Chinese glyphs are available.") : deckText("缺少部分中文字形，已保留内置中文回退。", "Some Chinese glyphs are missing. The built-in font will remain available as a fallback."))
         }
         #endif
-        return "已检查中文菜单常用字形，修复 Windows 字体登记和回退列表。下次启动 Windows 程序时生效。"
+        return deckText("已检查中文菜单常用字形，修复 Windows 字体登记和回退列表。下次启动 Windows 程序时生效。",
+                "Checked common Chinese menu glyphs and repaired Windows font registration and fallback settings. Changes take effect the next time you start a Windows app.")
     }
 }

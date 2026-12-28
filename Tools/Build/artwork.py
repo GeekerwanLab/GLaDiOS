@@ -6,7 +6,11 @@ def adapt(read,files,replace,section):
     var kind: BCDGameArt.Kind = .cover
     var showTitle = true
     var body: some View {
-        DeckSleeve(title:showTitle ? game.title : "",portrait:kind == .cover,desktop:game.isWindowsDesktop && showTitle)
+        if kind == .hero && !showTitle {
+            DeckHeroPlaceholder()
+        } else {
+            DeckSleeve(title:showTitle ? game.title : "",portrait:kind == .cover,desktop:game.isWindowsDesktop && showTitle)
+        }
     }
 }
 
@@ -47,7 +51,7 @@ def adapt(read,files,replace,section):
                     Image(uiImage: image).resizable().scaledToFill()
                         .overlay(Color.black.opacity(0.55))
                     Image(uiImage: image).resizable().scaledToFit()
-                }''','''                Color(red:0.11,green:0.15,blue:0.20)
+                }''','''                DeckInk.top
                     .overlay {
                         if let backing {
                             Image(uiImage:backing).resizable().interpolation(.high).opacity(0.52)

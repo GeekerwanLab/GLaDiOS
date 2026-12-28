@@ -8,6 +8,9 @@ import ImageIO
 struct Trace: Decodable {
     var viewport: [Int]
     var done: Bool
+    struct Step: Decodable { var language: String? }
+    var steps: [Step]?
+    var english: Bool { steps?.last?.language == "en" }
 
     // The preview requests portrait or landscapeRight. simctl may return the
     // other pixel layout, even for two captures from the same simulator.
@@ -47,7 +50,8 @@ let files=try FileManager.default.contentsOfDirectory(at:root,includingPropertie
     .filter { $0.pathExtension=="png" }
     .sorted { $0.lastPathComponent<$1.lastPathComponent }
 var results=[String:[String]]()
-let contrastChecks=["options-paper":["尚未检"],"options-confirm-paper":["卸载","黑神话"]]
+let chineseChecks = ["options-paper": ["尚未检"], "options-confirm-paper": ["卸载", "黑神话"]]
+let englishChecks = ["options-paper": ["Not checked"], "options-confirm-paper": ["Uninstall", "Black Myth"]]
 var failedContrast=false
 for file in files {
     try autoreleasepool {
@@ -59,17 +63,50 @@ for file in files {
               let image=CGImageSourceCreateImageAtIndex(source,0,nil) else {return}
         let orientation=trace.orientation(for:image)
         let request=VNRecognizeTextRequest()
-        request.recognitionLanguages=["zh-Hans","en-US"]
+        request.recognitionLanguages = trace.english ? ["en-US", "zh-Hans"] : ["zh-Hans", "en-US"]
         request.usesLanguageCorrection=false
         request.recognitionLevel = .accurate
         try VNImageRequestHandler(cgImage:image,orientation:orientation).perform([request])
-        results[key]=request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
-        if let words=contrastChecks[key] {
-            let row=request.results?.first { observation in
-                guard let text=observation.topCandidates(1).first?.string else {return false}
+        var observations = request.results ?? []
+        // The accurate recognizer sometimes misses a centered status message
+        // beneath an icon. Use both passes for English and preserve line order.
+        if trace.english {
+            let supplemental = VNRecognizeTextRequest()
+            supplemental.recognitionLanguages = ["en-US"]
+            supplemental.usesLanguageCorrection = false
+            supplemental.recognitionLevel = .fast
+            try VNImageRequestHandler(cgImage: image, orientation: orientation).perform([supplemental])
+            observations += supplemental.results ?? []
+        }
+        results[key] = observations.compactMap { $0.topCandidates(1).first?.string }
+        if let words = (trace.english ? englishChecks : chineseChecks)[key] {
+            func matches(_ observation: VNRecognizedTextObservation) -> Bool {
+                guard let text=observation.topCandidates(1).first?.string else { return false }
                 return words.allSatisfy { text.contains($0) }
             }
-            let ratio=row.map { sampledContrast($0.boundingBox,in:image,orientation:orientation) } ?? 0
+            var sample = image
+            var row = observations.first(where: matches)
+            // Vision can merge the small Chinese status with the chevron or
+            // misread its first glyph on a tall phone. Read the value column
+            // at native resolution and sample the same pixels Vision saw.
+            if row == nil, !trace.english, key == "options-paper", orientation == .up {
+                let left = image.width / 2
+                let bounds = CGRect(x: left, y: 0, width: image.width - left, height: image.height)
+                if let column = image.cropping(to: bounds) {
+                    let detail = VNRecognizeTextRequest()
+                    detail.recognitionLanguages = ["zh-Hans"]
+                    detail.usesLanguageCorrection = false
+                    detail.recognitionLevel = .accurate
+                    try VNImageRequestHandler(cgImage: column, orientation: .up).perform([detail])
+                    if let match = detail.results?.first(where: matches),
+                       let text = match.topCandidates(1).first?.string {
+                        results[key]?.append(text)
+                        sample = column
+                        row = match
+                    }
+                }
+            }
+            let ratio=row.map { sampledContrast($0.boundingBox,in:sample,orientation:orientation) } ?? 0
             print(key,"sampled contrast",String(format:"%.2f",ratio))
             if ratio<4.5 { failedContrast=true }
         }

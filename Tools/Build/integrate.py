@@ -309,7 +309,7 @@ replace("BCDSettingsAbout",'            .accessibilityElement(children: .combine
             BCDSettingsGroup {''')
 replace("BCDSettingsAbout",'                BCDEyebrow(text: "Credits").padding(.leading, 4)', '''                BCDEyebrow(text: "项目与许可").padding(.leading, 4)
                 Text(verbatim:"GLaDiOS 由 GeekerwanLab 独立维护，基于下列开源项目开发。")
-                    .font(.subheadline).foregroundStyle(DeckInk.muted)''')
+                    .font(.subheadline).foregroundStyle(BCDStyle.textSoft)''')
 # BCDAboutCreditsLive already presents LICENSE-BCD.md 4(b) verbatim, with
 # its upstream link. Only the context label needs to be distinct from GLaDiOS.
 assert 'Includes work from BCD by thebcd69 (https://github.com/thebcd69/bcd-games)' in read("Library")
@@ -342,6 +342,17 @@ section("BCDSettings","    private var portraitList: some View {","    // MARK: 
         """    private var portraitList: some View { DeckSettingsDirectory(compact:true) }
 
 """)
+# A landscape phone's 228-point sidebar cannot fit the language control
+# and a readable directory at accessibility sizes. Reuse the drill-down
+# navigation, including its controller return path, for those sizes.
+replace("BCDSettings", "    private var mode: BCDSettingsNavigator.Mode { layout == .phonePortrait ? .stacked : .split }",
+        r'''    @Environment(\.dynamicTypeSize) private var settingsType
+    private var mode: BCDSettingsNavigator.Mode {
+        let singleColumn = layout == .phonePortrait || (layout == .phoneLandscape && settingsType.isAccessibilitySize)
+        return singleColumn ? .stacked : .split
+    }''')
+replace("BCDSettings", "if layout == .phonePortrait { stacked } else { split }",
+        "if mode == .stacked { stacked } else { split }")
 replace("BCDSettings",'Text("Settings").font(BCDStyle.title(BCDInterfaceDesign.isEdition ? (layout == .pad ? 41 : 27) : (layout == .pad ? 30 : 22)))',
         'DeckMark().frame(width:30,height:30).offset(y:2)\n                Text("设置").font(.system(size:layout == .pad ? 27 : 22,weight:.bold))')
 replace("BCDSettings",'Text("Settings").font(BCDStyle.title(BCDInterfaceDesign.isEdition ? 42 : 30))','Text("设置").font(.title.bold())')
@@ -349,15 +360,14 @@ replace("BCDSettings",'Text(section.title).font(BCDStyle.title(layout == .pad ? 
         'Text(verbatim:section.deckLabel.0).font(.system(size:layout == .pad ? 28 : 23,weight:.bold))')
 replace("BCDSettings",'Text(section.summary).font(BCDStyle.body(layout == .pad ? 16 : 14))',
         'Text(verbatim:section.deckLabel.1).font(.subheadline)')
-replace("BCDSettings","            BCDBackdrop()\n            VStack(spacing: 0) {\n                if layout == .phonePortrait { stacked } else { split }",
-        "            DeckInk.backdrop.ignoresSafeArea()\n            VStack(spacing: 0) {\n                if layout == .phonePortrait { stacked } else { split }")
 replace("BCDSettings","        .bcdEdgeBack(when: { model.canGoBackFromEdge }, perform: model.backFromEdge)",
         """        .statusBarHidden(true)
         .bcdEdgeBack(when: { model.canGoBackFromEdge }, perform: model.backFromEdge)
         .accessibilityAction(.escape) { model.back() }""")
 replace("BCDSettings","                BCDSettingsDetail(section: model.selected)\n            }\n        }\n    }\n\n    private var sidebar:",
         '''                if model.visibleSections.isEmpty {
-                    DeckBlank(title:"未找到相关页面",note:"可尝试其他关键词，或在高级设置中搜索运行环境选项。",symbol:"magnifyingglass")
+                    DeckBlank(title:"未找到相关页面",note:"可尝试其他关键词，或在高级设置中搜索运行环境选项。",symbol:"magnifyingglass",
+                              symbolInk:BCDStyle.lavender, secondaryInk:BCDStyle.textSoft)
                         .frame(maxWidth:.infinity,maxHeight:.infinity)
                 } else {
                     BCDSettingsDetail(section:model.selected)
@@ -722,7 +732,7 @@ replace('BCDJIT','''            BCDSectionKit.SwitchRow(title: "Use the JIT shor
 replace("SwiftSteam/Content/SteamLANPeer", 'static let deviceName = "BCD"', 'static let deviceName = "GLaDiOS"')
 
 from native_zh import localize
-localize(read,files)
+pairs=localize(read,files)
 from artwork import adapt
 adapt(read,files,replace,section)
 # Explain the selected transport only after the existing localization overlay.
@@ -758,7 +768,7 @@ replace("BCDGamePage",r'''line += ", \(BCDFormat.bytes(free)) free"''',r'''line 
 replace("BCDGameDLC",r'''let more = size(offer.bytes).map { " (\($0) in all)" }''',r'''let more = size(offer.bytes).map { "（共 \($0)）" }''')
 
 from options import integrate as settings_copy
-settings_copy(read,files,replace,section)
+settings_copy(read,files,replace,section,pairs)
 # Native controls also run in the offline preview with no runtime translation hooks.
 for unit in ("BCDSettings","BCDSettingsAppearance","BCDSettingsFeedback","BCDComponents"):
     s=read(unit)
@@ -836,6 +846,17 @@ replace("TouchControlPresets",r'''        while named("Custom Layout \(n)") != n
         return "自定义布局 \(n)"''')
 replace("BCDRecommendedCatalog",'''        guard isStandard, let first = title.first else { return title }
         return first.uppercased() + title.dropFirst()''','''        isStandard ? "没有专属推荐配置的游戏" : title''')
+replace("BCDRecommendedCatalog", 'if rule.isStandard { parts = ["Every other game"] }',
+        'if rule.isStandard { parts = [deckText("其他游戏", "Every other game")] }')
+replace("BCDRecommendedCatalog", r'''static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }''',
+        r'''static func count(_ n: Int, _ noun: String) -> String {
+        if noun == "line" {
+            return n == 1 ? deckText("1 条配置", "1 line") : deckText("\(n) 条配置", "\(n) lines")
+        }
+        return "\(n) \(noun)\(n == 1 ? "" : "s")"
+    }''')
+replace("BCDRecommendedCatalogView", 'BCDRecommendedWords.count(rule.notes.count, "note") + " for this rule"',
+        r'''deckText("此规则有 \(rule.notes.count) 条说明", BCDRecommendedWords.count(rule.notes.count, "note") + " for this rule")''')
 replace("BCDPrefixTools","""struct BCDPrefixCopyItem: Identifiable, Equatable {
     var id: String
     var made: Date?
@@ -855,7 +876,8 @@ replace("BCDPrefixTools",r'"要还原副本「\(item.id)」吗？"',r'"要还原
 punit="BCDGameSetup/BCDPrefixToolsLive"
 replace(punit,r'''    private nonisolated static func plural(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }''',
         r'''    private nonisolated static func plural(_ n: Int, _ word: String) -> String {
-        word == "file" ? "\(n) 个文件" : "\(n) 个存档文件夹"
+        deckText(word == "file" ? "\(n) 个文件" : "\(n) 个存档文件夹",
+                 "\(n) \(word)\(n == 1 ? "" : "s")")
     }''')
 replace(punit,r'''"Windows user\(info.users.count == 1 ? "" : "s") \(info.users.isEmpty ? "none" : info.users.joined(separator: ", "))."''',
         r'''"Windows 用户为 \(info.users.isEmpty ? "无" : info.users.joined(separator: "、"))。"''')
@@ -865,7 +887,7 @@ replace(punit,r'''"Windows user\(info.users.count == 1 ? "" : "s") \(info.users.
 replace("BCDThemeCore", "    var name: String\n", '''    var name: String
     var displayName: String {
         switch id {
-        case "bcd-arcade": return name == "Arcade Ink" ? "街机墨色" : "街机纸白"
+        case "bcd-arcade": return name == Self.editionDark.name ? "深蓝橙眼" : "瓷白橙眼"
         case "bcd-violet": return "经典紫"
         case "ocean": return "海蓝"
         case "forest": return "森林"
@@ -1043,4 +1065,9 @@ branding.integrate(read, files, replace)
 game_files.integrate_config_edits(read, replace)
 import auto_tune
 auto_tune.integrate(replace, section, read)
+import palette
+palette.integrate(read, files, replace, section)
+import bilingual
+bilingual.integrate(read, files, replace, section)
 emit()
+bilingual.apply(out, pairs)

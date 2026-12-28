@@ -35,8 +35,9 @@ import Combine
     var writable: Bool { root != nil && !busy && history?.interrupted != true && pending == nil && problem == nil }
     var windows: String { root?.windowsPath(path) ?? "" }
 
-    static func size(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    static func size(_ bytes: Int64, in language: DeckLanguage = .current) -> String {
+        ByteCountFormatStyle(style: .file, allowedUnits: bytes < 1_000 ? .bytes : .all,
+                             spellsOutZero: false, locale: language.locale).format(bytes)
     }
 
     private enum WorkKind { case operation, listing, writeRefresh }
@@ -67,7 +68,7 @@ import Combine
                 self.completion = nil
                 if self.root == nil || kind == .writeRefresh {
                     self.problem = DeckFileError.text(error)
-                } else if error is CancellationError { self.feedback = "已取消" }
+                } else if error is CancellationError { self.feedback = deckText("已取消", "Canceled") }
                 else { self.notice = DeckFileError.text(error) }
                 if error as? DeckFileError == .recovery { self.load(self.path) }
             }
@@ -92,7 +93,7 @@ import Combine
             return
         }
         // Once a write succeeds, finish publishing its listing and receipt together.
-        work("正在读取文件", kind: afterCommit ? .writeRefresh : .listing, {
+        work(deckText("正在读取文件", "Reading files…"), kind: afterCommit ? .writeRefresh : .listing, {
             let listing = try location.list(to)
             try Task.checkCancellation()
             let receipt = Result { try DeckFilePlan.latest(location) }
@@ -123,12 +124,12 @@ import Combine
 
     func hash(_ item: DeckFileItem) {
         guard let root else { return }
-        work("正在计算 SHA-256", { try root.sha256(item) }) { [self] hash in
+        work(deckText("正在计算 SHA-256", "Calculating SHA-256…"), { try root.sha256(item) }) { [self] hash in
             notice = "\(item.name)\nSHA-256\n\(hash)"
         }
     }
 
-    func stage(_ title: String, onSuccess: (() -> Void)? = nil,
+    func stage(_ kind: DeckFilePlan.Operation, onSuccess: (() -> Void)? = nil,
                operation: @escaping @Sendable (DeckFileBatch, DeckFilePath) throws -> Void) {
         do {
             guard pending == nil else { throw DeckFileError.busy }
@@ -140,11 +141,11 @@ import Combine
             let update: DeckFileBatch.Progress = { [weak self] amount in
                 Task { @MainActor in
                     guard let self, self.stageID == id else { return }
-                    self.progress = title + " · " + Self.size(amount)
+                    self.progress = kind.displayTitle + " · " + Self.size(amount)
                 }
             }
-            work(title, {
-                let batch = try DeckFileBatch(root, title: title, progress: update)
+            work(kind.displayTitle, {
+                let batch = try DeckFileBatch(root, title: kind.rawValue, progress: update)
                 try operation(batch, folder)
                 return try batch.finish()
             }) { [self] plan in
@@ -158,7 +159,7 @@ import Combine
 
     func receive(_ files: [DeckPickedFile], shared: Bool = false) {
         guard !files.isEmpty else { return }
-        stage("导入文件", onSuccess: {
+        stage(.receive, onSuccess: {
             if shared { DeckFileInbox.shared.remove(files) }
         }) { batch, to in
             for file in files {
@@ -170,7 +171,7 @@ import Combine
 
     func paste(name: String) {
         guard let clip = clipboard else { return }
-        stage(clip.moving ? "移动" : "复制", onSuccess: { [weak self] in self?.clipboard = nil }) { batch, to in
+        stage(clip.moving ? .move : .copy, onSuccess: { [weak self] in self?.clipboard = nil }) { batch, to in
             let target = try to.child(name)
             if clip.moving { try batch.relocate(clip.item, to: target) }
             else { try batch.copy(clip.item, to: target) }
@@ -181,14 +182,14 @@ import Combine
         do {
             guard try available().matches(plan.root) else { throw DeckFileError.changed }
             pending = nil
-            work("正在写入，可在完成后撤销", {
+            work(deckText("正在写入，可在完成后撤销", "Writing files… You can undo this when it finishes."), {
                 do { try plan.commit(overwrite: overwrite) }
                 catch { plan.discard(); throw error }
             }) { [self] in
                 let callback = completion
                 completion = nil
                 callback?()
-                load(path, note: "\(plan.record.title)完成 · 共 \(plan.count) 项", afterCommit: true)
+                load(path, note: deckText("\(plan.record.displayTitle)完成 · 共 \(plan.count) 项", "\(plan.record.displayTitle) complete · Items: \(plan.count)"), afterCommit: true)
             }
         } catch {
             discard(plan)
@@ -199,19 +200,19 @@ import Combine
     func discard(_ plan: DeckFilePlan) {
         pending = nil
         completion = nil
-        work("正在清理临时文件", { plan.discard() }) { [self] in load(path, note: "已取消，原文件保留") }
+        work(deckText("正在清理临时文件", "Removing temporary files…"), { plan.discard() }) { [self] in load(path, note: deckText("已取消，原文件保留", "Canceled. Original files kept.")) }
     }
 
     func undo(_ plan: DeckFilePlan) {
         do {
             guard !busy, plan.id == history?.id else { throw DeckFileError.changed }
             try DeckGameFiles.validate(game.id, plan.root)
-            work("正在恢复原件，请勿拔下存储设备", {
+            work(deckText("正在恢复原件，请勿拔下存储设备", "Restoring originals… Keep the drive connected."), {
                 guard try DeckFilePlan.latest(plan.root)?.id == plan.id else { throw DeckFileError.changed }
                 try plan.undo()
             }) { [self] in
                 clipboard = nil
-                load(.root, note: "已恢复「\(plan.record.title)」之前的文件", afterCommit: true)
+                load(.root, note: deckText("已恢复「\(plan.record.displayTitle)」之前的文件", "Restored files to their state before “\(plan.record.displayTitle)”."), afterCommit: true)
             }
         } catch { notice = DeckFileError.text(error) }
     }
@@ -222,10 +223,10 @@ import Combine
                 throw DeckFileError.changed
             }
             try DeckGameFiles.validate(game.id, plan.root)
-            work("正在清理备份，请勿拔下存储设备", {
+            work(deckText("正在清理备份，请勿拔下存储设备", "Removing backups… Keep the drive connected."), {
                 try plan.discardBackup()
             }) { [self] in
-                load(path, note: "已清理「\(plan.record.title)」的备份，保留当前文件", afterCommit: true)
+                load(path, note: deckText("已清理「\(plan.record.displayTitle)」的备份，保留当前文件", "Removed the backup for “\(plan.record.displayTitle)”. Current files kept."), afterCommit: true)
             }
         } catch { notice = DeckFileError.text(error) }
     }

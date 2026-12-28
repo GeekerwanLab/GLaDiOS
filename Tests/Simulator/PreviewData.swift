@@ -21,10 +21,10 @@ import Foundation
         case "menus":
             // The live backend may expose these groups together. The standard
             // sample supplies only Start, so exercise the paired launch pages.
-            for (id,name) in [("launch","启动方式"),("desktop","Wine 桌面"),
-                              ("savebackups","自动备份"),("dlc","DLC"),("version","版本")] {
+            for (id,name) in [("launch",deckText("启动方式", "Launch Method")),("desktop",deckText("Wine 桌面", "Wine Desktop")),
+                              ("savebackups",deckText("自动备份", "Automatic Backups")),("dlc","DLC"),("version",deckText("版本", "Version"))] {
                 guard !details.groups.contains(where:{ $0.id==id }) else { continue }
-                let item=BCDGameSetting(id:"sample."+id,title:name,kind:.info,value:"示例")
+                let item=BCDGameSetting(id:"sample."+id,title:name,kind:.info,value:deckText("示例", "Sample"))
                 details.groups.append(BCDGameSettingGroup(id:id,title:name,symbol:"gearshape",settings:[item]))
             }
         default:
@@ -45,7 +45,7 @@ import Foundation
         }
         if UserDefaults.standard.bool(forKey:"DeckShopSynthetic") {
             let items=(1...13).map { index in
-                DeckOffer(id:UInt32(index),title:"测试商品 \(index)",images:[],quote:nil)
+                DeckOffer(id:UInt32(index),title:deckText("测试商品 \(index)", "Sample Game \(index)"),images:[],quote:nil)
             }
             return DeckShowcase(groups:[.hot:items])
         }
@@ -62,6 +62,18 @@ import Foundation
         }
         return page
     }
+    // Match the real library refresh without resetting installed state or
+    // overwriting an edited title. Only these fixtures have paired aliases.
+    static func refreshLanguage(_ sample: BCDStore) {
+        var games = sample.games
+        for i in games.indices {
+            let labels = games[i].searchAliases
+            guard labels.count >= 2, labels.prefix(2).contains(games[i].title) else { continue }
+            games[i].title = deckText(labels[0], labels[1])
+        }
+        sample.games = games
+    }
+
     static func prepare(_ sample: BCDStore) {
         if UserDefaults.standard.string(forKey: "DeckMemoryProfile") != nil {
             let access = DeckMemoryAccess.current()
@@ -77,7 +89,7 @@ import Foundation
             func file(_ name:String, _ ext:String) -> [URL] {
                 Bundle.main.url(forResource:name,withExtension:ext,subdirectory:"PreviewArt/"+id).map { [$0] } ?? []
             }
-            return BCDGame(id:"steam."+id,title:zh,searchAliases:[en,id],store:.steam,state:.ready,
+            return BCDGame(id:"steam."+id,title:deckText(zh,en),searchAliases:[zh,en,id],store:.steam,state:.ready,
                           lastPlayed:now.addingTimeInterval(-age),minutesPlayed:minutes,
                           coverArt:file("library_600x900","jpg"),headerArt:file("header","jpg"),
                           heroArt:file("library_hero","jpg"),logoArt:file("logo","png"),hasMacVersion:mac)
@@ -93,10 +105,15 @@ import Foundation
         ]
         others.removeAll { item in featured.contains { $0.id==item.id } }
         var shown=featured+others
+        // Show the same original, offline artwork in the library and at launch.
+        // Only the simulator reads the optional PreviewArt/9100001 directory.
+        if UserDefaults.standard.bool(forKey: "DeckBrandSample") {
+            shown.insert(steam("9100001", "远星回响", "Distant Echoes", 125, 370), at: 0)
+        }
         if UserDefaults.standard.bool(forKey:"DeckMacStores") {
-            shown.append(BCDGame(id:"gog.901",title:"星际探险",store:.gog,state:.notInstalled,hasMacVersion:true))
-            shown.append(BCDGame(id:"epic.Forest",title:"森林漫游",store:.epic,state:.notInstalled,hasMacVersion:true))
-            shown.append(BCDGame(id:"epic.Stars",title:"星际探险",store:.epic,state:.notInstalled))
+            shown.append(BCDGame(id:"gog.901",title:deckText("星际探险", "Star Explorer"),searchAliases:["星际探险", "Star Explorer"],store:.gog,state:.notInstalled,hasMacVersion:true))
+            shown.append(BCDGame(id:"epic.Forest",title:deckText("森林漫游", "Forest Walk"),searchAliases:["森林漫游", "Forest Walk"],store:.epic,state:.notInstalled,hasMacVersion:true))
+            shown.append(BCDGame(id:"epic.Stars",title:deckText("星际探险", "Star Explorer"),searchAliases:["星际探险", "Star Explorer"],store:.epic,state:.notInstalled))
         }
         if UserDefaults.standard.bool(forKey:"DeckTestSleeves") {
             for i in shown.indices {
@@ -104,8 +121,16 @@ import Foundation
                 if i%3 != 0 { shown[i].headerArt=[] }
             }
         }
+        if UserDefaults.standard.bool(forKey: "DeckNoArtwork") {
+            for i in shown.indices {
+                shown[i].coverArt = []
+                shown[i].headerArt = []
+                shown[i].heroArt = []
+                shown[i].logoArt = []
+            }
+        }
         if UserDefaults.standard.bool(forKey:"DeckLongName") {
-            shown[0].title="黑神话：悟空 · Black Myth: Wukong · 长标题滚动测试"
+            shown[0].title=deckText("黑神话：悟空 · Black Myth: Wukong · 长标题滚动测试", "Black Myth: Wukong · Long Title Scrolling Test")
         }
         if UserDefaults.standard.string(forKey:"DeckFactSample") == "download" {
             shown[0].state = .notInstalled

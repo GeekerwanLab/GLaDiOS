@@ -115,7 +115,8 @@ enum DeckMenuNavigation {
 /// never look up preferences while routing a touch to the game.
 struct DeckPlayVisibility: Equatable {
     static let key = "iDeck.playBar.visible"
-    static let hint = "隐藏后，在画面顶部双指按住半秒，或按手柄 Back + Start 打开游戏菜单。"
+    static var hint: String { deckText("隐藏后，在画面顶部双指按住半秒，或按手柄 Back + Start 打开游戏菜单。",
+            "If hidden, hold two fingers at the top of the screen for half a second or press Back + Start on your controller to open the game menu.") }
     static var global: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
 
     let fallback: Bool

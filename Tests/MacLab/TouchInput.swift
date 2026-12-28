@@ -145,6 +145,9 @@ import GameController
             return layout
         }
         let first = load(111)
+        precondition(DeckLayoutKind.pc.rawValue == "键盘和鼠标" && DeckLayoutKind.pc.storage == "keyboard")
+        precondition(first.kind.title == (DeckLanguage.isChinese ? "键盘和鼠标" : "Keyboard & Mouse"))
+        precondition(Set(DeckLayoutKind.allCases.map(\.title)).count == 3)
         precondition(!first.visible && first.kind == .pc && first.items.map(\.id) == legacy.map(\.id))
         first.choose(.arrows)
         let actions = first.items.map(\.action)
@@ -171,6 +174,11 @@ import GameController
     }
 
     @MainActor static func main() {
+        if let requested = CommandLine.arguments.last, requested == "en" || requested == "zh-Hans" {
+            precondition(DeckLanguage.current.rawValue == requested)
+            precondition(DeckLabLanguage.usesChinese == (requested == "zh-Hans"))
+            print("Testing controller labels in " + requested)
+        }
         externalPad()
         layouts()
         preferences()

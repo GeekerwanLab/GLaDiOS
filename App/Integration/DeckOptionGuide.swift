@@ -17,11 +17,15 @@ final class DeckOptionGuide {
     }()
     private var index: [String:Data] = [:]
 
-    private static let scalarReview = "FEX 标量运算（跨基本块） · 实验"
+    private static let scalarReview = "FEX scalar arithmetic across blocks (experimental)"
+    private static func scalarTitle(in language: DeckLanguage) -> String {
+        deckText("FEX 标量运算（跨基本块） · 实验", scalarReview, in: language)
+    }
 
-    private func scalarReviewNote(for entry: BCDConfigEntry) -> String? {
+    private func scalarReviewNote(for entry: BCDConfigEntry, in language: DeckLanguage) -> String? {
         guard entry.key == "env.GLADIOS_FEX_SCALAR", entry.title == Self.scalarReview, catalog != nil else { return nil }
-        return "研究构建沿用原有标量开关。跨基本块检查高位，可能增加首次转译耗时。仅在 AFP 关闭时使用。重启 GLaDiOS 后生效。"
+        return deckText("研究构建沿用原有标量开关。跨基本块检查高位，可能增加首次转译耗时。仅在 AFP 关闭时使用。重启 GLaDiOS 后生效。",
+                        "This build uses the scalar switch to check upper bits across blocks. Initial translation may take longer. Use only with AFP off. Restart GLaDiOS to apply.", in: language)
     }
 
     static func translationEntries(profile: String?) -> [BCDConfigEntry] {
@@ -67,21 +71,21 @@ final class DeckOptionGuide {
     }
 
     func category(_ name: String) -> String {
-        catalog?.groups[name] ?? name
+        DeckLanguage.isChinese ? (catalog?.groups[name] ?? name) : name
     }
-    func display(_ original: BCDConfigEntry, technical: Bool) -> BCDConfigEntry {
-        guard let catalog else { return original }
+    func display(_ original: BCDConfigEntry, technical: Bool, in language: DeckLanguage = .current) -> BCDConfigEntry {
         var item = original
-        if let row = catalog.rows[item.key], row.count == 2 {
-            item.title = row[0]
-            item.note = technical && !original.note.isEmpty ? original.note : row[1]
-        }
-        if let note = scalarReviewNote(for: original) {
-            item.title = original.title
+        if let note = scalarReviewNote(for: original, in: language) {
+            item.title = Self.scalarTitle(in: language)
             if !technical { item.note = note }
-        }
-        item.choices = item.choices.map {
-            BCDSettingsChoice(value:$0.value,label:catalog.labels[$0.label] ?? $0.label)
+        } else if language == .chinese, let catalog {
+            if let row = catalog.rows[item.key], row.count == 2 {
+                item.title = row[0]
+                item.note = technical && !original.note.isEmpty ? original.note : row[1]
+            }
+            item.choices = item.choices.map {
+                BCDSettingsChoice(value:$0.value,label:catalog.labels[$0.label] ?? $0.label)
+            }
         }
         return item
     }
@@ -90,17 +94,15 @@ final class DeckOptionGuide {
         guard !term.isEmpty else { return true }
         if let saved = index[entry.key] { return saved.range(of:term) != nil }
         var labels = catalog?.rows[entry.key] ?? []
-        if let note = scalarReviewNote(for: entry) { labels.append(note) }
+        for language in [DeckLanguage.chinese, .english] {
+            if let note = scalarReviewNote(for: entry, in: language) {
+                labels += [Self.scalarTitle(in: language), note]
+            }
+        }
         let alias = BCDSettingsText.key(entry.key)
-        let values = [entry.key,alias,entry.title,entry.note,entry.category,category(entry.category)] + labels
+        let values = [entry.key,alias,entry.title,entry.note,entry.category,catalog?.groups[entry.category] ?? ""] + labels
         let combined = Self.searchKey(values.joined(separator:"\n"))
         index[entry.key] = combined
         return combined.range(of:term) != nil
     }
-}
-
-// The standalone catalog uses Chinese. Bilingual builds use the concrete
-// deckText overload, which observes the app's current language.
-private func deckText<Text: StringProtocol>(_ chinese: Text, _ english: Text) -> String {
-    String(chinese)
 }

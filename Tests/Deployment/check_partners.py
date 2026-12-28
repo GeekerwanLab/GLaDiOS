@@ -115,12 +115,12 @@ enum BCDFormat { static func compactStamp(_ date: Date) -> String { fatalError("
     static var allSucceeded = false
     static var runsEAAppInstaller = false
     static var sessionPrograms: [SteamInstallProcess] = []
-""" + part(install, "    nonisolated static let closingWords", "    /// madeira-bcd: the game's lines a session")
+""" + part(install, "    nonisolated static var closingWords", "    /// madeira-bcd: the game's lines a session")
         + part(install, "    nonisolated private static func systemDrive(", "    nonisolated static var builtinRoot:")
         + part(install, "    nonisolated static func found(", "    nonisolated static func machine(") + "}\n")
     out = Path(temp) / "partners"
     core = Path(__file__).resolve().parents[2] / "Core"
-    subprocess.run(["xcrun", "swiftc", "-parse-as-library", types,
+    subprocess.run(["xcrun", "swiftc", "-parse-as-library", root/"Core/DeckLanguage.swift", types,
                     core / "DeckMacGame.swift", core / "DeckMacBundle.swift",
                     app / "WineRuntime/BCDWineUpgrade.swift", app / "MadeiraConfig.swift",
                     root / "App/Integration/DeckPartnerPlan.swift",
@@ -129,7 +129,8 @@ enum BCDFormat { static func compactStamp(_ date: Date) -> String { fatalError("
                     root / "App/Integration/DeckEAInstallPath.swift",
                     root / "App/Integration/DeckEALoginWindow.swift",
                     root / "Tests/Runtime/PartnerLaunch.swift", "-o", out], check=True)
-    subprocess.run([out], check=True)
+    for language in ("en", "zh-Hans"):
+        subprocess.run([out, "-GLaDiOS.interfaceLanguage", language], check=True)
 
     # Parse synthetic host reports with the real Dock parser and failure text.
     # The live, three-minute wait for another device is a separate Steam
@@ -148,9 +149,10 @@ enum MadeiraDock {
     }
 }
 """)
-    subprocess.run(["xcrun", "swiftc", "-parse-as-library", report,
+    subprocess.run(["xcrun", "swiftc", "-parse-as-library", root/"Core/DeckLanguage.swift", report,
                     root / "Tests/Runtime/DockLicence.swift", "-o", out], check=True)
-    subprocess.run([out], check=True)
+    for language in ("en", "zh-Hans"):
+        subprocess.run([out, "-GLaDiOS.interfaceLanguage", language], check=True)
 
     # Use the restored gates and session reconciliation with controlled waiters.
     owned = (app / "SteamOwnedLibrary.swift").read_text()
@@ -222,7 +224,8 @@ extension SteamOwnedLibrary {
     }
 """ + part(view, "    private func cloudClear(", "    /// A Home Screen shortcut waiting")
         .replace("private func cloud", "func cloud") + "}\n")
-    subprocess.run(["xcrun", "swiftc", "-O", "-j", "1", "-num-threads", "1", "-parse-as-library", notices,
+    subprocess.run(["xcrun", "swiftc", "-O", "-j", "1", "-num-threads", "1", "-parse-as-library", root/"Core/DeckLanguage.swift", notices,
                     app / "SwiftSteam/Core/SteamError.swift",
                     root / "Tests/Runtime/CloudNotices.swift", "-o", out], check=True)
-    subprocess.run([out], check=True)
+    for language in ("en", "zh-Hans"):
+        subprocess.run([out, "-GLaDiOS.interfaceLanguage", language], check=True)

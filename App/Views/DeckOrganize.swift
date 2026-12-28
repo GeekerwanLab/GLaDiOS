@@ -28,16 +28,16 @@ struct DeckOrganize: View {
         return folders + ["name"] + (valid ? ["save"] : [])
     }
     private var heading:String {
-        if game != nil { return "管理合集" }
-        return renaming == nil ? "新建合集" : "重命名合集"
+        if game != nil { return deckText("管理合集", "Manage Collections") }
+        return renaming == nil ? deckText("新建合集", "New Collection") : deckText("重命名合集", "Rename Collection")
     }
 
     var body: some View {
-        DeckMenuSheet(title:heading,prefix:prefix,order:order,done:game == nil ? "取消" : "完成") {
+        DeckMenuSheet(title:heading,prefix:prefix,order:order,done:game == nil ? deckText("取消", "Cancel") : deckText("完成", "Done")) {
             if let game {
                 DeckSheetGroup(title:game.title) {
                     if hub.collections.folders.isEmpty {
-                        Text("还没有合集，输入名称即可新建。")
+                        Text(deckText("还没有合集，输入名称即可新建。", "No collections yet. Enter a name to create one."))
                             .fixedSize(horizontal:false,vertical:true)
                             .foregroundStyle(DeckInk.muted).padding(12)
                             .frame(maxWidth:.infinity,alignment:.leading)
@@ -58,16 +58,16 @@ struct DeckOrganize: View {
                 }
             }
             DeckSheetGroup {
-                TextField(renaming == nil ? "新合集名称" : "合集名称",text:$title)
+                TextField(deckTitle: renaming == nil ? deckText("新合集名称", "New collection name") : deckText("合集名称", "Collection name"),text:$title)
                     .focused($editing).submitLabel(.done).onSubmit(save)
                     .frame(minHeight:44)
                     .deckFocus(prefix+"name") { editing=true }
-                Button(game == nil ? "保存" : "新建并加入",action:save)
+                Button(game == nil ? deckText("保存", "Save") : deckText("新建并加入", "Create & Add"),action:save)
                     .deckFocus(prefix+"save",enabled:valid,action:save)
                     .disabled(!valid)
             }
             if !title.isEmpty && !valid {
-                Text("名称不能重复或为空，最多 36 个字符。").font(.footnote).foregroundStyle(DeckInk.muted)
+                Text(deckText("名称不能重复或为空，最多 36 个字符。", "Enter a unique, nonempty name of up to 36 characters.")).font(.footnote).foregroundStyle(DeckInk.muted)
             }
         }
         .deckCollectionAlert(hub, from: .organize)
@@ -87,10 +87,6 @@ struct DeckOrganize: View {
         else { title="" }
     }
 }
-
-// The bilingual app uses the concrete deckText overload. The standalone
-// Chinese build has no DeckLanguage module.
-private func deckText<S: StringProtocol>(_ chinese: S, _ english: S) -> String { String(chinese) }
 
 extension DeckHub.CollectionFailure {
     var message: String {
@@ -119,6 +115,8 @@ extension View {
         } message: {
             Text(verbatim: message)
         }
+        // System glass can be light even when the library underneath is dark.
+        .tint(Color(uiColor: .label))
     }
 }
 
@@ -140,31 +138,31 @@ struct DeckFilterSheet: View {
     }
     var body: some View {
         @Bindable var hub = hub
-        DeckMenuSheet(title:"筛选与排序",prefix:prefix,order:order,
-                      initial:"sort."+hub.query.order.rawValue,done:type.isAccessibilitySize ? "完成" : "显示 \(hub.results.count) 款游戏") {
-            DeckSheetGroup(title:type.isAccessibilitySize ? "排序 · \(hub.results.count) 款游戏" : "排序") {
+        DeckMenuSheet(title:deckText("筛选与排序", "Filter & Sort"),prefix:prefix,order:order,
+                      initial:"sort."+hub.query.order.rawValue,done:type.isAccessibilitySize ? deckText("完成", "Done") : deckText("显示 \(hub.results.count) 款游戏", "Show Games (\(hub.results.count))")) {
+            DeckSheetGroup(title:type.isAccessibilitySize ? deckText("排序 · \(hub.results.count) 款游戏", "Sort Games (\(hub.results.count))") : deckText("排序", "Sort")) {
                 ForEach(DeckOrder.allCases,id:\.self) { value in
                     choice(value.title,"sort."+value.rawValue,selected:hub.query.order == value) {
                         hub.query.order=value
                     }
                 }
             }
-            DeckSheetGroup(title:"筛选") {
+            DeckSheetGroup(title:deckText("筛选", "Filter")) {
                 if hub.query.canFilterInstalled {
                     Toggle(DeckLibrary.installedOnlyTitle,isOn:$hub.query.installedOnly)
                         .deckFocus(prefix+"installed") { hub.query.installedOnly.toggle() }
                 }
-                Toggle("隐藏 32 位游戏",isOn:$hub.query.hide32Bit)
+                Toggle(deckText("隐藏 32 位游戏", "Hide 32-bit Games"),isOn:$hub.query.hide32Bit)
                     .deckFocus(prefix+"32bit") { hub.query.hide32Bit.toggle() }
-                choice("所有来源","source.all",selected:hub.query.source == nil) { hub.query.source=nil }
+                choice(deckText("所有来源", "All Sources"),"source.all",selected:hub.query.source == nil) { hub.query.source=nil }
                 ForEach(providers,id:\.self) { value in
-                    choice(value == .local ? "本地" : value.title,"source."+value.rawValue,
+                    choice(value == .local ? deckText("本地", "Local") : value.title,"source."+value.rawValue,
                            selected:hub.query.source == value.rawValue) { hub.query.source=value.rawValue }
                 }
             }
             if hub.query.hasFilters {
                 DeckSheetGroup {
-                    Button("清除筛选条件",action:clear).deckFocus(prefix+"clear",action:clear)
+                    Button(deckText("清除筛选条件", "Clear Filters"),action:clear).deckFocus(prefix+"clear",action:clear)
                 }
             }
         }

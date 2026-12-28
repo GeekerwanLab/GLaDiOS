@@ -13,7 +13,7 @@ enum DeckPatchURL {
               let parts = URLComponents(string: text),
               let scheme = parts.scheme?.lowercased(), ["http","https"].contains(scheme),
               let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
-              let url = parts.url else { throw DeckFileError.message("请输入不含用户名和密码的 HTTP 或 HTTPS 直链。") }
+              let url = parts.url else { throw DeckFileError.message(deckText("请输入不含用户名和密码的 HTTP 或 HTTPS 直链。", "Enter a direct HTTP or HTTPS link without a username or password.")) }
         return url
     }
 
@@ -34,9 +34,9 @@ enum DeckPatchURL {
     /// URLSession delivers the reassembled file after a range resume. Reject
     /// a standalone partial body even if the server called it a success.
     static func validate(_ response: HTTPURLResponse, bytes: Int64) throws {
-        guard bytes > 0 else { throw DeckFileError.message("服务器返回了空文件。") }
+        guard bytes > 0 else { throw DeckFileError.message(deckText(deckText("服务器返回了空文件。", "The server returned an empty file."), "The server returned an empty file.")) }
         guard bytes <= DeckFileBatch.maxArchiveBytes else { throw DeckFileError.limit }
-        let incomplete = DeckFileError.message("文件下载不完整，请重新下载。")
+        let incomplete = DeckFileError.message(deckText("文件下载不完整，请重新下载。", "The download is incomplete. Download it again."))
         switch response.statusCode {
         case 200:
             if response.value(forHTTPHeaderField: "Content-Encoding") == nil,
@@ -51,7 +51,7 @@ enum DeckPatchURL {
             guard range.count == 2, let start = Int64(range[0]), (0..<bytes).contains(start),
                   Int64(range[1]) == bytes - 1 else { throw incomplete }
         default:
-            throw DeckFileError.message("服务器返回 HTTP \(response.statusCode)。请检查下载地址或刷新发布页。")
+            throw DeckFileError.message(deckText("服务器返回 HTTP \(response.statusCode)。请检查下载地址或刷新发布页。", "The server returned HTTP \(response.statusCode). Check the URL or refresh the release page."))
         }
     }
 }
@@ -72,7 +72,7 @@ final class DeckDownloadedFile: Sendable {
             let file = try FileHandle(forReadingFrom: target)
             defer { try? file.close() }
             let stamp = try DeckFileStamp.read(file.fileDescriptor)
-            guard !stamp.directory, stamp.size > 0 else { throw DeckFileError.message("服务器返回了空文件。") }
+            guard !stamp.directory, stamp.size > 0 else { throw DeckFileError.message(deckText(deckText("服务器返回了空文件。", "The server returned an empty file."), "The server returned an empty file.")) }
             var hash = SHA256()
             try DeckFileRoot.forEachChunk(of: file, sizeHint: stamp.size) { block in
                 if canceled() { throw CancellationError() }
@@ -195,7 +195,7 @@ final class DeckPatchDownload: NSObject, URLSessionDownloadDelegate, @unchecked 
         guard redirects <= 12, let target = request.url,
               DeckPatchURL.redirect(from: response.url ?? url, to: target),
               !secure || target.scheme?.lowercased() == "https" else {
-            end(.failed("重定向不安全或次数过多。请检查发布页。", nil))
+            end(.failed(deckText("重定向不安全或次数过多。请检查发布页。", "Unsafe or excessive redirects. Check the release page."), nil))
             completionHandler(nil)
             return
         }
@@ -223,7 +223,7 @@ final class DeckPatchDownload: NSObject, URLSessionDownloadDelegate, @unchecked 
             return true
         }) else { return }
         guard let response = downloadTask.response as? HTTPURLResponse else {
-            end(.failed("服务器没有返回文件。", nil))
+            end(.failed(deckText("服务器没有返回文件。", "The server didn’t return a file."), nil))
             return
         }
         do {
@@ -231,7 +231,7 @@ final class DeckPatchDownload: NSObject, URLSessionDownloadDelegate, @unchecked 
             try DeckPatchURL.validate(response, bytes: Int64(info.fileSize ?? 0))
         } catch { end(.failed(DeckFileError.text(error), nil)); return }
         guard !["text/html","application/xhtml+xml"].contains(response.mimeType ?? "") else {
-            end(.failed("链接指向网页。请在发布页复制附件的下载链接。", nil))
+            end(.failed(deckText("链接指向网页。请在发布页复制附件的下载链接。", "This link opens a web page. Copy the asset’s download link from the release page."), nil))
             return
         }
         guard lock.withLock({ phase == .checking }) else { return }
@@ -247,13 +247,13 @@ final class DeckPatchDownload: NSObject, URLSessionDownloadDelegate, @unchecked 
         guard let error else { return }
         let reason: String
         switch (error as NSError).code {
-        case NSURLErrorNotConnectedToInternet: reason = "设备未联网，请恢复连接后重试。"
+        case NSURLErrorNotConnectedToInternet: reason = deckText("设备未联网，请恢复连接后重试。", "You’re offline. Reconnect and try again.")
         case NSURLErrorAppTransportSecurityRequiresSecureConnection:
-            reason = "系统限制了此 HTTP 地址，请使用 HTTPS 或通过 Safari 下载后导入。"
+            reason = deckText("系统限制了此 HTTP 地址，请使用 HTTPS 或通过 Safari 下载后导入。", "The system blocked this HTTP link. Use HTTPS or download with Safari and import the file.")
         case NSURLErrorServerCertificateUntrusted, NSURLErrorSecureConnectionFailed:
-            reason = "安全连接失败。请核对下载域名与证书。"
+            reason = deckText("安全连接失败。请核对下载域名与证书。", "Secure connection failed. Check the download domain and certificate.")
         case NSURLErrorCannotWriteToFile: reason = DeckFileError.space.localizedDescription
-        default: reason = "下载中断。请检查网络和可用空间后重试。"
+        default: reason = deckText("下载中断。请检查网络和可用空间后重试。", "Download interrupted. Check your connection and free space, then try again.")
         }
         end(.failed(reason, (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data))
     }

@@ -65,7 +65,7 @@ extension BCDGame {
         }
     }
     var deckSteamID: Int? { store == .steam ? DeckTransferIndex.steamID(id) : nil }
-    var deckSource: String { isWindowsDesktop ? "Windows" : (store == .local ? "本地" : store.title) }
+    var deckSource: String { isWindowsDesktop ? "Windows" : (store == .local ? deckText("本地", "Local") : store.title) }
     func record(steamID: Int?, conflict: Bool) -> DeckRecord {
         var aliases = searchAliases
         if let appID = steamID.map(String.init), !aliases.contains(appID) { aliases.append(appID) }

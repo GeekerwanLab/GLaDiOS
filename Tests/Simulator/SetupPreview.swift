@@ -16,7 +16,7 @@ import SwiftUI
     func finish() {}
 }
 
-enum SigningStatus { static let notDebuggableMessage = "当前签名不支持开启 JIT。" }
+enum SigningStatus { static let notDebuggableMessage = deckText("当前签名不支持开启 JIT。", "This signature doesn’t support JIT.") }
 enum LocalDevVPN {
     static let isInstalled = false
     static let redownloadHelp = URL(string: "about:blank")!

@@ -12,7 +12,10 @@ import SwiftUI
         var active:Bool
         var editing:Bool
         var playBar:Bool
+        var filesOpen:Bool
         var favorites:Int
+        var language:String
+        var preference:String
         var prompt:String
         var frame:[Int]
         var hints:[String]
@@ -53,7 +56,9 @@ import SwiftUI
                     log.shellWidth=Int((window.bounds.width-insets.left-insets.right).rounded())
                 }
                 log.steps.append(.init(cpuWrites:cpuWrites,key:key,id:now,active:focus.controllerActive,editing:focus.deckAdjusting != nil,
-                    playBar:DeckPlayVisibility.global,favorites:store.deck.collections.favorites.count,prompt:DeckJITNetwork.shared.quickPrompt.title,
+                    playBar:DeckPlayVisibility.global,filesOpen:DeckFileInbox.shared.open,
+                    favorites:store.deck.collections.favorites.count,
+                    language:DeckLanguage.current.rawValue,preference:DeckLanguage.preference.rawValue,prompt:DeckJITNetwork.shared.quickPrompt.title,
                     frame:rect(focus.frame(of:now)),hints:focus.hints.map(\.title),tuning:DeckTunePreview.snapshot))
                 try? JSONEncoder().encode(log).write(to:file,options:.atomic)
             }
@@ -83,6 +88,19 @@ import SwiftUI
                 capture(String(key))
             }
             try? await Task.sleep(for:.milliseconds(525))
+            // A long repeat can still be laying out lazy rows on a small
+            // screen. Record the same final frame that a screenshot shows.
+            if keys.split(separator: ",").count > 14 {
+                var previous = focus.focused.flatMap { focus.testFrames[$0] }
+                var stable = 0
+                for _ in 0..<10 {
+                    try? await Task.sleep(for: .milliseconds(125))
+                    let current = focus.focused.flatMap { focus.testFrames[$0] }
+                    stable = current != nil && current == previous ? stable + 1 : 0
+                    if stable >= 3 { break }
+                    previous = current
+                }
+            }
             log.done=true
             capture("settled")
         }

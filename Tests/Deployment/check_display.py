@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"Tools/Build"))
-from locale_resources import compile_locale
+from locale_resources import compile_locale, make_interface
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -42,12 +42,26 @@ def main():
         words.write_text("import Foundation\n"+library[start:library.index("\n}",start)+2])
         (root/"Info.plist").write_bytes(plistlib.dumps({}))
         compile_locale(root,preview=True)
+        dock=(b/"BCDDock.swift").read_text()
+        start=dock.index("struct BCDDockComponents: Equatable {")
+        clients=root/"Clients.swift"
+        clients.write_text("import Foundation\n"+dock[start:dock.index("\n}",start)+2])
+        session=(b/"BCDSessionCore.swift").read_text()
+        start=session.index("struct BCDCrashOffer: Equatable {")
+        end=session.index("    static let shortStart =", start)
+        prefix=(b/"BCDGameSetup/BCDPrefixToolsLive.swift").read_text()
+        i=prefix.index("static func plural(_ n: Int, _ word: String)")
+        formats=root/"Counts.swift"
+        formats.write_text("import Foundation\n"+session[start:session.index("\n",end)]+"\n}\n"
+                           +"enum PrefixCounts {\n"+prefix[i:prefix.index("\n    }",i)+6]+"\n}\n")
         binary=root/"Check"
-        subprocess.run(["xcrun","swiftc","-swift-version","5","-parse-as-library",
-            *(b/("BCD"+file+".swift") for file in ("ReadinessCore","GraphicsScan","ThemeCore","BackgroundCPU","PadAuto")),
-            b/"BCDWorkshop.swift",question,part,controls,words,ROOT/"Runtime/Base/LocalChinese/ChineseInterface.swift",
+        subprocess.run(["xcrun","swiftc","-swift-version","5","-parse-as-library",ROOT/"Core/DeckLanguage.swift",
+            ROOT/"Core/DeckPalette.swift",
+            *(b/("BCD"+file+".swift") for file in ("ReadinessCore","GraphicsScan","ThemeCore","Theme","BackgroundCPU","PadAuto")),
+            b/"BCDWorkshop.swift",question,part,controls,words,clients,formats,make_interface(root),
             ROOT/"Tests/Runtime/DisplayChecks.swift","-o",binary],check=True)
         for zone in ("Asia/Shanghai","America/Los_Angeles","Pacific/Auckland"):
-            subprocess.run([binary,b/"BCDThemes.json"],env=dict(os.environ,TZ=zone),check=True)
+            for lang in ("en", "zh-Hans"):
+                subprocess.run([binary,b/"BCDThemes.json","-GLaDiOS.interfaceLanguage",lang],env=dict(os.environ,TZ=zone),check=True)
 
 if __name__=="__main__":main()

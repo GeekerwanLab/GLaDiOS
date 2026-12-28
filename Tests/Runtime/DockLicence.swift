@@ -17,8 +17,8 @@ enum DockLicence {
         let snapshot = missing + [count + "3"]
         for size in [1, 3, 65535] {
             let report = parse(missing + [count + String(size)])
-            precondition(report.result == 34 && report.failure?.contains("本次返回的许可列表") == true)
-            precondition(report.failure?.contains("当前账号") == true && report.failure?.contains("已安装的版本") == true)
+            precondition(report.result == 34 && report.failure?.contains(deckText("本次返回的许可列表", "license list didn’t include")) == true)
+            precondition(report.failure?.contains(deckText("当前账号", "current account")) == true && report.failure?.contains(deckText("已安装的版本", "installed edition")) == true)
         }
         let generic = parse([signedIn]).failure
         precondition(generic?.contains("license check") == true)
@@ -45,7 +45,7 @@ enum DockLicence {
             precondition(MadeiraDock.sessionWait(parse(fields, result: nil)) == nil)
         }
         let notice = MadeiraDock.sessionWait(parse([wait, busy], result: nil))
-        precondition(notice?.contains("其他设备") == true && notice?.contains("3 分钟") == true)
+        precondition(notice?.contains(deckText("其他设备", "another session")) == true && notice?.contains(deckText("3 分钟", "3 minutes")) == true)
         print("PASS Steam launcher licence notices for complete, partial and conflicting reports")
     }
 }
