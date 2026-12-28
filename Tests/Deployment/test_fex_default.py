@@ -111,10 +111,8 @@ class DefaultBuildTests(unittest.TestCase):
             with patch.object(fex.LTOBuild, 'recipe_sha256', digest), self.assertRaisesRegex(ValueError, 'configuration'):
                 fex.LTOBuild()
 
-    def test_lto_rejects_wrong_modes_changed_units_and_wrong_binary(self):
-        build = self.root / 'out'
+    def lto_commands(self, build):
         build.mkdir()
-        plan = fex.LTOBuild()
         kind = 'arm64ec'
         rows = self.commands(build, kind)
         # The fixture's first five rows receive profile feedback. Add the
@@ -131,6 +129,42 @@ class DefaultBuildTests(unittest.TestCase):
             else:
                 obj.write_bytes(b'COFF')
             row['command'] = shlex.join([*args, '-o', row['output'], '-c', row['file']])
+        return rows
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS scratch aliases')
+    def test_lto_files_and_commands_may_use_different_system_scratch_prefixes(self):
+        plan = fex.LTOBuild()
+        data = b'test module'
+        plan.link_targets['arm64ec']['module'] = hashlib.sha256(data).hexdigest()
+        for short in (Path('/tmp'), Path('/var')):
+            private = Path('/private') / short.name
+            if short.resolve() != private:
+                continue
+            scratch = short / 'tmp' if short.name == 'var' else short
+            with self.subTest(root=short), tempfile.TemporaryDirectory(dir=scratch) as tmp:
+                build = Path(tmp).resolve() / 'out'
+                rows = self.lto_commands(build)
+                table = build / 'compile_commands.json'
+                for field in ('file', 'command'):
+                    for row in rows:
+                        row[field] = row[field].replace(str(private) + '/', str(short) + '/')
+                    table.write_text(json.dumps(rows))
+                    plan.check(build, 'arm64ec', data)
+                    # IRDumper has no profile. Its path still needs full validation.
+                    original = rows[5][field]
+                    for changed in ('/another/', '/work/../', '/./', '//'):
+                        rows[5][field] = original.replace('/FEX/', changed + 'FEX/')
+                        table.write_text(json.dumps(rows))
+                        with self.assertRaises(ValueError):
+                            plan.check(build, 'arm64ec', data)
+                    rows[5][field] = original
+
+    def test_lto_rejects_wrong_modes_changed_units_and_wrong_binary(self):
+        build = self.root / 'out'
+        plan = fex.LTOBuild()
+        kind = 'arm64ec'
+        rows = self.lto_commands(build)
+        ir = build.parent / 'FEX/FEXCore/Source/Interface/IR'
         table = build / 'compile_commands.json'
         table.write_text(json.dumps(rows))
         data = b'test module'
@@ -140,6 +174,14 @@ class DefaultBuildTests(unittest.TestCase):
             plan.check(build, kind, data + b'x')
         with self.assertRaisesRegex(ValueError, 'optimized translator'):
             self.plan.check(build, kind, data)
+        # Unprofiled native units also require canonical relative names.
+        native = rows[6]
+        for change in ('./', '/', '../'):
+            for attr, token in (('file', '/Source/'), ('output', 'obj/')):
+                updated = {k: native[k].replace(token, token + change) for k in (attr, 'command')}
+                table.write_text(json.dumps([*rows[:6], dict(native, **updated), *rows[7:]]))
+                with self.subTest(attr=attr, change=change), self.assertRaises(ValueError):
+                    plan.check(build, kind, data)
         target = rows[5]
         for source in ('Other.cpp', 'Passes/RegisterAllocationPass.cpp'):
             name = str(ir / source)
@@ -190,6 +232,29 @@ class DefaultBuildTests(unittest.TestCase):
                 table.write_text(json.dumps(rows[1:]))
                 with self.assertRaises(ValueError):
                     trial.check(build, kind, data)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS scratch aliases')
+    def test_cmake_may_shorten_only_the_system_scratch_prefix(self):
+        for short in (Path('/tmp'), Path('/var')):
+            private = Path('/private') / short.name
+            if short.resolve() != private:
+                continue
+            with self.subTest(root=short):
+                kind = 'arm64ec'
+                build = private / 'work' / kind / 'out'
+                alias = short / build.relative_to(private)
+                rows = self.commands(alias, kind)
+                with patch.object(fex, 'check_apple_tune', return_value=rows):
+                    self.plan.check_commands(build, kind)
+                    rows[0]['command'] = self.commands(build, kind)[0]['command']
+                    self.plan.check_commands(build, kind)
+                    for field in ('file', 'command'):
+                        original = rows[0][field]
+                        for path in ('other', 'work/../work', 'work-copy'):
+                            rows[0][field] = original.replace('/work/', '/' + path + '/')
+                            with self.assertRaises(ValueError):
+                                self.plan.check_commands(build, kind)
+                        rows[0][field] = original
 
     def test_only_expected_sources_receive_feedback_and_only_exact_dll_is_accepted(self):
         for kind in fex.MODULES:

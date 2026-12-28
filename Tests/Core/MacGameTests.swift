@@ -210,4 +210,97 @@ final class MacGameTests: XCTestCase {
         try fm.createSymbolicLink(at: binary, withDestinationURL: URL(fileURLWithPath: "/bin/ls"))
         XCTAssertNil(path())
     }
+
+    func testJITDepotsIncludeAdditionalAndMain() {
+        XCTAssertEqual(DeckMacJIT.cyberpunk.depots, [
+            1460472: 3451253398464153002,
+            2060314: 8032825071137838012,
+        ])
+        XCTAssertEqual(DeckMacJIT.baldursGate.depots, [1419660: 5468883675204510539])
+        XCTAssertEqual(DeckMacJIT.hades.depots, [1145355: 6074399018039939872])
+    }
+
+    func testSparseScanAndComplete() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let block: UInt64 = 16_384
+        let size = Int64(block * 6)
+
+        // Empty file is complete.
+        let empty = root.appendingPathComponent("empty.bin")
+        try Data().write(to: empty)
+        XCTAssertEqual(DeckMacJIT.sparseScan(empty, size: 0), .complete)
+        XCTAssertTrue(DeckMacJIT.complete(empty, size: 0))
+
+        // Non-sparse file filled with all-zero bytes via pwrite is complete.
+        let zeroFull = root.appendingPathComponent("zero-full.bin")
+        let zfd = open(zeroFull.path, O_RDWR | O_CREAT | O_TRUNC, 0o644)
+        XCTAssertGreaterThanOrEqual(zfd, 0)
+        let zeroes = Data(count: Int(size))
+        let wroteZeroes = zeroes.withUnsafeBytes { pwrite(zfd, $0.baseAddress!, Int(size), 0) }
+        close(zfd)
+        XCTAssertEqual(wroteZeroes, Int(size))
+        XCTAssertEqual(DeckMacJIT.sparseScan(zeroFull, size: size), .complete)
+        XCTAssertTrue(DeckMacJIT.complete(zeroFull, size: size))
+
+        // Whole-file ftruncate sparse file.
+        let wholeHole = root.appendingPathComponent("whole-hole.bin")
+        let hfd = open(wholeHole.path, O_RDWR | O_CREAT | O_TRUNC, 0o644)
+        XCTAssertGreaterThanOrEqual(hfd, 0)
+        XCTAssertEqual(ftruncate(hfd, off_t(size)), 0)
+        close(hfd)
+        XCTAssertEqual(DeckMacJIT.sparseScan(wholeHole, size: size), .holes([0..<UInt64(size)]))
+        XCTAssertFalse(DeckMacJIT.complete(wholeHole, size: size))
+
+        func punchHole(_ fd: Int32, offset: UInt64, length: UInt64) {
+            var hole = fpunchhole_t(fp_flags: 0, reserved: 0, fp_offset: off_t(offset), fp_length: off_t(length))
+            XCTAssertEqual(fcntl(fd, F_PUNCHHOLE, &hole), 0)
+        }
+
+        // Internal single hole (block 2).
+        let singleHole = root.appendingPathComponent("single-hole.bin")
+        let sfd = open(singleHole.path, O_RDWR | O_CREAT | O_TRUNC, 0o644)
+        XCTAssertGreaterThanOrEqual(sfd, 0)
+        let fill = Data(repeating: 0xAB, count: Int(block))
+        fill.withUnsafeBytes { raw in
+            for idx in 0..<6 {
+                XCTAssertEqual(pwrite(sfd, raw.baseAddress!, Int(block), off_t(UInt64(idx) * block)), Int(block))
+            }
+        }
+        punchHole(sfd, offset: block * 2, length: block)
+        close(sfd)
+        XCTAssertEqual(DeckMacJIT.sparseScan(singleHole, size: size), .holes([(block * 2)..<(block * 3)]))
+        XCTAssertFalse(DeckMacJIT.complete(singleHole, size: size))
+
+        // Multiple holes including a trailing hole (blocks 1 and 4..5).
+        let multiHole = root.appendingPathComponent("multi-hole.bin")
+        let mfd = open(multiHole.path, O_RDWR | O_CREAT | O_TRUNC, 0o644)
+        XCTAssertGreaterThanOrEqual(mfd, 0)
+        fill.withUnsafeBytes { raw in
+            for idx in 0..<6 {
+                XCTAssertEqual(pwrite(mfd, raw.baseAddress!, Int(block), off_t(UInt64(idx) * block)), Int(block))
+            }
+        }
+        punchHole(mfd, offset: block, length: block)
+        punchHole(mfd, offset: block * 4, length: block * 2)
+        close(mfd)
+        XCTAssertEqual(
+            DeckMacJIT.sparseScan(multiHole, size: size),
+            .holes([block..<(block * 2), (block * 4)..<(block * 6)])
+        )
+        XCTAssertEqual(DeckMacJIT.sparseScan(multiHole, size: size, maxSpans: 1), .invalid)
+
+        // Missing file, wrong size, negative size, symlink, and directory are invalid.
+        XCTAssertEqual(DeckMacJIT.sparseScan(root.appendingPathComponent("missing.bin"), size: size), .invalid)
+        XCTAssertEqual(DeckMacJIT.sparseScan(zeroFull, size: size + 1), .invalid)
+        XCTAssertEqual(DeckMacJIT.sparseScan(zeroFull, size: -1), .invalid)
+        XCTAssertEqual(DeckMacJIT.sparseScan(root, size: 0), .invalid)
+        let link = root.appendingPathComponent("link.bin")
+        try fm.createSymbolicLink(at: link, withDestinationURL: zeroFull)
+        XCTAssertEqual(DeckMacJIT.sparseScan(link, size: size), .invalid)
+        XCTAssertFalse(DeckMacJIT.complete(link, size: size))
+    }
 }

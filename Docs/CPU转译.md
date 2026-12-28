@@ -3,7 +3,7 @@
 
 # Windows CPU 转译器的构建与验证
 
-**普通构建默认优化 Windows 转译器。** 用已校验的 1023 源码重建 ARM64EC 和 WoW64，采用 Apple M1 指令排程，并仅在五个编译单元使用分支反馈。不需要个人仓库、额外下载或手动开启。重建会增加打包时间和临时空间。使用 `--template-fex` 可原样保留 iv 转译器。
+**普通构建默认优化 Windows 转译器。** 用已校验的 1023 源码重建 ARM64EC 和 WoW64，采用 Apple M1 指令排程，并仅在五个编译单元使用分支反馈。主转译器不需要另备检出或应用内设置。配套构建还会自动核验并按需下载 [Steam 版《荒野大镖客 2》的专用输入](RDR2.md)。重建会增加打包时间和临时空间。使用 `--template-fex` 可原样保留 iv 转译器。
 
 | 选择 | 读取的输入 | 指令优化 | 代码缓存 |
 | --- | --- | --- | --- |
@@ -21,7 +21,7 @@
 | `--research-fex CHECKOUT --variant vector` | 本地向量研究输入 | 默认尝试标量、MOVMSKPS 与 BLENDV 掩码，其余关闭 | 与标准候选相同 |
 | `--research-fex CHECKOUT --variant wow64-absolute` | 本地 32 位寻址研究输入 | 七项默认关闭 | 与标准候选相同 |
 
-[更换转译器源码的旧提案](https://github.com/GeekerwanLab/GLaDiOS/pull/95)保留为草稿。低电量真机复验中，标准候选在不同输入上出现相反的冷转译结果，暂不将该下游源码设为默认。个人下游的[标准候选归档](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/3)与应用原审查提交 `6290717` 使用相同的转译器输入，清单 SHA-256 为 `ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6`。历史测量只适用于原受测版本。将候选改为默认值前，须由维护者按[组织贡献规范第 4 节](https://github.com/GeekerwanLab/.github/blob/main/CONTRIBUTING.md#4-cross-repository-change-workflow)完成依赖评审和合入、带校验和的版本发布、主应用依赖锁和声明更新，再重新验收。本次接入不自动下载个人仓库，也不修改发行依赖或上游项目。
+[更换转译器源码的旧提案](https://github.com/GeekerwanLab/GLaDiOS/pull/95)保留为草稿。低电量真机复验中，标准候选在不同输入上出现相反的冷转译结果，暂不将该下游源码设为默认。个人下游的[标准候选归档](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/3)与应用原审查提交 `6290717` 使用相同的转译器输入，清单 SHA-256 为 `ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6`。历史测量只适用于原受测版本。将候选改为默认值前，须由维护者按[组织贡献规范第 4 节](https://github.com/GeekerwanLab/.github/blob/main/CONTRIBUTING.md#4-cross-repository-change-workflow)完成依赖评审和合入、带校验和的版本发布、主应用依赖锁和声明更新，再重新验收。本地标准候选仍需显式指定检出，与普通构建为指定游戏加载的独立输入分开。
 
 ## 普通构建与回退
 
@@ -38,7 +38,9 @@ python3 -B Tools/Build/device.py --build fexiv02 --template-fex
 
 ### 按目标试用链接时优化
 
-给 `device.py` 加上 `--fex-lto` 可单独试用。无需下载其他源码或采集游戏数据。对照时保持同一个提交、缓存和其余参数，另选构建号。省略 `--fex-lto` 即回到上面的普通构建。
+给 `device.py` 加上 `--fex-lto` 可单独试用。对照时保持同一个提交、缓存和其余参数，另选构建号。省略 `--fex-lto` 即回到上面的普通构建。
+
+普通构建按[配套运行时的规则](RDR2.md)额外打包 Steam 版《荒野大镖客 2》的专用模块。与其他显式转译器试验一样，`--fex-lto` 不附带第二套 DLL，不适合用该游戏比较两套编译选项。
 
 ~~~sh
 python3 -B Tools/Build/device.py --build fexlto01 --fex-lto

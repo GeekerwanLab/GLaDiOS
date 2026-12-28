@@ -22,6 +22,8 @@ import kosmickrisp
 import media_audio
 import media_bridge
 import msc_pkg
+import rdr2_fex
+import rdr2_runtime
 import tunnel
 import translator
 import universal as u
@@ -80,11 +82,11 @@ def compile_target(project, target, out):
     return out / PRODUCTS
 
 
-def compile_host(work, archive, engine, toolchain, bison, *, ngx_probe=False, fx_probe=False):
+def compile_host(work, archive, engine, toolchain, bison, *, cache=CACHE, rdr2=False, ngx_probe=False, fx_probe=False):
     native = work / 'native'
     run('/usr/bin/tar', '-xJf', archive, '-C', work)
     run(sys.executable, '-B', TOOLS / 'restore.py', work / 'bcd-0.1.1023', native,
-        '--archive', archive, env=dict(os.environ, IDECK_BUILD_ROOT=str(work)))
+        '--archive', archive, '--cache', cache, '--offline', env=dict(os.environ, IDECK_BUILD_ROOT=str(work)))
     engine_cache.install(engine, native)
     run('bash', TOOLS / 'virtual.sh', native)
     run('bash', TOOLS / 'media_native.sh', native)
@@ -94,6 +96,10 @@ def compile_host(work, archive, engine, toolchain, bison, *, ngx_probe=False, fx
     media_audio.build(native, work / fetch_inputs.MINGW_DIR / 'bin', bison, work / 'audio')
     run('bash', TOOLS / 'kmt_native.sh', native)
     run('bash', TOOLS / 'wine_units.sh', native, 'loader')
+    if rdr2:
+        # The engine contains the old process.o. A source-only check would
+        # miss it. Rebuild and read back the replacement beside loader.o.
+        run('bash', TOOLS / 'wine_units.sh', native, 'process')
     if fx_probe or ngx_probe:
         run('git', 'apply', '--whitespace=error', TOOLS.parent / 'Diagnostics' / 'FXProbe.patch', cwd=native)
     if ngx_probe:
@@ -250,7 +256,7 @@ def stage_mac_runtime(work, app):
 
 
 def assemble(work, host, resource, tag, output, kk_cache, windows=False, ea_font=None,
-             msc_source=None, omit_msc=False, source_fex=None):
+             msc_source=None, omit_msc=False, source_fex=None, runtime=None, secondary=None):
     info, _, _ = u.inspect_universal(resource, fetch_inputs.IPA_SHA256)
     if info['IDeckBuild'] != 'iv' or info['CFBundleVersion'] != '1023':
         raise ValueError('Expected the pinned iv resource package')
@@ -296,6 +302,12 @@ def assemble(work, host, resource, tag, output, kk_cache, windows=False, ea_font
     shutil.copyfile(graphics / 'nvngx.dll', app / 'BCDMetalFX/nvngx.dll')
     # Compare the new graphics modules against the locked ABI before replacing them.
     modules = compile_media(work, app, tag)
+    if runtime:
+        info['GLaDiOSRDR2Runtime'] = rdr2_runtime.provenance(runtime)
+    if secondary is not None:
+        modules.update(rdr2_fex.stage(work, app, kk_cache, secondary))
+        info['GLaDiOSRDR2FEXProfile'] = secondary.profile
+        info['GLaDiOSRDR2FEXSeries'] = secondary.series_sha256
     if source_fex is not None:
         modules.update(translator.stage(work, app, kk_cache, source_fex))
         info['GLaDiOSFEXProfile'] = source_fex.profile
@@ -324,10 +336,18 @@ def assemble(work, host, resource, tag, output, kk_cache, windows=False, ea_font
     dest = output / f'GLaDiOS-1023-{tag}.ipa'
     u.archive_stage(stage, app, provider, kit, dest, kit_zip=windows)
     with zipfile.ZipFile(dest) as ipa:
+        rdr2_fex.check_package(ipa, secondary is not None)
+        if runtime:
+            rdr2_runtime.check_package(ipa)
         for module, digest in modules.items():
             if hashlib.sha256(ipa.read('Payload/Madeira.app/' + module)).hexdigest() != digest:
                 raise ValueError('Unexpected runtime module in IPA: ' + module)
     data, _, _ = u.inspect_universal(dest, u.digest(dest))
+    if runtime:
+        rdr2_runtime.require(data.get('GLaDiOSRDR2Runtime') == rdr2_runtime.provenance(runtime), 'runtime')
+    for prefix, selected in (('GLaDiOSFEX', source_fex), ('GLaDiOSRDR2FEX', secondary)):
+        rdr2_runtime.require(data.get(prefix + 'Profile') == (selected.profile if selected else None)
+                             and data.get(prefix + 'Series') == (selected.series_sha256 if selected else None), prefix)
     if data['IDeckBuild'] != tag or data['CFBundleDisplayName'] != 'GLaDiOS':
         raise ValueError('Build identifier mismatch')
     run(sys.executable, '-B', ROOT / 'Tools/Localization/audit.py', '--daily', dest)
@@ -402,6 +422,10 @@ def main():
             raise ValueError('预编译引擎或 iv 运行资源与当前源码不匹配。请更新对应依赖并重新验证。')
         configure()
     sources, resource, engine, toolchain, bison = fetch_inputs.resolve(args.cache, args.offline)
+    pair = rdr2_runtime.locked()
+    rdr2_runtime.resolve(args.cache, args.offline, pair)
+    # Keep explicit research, template and source selections in charge.
+    secondary = rdr2_fex.resolve(args.cache, args.offline) if pair and type(kit) is translator.DefaultBuild else None
     args.ea_font = resolve_font(args.cache, args.offline, args.ea_font)
     kk_cache = kosmickrisp.resolve(args.cache, args.offline)
     mac_cache = args.cache.parent / 'MacLab/archives' if args.cache == CACHE else args.cache / 'MacRuntime'
@@ -416,7 +440,8 @@ def main():
         work = Path(tmp).resolve()
         run(sys.executable, '-B', MAC_BUILD, '--cache', mac_cache, '--offline', '--output', work / 'mac',
             *(['--mac-steam-usb'] if args.mac_steam_usb else []))
-        host = compile_host(work, sources, engine, toolchain, bison, ngx_probe=args.ngx_probe, fx_probe=args.fx_probe)
+        host = compile_host(work, sources, engine, toolchain, bison, cache=args.cache, rdr2=bool(pair),
+                            ngx_probe=args.ngx_probe, fx_probe=args.fx_probe)
         if args.pipeline_trial:
             install_pipeline_trial(work / 'native')
         if args.frame_probe:
@@ -425,7 +450,8 @@ def main():
         output = work / 'result'
         output.mkdir()
         assemble(work, host, resource, args.build, output, kk_cache, args.windows_kit, args.ea_font,
-                 msc_source=args.msc_pkg, omit_msc=args.omit_msc, source_fex=kit)
+                 msc_source=args.msc_pkg, omit_msc=args.omit_msc, source_fex=kit,
+                 runtime=pair, secondary=secondary)
         dest.mkdir(mode=0o700)
         for path in output.iterdir():
             target = dest / path.name

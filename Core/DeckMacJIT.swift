@@ -35,6 +35,12 @@ enum DeckMacJIT: UInt32, CaseIterable, Sendable {
         self == .cyberpunk ? [1460472: 3451253398464153002] : [:]
     }
 
+    var depots: [UInt32: UInt64] {
+        var result = additionalDepots
+        result[build.depotID] = build.manifestID
+        return result
+    }
+
     var executable: String {
         switch self {
         case .cyberpunk: return "Cyberpunk2077"
@@ -124,54 +130,120 @@ enum DeckMacJIT: UInt32, CaseIterable, Sendable {
         }
     }
 
+    enum SparseScan: Equatable, Sendable {
+        case complete
+        case holes([Range<UInt64>])
+        case invalid
+    }
+
+    struct SparseFile: Equatable, Sendable {
+        let path: String
+        let size: UInt64
+        let holes: [Range<UInt64>]
+    }
+
+    enum Verification: Equatable, Sendable {
+        case ok
+        case sparse([SparseFile])
+        case invalid
+    }
+
     /// Run off the main thread before requesting a JIT session. Do not hash
     /// hundreds of GB of game content again after the Steam install check.
     func verify(in directory: URL, onDemand: Bool = false) -> Bool {
+        verifyDetailed(in: directory, onDemand: onDemand) == .ok
+    }
+
+    func verifyDetailed(in directory: URL, onDemand: Bool = false) -> Verification {
         let root = directory.standardizedFileURL.resolvingSymlinksInPath()
         let contents = root.appendingPathComponent(build.bundle + "/Contents")
         guard let file = DeckMacBundle.executable(in: root, bundle: build.bundle),
               file.path == root.appendingPathComponent(mainPath).path,
-              DeckMacBundle.isArmMacExecutable(file) else { return false }
+              DeckMacBundle.isArmMacExecutable(file) else { return .invalid }
         // If an ACF was lost or replaced, never run a sparse installation
         // with ordinary read calls, which would silently return zeros.
-        guard !onDemand || self == .baldursGate else { return false }
-        if self == .baldursGate && !onDemand {
-            for (name, bytes) in DeckMacPacks.files {
-                let url = root.appendingPathComponent(name)
-                guard DeckMacBundle.isRegularFile(url, under: root),
-                      Self.complete(url, size: Int64(bytes)) else { return false }
-            }
-        }
-        for (name, bytes) in assets {
-            let url = root.appendingPathComponent(name)
-            guard DeckMacBundle.isRegularFile(url, under: root),
-                  (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) == bytes else { return false }
-        }
+        guard !onDemand || self == .baldursGate else { return .invalid }
         for (name, expected) in fingerprints {
             let url = contents.appendingPathComponent(name)
-            guard DeckMacBundle.isRegularFile(url, under: root) else { return false }
+            guard DeckMacBundle.isRegularFile(url, under: root) else { return .invalid }
             // Hades II packages two separate regular files for each
             // of its frameworks. Both copies are pinned above. BG3 uses
             // the standard root link to the versioned framework image.
             if self == .baldursGate, name.contains(".framework/Versions/A/") {
                 let framework = url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
                 let link = framework.appendingPathComponent(url.lastPathComponent)
-                guard link.resolvingSymlinksInPath().path == url.path else { return false }
+                guard link.resolvingSymlinksInPath().path == url.path else { return .invalid }
             }
-            guard Self.sha256(url) == expected else { return false }
+            guard Self.sha256(url) == expected else { return .invalid }
         }
-        return true
+        var required = Dictionary(uniqueKeysWithValues: assets.map { ($0.key, UInt64($0.value)) })
+        if self == .baldursGate && !onDemand {
+            for (name, bytes) in DeckMacPacks.files {
+                required[name] = bytes
+            }
+        }
+        var sparseFiles: [SparseFile] = []
+        for name in required.keys.sorted() {
+            let bytes = required[name]!
+            let url = root.appendingPathComponent(name)
+            guard DeckMacBundle.isRegularFile(url, under: root) else { return .invalid }
+            if onDemand && DeckMacPacks.files[name] == bytes {
+                guard (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) == Int(bytes) else { return .invalid }
+                continue
+            }
+            guard let expected = Int64(exactly: bytes) else { return .invalid }
+            switch Self.sparseScan(url, size: expected) {
+            case .complete: continue
+            case .holes(let holes): sparseFiles.append(SparseFile(path: name, size: bytes, holes: holes))
+            case .invalid: return .invalid
+            }
+        }
+        return sparseFiles.isEmpty ? .ok : .sparse(sparseFiles)
+    }
+
+    static func sparseScan(fd: Int32, size: Int64, maxSpans: Int = 4096) -> SparseScan {
+        guard size >= 0, maxSpans > 0 else { return .invalid }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_size == size, info.st_mode & S_IFMT == S_IFREG else { return .invalid }
+        if size == 0 { return .complete }
+        let first = lseek(fd, 0, SEEK_HOLE)
+        if first < 0 {
+            return info.st_blocks >= (size + 511) / 512 ? .complete : .invalid
+        }
+        if first == size { return .complete }
+        var spans: [Range<UInt64>] = []
+        var offset = first
+        while offset < size {
+            guard spans.count < maxSpans else { return .invalid }
+            let data = lseek(fd, offset, SEEK_DATA)
+            let end: off_t
+            if data >= 0 {
+                guard data > offset else { return .invalid }
+                end = min(data, size)
+            } else if errno == ENXIO {
+                end = size
+            } else {
+                return .invalid
+            }
+            spans.append(UInt64(offset)..<UInt64(end))
+            if end >= size { break }
+            let next = lseek(fd, end, SEEK_HOLE)
+            guard next >= end else { return .invalid }
+            offset = next
+        }
+        return spans.isEmpty ? .complete : .holes(spans)
+    }
+
+    static func sparseScan(_ url: URL, size: Int64, maxSpans: Int = 4096) -> SparseScan {
+        guard size >= 0 else { return .invalid }
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return .invalid }
+        defer { close(fd) }
+        return sparseScan(fd: fd, size: size, maxSpans: maxSpans)
     }
 
     static func complete(_ url: URL, size: Int64) -> Bool {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { return false }
-        defer { close(fd) }
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_size == size, info.st_mode & S_IFMT == S_IFREG else { return false }
-        let hole = lseek(fd, 0, SEEK_HOLE)
-        if hole >= 0 { return hole == size }
-        return info.st_blocks >= (size + 511) / 512
+        sparseScan(url, size: size) == .complete
     }
 
     private static func sha256(_ file: URL) -> String? {

@@ -225,22 +225,33 @@ class DefaultBuild:
 
     def check_commands(self, build, kind):
         selected = set()
-        expected = ['-fprofile-instr-use=' + str(build / 'cold.profdata'),
-                    '-Werror=profile-instr-out-of-date', '-Werror=profile-instr-unprofiled']
+        # CMake can spell the same macOS scratch tree /tmp or /private/tmp.
+        # Allow only the system aliases, keeping every path below them exact.
+        roots = [build]
+        if sys.platform == 'darwin':
+            for short in (Path('/tmp'), Path('/var')):
+                private = Path('/private') / short.name
+                if build.is_relative_to(private) and short.resolve() == private:
+                    roots.append(short / build.relative_to(private))
+        sources = {str(root.parent / 'FEX/FEXCore/Source/Interface' / name): name
+                   for root in roots for name in self.sources}
+        expected = [['-fprofile-instr-use=' + str(root / 'cold.profdata'),
+                     '-Werror=profile-instr-out-of-date', '-Werror=profile-instr-unprofiled']
+                    for root in roots]
         commands = check_apple_tune(build, kind, count=60)
         for row in commands:
             args = shlex.split(row['command'])
             flags = [flag for flag in args if flag.startswith(('-fprofile-', '-fcs-profile-', '-Werror=profile-instr-'))]
             if not flags:
                 continue
-            source = Path(row['file']).relative_to(build.parent / 'FEX/FEXCore/Source/Interface').as_posix()
+            source = sources.get(row['file'])
             if ('FEXCore_object.dir' not in Path(row['output']).parts or source in selected
-                    or source not in self.sources or flags != expected):
+                    or source is None or flags not in expected):
                 raise ValueError(f'Unexpected FEX profile options for {kind}: {source}')
             selected.add(source)
         if selected != self.sources:
             raise ValueError(f'Missing profiled FEX sources for {kind}')
-        return commands
+        return commands, roots
 
     def check(self, build, kind, data):
         self.check_commands(build, kind)
@@ -266,8 +277,19 @@ class LTOBuild(DefaultBuild):
 
     def check(self, build, kind, data):
         target = self.link_targets[kind]
+        commands, roots = self.check_commands(build, kind)
+        prefixes = [str(root.parent / 'FEX/FEXCore/Source') + '/' for root in roots]
+
+        def source_name(path):
+            for prefix in prefixes:
+                if path.startswith(prefix):
+                    name = path[len(prefix):]
+                    if all(part not in ('', '.', '..') for part in name.split('/')):
+                        return name
+            raise ValueError(f'Unexpected LTO source path for {kind}: {path}')
+
         sources = set()
-        for row in self.check_commands(build, kind):
+        for row in commands:
             args = shlex.split(row['command'])
             flags = [arg for arg in args if arg.startswith(('-flto', '-fthinlto', '-fno-lto'))]
             obj = Path(row['output'])
@@ -275,16 +297,16 @@ class LTOBuild(DefaultBuild):
                 if flags:
                     raise ValueError('Unexpected LTO outside FEXCore_object')
                 continue
-            if obj.is_absolute() or '..' in obj.parts:
+            if obj.is_absolute() or '..' in obj.parts or obj.as_posix() != row['output']:
                 raise ValueError('Unexpected FEX object path')
-            if args[-4:] != ['-o', row['output'], '-c', row['file']]:
+            source = source_name(row['file'])
+            if args[-4:-1] != ['-o', row['output'], '-c'] or source_name(args[-1]) != source:
                 raise ValueError(f'Unexpected FEX compile command for {kind}: {obj.name}')
             with (build / obj).open('rb') as stream:
                 bitcode = stream.read(4) == b'BC\xc0\xde'
             if flags != (['-flto=full'] if bitcode else []):
                 raise ValueError(f'Unexpected LTO mode for {kind}: {obj.name}')
             if bitcode:
-                source = Path(row['file']).relative_to(build.parent / 'FEX/FEXCore/Source').as_posix()
                 if source in sources:
                     raise ValueError(f'Duplicate LTO source for {kind}: {source}')
                 sources.add(source)
@@ -347,10 +369,10 @@ def check_apple_tune(build, kind, *, count=57):
     return commands
 
 
-def stage(work, app, cache, kit):
+def stage(work, app, cache, kit, *, secondary=False):
     # This is a separate rebuild of the two Windows PEs. Never replace any
     # component of the locked engine cache or touch the verified IPA on disk.
-    folder = work / 'translators'
+    folder = work / ('rdr2-translators' if secondary else 'translators')
     folder.mkdir()
     tools = host_tools(cache, folder)
     mingw = work / fetch_inputs.MINGW_DIR / 'bin'

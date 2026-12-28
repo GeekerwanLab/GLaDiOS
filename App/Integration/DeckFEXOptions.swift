@@ -114,7 +114,14 @@ enum DeckFEXOptions {
     // default selection and must leave the process with its game.
     private static let names = Set(controls.map(\.name))
     private static var launchNames: Set<String> {
-        names.union(ProcessInfo.processInfo.environment.keys.filter { names.contains($0.uppercased()) })
+        var result = names.union(ProcessInfo.processInfo.environment.keys.filter { names.contains($0.uppercased()) })
+        // Wine exports the session copy after this snapshot. Restore the
+        // four launch-only values at the same boundaries as FEX overrides.
+        if Bundle.main.object(forInfoDictionaryKey: "GLaDiOSRDR2FEXSeries") != nil {
+            result.formUnion(["MADEIRA_POOL_HEAD_RESERVE_MB", "MADEIRA_BG_QOS_DELAY_S",
+                              "MADEIRA_ARENA_GUARD", "MADEIRA_DOCK_END_AFTER_CLEAN_EXIT"])
+        }
+        return result
     }
 
     // Always use getenv for the bytes, including empty and non-UTF-8 values.

@@ -59,7 +59,7 @@ def _publish(src: Path, dst: Path) -> None:
     copy_exclusive(src, dst, mode=0o666, chunk_size=1024 * 1024)
 
 
-def _fetch(path, expected, engine=False, *, url=None):
+def _fetch(path, expected, engine=False, *, url=None, small_asset_retry=None):
     # Suppress tool diagnostics, which may contain temporary redirect URLs.
     env = dict(os.environ, GH_HOST="github.com", GH_PROMPT_DISABLED="1",
                GH_NO_UPDATE_NOTIFIER="1", GH_DEBUG="")
@@ -76,6 +76,14 @@ def _fetch(path, expected, engine=False, *, url=None):
         for attempt in range(3):
             if attempt:
                 time.sleep(2 ** attempt)
+            if small_asset_retry is not None and attempt == 1:
+                print("通过公开接口重试。 Retrying via the public GitHub Releases API.", flush=True)
+                try:
+                    partial.write_bytes(small_asset_retry())
+                    break
+                except engine_download.Interrupted:
+                    partial.unlink(missing_ok=True)
+                    continue
             if engine and attempt == 1:
                 print("整包下载中断，正在分段获取预编译引擎依赖。", flush=True)
                 try:
@@ -84,11 +92,12 @@ def _fetch(path, expected, engine=False, *, url=None):
                 except engine_download.Interrupted:
                     partial.unlink(missing_ok=True)
                     continue
+            timeout = 180 if engine and attempt == 0 else 3600
             print(f"下载 {path.name} ({attempt + 1}/3)", flush=True)
             try:
                 result = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                        timeout=180 if engine and attempt == 0 else 3600)
+                                        timeout=30 if small_asset_retry is not None else timeout)
             except FileNotFoundError:
                 raise ValueError(f"下载 {path.name} 需要安装 {cmd[0]}。") from None
             except subprocess.TimeoutExpired:

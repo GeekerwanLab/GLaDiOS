@@ -16,6 +16,13 @@ import engine_cache
 
 
 class BuildInputTests(unittest.TestCase):
+    def setUp(self):
+        # These CLI cases use no release cache. Paired builds have separate
+        # routing and release validation tests in test_rdr2_runtime.py.
+        locked = patch.object(device.rdr2_runtime, 'locked', return_value={})
+        locked.start()
+        self.addCleanup(locked.stop)
+
     def test_cjk_font_default_download_cache_and_offline(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

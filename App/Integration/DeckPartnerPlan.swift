@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #if !IDECK_PREVIEW
 import Foundation
+import CryptoKit
 
 /// The Wine bridge applies the game profile *after* the launcher resolves
 /// Steam launch options. Carry the identity once and read the final DLL list
@@ -158,20 +159,113 @@ enum DeckPartnerPlan {
         return extra.isEmpty ? nil : active + "\n" + extra.joined(separator: "\n") + "\n"
     }
 
+    static let redDead = 1174180
+
+    // WineProcessBridge accepts all Foundation newlines and trims the
+    // variable name again after "env.". An empty value still disables the
+    // preset. Read keys only, without changing the writer or its precedence.
+    private static func redDeadKeys(_ text: String) -> Set<String> {
+        var keys = Set<String>()
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.hasPrefix("\u{FEFF}") ? String(raw.dropFirst()) : raw
+            let pair = line as NSString
+            let equals = pair.range(of: "=")
+            guard equals.location != NSNotFound else { continue }
+            var key = pair.substring(to: equals.location).trimmingCharacters(in: .whitespaces).uppercased()
+            if key.hasPrefix("ENV.") {
+                key = "ENV." + key.dropFirst(4).trimmingCharacters(in: .whitespaces)
+            }
+            keys.insert(key)
+        }
+        return keys
+    }
+
+    private static func redDeadGlobalKeys() -> Set<String>? {
+        guard let url = MadeiraConfig.url else { return nil }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        } catch {
+            return nil
+        }
+        guard data.count <= 65_535, !data.contains(0) else { return nil }
+        // Like the bridge, fall back per LF-delimited line for mixed files.
+        // Keep the byte reader's UTF-8 keys as well, including its initial BOM.
+        let utf8 = String(decoding: data, as: UTF8.self)
+        var keys = redDeadKeys(utf8)
+        if String(data: data, encoding: .utf8) == nil {
+            for row in data.split(separator: 10) {
+                guard let text = String(data: row, encoding: .utf8) ?? String(data: row, encoding: .isoLatin1)
+                else { return nil }
+                keys.formUnion(redDeadKeys(text))
+            }
+        }
+        return keys
+    }
+
+    /// Only the unedited, signed v17 small-memory recommendation was tested.
+    /// Recognize the exact bytes even after a launcher or tuning prefix. Do
+    /// not rewrite the signed list, a stored profile or the game's graphics.
+    static func redDeadSettings(active: String, global: Set<String>, tuned: Set<String>,
+                                memory: UInt64, series: String?, environment: [String: String]) -> String? {
+        guard (7 << 30 ..< 9 << 30).contains(memory),
+              series == "674c283d4e82a92dda8652f50f4e1b5b7f25f42df796abf13f1ecc65cdf1084c",
+              active.utf8.count <= 65_535, !active.utf8.contains(0) else { return nil }
+        let bytes = Data(active.utf8)
+        let profile = bytes.suffix(2_238)
+        let prefix = bytes.dropLast(profile.count)
+        guard prefix.isEmpty || prefix.last == 10,
+              SHA256.hash(data: profile).map({ String(format: "%02x", $0) }).joined()
+                == "d6c4f8cc55937284ac585dbec9ee26caf3115318d2f78df0234b1500231764d3" else { return nil }
+
+        let lines = [
+            "env.MADEIRA_POOL_HEAD_RESERVE_MB = 192",
+            "env.MADEIRA_BG_QOS_DELAY_S = 60",
+            "swap-min-mb = 2", "swap-images = 1",
+            "adaptive-gpu-pressure = 1", "rdr2-visible-frames = 1",
+            "env.MADEIRA_ARENA_GUARD = 1", "env.MADEIRA_DOCK_END_AFTER_CLEAN_EXIT = 1"
+        ]
+        // The native and Foundation parsers accept different newline sets.
+        // Treat empty, locked and case-variant overrides as explicit too.
+        let keys = Set(MadeiraConfig.parse(lines.joined(separator: "\n")).keys)
+            .union(["rdr2-fex", "swap-min-kb", "env.MADEIRA_SWAP_COVERAGE", "env.MADEIRA_SWAP_MIN_KB"])
+        let prior = redDeadKeys(String(decoding: prefix, as: UTF8.self))
+        let blocked = prior.union(global.map { $0.uppercased() }).union(tuned.map { $0.uppercased() })
+        let locked = (environment["MADEIRA_ENV_LOCKED"] ?? "").split(separator: ",").map {
+            $0.trimmingCharacters(in: .whitespaces).uppercased()
+        }
+        let inherited = Set(environment.keys.map { $0.uppercased() }).union(locked)
+        guard keys.allSatisfy({ key in
+            !blocked.contains(key.uppercased()) &&
+                (!key.hasPrefix("env.") || !inherited.contains(String(key.dropFirst(4))))
+        }) else { return nil }
+        return active + lines.joined(separator: "\n") + "\n"
+    }
+
     static func launchSettings(app: Int, ea: Bool, active: String, launcher: [String],
                                tuned: Set<String>, installing: Bool) -> String? {
-        sessionSettings(app: app, ea: ea, active: active, global: MadeiraConfig.all(),
+        if app == redDead {
+            guard !ea, !installing, let keys = redDeadGlobalKeys() else { return nil }
+            return redDeadSettings(active: active, global: keys, tuned: tuned,
+                                   memory: ProcessInfo.processInfo.physicalMemory,
+                                   series: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSRDR2FEXSeries") as? String,
+                                   environment: ProcessInfo.processInfo.environment)
+        }
+        return sessionSettings(app: app, ea: ea, active: active, global: MadeiraConfig.all(),
                         inherited: getenv("MADEIRA_OPTIN_DLLS").map { String(cString: $0) },
                         launcher: launcher, tuned: tuned, installing: installing,
                         eaRenderer: getenv("IDECK_EA_RENDERER").map { String(cString: $0) })
     }
 
     static func prepareSession(app: Int, ea: Bool, launcher: [String], tuned: Set<String>, installing: Bool) throws -> Bool {
-        guard ea || app == 447040, let url = MadeiraConfig.gameURL else { return false }
+        guard ea || app == 447040 || app == redDead, let url = MadeiraConfig.gameURL else { return false }
         let path = getenv("MADEIRA_CFG_GAME").map { String(cString: $0) } ?? ""
         let active = path.isEmpty ? "" : try String(contentsOfFile: path, encoding: .utf8)
         guard let text = launchSettings(app: app, ea: ea, active: active, launcher: launcher,
-                                       tuned: tuned, installing: installing)
+                                       tuned: tuned, installing: installing),
+              app != redDead || text.utf8.count <= 65_535
         else { return false }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try text.write(to: url, atomically: true, encoding: .utf8)

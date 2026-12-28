@@ -8,6 +8,28 @@ enum ExitChecks {
         var end = try JSONDecoder().decode(AutoTuneSessionEnd.self, from: legacy)
         let rules = AutoTuneRules.load(builtIn: AutoTuneBuiltInRules.json, override: nil)
         let signals = AutoTuneEngine.signals(rules)
+        // A signal split between FileHandle reads and a final line without a
+        // newline must both survive the scanner's per-chunk autorelease pool.
+        do {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let marker = "split-evidence"
+            let probes = [AutoTuneSignal(has: [marker])]
+            let prefix = String(repeating: "x", count: AutoTuneLogScanner.chunk - 7) + "\n"
+            let payload = Data((prefix + marker + "\n" + marker).utf8)
+            try payload.write(to: url)
+            let scanned = AutoTuneLogScanner.scan(url, signals: probes)!
+            precondition(scanned.lineCount == 3 && scanned.counts == [2] && scanned.firstLine == [2])
+            let receipt = AutoTuneLogScanner.scan(url, signals: probes, receipts: 0..<1)!
+            precondition(receipt.counts == scanned.counts && receipt.evidence.isEmpty && !scanned.evidence.isEmpty)
+            try Data().write(to: url)
+            let empty = AutoTuneLogScanner.scan(url, signals: probes)!
+            precondition(empty.lineCount == 0 && empty.counts == [0])
+            try FileManager.default.removeItem(at: url)
+            precondition(AutoTuneLogScanner.scan(url, signals: probes) == nil)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+            precondition(AutoTuneLogScanner.scan(url, signals: probes) == nil)
+        }
         let early = """
         [dock-launch] start
         [dock-report] launch-game-running=1
@@ -196,6 +218,26 @@ enum ExitChecks {
             for signal in ["Unhandled exception", "detach-wait: presents=1", "[dock-report] launch-game-running=1"] {
                 let later = scan(noPlacement + "\n" + signal, pairs: pairs)
                 precondition(!end.deckUnmatchedPoolFailure(later.facts, report: verdict))
+            }
+        }
+        if CommandLine.arguments.contains("--rdr2-runtime") {
+            // Other HTTPS connections can time out after the crash host was refused locally.
+            end = AutoTuneSessionEnd(crashStatus: 1, presents: 0, seconds: 190)
+            for pairs in [true, false] {
+                let hint = "steam-crash-upload-blocked-slow-start"
+                let begin = #"[dns] madeira-bcd begin #1 "crash.steampowered.com" "443""#
+                let refusal = #"[dns] madeira-bcd refused #1 "crash.steampowered.com" = EAI_NONAME"#
+                let timeout = "[srv-conn-done] dport=443 event=|HUP err=60"
+                func hits(_ lines: [String]) -> [String] {
+                    report(scan((["[dock-launch] start"] + lines).joined(separator: "\n"), pairs: pairs)).matched
+                }
+                let refused = [begin, refusal] + [begin, refusal].map { $0.replacingOccurrences(of: "#1", with: "#2") }
+                precondition(!hits(refused + [timeout, timeout]).contains(hint))
+                precondition(hits([begin, timeout, timeout]).contains(hint))
+                precondition(!hits([begin, timeout]).contains(hint))
+                let other = refusal.replacingOccurrences(of: ".com", with: ".com.example")
+                precondition(hits([begin, other, timeout, timeout]).contains(hint))
+                precondition(hits([begin, "[srv-conn] owner=1 dport=443 nb=0"]).contains("steam-crash-host-connect-stall"))
             }
         }
         // On a slow connection Dock can end before creating the game. Its

@@ -359,12 +359,16 @@ def main():
     parser.add_argument('--compact-recorder', action='store_true', help='Enable 96 byte CPU-side command records (now default)')
     parser.add_argument('--legacy-recorder', action='store_true', help='Fallback to legacy 160 byte CPU-side command records')
     parser.add_argument('--archive',type=Path,help='Also check the original BCD source archive')
+    import rdr2_runtime
+    parser.add_argument('--cache', type=Path, default=rdr2_runtime.fetch_inputs.CACHE)
+    parser.add_argument('--offline', action='store_true', help='仅从缓存读取依赖。 Use only cached releases.')
     opts = parser.parse_args()
     stock = opts.stock.resolve(strict=True)
     output = opts.output.resolve()
     require(sys.flags.optimize == 0, 'Use Python without -O')
     require(not opts.output.is_symlink() and not output.exists() and output.parent.is_dir(), 'Choose a new destination')
     require(not output.is_relative_to(stock) and not output.is_relative_to(project), 'Use a separate destination')
+    runtime = rdr2_runtime.resolve(opts.cache, opts.offline, rdr2_runtime.locked())
     changes = json.loads((rt/'changes.json').read_bytes())
     with tempfile.TemporaryDirectory(prefix='gladios-build-',dir=output.parent) as tmp:
         tmp = Path(tmp).resolve()
@@ -450,6 +454,8 @@ def main():
         shutil.copytree(fx,native/'iDeckBridge')
         run(tools/'project.py', env=dict(os.environ, IDECK_STOCK=str(stock), IDECK_NATIVE=str(native),
                                          _IDECK_FINAL_NATIVE=str(output)))
+        # project.py normalizes brand references in the restored Swift sources.
+        rdr2_runtime.install(native, env, runtime)
         subprocess.run(['bash',tools/'assets.sh','--catalog-only',app/'Assets.xcassets'],check=True)
         shutil.copytree(project/'Assets/AppIcon.icon',native/'app/AppIcon.icon')
         require(not output.exists() and not output.is_symlink(),'Destination appeared')
