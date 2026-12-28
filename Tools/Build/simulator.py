@@ -50,6 +50,20 @@ for source_name,old,new in (
      'DeckPlayBar(viewport: screen, insets: insets, visible: true, showsLayouts: true, report: { _ in },'),
     ('BCDTouchPreview','func done() { select(nil) }',
      '@Published var deckEditing = false\n    func done() { select(nil); deckEditing = false }'),
+    # The in-memory preview actions always complete. Match the layout picker's success contract.
+    ('BCDTouchPreview','func chooseLayout(_ id: String, keepCurrentFirst: Bool) { layouts.activeID = id; layouts.unsaved = false }',
+     '''@discardableResult func chooseLayout(_ id: String, keepCurrentFirst: Bool) -> Bool {
+        layouts.activeID = id
+        layouts.unsaved = false
+        return true
+    }'''),
+    ('BCDTouchPreview','func newLayout(keepCurrentFirst: Bool) { saveAsNewLayout(); items = []; baseline = [] }',
+     '''@discardableResult func newLayout(keepCurrentFirst: Bool) -> Bool {
+        saveAsNewLayout()
+        items = []
+        baseline = []
+        return true
+    }'''),
     ('BCDPreviewSession','BCDTouchMenuSection(state: touch.menuState, actions: touch, opened: {})',
      '''BCDTouchMenuSection(state: touch.menuState, actions: touch, opened: {})
             .onAppear {
