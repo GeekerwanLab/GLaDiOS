@@ -56,9 +56,9 @@ public func testGameOverrides(_ load: @convention(c) () -> Void) {
                 precondition(String(cString: getenv(String(sibling.dropFirst(4)))) == "1")
             }
             unsetenv(other)
-            unsetenv(alias)
             unsetenv("MADEIRA_CFG_GAME")
             DeckFEXOptions.restoreEnvironment()
+            precondition(getenv(alias) == nil)
         }
         check(nil, nil, "1")
         for separator in ["\n", "\r\n", "\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}"] {
@@ -80,6 +80,9 @@ public func testGameOverrides(_ load: @convention(c) () -> Void) {
             check(head + "env. \t" + name + " = 1" + separator + key + " = 0\n", nil, "0")
             check(nil, head + "# " + key + " = 0\n", "1")
             check(head + "env." + alias + " = 0\n", nil, nil)
+            check(nil, nil, "1")
+            check(nil, head + "env." + alias + " = 1\n", nil)
+            check(nil, nil, "1")
             check(head + "ENV." + name + " = 0\n", nil, "1")
             if separator != "\n" && separator != "\r\n" {
                 let hidden = head + "env." + other + " = hidden" + separator
