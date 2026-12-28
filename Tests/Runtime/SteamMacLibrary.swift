@@ -8,6 +8,7 @@ struct BCDGameDetails {
     var installWarning: String?
     var deckMacInstall = false
     var deckMacAttempt = false
+    var deckMacNeedsJIT = false
     var sizeOnDisk: Int64?
     var program: String?
     var storeNote: String?
@@ -74,7 +75,8 @@ extension SteamMacCheck {
             account.owned = game
             var page = BCDGameDetails()
             DeckMacPorts.details(installed, bytes: 123, into: &page)
-            precondition(page.deckMacInstall && page.deckMacAttempt && page.blockers.isEmpty)
+            precondition(page.deckMacInstall && page.deckMacAttempt && page.deckMacNeedsJIT && page.blockers.isEmpty)
+            precondition(page.storeNote?.contains(deckText("悬浮栏的菜单按钮", "menu on the floating bar")) == true)
             precondition(page.canRepair == (game.deckMacOffer != nil))
         }
         for kind in [DeckMacBundle.Architecture.intel64, .intel32, .script] {

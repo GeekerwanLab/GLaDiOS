@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+import XCTest
+
+@MainActor final class MacSessionGestures: XCTestCase {
+    private let app = XCUIApplication(bundleIdentifier: "local.ideck.preview")
+
+    private func start(_ scenario: String, portrait: Bool = false, system: String = "zh-Hans") {
+        continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
+                               "-BCDOrientation", portrait ? "portrait" : "landscape",
+                               "-DeckMacSample", scenario, "-DeckNoPad", scenario == "hud" ? "NO" : "YES"]
+        // A guest does not inherit the presentation of the library window.
+        app.launchArguments += ["-bcd.interface.arcade.dark", "NO"]
+        app.launch()
+        XCUIDevice.shared.orientation = portrait ? .portrait : .landscapeLeft
+    }
+
+    private func tap(_ id: String) {
+        let button = app.buttons[id]
+        XCTAssertTrue(button.waitForExistence(timeout: 7), "missing \(id)")
+        if !button.isHittable { app.swipeUp() }
+        button.tap()
+    }
+
+    private func guest(_ text: String = "Esc 0 · Tap 0 · Quit 0") {
+        let view = app.staticTexts["mac.trace"]
+        XCTAssertTrue(view.waitForExistence(timeout: 8))
+        XCTAssertTrue(view.label.contains(text), view.label)
+    }
+
+    private func snapshot(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    @discardableResult
+    private func button(_ id: String, _ title: String) -> XCUIElement {
+        let item = app.buttons[id]
+        XCTAssertTrue(item.waitForExistence(timeout: 8), id)
+        XCTAssertTrue(item.label.contains(title), "\(id) has label \(item.label)")
+        return item
+    }
+
+    private func returned() {
+        let primary = app.buttons["spotlight.primary"].firstMatch
+        XCTAssertTrue(primary.waitForExistence(timeout: 5))
+        XCTAssertTrue(primary.isHittable)
+        XCTAssertFalse(app.staticTexts["mac.trace"].exists)
+    }
+
+    // Select in the real language menu. No interface preference is passed
+    // as a launch argument, so the next process must read the saved choice.
+    private func selectLanguage(_ choice: String, system: String, expecting: String) throws {
+        continueAfterFailure = false
+        app.terminate()
+        app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
+                               "-BCDOrientation", "portrait", "-BCDTab", "setup"]
+        app.launch()
+        let picker = app.buttons["settings.directory.language"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 12))
+        picker.tap()
+        let options = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", choice))
+        XCTAssertTrue(options.firstMatch.waitForExistence(timeout: 4))
+        try XCTUnwrap(options.allElementsBoundByIndex.first(where: { $0.isHittable })).tap()
+        let title = app.staticTexts[expecting]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+    }
+
+    func testManualLanguageSurvivesRelaunch() throws {
+        try selectLanguage("English", system: "zh-Hans", expecting: "Let's get you playing")
+        start("cancel", system: "zh-Hans")
+        button("start.cancel", "Cancel Launch").tap()
+        returned()
+        start("play", system: "zh-Hans")
+        guest()
+        button("session.bar.menu", "Game Menu").tap()
+        button("menu.row.resume", "Resume Game").tap()
+        guest()
+
+        try selectLanguage("简体中文", system: "en", expecting: "开始畅玩")
+        start("failure", portrait: true, system: "en")
+        button("start.library", "返回游戏库").tap()
+        returned()
+        start("play", system: "en")
+        guest()
+        button("session.bar.menu", "游戏菜单").tap()
+        button("menu.row.resume", "返回游戏").tap()
+        guest()
+
+        try selectLanguage("跟随系统", system: "en", expecting: "Let's get you playing")
+        start("cancel", system: "en")
+        button("start.cancel", "Cancel Launch").tap()
+        returned()
+    }
+
+    func testEnglishLaunchAndReturn() {
+        start("resources", system: "en")
+        let stop = button("start.cancel", "Cancel Launch")
+        let progress = "Launch files 165 / 256 MiB · 32 MiB from Steam"
+        XCTAssertTrue(app.staticTexts[progress].waitForExistence(timeout: 4))
+        snapshot("resourcesEN")
+        XCTAssertTrue(stop.isHittable)
+        stop.tap()
+        returned()
+        start("failure", system: "en")
+        let back = button("start.library", "Back to Library")
+        let failure = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SampleDisplayInterface")).firstMatch
+        XCTAssertTrue(failure.waitForExistence(timeout: 3))
+        XCTAssertTrue(failure.label.contains("unsupported macOS interface"), failure.label)
+        XCTAssertTrue(back.isHittable)
+        XCTAssertTrue(app.frame.contains(back.frame))
+        snapshot("failureEN")
+        button("start.log", "Live log").tap()
+        let hide = button("start.log", "Hide log")
+        XCTAssertTrue(back.isHittable && hide.isHittable)
+        XCTAssertFalse(back.frame.intersects(hide.frame))
+        XCTAssertTrue(app.frame.contains(back.frame))
+        XCTAssertTrue(app.staticTexts["No log entries yet."].waitForExistence(timeout: 3))
+        snapshot("failureLogEN")
+        back.tap()
+        returned()
+    }
+
+    func testEnglishMenuAndHUD() {
+        start("steam", portrait: true, system: "en")
+        guest()
+        button("session.bar.menu", "Game Menu").tap()
+        button("menu.row.resume", "Resume Game")
+        button("menu.row.escape", "Send Esc")
+        snapshot("gameEN")
+        button("menu.tab.controls", "Controls").tap()
+        button("menu.row.deckBar", "Show Floating Bar")
+        let layout = button("menu.row.layout", "Choose Layout")
+        XCTAssertTrue(app.staticTexts["Change this under Controls on the game page."].waitForExistence(timeout: 3))
+        snapshot("controlsEN")
+        layout.tap()
+        button("menu.row.controller", "Full Controller")
+        button("menu.row.keyboard", "Keyboard & Mouse").tap()
+        button("menu.tab.display", "Display").tap()
+        button("menu.row.hud.2", "Performance HUD").tap()
+        button("menu.row.moveHUD", "Move Performance HUD")
+        XCTAssertTrue(app.staticTexts["Change the rendering resolution in the game’s own settings."].waitForExistence(timeout: 3))
+        snapshot("displayEN")
+        button("menu.tab.tools", "Tools").tap()
+        button("menu.row.log", "View Live Log").tap()
+        XCTAssertTrue(app.staticTexts["Live Log"].waitForExistence(timeout: 3))
+        snapshot("logsEN")
+        tap("menu.back")
+        button("menu.row.help", "Mac Game Help").tap()
+        snapshot("helpEN")
+        tap("menu.back")
+        tap("menu.close")
+        guest()
+        let hud = app.descendants(matching: .any)["mac.hud"].firstMatch
+        XCTAssertTrue(hud.waitForExistence(timeout: 4))
+        XCTAssertTrue(hud.label.contains("Cool"), hud.label)
+        snapshot("hudEN")
+    }
+
+    func testCancelBeforeJIT() {
+        start("cancel")
+        button("start.cancel", "取消启动").tap()
+        XCTAssertTrue(app.buttons["start.cancel"].waitForNonExistence(timeout: 4))
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 2))
+        returned()
+    }
+
+    func testFailureStaysVisibleUntilDismissed() {
+        start("failure")
+        let back = button("start.library", "返回游戏库")
+        snapshot("failure")
+        button("start.log", "实时日志").tap()
+        XCTAssertTrue(app.staticTexts["暂无日志"].waitForExistence(timeout: 3))
+        button("start.log", "隐藏日志").tap()
+        XCTAssertFalse(app.buttons["start.cancel"].exists)
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 3))
+        returned()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 2))
+    }
+
+    func testMenuIsNotEscape() {
+        start("flow")
+        guest()
+        tap("session.bar.menu")
+        XCTAssertTrue(app.buttons["menu.row.resume"].waitForExistence(timeout: 2))
+        snapshot("game")
+        tap("menu.row.resume")
+        guest()
+        tap("session.bar.menu")
+        tap("menu.row.escape")
+        guest("Esc 1 · Tap 0 · Quit 0")
+        tap("session.bar.fold")
+        tap("session.bar.escape")
+        guest("Esc 2 · Tap 0 · Quit 0")
+    }
+
+    func testControlAndHUD() {
+        start("steam", portrait: true)
+        guest()
+        XCTAssertTrue(app.buttons["session.bar.help"].exists)
+        tap("session.bar.menu")
+        tap("menu.tab.controls")
+        snapshot("controls")
+        tap("menu.row.pad")
+        tap("menu.row.layout")
+        tap("menu.row.keyboard")
+        tap("menu.tab.display")
+        tap("menu.row.hud.2")
+        snapshot("display")
+        tap("menu.tab.tools")
+        tap("menu.row.showLog")
+        tap("menu.row.log")
+        snapshot("logs")
+        tap("menu.back")
+        tap("menu.close")
+        guest()
+        snapshot("hud")
+        tap("session.bar.menu")
+        tap("menu.tab.controls")
+        tap("menu.row.deckBar")
+        tap("menu.close")
+        XCTAssertTrue(app.buttons["session.bar.menu"].waitForNonExistence(timeout: 3))
+        guest()
+    }
+
+    func testConfirmedQuit() {
+        start("play")
+        guest()
+        tap("session.bar.menu")
+        tap("menu.row.quit")
+        snapshot("quit")
+        tap("menu.confirm.cancel")
+        tap("menu.close")
+        guest()
+        tap("session.bar.menu")
+        tap("menu.row.quit")
+        tap("menu.confirm.quit")
+        guest("Esc 0 · Tap 0 · Quit 1")
+    }
+
+    func testControllerCanRestoreHiddenBar() {
+        start("controller", portrait: true)
+        guest()
+        XCTAssertFalse(app.buttons["session.bar.menu"].exists)
+        tap("menu.tab.controls")
+        tap("menu.row.deckBar")
+        tap("menu.close")
+        XCTAssertTrue(app.buttons["session.bar.menu"].waitForExistence(timeout: 3))
+        guest()
+    }
+
+    func testHiddenBarKeepsClientNoticeWithoutBlockingTheGame() {
+        start("notice")
+        guest()
+        XCTAssertFalse(app.buttons["session.bar.menu"].exists)
+        tap("session.bar.help")
+        tap("menu.back")
+        tap("menu.close")
+        XCTAssertFalse(app.buttons["session.bar.menu"].exists)
+        XCTAssertFalse(app.buttons["session.bar.help"].exists)
+        guest()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)).tap()
+        guest("Esc 0 · Tap 1 · Quit 0")
+    }
+
+    func testDetailedHUDAndToolbarDoNotOverlap() {
+        start("hud", portrait: true)
+        guest()
+        tap("session.bar.menu")
+        tap("menu.tab.display")
+        tap("menu.row.hud.4")
+        tap("menu.close")
+        let bar = app.buttons["session.bar.menu"]
+        let hud = app.descendants(matching: .any)["mac.hud"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 4))
+        XCTAssertTrue(hud.waitForExistence(timeout: 4))
+        let separated = NSPredicate { _, _ in !bar.frame.intersects(hud.frame) }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: separated, object: hud)], timeout: 3), .completed)
+        snapshot("clear")
+        tap("session.bar.menu")
+        tap("menu.tab.display")
+        tap("menu.row.hud.off")
+        tap("menu.close")
+        XCTAssertTrue(hud.waitForNonExistence(timeout: 3))
+        guest()
+    }
+
+    func testExpandedLayoutsAndDismissalDoNotSendMouseEvents() {
+        start("play")
+        guest()
+        tap("session.bar.fold")
+        tap("session.bar.layouts")
+        tap("menu.row.arrows")
+        tap("menu.close")
+        guest()
+        tap("session.bar.menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.4)).tap()
+        XCTAssertTrue(app.buttons["menu.row.resume"].waitForNonExistence(timeout: 3))
+        guest()
+    }
+
+    func testNoQuitSupport() {
+        start("noquit")
+        guest()
+        tap("session.bar.menu")
+        XCTAssertTrue(app.buttons["menu.row.resume"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["menu.row.quit"].exists)
+        tap("menu.close")
+        guest()
+    }
+}

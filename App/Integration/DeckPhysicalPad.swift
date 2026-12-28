@@ -4,7 +4,7 @@
 // The GeekerwanLab notice and permission apply to its original contributions.
 // Mapping adapted from BCD GamepadInput.swift. See THIRD-PARTY-NOTICES.md
 // for Russell Barton's controller work in thebcd69/bcd-games #46.
-#if !IDECK_PREVIEW
+#if !IDECK_PREVIEW || DECK_MAC_PREVIEW
 import GameController
 
 extension GamepadSample {

@@ -4,14 +4,14 @@ import Foundation
 /// Positions are saved as fractions of the window, compatible with the previous
 /// floating menu button. UIKit and SwiftUI use the very same resulting rectangle.
 struct DeckPlayLayout {
-    enum Tool: String { case fold, keyboard, pad, layouts, edit, help, menu }
+    enum Tool: String { case fold, keyboard, pad, layouts, edit, help, escape, menu }
     let tools: [Tool]
     let frame: CGRect
     static let button: CGFloat = 44
 
     init(viewport: CGSize, safe: CGRect, anchor: CGPoint, shift: CGSize = .zero,
          collapsed: Bool, layouts: Bool, help: Bool = false,
-         highlightHelp: Bool = false, avoiding: [CGRect] = []) {
+         highlightHelp: Bool = false, escape: Bool = false, noticeOnly: Bool = false, avoiding: [CGRect] = []) {
         var keys: [Tool] = [.fold]
         if !collapsed {
             keys += [.keyboard, .pad]
@@ -19,7 +19,18 @@ struct DeckPlayLayout {
             keys.append(.edit)
         }
         if help && (!collapsed || highlightHelp) { keys.append(.help) }
+        // On narrow screens Esc remains available in the menu. Always
+        // keep an actual menu button, including when a service needs help.
+        let slots = Int(min(8, max(0, safe.width - 4) / Self.button))
+        if escape && !collapsed && keys.count + 2 <= slots { keys.append(.escape) }
         keys.append(.menu)
+        if escape && keys.count > slots {
+            for extra in [Tool.edit, .layouts, .keyboard, .pad, .help] where keys.count > slots {
+                if extra == .help && highlightHelp { continue }
+                keys.removeAll { $0 == extra }
+            }
+        }
+        if noticeOnly { keys = [.help] }
         tools = keys
         // Only the glyphs draw pixels. Do not expand invisible hit areas on iPad.
         let width = CGFloat(keys.count) * Self.button
@@ -36,11 +47,28 @@ struct DeckPlayLayout {
         frame = shift == .zero ? Self.park(requested, in: safe, avoiding: avoiding) : requested
     }
 
+    /// All six automatic HUD slots can be occupied, even on a large tablet.
+    /// Only move a colliding automatic placement. Try the unused bands around
+    /// the picture before using space inside the game.
+    static func freeHUDOrigin(_ frame: CGRect, in safe: CGRect, bars: [CGRect], avoiding controls: [CGRect]) -> CGPoint {
+        guard frame.width > 0, frame.height > 0, safe.contains(frame),
+              controls.contains(where: { $0.intersects(frame) }) else { return frame.origin }
+        for area in bars.map({ $0.insetBy(dx: 6, dy: 6).intersection(safe) }) + [safe] {
+            guard !area.isNull, area.width >= frame.width, area.height >= frame.height else { continue }
+            var candidate = frame
+            candidate.origin.x = min(max(frame.minX, area.minX), area.maxX - frame.width)
+            candidate.origin.y = min(max(frame.minY, area.minY), area.maxY - frame.height)
+            let found = park(candidate, in: area, avoiding: controls, margin: 0)
+            if !controls.contains(where: { $0.intersects(found) }) { return found.origin }
+        }
+        return frame.origin
+    }
+
     /// Check the nearest free interval on each row where an obstacle starts
     /// or ends. Only invoked when the layout changes. The saved anchor is
     /// independent of the adjustment, and a drag always tracks the finger.
-    private static func park(_ preferred: CGRect, in safe: CGRect, avoiding controls: [CGRect]) -> CGRect {
-        let limits = safe.insetBy(dx: 2, dy: 2)
+    private static func park(_ preferred: CGRect, in safe: CGRect, avoiding controls: [CGRect], margin: CGFloat = 2) -> CGRect {
+        let limits = safe.insetBy(dx: margin, dy: margin)
         guard limits.contains(preferred), controls.contains(where: {
             $0.insetBy(dx: -4, dy: -4).intersects(preferred)
         }) else { return preferred }

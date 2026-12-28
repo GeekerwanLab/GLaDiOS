@@ -12,6 +12,7 @@ p.add_argument('--out', type=Path, default=root/'work/bcd/r18/private/sim')
 p.add_argument('--incremental', action='store_true',help='For local iterations only. Use a full build after changing shared SwiftUI modifiers.')
 p.add_argument('--fex-profile', choices=['template', *fex_profiles()[1]], default='template',
                help='Preview the selected settings only. The simulator UI host does not load Wine.')
+p.add_argument('--mac-session', action='store_true', help='Include the offline integrated Mac session sample.')
 opt = p.parse_args()
 engine, out = opt.engine.resolve(), opt.out.resolve()
 app = engine/'app/Madeira'
@@ -282,6 +283,10 @@ with tempfile.TemporaryDirectory() as staging:
             idx = next(i for i, f in enumerate(sources) if f.name == file.name)
             sources[idx] = obj / file.name
             write(sources[idx], data)
+extra = []
+if opt.mac_session:
+    add = runpy.run_path(str(source/'Tests/Simulator/mac_session.py'))['add']
+    extra = add(source, app, obj, sources, write)
 assert len({f.name for f in sources}) == len(sources)
 outputs = {str(f):{'object':str(obj/(f.stem+'.o')), 'dependencies':str(obj/(f.stem+'.d')),
                   'swift-dependencies':str(obj/(f.stem+'.swiftdeps'))} for f in sources}
@@ -294,7 +299,7 @@ common=['-target',f'{arch}-apple-ios18.0-simulator','-sdk',sdk,'-module-name','B
         '-I',source/'Runtime/Files/DeckCompression',
         '-module-cache-path',out/'modules']
 invoke('xcrun','--sdk','iphonesimulator','swiftc',*common, '-swift-version','5','-enable-batch-mode','-j','8','-Onone',
-       '-parse-as-library','-D','BCD_PREVIEW','-D','IDECK_PREVIEW','-c',*(['-incremental'] if opt.incremental else []),
+       '-parse-as-library','-D','BCD_PREVIEW','-D','IDECK_PREVIEW',*extra,'-c',*(['-incremental'] if opt.incremental else []),
        '-output-file-map',files,'-emit-dependencies',*sources)
 invoke('xcrun','--sdk','iphonesimulator','swiftc',*common,*[outputs[str(f)]['object'] for f in sources],'-larchive','-llzma',
        '-Xlinker','-headerpad','-Xlinker','0x800','-Xlinker','-rpath','-Xlinker','@executable_path/Frameworks','-o',binary)

@@ -266,7 +266,11 @@ struct BCDInGameMenu: View {
         case .note(let tone):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let symbol = item.symbol { Image(systemName: symbol) }
-                Text(item.title).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title)
+                    if let detail = item.detail, !detail.isEmpty { Text(detail) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
             .font(.system(size: 13)).foregroundStyle(tone == .soft ? DeckInk.muted : tone.color)
             .padding(.horizontal, 10).padding(.vertical, 5)

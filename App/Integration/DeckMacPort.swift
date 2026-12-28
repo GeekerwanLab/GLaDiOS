@@ -209,6 +209,7 @@ extension DeckMacPorts {
         // A profile selects optimisations. The live install and signed-in
         // product determine compatibility when the player starts the game.
         details.deckMacAttempt = !game.deckMacReady
+        details.deckMacNeedsJIT = details.deckMacAttempt || profile != nil
         if !account.signedIn || owned == nil {
             details.blockers = [signIn]
         } else if details.deckMacAttempt {
@@ -219,8 +220,9 @@ extension DeckMacPorts {
                     SteamInstallPaths.isManaged(library: game.library)
                 details.storeNote = DeckLanguage.sentences(reason, alternative ? deckText("想试 Windows 版，请点「如何切换版本」。", "To try the Windows version, tap How to Switch Versions.") : "")
             } else {
-                details.storeNote = trialNote + deckText("展开游戏上方的悬浮栏，点四格图标切换布局，点圆圈内的 i 查看运行帮助。",
-                        " Expand the floating bar above the game. Tap the grid to change layouts or the circled i for help.")
+                details.storeNote = DeckLanguage.sentences(trialNote,
+                    deckText("点悬浮栏的菜单按钮，可调整操控或查看运行帮助。",
+                             "Tap the menu on the floating bar to adjust controls or get help."))
             }
         } else if profile != nil {
             details.program = deckText("Mac 版 · JIT", "Mac · JIT")

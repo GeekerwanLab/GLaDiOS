@@ -9,6 +9,14 @@ enum DeckMacPad {
 
     private static func key(_ game: UInt32) -> String { "GLaDiOS.mac.pad.v1.\(game).keys" }
 
+    static func barOverride(_ game: UInt32, defaults: UserDefaults = .standard) -> Bool? {
+        defaults.object(forKey: "GLaDiOS.mac.pad.v1.\(game).bar") as? Bool
+    }
+
+    static func setBar(_ visible: Bool?, for game: UInt32, defaults: UserDefaults = .standard) {
+        defaults.set(visible, forKey: "GLaDiOS.mac.pad.v1.\(game).bar")
+    }
+
     static func mapsToKeys(_ game: UInt32, defaults: UserDefaults = .standard) -> Bool {
         requiresMapping(game) || defaults.bool(forKey: key(game))
     }
@@ -197,5 +205,54 @@ enum DeckMacButton: Hashable {
         case "RT": return .mouse(0)
         default: return nil
         }
+    }
+}
+
+/// Non-owning polling leaves the native game's controller callbacks alone.
+/// Ignore held buttons on focus changes, and never repeat confirm or quit.
+struct DeckMacMenuKeys {
+    enum Command: Equatable { case menu, up, down, left, right, accept, back, previous, next }
+    private var last: UInt16?
+    private var repeatAt = 0.0
+    private var hold: Double?
+    private var fired = false
+
+    mutating func sample(_ bits: UInt16, time: Double, inMenu: Bool, shortcut: String) -> Command? {
+        let previous = last
+        last = bits
+        guard let previous else { return nil }
+        let down = bits & ~previous
+        if bits & 0x30 == 0x30, down & 0x30 != 0 {
+            hold = nil
+            fired = true
+            return .menu
+        }
+        let longStart = shortcut == "start" && bits == 0x10
+        let longHome = shortcut == "guide" && bits == 0x400
+        if !longStart && !longHome {
+            hold = nil
+            fired = false
+        } else if !inMenu && !fired {
+            if down != 0 { hold = time }
+            if let hold, time - hold >= (longStart ? 0.8 : 0.5) {
+                fired = true
+                return .menu
+            }
+        }
+        guard inMenu else { return nil }
+        if down & 0x10 != 0 { fired = true; return .menu }
+        if down & 0x2000 != 0 { return .back }
+        if down & 0x1000 != 0 { return .accept }
+        if down & 0x100 != 0 { return .previous }
+        if down & 0x200 != 0 { return .next }
+        let arrows = bits & 15
+        guard arrows != 0 else { return nil }
+        if down & 15 != 0 { repeatAt = time + 0.36 }
+        else if time >= repeatAt { repeatAt = time + 0.12 }
+        else { return nil }
+        if arrows & 1 != 0 { return .up }
+        if arrows & 2 != 0 { return .down }
+        if arrows & 4 != 0 { return .left }
+        return .right
     }
 }

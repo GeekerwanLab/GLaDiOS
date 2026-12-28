@@ -35,11 +35,37 @@ import os
         }
     }
 
-    private static var checking = false
+    // The accepted library action can wait for a dismiss animation before
+    // resolving its current installation. The window belongs to that action,
+    // and is offered only inside its synchronous start callback.
+    private static var handoff: DeckMacLaunch?
+
+    static func coverForDismissal(_ game: BCDGame) -> DeckMacLaunch? {
+        guard case .steam(let id)? = BCDLiveID.parse(game.id),
+              let appID = UInt32(exactly: id), DeckMacPorts.port(appID) == nil,
+              let installed = SteamGamesModel.shared.games.first(where: { $0.id == id }),
+              DeckMacPorts.installed(installed, owned: SteamOwnedLibrary.shared.game(id)), !busy, free,
+              let scene = UIApplication.shared.bcdAppScenes.first(where: {
+                  $0.activationState == .foregroundActive && $0.keyWindow?.rootViewController?.presentedViewController != nil
+              }) else { return nil }
+        return DeckMacLaunch(game: game, scene: scene, connecting: !installed.deckMacReady, passive: true)
+    }
+
+    static func handOver(_ cover: DeckMacLaunch?, start: () -> Void) {
+        guard let cover else { start(); return }
+        handoff = cover
+        defer {
+            handoff = nil
+            if pending !== cover { cover.finish() }
+        }
+        start()
+    }
+
+    private static var pending: DeckMacLaunch?
     private(set) static var running = false
-    static var busy: Bool { checking || running }
-    private static var idle: Bool {
-        !busy && LibraryModel.shared.current == nil && !LibraryModel.shared.launching &&
+    static var busy: Bool { pending != nil || running }
+    private static var free: Bool {
+        !running && LibraryModel.shared.current == nil && !LibraryModel.shared.launching &&
             wine_process_is_running() == 0 && wineserver_is_running() == 0 && !StikJITHelper.poolTaken
     }
 
@@ -47,11 +73,37 @@ import os
         let space: DeckMacCodeSpace
         let packs: DeckMacStream?
         let trial: DeckMacTrial.Verified?
+        let cover: DeckMacLaunch
+    }
+
+    // Also called when the common JIT coordinator returns a setup request
+    // instead of invoking the pending Play. The launch window must return
+    // focus before the library presents the setup sheet or the error.
+    static func jitCanceled() {
+        pending?.finish()
+        pending = nil
+    }
+
+    static func routeCommand(_ name: String) -> Bool {
+        pending?.command(name)
+        return busy
+    }
+
+    private static func failed(_ message: String, on cover: DeckMacLaunch) {
+        if cover.showFailure(message, dismiss: { [weak cover] in
+            if pending === cover { pending = nil }
+        }) {
+            pending = cover
+        } else {
+            if pending === cover { pending = nil }
+            cover.finish()
+            LibraryModel.shared.error = message
+        }
     }
 
     static func check(_ install: Install, ready: @escaping @MainActor (Prepared) -> Void) {
         let library = LibraryModel.shared
-        guard idle, library.startingJIT == nil else {
+        guard !busy, free, library.startingJIT == nil else {
             if !busy && library.startingJIT == nil { library.restartNotice = LibraryModel.restartMessage }
             return
         }
@@ -59,65 +111,69 @@ import os
             library.error = deckText("未找到内置 Mac 运行环境，请重新安装完整版 GLaDiOS。", "The built-in Mac runtime is missing. Reinstall the full version of GLaDiOS.")
             return
         }
-        checking = true
-        // Dismissing a game detail can restore the search field's keyboard
-        // underneath the launch window. Clear focus before requesting JIT.
-        UIApplication.shared.bcdAppScenes.first { $0.activationState == .foregroundActive }?.keyWindow?.endEditing(true)
+        guard let scene = handoff?.scene ?? UIApplication.shared.bcdAppScenes.first(where: { $0.activationState == .foregroundActive }),
+              scene.activationState == .foregroundActive else {
+            library.error = deckText("请返回游戏库再启动 Mac 版。", "Return to your library to start the Mac version.")
+            return
+        }
+        let game = BCDLiveSessionArt.game(for: install.entry, dockAppID: Int(install.match.appID))
+        let state: DeckMacLaunch
+        if let handoff, handoff.adopt(game, in: scene, connecting: install.match.profile == nil) {
+            state = handoff
+        } else {
+            state = DeckMacLaunch(game: game, scene: scene, connecting: install.match.profile == nil)
+        }
+        pending = state
         library.startingJIT = install.entry.id
         Task {
             let session: Prepared
             do {
-                session = try await prepare(install)
+                session = try await prepare(install, state: state)
+                let foreground = await state.awaitForeground()
+                guard !state.canceled else { throw CancellationError() }
+                guard foreground, free else {
+                    throw SteamFileError.invalid(deckText("请回到前台后重新启动游戏。", "Return to the app and start the game again."))
+                }
                 guard try install.current() else { throw DeckMacTrial.Failure.changed }
             } catch {
-                checking = false
-                if library.startingJIT == install.entry.id {
-                    library.startingJIT = nil
-                    if error is CancellationError { return }
-                    if let reason = error as? DeckMacTrial.Failure {
-                        LogStore.shared.log("[mac] preparation failed app=\(install.match.appID) reason=\(reason.rawValue)")
-                    }
-                    if error is DeckMacTrial.Failure || error is DeckMacEngine.Failure || error is SteamFileError {
-                        library.error = error.localizedDescription
-                    } else if (error as? POSIXError)?.code == .ENOSPC {
-                        library.error = deckText("可用空间不足。按需下载要为系统预留 4 GiB。请释放空间后重试。", "Not enough space. On-demand downloads require 4 GiB of free space for the system. Free up space and try again.")
-                    } else if !install.onDemand {
-                        library.error = DeckMacTrial.Failure.source.localizedDescription
-                    } else {
-                        library.error = deckText("无法准备 Steam 按需下载。请检查网络、游戏授权和安装文件。已校验的资源会保留。", "Couldn’t prepare on-demand Steam downloads. Check your connection, game license and installation. Verified files were kept.")
-                    }
+                guard pending === state else { return }
+                guard libraryEntryPending(install) else { jitCanceled(); return }
+                library.startingJIT = nil
+                if error is CancellationError || state.canceled { jitCanceled(); return }
+                if let reason = error as? DeckMacTrial.Failure {
+                    LogStore.shared.log("[mac] preparation failed app=\(install.match.appID) reason=\(reason.rawValue)")
                 }
+                let message: String
+                if error is DeckMacTrial.Failure || error is DeckMacEngine.Failure || error is SteamFileError {
+                    message = error.localizedDescription
+                } else if (error as? POSIXError)?.code == .ENOSPC {
+                    message = deckText("可用空间不足。按需下载要为系统预留 4 GiB。请释放空间后重试。", "Not enough space. On-demand downloads require 4 GiB of free space for the system. Free up space and try again.")
+                } else if !install.onDemand {
+                    message = DeckMacTrial.Failure.source.localizedDescription
+                } else {
+                    message = deckText("无法准备 Steam 按需下载。请检查网络、游戏授权和安装文件。已校验的资源会保留。", "Couldn’t prepare on-demand Steam downloads. Check your connection, game license and installation. Verified files were kept.")
+                }
+                failed(message, on: state)
                 return
             }
-            checking = false
-            guard library.startingJIT == install.entry.id else { return }
-            library.startingJIT = nil
-            guard idle, UIApplication.shared.applicationState == .active else {
-                library.error = deckText("请回到前台后重新启动游戏。", "Return to the app and start the game again.")
-                return
-            }
+            guard pending === state else { return }
+            guard libraryEntryPending(install) else { jitCanceled(); return }
+            state.advance(.preparing, deckText("请保持应用在前台，系统可能会打开连接工具。", "Keep GLaDiOS in the foreground. The system may open the connection tool."))
             ready(session)
         }
     }
 
-    @MainActor private final class Preparation: ObservableObject {
-        @Published var progress: DeckMacStream.Progress?
-        @Published var canceled = false
-        @Published var message = deckText("正在准备 Mac 版…", "Preparing the Mac version…")
-    }
-
-    private static func prepare(_ install: Install) async throws -> Prepared {
-        guard let scene = UIApplication.shared.bcdAppScenes.first(where: { $0.activationState == .foregroundActive })
-        else { throw SteamFileError.invalid(deckText("请返回游戏库再启动 Mac 版。", "Return to your library to start the Mac version.")) }
-        let previous = scene.keyWindow
-        let window = UIWindow(windowScene: scene)
-        let state = Preparation()
+    private static func prepare(_ install: Install, state: DeckMacLaunch) async throws -> Prepared {
+        let scene = state.scene
         let task = Task { () throws -> Prepared in
             try Task.checkCancellation()
             let root = install.root, onDemand = install.onDemand
+            if install.match.profile != nil {
+                state.advance(.checking, deckText("正在核对程序、动态库和资源文件…", "Checking the app, libraries and game files…"))
+            }
             if case .trial(let record) = install.match {
                 guard scene.activationState == .foregroundActive, try install.current() else { throw DeckMacTrial.Failure.changed }
-                state.message = deckText(deckText("正在连接 Steam…", "Connecting to Steam…"), "Connecting to Steam…")
+                state.advance(.connecting, DeckMacLaunch.checkingVersion)
                 let (source, manifests) = try await DeckMacTrial.lookup {
                     state.message = deckText("Steam 连接中断，正在重试…", "Steam disconnected. Retrying…")
                     try await Task.sleep(nanoseconds: 1_500_000_000)
@@ -128,7 +184,7 @@ import os
                     try await SteamOwnedLibrary.shared.deckTrialSource(record, owner: install.owner)
                 }
                 try Task.checkCancellation()
-                state.message = deckText("正在检查处理器架构和运行库…", "Checking processor architecture and libraries…")
+                state.advance(.checking, deckText("正在检查处理器架构和运行库…", "Checking processor architecture and libraries…"))
                 let check = Task.detached(priority: .userInitiated) {
                     try source.verify(manifests: manifests, in: root, inspect: DeckMacEngine.inspect)
                 }
@@ -137,7 +193,7 @@ import os
                 try Task.checkCancellation()
                 guard let space = DeckMacCodeSpace(imageBytes: verified.imageBytes) else { throw DeckMacTrial.Failure.limit }
                 LogStore.shared.log("[mac] verified app=\(record.appID) build=\(record.buildID) files=\(verified.hashes.count) managed=\(verified.managed.count)")
-                return Prepared(space: space, packs: nil, trial: verified)
+                return Prepared(space: space, packs: nil, trial: verified, cover: state)
             }
             guard let profile = install.match.profile, let space = DeckMacCodeSpace(imageBytes: profile.imageBytes),
                   await Task.detached(priority: .userInitiated, operation: {
@@ -147,26 +203,19 @@ import os
             }
             try Task.checkCancellation()
             guard libraryEntryPending(install) else { throw CancellationError() }
-            if onDemand { state.message = deckText(deckText("正在连接 Steam…", "Connecting to Steam…"), "Connecting to Steam…") }
+            if onDemand { state.message = deckText("正在连接 Steam…", "Connecting to Steam…") }
             let packs = try await install.source()
-            try await packs?.prepare { status in await MainActor.run { state.progress = status } }
-            return Prepared(space: space, packs: packs, trial: nil)
+            try await packs?.prepare { status in
+                await MainActor.run {
+                    state.resources(checked: status.checked, total: status.total, received: status.received)
+                }
+            }
+            try Task.checkCancellation()
+            return Prepared(space: space, packs: packs, trial: nil, cover: state)
         }
-        window.rootViewController = UIHostingController(rootView: Preparing(title: install.entry.title, state: state) {
-            state.canceled = true
-            task.cancel()
-        })
-        window.makeKeyAndVisible()
-        defer {
-            let restore = window.isKeyWindow
-            window.isHidden = true
-            if restore && previous?.windowScene === scene { previous?.makeKey() }
-        }
+        state.allowCancellation { task.cancel() }
         let result = await task.result
         guard !state.canceled else { throw CancellationError() }
-        guard scene.activationState == .foregroundActive else {
-            throw SteamFileError.invalid(deckText("已暂停启动。请回到前台后再点「开始游戏」。", "Launch paused. Return to the app and tap Play again."))
-        }
         return try result.get()
     }
 
@@ -174,63 +223,33 @@ import os
         LibraryModel.shared.startingJIT == install.entry.id
     }
 
-    private struct Preparing: View {
-        let title: String
-        @ObservedObject var state: Preparation
-        let cancel: () -> Void
-        var body: some View {
-            ZStack {
-                DeckInk.base.ignoresSafeArea()
-                VStack(spacing: 14) {
-                    Text(title).font(.headline)
-                    if let p = state.progress, p.total > 0 {
-                        Text(deckText("正在校验启动资源", "Verifying launch files")).font(.subheadline)
-                        ProgressView(value: Double(p.checked), total: Double(p.total))
-                            .frame(maxWidth: 340)
-                        Text(deckText("\(p.checked >> 20) / \(p.total >> 20) MiB · 已从 Steam 补齐 \(p.received >> 20) MiB", "\(p.checked >> 20) / \(p.total >> 20) MiB · \(p.received >> 20) MiB fetched from Steam"))
-                            .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-                    } else {
-                        ProgressView()
-                        Text(state.message).font(.subheadline)
-                    }
-                    Button(state.canceled ? deckText("正在取消…", "Canceling…") : deckText("取消启动", "Cancel Launch"), action: cancel)
-                        .buttonStyle(.bordered).disabled(state.canceled)
-                }
-                .foregroundStyle(.white)
-                .padding()
+    static func play(_ install: Install, prepared: Prepared, claimSession: @escaping @MainActor () -> Void) {
+        guard pending === prepared.cover else { return }
+        if libraryEntryPending(install) { LibraryModel.shared.startingJIT = nil }
+        Task {
+            let foreground = await prepared.cover.awaitForeground()
+            guard pending === prepared.cover else { return }
+            guard foreground, free, StikJITHelper.ready, (prepared.packs != nil) == install.onDemand,
+                  (prepared.trial == nil) == (install.match.profile != nil), (try? install.current()) == true else {
+                DeckJITNetwork.shared.finish(reason: "mac.canceled")
+                failed(deckText("启动条件已变化。请确认游戏已安装并已登录 Steam，再点开始游戏。", "Launch conditions changed. Check that the game is installed and you’re signed in to Steam, then tap Play."), on: prepared.cover)
+                return
             }
-            .preferredColorScheme(.dark)
+            begin(install, prepared: prepared, claimSession: claimSession)
         }
     }
 
-    static func play(_ install: Install, prepared: Prepared, claimSession: () -> Void) {
+    private static func begin(_ install: Install, prepared: Prepared, claimSession: () -> Void) {
         let library = LibraryModel.shared
-        // The JIT sheet or external helper may have kept the app in the
-        // background. Re-read ownership, the transfer state and the ACF.
-        guard idle, StikJITHelper.ready, (prepared.packs != nil) == install.onDemand,
-              (prepared.trial == nil) == (install.match.profile != nil), (try? install.current()) == true,
-              let scene = UIApplication.shared.bcdAppScenes.first(where: { $0.activationState == .foregroundActive })
-        else {
-            DeckJITNetwork.shared.finish(reason: "mac.canceled")
-            library.error = deckText("启动条件已变化。请确认游戏已安装并已登录 Steam，再点开始游戏。", "Launch conditions changed. Check that the game is installed and you’re signed in to Steam, then tap Play.")
-            return
-        }
+        let progress = prepared.cover
+        let scene = progress.scene
         claimSession()
-        scene.keyWindow?.endEditing(true)
         running = true
-        let previousIdle = UIApplication.shared.isIdleTimerDisabled
-        UIApplication.shared.isIdleTimerDisabled = true
+        pending = nil
+        progress.advance(.launching)
         LibraryController.shared.configure(enabled: true, ownsInput: false)
         GamepadInput.shared.beginMacSession()
         SteamOwnedLibrary.shared.sessionChanged(active: true)
-        let previousWindow = scene.keyWindow
-        let cover = UIWindow(windowScene: scene)
-        let progress = DeckMacStarting(game: install.entry.title)
-        cover.rootViewController = progress
-        // Some games display an NSAlert before creating their first game
-        // window. Its UIKit presenter is the scene's key window. A passive
-        // cover would leave a perfectly live modal behind the spinner.
-        cover.makeKeyAndVisible()
         let id = install.match.appID
         DeckStickPreferences.shared.select("mac." + String(id), pointer: true)
         LogStore.shared.log("[mac] preparing JIT app=\(id) build=\(install.match.buildID)")
@@ -244,12 +263,9 @@ import os
         lock.apply(useLandscape ? .landscape : preference)
         Task {
             defer {
-                let restoreFocus = cover.isKeyWindow
-                cover.isHidden = true
-                if restoreFocus && previousWindow?.windowScene === scene { previousWindow?.makeKey() }
+                if pending !== progress { progress.finish() }
                 running = false
                 lock.apply(previousOrientation)
-                UIApplication.shared.isIdleTimerDisabled = previousIdle
                 LibraryController.shared.configure(enabled: true, ownsInput: true)
                 GamepadInput.shared.endMacSession()
                 SteamOwnedLibrary.shared.sessionChanged(active: false)
@@ -260,41 +276,52 @@ import os
                 guard scene.activationState == .foregroundActive, try install.current() else {
                     throw SteamFileError.invalid(deckText("游戏安装或前台状态已变化。", "The installation changed or the app left the foreground."))
                 }
+                DeckMacSession.deckLaunchScene = scene
+                defer { DeckMacSession.deckLaunchScene = nil }
                 let engine = try DeckMacEngine.open(packs: prepared.packs)
                 let markPlayed = {
                     var played = install.entry
                     played.lastPlayed = Date()
                     library.save(played)
                 }
-                if prepared.trial == nil { markPlayed() }
+                progress.advance(.loading, DeckMacLaunch.waitingForWindow)
                 let panel = scene.screen.nativeBounds.size
                 let available = os_proc_available_memory() >> 20
                 let compact = install.match.profile == .baldursGate && available > 0 && available < 4096
                 let size = DeckMacSession.mode(panel: panel, pixelLimit: compact ? 368_640 : .max)
                 let mode = "\(Int(size.width))x\(Int(size.height))"
                 LogStore.shared.log("[mac] starting app=\(id) display=\(mode)")
+                DeckMacSession.session = DeckMacSessionInfo(id: id, title: progress.title, mode: mode,
+                                                            defaults: BCDHUDState.everyGame)
+                defer { DeckMacSession.session = nil }
                 // Leave the main queue before entering AppKit's nested event
                 // loop. GCD cannot drain a second main-queue block from one.
                 let status = await engine.launch(id, build: install.match.buildID, root: install.root, pool: pool,
                                                  mode: mode, compact: compact, verified: prepared.trial,
-                                                 didOpen: { progress.windowPresented() },
+                                                 didOpen: {
+                                                    progress.windowPresented()
+                                                    if prepared.trial == nil { markPlayed() }
+                                                 },
                                                  played: markPlayed, report: { progress.report($0) })
                 LogStore.shared.log("[mac] returned status=\(status)")
-                if status == 0 && prepared.trial != nil && !DeckMacSession.openedWindow {
+                if status == 0 && !DeckMacSession.openedWindow {
                     LogStore.shared.log("[mac] exited before first window")
-                    library.error = deckText("Mac 游戏在显示第一个窗口前退出。当前运行环境可能缺少游戏所需的组件。请完全退出 GLaDiOS 后再试。", "The Mac game quit before opening its first window. A required component may be missing. Close GLaDiOS in the app switcher and try again.")
+                    failed(deckText("Mac 游戏在显示第一个窗口前退出。当前运行环境可能缺少游戏所需的组件。请完全退出 GLaDiOS 后再试。", "The Mac game quit before opening its first window. A required component may be missing. Close GLaDiOS in the app switcher and try again."), on: progress)
                 } else if status == 0 {
                     library.restartNotice = LibraryModel.restartMessage
                 } else {
                     if status == 8 || status == 11, let name = engine.missingInterface {
                         LogStore.shared.log("[mac] missing system interface \(name)")
-                        library.error = deckText("游戏需要当前运行环境尚未支持的 macOS 接口（\(name)）。无需重新下载游戏。请完全退出 GLaDiOS 后再启动其他游戏。", "The game needs an unsupported macOS interface (\(name)). There’s no need to download the game again. Close GLaDiOS in the app switcher before starting another game.")
+                        failed(DeckMacLaunch.missingInterface(name), on: progress)
                     } else {
-                        library.error = failure(status) + deckText(" 请完全退出 GLaDiOS 后再启动其他游戏。", " Close GLaDiOS in the app switcher before starting another game.")
+                        failed(DeckLanguage.sentences(failure(status),
+                            deckText("请完全退出 GLaDiOS 后再启动其他游戏。",
+                                     "Close GLaDiOS in the app switcher before starting another game.")), on: progress)
                     }
                 }
             } catch {
-                library.error = error.localizedDescription + deckText(" 请完全退出 GLaDiOS 后重试。", " Close GLaDiOS in the app switcher and try again.")
+                failed(DeckLanguage.sentences(error.localizedDescription,
+                    deckText("请完全退出 GLaDiOS 后重试。", "Close GLaDiOS in the app switcher and try again.")), on: progress)
             }
         }
     }
@@ -338,65 +365,7 @@ import os
     }
 }
 
-/// A desktop player can stop pumping events on a failed initial allocation.
-/// Update the existing passive cover synchronously from the main thread, so
-/// the user is not left looking at an indefinite spinner. Never unwind the
-/// guest's stack or assume it is safe to start another game in this process.
-private final class DeckMacStarting: UIViewController {
-    private let game: String
-    private let spinner = UIActivityIndicatorView(style: .medium)
-    private let status = UILabel()
-
-    init(game: String) {
-        self.game = game
-        super.init(nibName: nil, bundle: nil)
-    }
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        overrideUserInterfaceStyle = .dark
-        view.backgroundColor = UIColor(DeckInk.base)
-        let heading = UILabel()
-        heading.text = game
-        heading.font = .preferredFont(forTextStyle: .headline)
-        heading.accessibilityTraits.insert(.header)
-        heading.numberOfLines = 2
-        heading.textAlignment = .center
-        heading.adjustsFontForContentSizeCategory = true
-        status.text = deckText("正在启动 Mac 版…", "Starting the Mac version…")
-        status.textAlignment = .center
-        status.numberOfLines = 0
-        status.textColor = .secondaryLabel
-        status.font = .preferredFont(forTextStyle: .body)
-        status.adjustsFontForContentSizeCategory = true
-        spinner.startAnimating()
-        let stack = UIStackView(arrangedSubviews: [spinner, heading, status])
-        stack.axis = .vertical
-        stack.spacing = 16
-        stack.alignment = .center
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
-        let safe = view.safeAreaLayoutGuide
-        let width = stack.widthAnchor.constraint(equalTo: safe.widthAnchor, constant: -48)
-        width.priority = .defaultHigh
-        NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-                                     stack.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
-                                     stack.widthAnchor.constraint(lessThanOrEqualToConstant: 540), width,
-                                     status.widthAnchor.constraint(equalTo: stack.widthAnchor)])
-    }
-
-    // The cover stays below AppKit so that interim modal windows retain
-    // their UIKit presenter. Stop its animation as soon as the actual
-    // game is visible. The same cover can briefly reappear at shutdown.
-    func windowPresented() {
-        guard isViewLoaded else { return }
-        spinner.stopAnimating()
-        spinner.isHidden = true
-        status.text = deckText("Mac 游戏已启动。退出游戏时 GLaDiOS 也可能关闭，重新打开即可回到游戏库。", "Mac game started. GLaDiOS may close when you quit the game. Reopen it to return to your library.")
-    }
-
+private extension DeckMacLaunch {
     func report(_ issue: DeckMacTrial.Startup.Issue) {
         let reason: String
         switch issue {
@@ -408,15 +377,9 @@ private final class DeckMacStarting: UIViewController {
         case .interface: reason = deckText("游戏需要的 macOS 接口或动态库暂不兼容。", "A required macOS interface or library isn’t supported yet.")
         case .interrupted, .unity, .monoLoading: return
         }
-        guard isViewLoaded, view.window?.isHidden == false else { return }
-        spinner.stopAnimating()
-        spinner.isHidden = true
-        status.textColor = .label
-        status.text = reason + deckText("如果启动停在这里，请从应用切换器关闭 GLaDiOS，再打开游戏详情查看说明。", "If startup stalls here, close GLaDiOS in the app switcher, then reopen the game page for details.")
-        view.layoutIfNeeded()
-        status.layer.displayIfNeeded()
-        CATransaction.flush()
-        UIAccessibility.post(notification: .announcement, argument: status.text)
+        stopped(DeckLanguage.sentences(reason,
+            deckText("如果启动停在这里，请从应用切换器关闭 GLaDiOS，再打开游戏详情查看说明。",
+                     "If startup stalls here, close GLaDiOS in the app switcher, then reopen the game page for details.")))
     }
 }
 #endif

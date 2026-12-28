@@ -119,6 +119,20 @@ def integrate(read, files, replace, section):
                     guard DockInstallers.restartDue() else { offered = false; continue }''')
     replace('MadeiraDockModel', 'the session still runs 45 s after the installs ended (a program they started); the restart is offered now',
             'the installer session is ready for a restart')
+    # The Mac launch owns its own cancellation, with no Windows session.
+    replace(start, '    var canSkip = false', '''    var canSkip = false
+    var preparationButton: String?
+    var stepProgress: Double?
+    var stepTitle: String?''')
+    replace(start, 'return min(1, (Double(index) + 0.5) / Double(steps.count))',
+            'return min(1, (Double(index) + (stepProgress ?? 0.5)) / Double(steps.count))')
+    replace(start, '            if info.canSkip { pill("Skip"',
+            '''            if let button = info.preparationButton {
+                pill(button, info.failure == nil ? "xmark.circle" : "chevron.backward",
+                     primary: info.failure != nil) { act(.close) }
+                    .accessibilityIdentifier(info.failure == nil ? "start.cancel" : "start.library")
+            }
+            if info.canSkip { pill("Skip"''')
     replace(start, '    var canClose = false',
             '''    var canClose = false
     var installRestartDue = false
@@ -138,8 +152,26 @@ def integrate(read, files, replace, section):
             '''    @ObservedObject var feed: BCDStartingFeed
     @State private var confirmingRestart = false
     @State private var confirmingStop = false''')
-    replace(start, 'Text(info.step.word)', 'Text(info.canRestartInstall ? "请重开 GLaDiOS" : info.step.word)')
-    replace(start, 'let any = info.canClose ||', 'let any = info.canRestartInstall || info.canClose ||')
+    replace(start, 'Text(info.step.word)', 'Text(info.stepTitle ?? (info.canRestartInstall ? "请重开 GLaDiOS" : info.step.word))')
+    replace(start, 'let any = info.canClose ||',
+            'let any = info.preparationButton != nil || info.canRestartInstall || info.canClose ||')
+    replace(start, '        BCDLogLines(lines: info.logLines, size: 9)',
+            """        VStack(alignment: .leading, spacing: 0) {
+            if info.logLines.isEmpty {
+                Text(verbatim: deckText("暂无日志", "No log entries yet."))
+                    .font(.footnote).foregroundStyle(DeckInk.muted)
+            } else {
+                BCDLogLines(lines: info.logLines, size: 9)
+            }
+        }""")
+    # Keep the log title separate from each line and the empty state.
+    replace(start, '.accessibilityLabel("Live log")',
+            '''.accessibilityElement(children: .contain)
+            .accessibilityLabel(Text(verbatim: deckText("实时日志", "Live log")))''')
+    replace(start, '            pill(info.logShown ? "Hide log" : "Live log", "text.alignleft", on: info.logShown) { act(.toggleLog) }',
+            """            pill(info.logShown ? deckText("隐藏日志", "Hide log") : deckText("实时日志", "Live log"),
+                 "text.alignleft", on: info.logShown) { act(.toggleLog) }
+                .accessibilityIdentifier("start.log")""")
     replace(start, '            if info.canClose { pill("Close session"',
             '''            if info.canRestartInstall {
                 pill("关闭 GLaDiOS", "power", primary: true) { confirmingRestart = true }
@@ -288,6 +320,21 @@ def integrate(read, files, replace, section):
     # An explicit HUD position is still the player's choice.
     replace('BCDHUDLive', 'Int(model.menuButtonRect.minX), Int(model.menuButtonRect.minY)]',
             'Int(model.menuButtonRect.minX), Int(model.menuButtonRect.minY), Int(model.menuButtonRect.width)]')
+
+    # Keep explicit and dragged positions unchanged. The slot chooser can
+    # return the least obstructed slot even when it covers the menu button.
+    replace('BCDHUDView', """            case .at(let point): origin = point
+            }
+            return CGPoint(x: origin.x + box.width / 2, y: origin.y + box.height / 2)""",
+            """            case .at(let point): origin = point
+            }
+            let area = CGRect(x: insets.leading + 2, y: insets.top + 2,
+                              width: max(0, viewport.width - insets.leading - insets.trailing - 4),
+                              height: max(0, viewport.height - insets.top - insets.bottom - 4))
+            let frame = CGRect(origin: origin, size: box)
+            let adjusted = DeckPlayLayout.freeHUDOrigin(frame, in: area,
+                bars: BCDHUDPlacement.bars(picture: feed.picture(), viewport: viewport), avoiding: feed.avoid(viewport))
+            return CGPoint(x: adjusted.x + box.width / 2, y: adjusted.y + box.height / 2)""")
 
     # Sample the mixer's last completed pass at the report HUD's existing cadence.
     replace('BCDHUDCore', '    var playSeconds = 0',

@@ -184,7 +184,23 @@ static void *hook(const char *name) {
     # The app is launched by SpringBoard. Set adapter options without
     # changing the host process arguments.
     translation = source / "translation"
+    # The product samples presentation times only on request. Do not enable
+    # the stand-alone frame logger, GPU readback or command-buffer tracing.
+    metal = translation / "Metal"
+    shutil.copy(LAB / "DeckInput.h", metal)
+    shutil.copy(LAB / "Adapters/DeckFrameClock.m", metal)
+    change(metal / "Devices.m", "    AKInstallMetalPresentationDiagnostics(device);", "")
     kit = translation / "AppKit"
+    # Keep alerts, desktop bounds and guest windows in the scene that
+    # owns this launch, including when an external display is connected.
+    shutil.copy(LAB / "Adapters/DeckLaunchScene.h", kit)
+    for path in (kit / "AppKit.m", kit / "Alerts.m"):
+        change(path, '#import "AppKit.h"', '#import "AppKit.h"\n#import "DeckLaunchScene.h"')
+        text = path.read_text()
+        if text.count("UIApplication.sharedApplication.connectedScenes") != 2:
+            raise ValueError("Mac window scene lookup changed")
+        path.write_text(text.replace("UIApplication.sharedApplication.connectedScenes", "DeckPlayerScenes()"))
+    change(kit / "AppKit.m", "UIWindowScene *scene = notedScene;", "UIWindowScene *scene = DeckPlayerScenes().firstObject;")
     shutil.copy(LAB / "Adapters/DeckHadesApp.h", kit)
     for path in (kit / "AppKit.m", kit / "Nibs.m"):
         change(path, '#import "AppKit.h"', '#import "AppKit.h"\n#import "DeckHadesApp.h"')

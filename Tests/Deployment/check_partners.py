@@ -183,6 +183,11 @@ enum MadeiraDock {
     assert "content.alert(words?.headline" in alert and "presenting: offers.offer" in alert
     assert "AutoTuneAsk.message(display) : display.message" in alert
     assert "LogUpload.send(log, game: offer.title" in alert
+    # The library stays mounted behind a Mac guest. Its controller must
+    # not drive the hidden library, or steal the closing cloud prompt.
+    command = part(live, "    private func command(_ name: String) {", "        switch name {")
+    assert (command.index("if systemMenu.closingCloud") < command.index("if DeckMacPlayer.routeCommand(name)")
+            < command.index("if let sheet = live.sheet"))
     # A second identical Duo prompt must register fresh controller actions.
     menu = (app / "BCDMenu.swift").read_text()
     assert "cardID: notice.id" in live

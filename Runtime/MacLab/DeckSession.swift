@@ -44,6 +44,10 @@ enum BCDTouchFeel {
         self.clientPrompt = clientPrompt
         NotificationCenter.default.post(name: serviceChanged, object: nil)
     }
+    #if !IDECK_MAC_LAB
+    static var session: DeckMacSessionInfo?
+    static weak var deckLaunchScene: UIWindowScene?
+    #endif
     static var usesPlayerMenu = false
     static var separatesTouchHover = false
     private(set) static var openedWindow = false
@@ -82,6 +86,12 @@ enum BCDTouchFeel {
         surface.addSubview(host.view)
         surface.addSubview(surface.keyboard)
         parent.view.addSubview(surface)
+        #if !IDECK_MAC_LAB
+        DeckMenuHold.install(on: parent.view, delay: true, eligible: { [weak surface] point in
+            guard let surface else { return false }
+            return surface.model.canRecoverBar && !surface.model.bar.contains(point) && !surface.hitsControl(point)
+        }, open: { [weak model] in model?.overlay.open() })
+        #endif
         host.didMove(toParent: parent)
     }
 }
@@ -94,6 +104,11 @@ private final class DeckMacSurface: UIView {
     private var roster = DeckPadRoster<GCController, GCExtendedGamepad>()
     private var profileTimer: Timer?
     private var padObservers: [NSObjectProtocol] = []
+    #if IDECK_MAC_LAB
+    private var observesPad: Bool { DeckMacSession.mapsGamepad }
+    #else
+    private var observesPad: Bool { true }
+    #endif
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -123,7 +138,7 @@ private final class DeckMacSurface: UIView {
             nc.addObserver(self, selector: #selector(presented), name: UIWindow.didBecomeVisibleNotification, object: window)
             nc.addObserver(self, selector: #selector(interrupted), name: UIWindow.didResignKeyNotification, object: window)
             nc.addObserver(self, selector: #selector(interrupted), name: UIApplication.willResignActiveNotification, object: nil)
-            if DeckMacSession.mapsGamepad {
+            if observesPad {
                 nc.addObserver(self, selector: #selector(startMapping), name: UIWindow.didBecomeKeyNotification, object: window)
                 nc.addObserver(self, selector: #selector(startMapping), name: UIApplication.didBecomeActiveNotification, object: nil)
                 startMapping()
@@ -131,8 +146,8 @@ private final class DeckMacSurface: UIView {
         }
     }
 
-    // The native route leaves both enumeration and callbacks to the game.
-    // Only a focused desktop mapping follows the most recently used pad.
+    // Keep the game's native handlers intact. The integrated menu reads
+    // controller state without assigning a handler or claiming a player.
     @objc private func startMapping() {
         guard profileTimer == nil, window?.isKeyWindow == true,
               UIApplication.shared.applicationState == .active else { return }
@@ -160,10 +175,17 @@ private final class DeckMacSurface: UIView {
                              profile: { $0.extendedGamepad })
         let current = GCController.current
         let preferred = roster.entries.first { $0.device === current }?.profile
-        model.touch.follow(preferred ?? roster.entries.lazy.compactMap(\.profile).first)
+        let pad = preferred ?? roster.entries.lazy.compactMap(\.profile).first
+        if DeckMacSession.mapsGamepad { model.touch.follow(pad) }
+        #if !IDECK_MAC_LAB
+        model.overlay.activate(pad)
+        #endif
     }
 
     private func stopMapping() {
+        #if !IDECK_MAC_LAB
+        model.overlay.suspend()
+        #endif
         profileTimer?.invalidate()
         profileTimer = nil
         for observer in padObservers { NotificationCenter.default.removeObserver(observer) }
@@ -173,6 +195,9 @@ private final class DeckMacSurface: UIView {
     @objc private func serviceChanged() {
         model.serviceNote = DeckMacSession.serviceNote
         model.touch.servicePrompt(DeckMacSession.clientPrompt)
+        #if !IDECK_MAC_LAB
+        model.menu?.changed()
+        #endif
     }
     @objc private func presented() { DeckMacSession.presented() }
     @objc private func closing() {
@@ -187,6 +212,9 @@ private final class DeckMacSurface: UIView {
     }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard bounds.contains(point) else { return false }
+        #if !IDECK_MAC_LAB
+        if model.menu != nil || model.movingHUD { return true }
+        #endif
         if model.editing || model.tuning || model.bar.contains(point) { return true }
         guard model.visible else { return false }
         if model.items.contains(where: { $0.action.isPad }) {
@@ -196,6 +224,11 @@ private final class DeckMacSurface: UIView {
             }
             if !model.touch.acceptsPromptTap { return true }
         }
+        return hitsControl(point)
+    }
+
+    fileprivate func hitsControl(_ point: CGPoint) -> Bool {
+        guard model.visible else { return false }
         let items = DeckPadAreas.presented(model.items, size: bounds.size,
                                            swipe: DeckStickPreferences.shared.value.mode == .swipe)
         return items.contains { item in
@@ -256,6 +289,21 @@ enum DeckLayoutKind: String, CaseIterable {
 @MainActor final class DeckMacLayout: ObservableObject, BCDTouchArranging {
     let touch = DeckTouch()
     var bar = CGRect.zero
+    #if !IDECK_MAC_LAB
+    @Published var menu: BCDSessionMenuModel?
+    @Published var movingHUD = false
+    @Published var showsBar = true
+    var auxiliary = false
+    lazy var overlay = DeckMacMenu(layout: self)
+    var canRecoverBar: Bool {
+        !showsBar && !editing && !tuning && !movingHUD && !auxiliary && menu == nil &&
+            touch.target?.window?.isKeyWindow == true
+    }
+
+    func syncInput() {
+        touch.mappingPaused = menu != nil || movingHUD || auxiliary || editing || tuning
+    }
+    #endif
     @Published var area = CGSize.zero
     @Published var insets = EdgeInsets()
     @Published var scale = 1.0
@@ -374,7 +422,19 @@ private struct DeckMacControls: View {
     @State private var confirmQuit = false
     @State private var offersQuit = false
 
+    private var overlayOwnsInput: Bool {
+        #if IDECK_MAC_LAB
+        false
+        #else
+        model.menu != nil || model.movingHUD
+        #endif
+    }
+
     private func showHelp() {
+        #if !IDECK_MAC_LAB
+        acknowledged = model.serviceNote
+        model.overlay.open(tab: .tools, page: "help")
+        #else
         model.touch.releaseButtons()
         var paragraphs = [String]()
         if let note = model.serviceNote { paragraphs.append(note) }
@@ -389,12 +449,13 @@ private struct DeckMacControls: View {
                     "Save in the game before quitting. If it stops responding, close GLaDiOS in the app switcher. Unsaved progress will be lost."))
         help = paragraphs.joined(separator: "\n\n")
         helping = true
+        #endif
     }
 
     var body: some View {
         let bounds = CGRect(origin: .zero, size: model.area)
         ZStack {
-            if model.visible && !model.tuning {
+            if model.visible && !model.tuning && !overlayOwnsInput {
                 BCDTouchLayer(items: model.items, screen: model.area, layoutScale: model.scale,
                               opacity: model.editing ? 1 : 0.74, editing: model.editing,
                               selected: model.selected, input: model.touch, arranging: model)
@@ -439,51 +500,100 @@ private struct DeckMacControls: View {
                     }
                 }
             } else {
-                DeckPlayBar(viewport: model.area, insets: model.insets, visible: model.visible,
-                            showsLayouts: true, menuSendsEscape: true, obstacles: model.visible ?
-                                DeckPlayLayout.controls(model.items, scale: model.scale, area: bounds) : [],
-                            report: { model.bar = $0 }, keyboard: { model.touch.keyboard?.toggle() },
-                            toggleVisible: { model.setVisible(!model.visible) }, layouts: { picking = true },
-                            edit: model.edit, menu: model.touch.tapEscape, help: showHelp,
-                            highlightHelp: model.serviceNote != nil && model.serviceNote != acknowledged)
-                .onChange(of: model.serviceNote) { _, _ in acknowledged = nil }
-                .alert(deckText("Mac 游戏运行帮助", "Mac Game Help"), isPresented: $helping) {
-                    if offersQuit {
-                        Button(deckText("请求退出游戏…", "Requesting quit…"), role: .destructive) { confirmQuit = true }
+                #if !IDECK_MAC_LAB
+                if let menu = model.menu {
+                    BCDInGameMenu(model: menu, insets: model.insets)
+                } else {
+                    if !model.movingHUD && (model.showsBar || needsHelp) {
+                        playBar(bounds, noticeOnly: !model.showsBar)
                     }
-                    Button(deckText("知道了", "Got It"), role: .cancel) {}
-                } message: { Text(verbatim: help) }
-                .alert(deckText("请求退出这款游戏？", "Ask this game to quit?"), isPresented: $confirmQuit) {
-                    Button(deckText("继续游戏", "Keep Playing"), role: .cancel) {}
-                    Button(deckText("请求退出", "Request Quit"), role: .destructive) {
-                        guard model.serviceNote != nil else { return }
-                        model.touch.target?.requestQuit()
+                    BCDHUDHost(feed: model.overlay.hud.feed, viewport: model.area,
+                               insets: model.insets, report: { _ in })
+                        .accessibilityIdentifier("mac.hud")
+                    if model.overlay.showsLog && !model.movingHUD {
+                        DeckMacLiveLog(feed: model.overlay.log, area: model.area)
+                            .padding(.top, model.insets.top + 56)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .allowsHitTesting(false)
                     }
-                } message: {
-                    Text(deckText("未保存的进度可能会丢失。游戏可以取消退出。退出后 GLaDiOS 也可能关闭，重新打开即可回到游戏库。",
-                            "Unsaved progress may be lost. The game can cancel the request. GLaDiOS may close when the game quits. Reopen it to return to your library."))
                 }
-                .confirmationDialog(deckText("选择布局", "Choose Layout"), isPresented: $picking) {
-                    if model.items.contains(where: { $0.action.padName == "RS" }) {
-                        Button(deckText("右摇杆设置", "Right Stick Settings")) {
-                            model.touch.releaseButtons()
-                            model.tuning = true
-                        }
-                    }
-                    ForEach(DeckLayoutKind.allCases, id: \.self) { kind in
-                        Button(kind.title) { model.choose(kind) }
-                    }
-                } message: {
-                    Text(deckText("按游戏保存。横版游戏可试「方向键 + Z / X / C」。完整手柄用左杆发送 WASD，右杆移动光标。隐藏手柄后可直接点按画面。",
-                            "Saved per game. Try Arrows + Z / X / C for side-scrollers. Full Controller sends WASD with the left stick and moves the pointer with the right. Hide the controller to touch the screen directly."))
-                }
+                #else
+                playBar(bounds)
+                #endif
             }
         }
         .frame(width: bounds.width, height: bounds.height)
         .onChange(of: model.editing || model.tuning || picking || helping || confirmQuit) { _, paused in
+            #if IDECK_MAC_LAB
             model.touch.mappingPaused = paused
+            #else
+            model.auxiliary = paused
+            model.syncInput()
+            #endif
         }
+        .onChange(of: model.serviceNote) { _, _ in acknowledged = nil }
+        // This host is a child of the desktop window and does not inherit
+        // the Windows session's dark presentation. HUD and log plates are
+        // dark even when Settings and the presenting library are light.
+        .deckDarkPresentation()
+        .environment(\.locale, DeckLanguage.current.locale)
         .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private var needsHelp: Bool { model.serviceNote != nil && model.serviceNote != acknowledged }
+
+    private func playBar(_ bounds: CGRect, noticeOnly: Bool = false) -> some View {
+        #if IDECK_MAC_LAB
+        let escape: (() -> Void)? = nil
+        let menu: () -> Void = model.touch.tapEscape
+        let layouts: () -> Void = { picking = true }
+        #else
+        let escape: (() -> Void)? = model.touch.tapEscape
+        let menu: () -> Void = { model.overlay.open() }
+        let layouts: () -> Void = { model.overlay.open(tab: .controls, page: "layout") }
+        #endif
+        let obstacles = model.visible ? DeckPlayLayout.controls(model.items, scale: model.scale, area: bounds) : []
+        let bar = DeckPlayBar(viewport: model.area, insets: model.insets, visible: model.visible,
+                              showsLayouts: true, menuSendsEscape: escape == nil, escape: escape, obstacles: obstacles,
+                              report: { model.bar = $0 }, keyboard: { model.touch.keyboard?.toggle() },
+                              toggleVisible: { model.setVisible(!model.visible) }, layouts: layouts,
+                              edit: model.edit, menu: menu, help: showHelp,
+                              highlightHelp: needsHelp, noticeOnly: noticeOnly)
+        #if IDECK_MAC_LAB
+        return bar
+        .alert(deckText("Mac 游戏运行帮助", "Mac Game Help"), isPresented: $helping) {
+            if offersQuit {
+                Button(deckText("请求退出游戏…", "Request Quit…"), role: .destructive) { confirmQuit = true }
+            }
+            Button(deckText("知道了", "Got It"), role: .cancel) {}
+        } message: { Text(verbatim: help) }
+        .alert(deckText("请求退出这款游戏？", "Ask this game to quit?"), isPresented: $confirmQuit) {
+            Button(deckText("继续游戏", "Keep Playing"), role: .cancel) {}
+            Button(deckText("请求退出", "Request Quit"), role: .destructive) {
+                guard model.serviceNote != nil else { return }
+                model.touch.target?.requestQuit()
+            }
+        } message: {
+            Text(deckText("未保存的进度可能会丢失。游戏可以取消退出。退出后 GLaDiOS 也可能关闭，重新打开即可回到游戏库。",
+                    "Unsaved progress may be lost. The game can cancel the request. GLaDiOS may close when the game quits. Reopen it to return to your library."))
+        }
+        .confirmationDialog(deckText("选择布局", "Choose Layout"), isPresented: $picking) {
+            if model.items.contains(where: { $0.action.padName == "RS" }) {
+                Button(deckText("右摇杆设置", "Right Stick Settings")) {
+                    model.touch.releaseButtons()
+                    model.tuning = true
+                }
+            }
+            ForEach(DeckLayoutKind.allCases, id: \.self) { kind in
+                Button(kind.title) { model.choose(kind) }
+            }
+        } message: {
+            Text(deckText("按游戏保存。横版游戏可试「方向键 + Z / X / C」。完整手柄用左杆发送 WASD，右杆移动光标。隐藏手柄后可直接点按画面。",
+                    "Saved per game. Try Arrows + Z / X / C for side-scrollers. Full Controller sends WASD with the left stick and moves the pointer with the right. Hide the controller to touch the screen directly."))
+        }
+        #else
+        return bar
+        #endif
     }
 }
 

@@ -18,6 +18,15 @@ NS_SWIFT_UI_ACTOR
 - (void)touchInsertText:(NSString *)text;
 @end
 
+// Presentation timestamps for the focused game layer only. A separate
+// object for each window prevents late frames entering the next sample.
+NS_SWIFT_UI_ACTOR
+@protocol DeckMacFrameSource <NSObject>
++ (instancetype)sourceForLayer:(CALayer *)layer NS_SWIFT_NAME(source(for:));
+- (NSArray<NSNumber *> *)drain;
+- (void)stop;
+@end
+
 NS_SWIFT_UI_ACTOR
 @protocol DeckSessionBridge <NSObject>
 @property(class, nonatomic, readonly) BOOL usesPlayerMenu;
@@ -27,6 +36,8 @@ NS_SWIFT_UI_ACTOR
 + (CGSize)modeForPanel:(CGSize)panel pixelLimit:(NSInteger)limit NS_SWIFT_NAME(mode(panel:pixelLimit:));
 + (void)attachTo:(UIViewController *)parent input:(UIView<DeckInputTarget> *)view
     NS_SWIFT_NAME(attach(to:input:));
+@optional
+@property(class, nonatomic, readonly, nullable) UIWindowScene *deckLaunchScene;
 @end
 
 // Only the keyboard/mouse route needs the adapter that hides native pads.
