@@ -10,6 +10,7 @@ import Observation
         let name = "org.gladios.tests.library." + UUID().uuidString
         let preferences = UserDefaults(suiteName: name)!
         defer { preferences.removePersistentDomain(forName: name) }
+        checkCollections()
         checkTitleSpelling(preferences)
         checkAliasSpelling(preferences)
         let hub = DeckHub(preferences: preferences)
@@ -141,6 +142,86 @@ import Observation
         precondition(hub.needsAttention == 1 && hub.indexOfSteam(7) == 1)
         hub.load([], differences: [])
         precondition(hub.total == 0 && hub.favorites.isEmpty && hub.item(other.id) == nil && hub.indexOfSteam(7) == nil)
+    }
+
+    // Simulate a rejected preference write without touching the app’s defaults.
+    private final class Preferences: UserDefaults {
+        var reject = false
+        var writes = 0
+        override func set(_ value: Any?, forKey key: String) {
+            writes += 1
+            if !reject { super.set(value, forKey: key) }
+        }
+    }
+
+    private static func checkCollections() {
+        let suite = "org.gladios.tests.collections." + UUID().uuidString
+        let preferences = Preferences(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let key = "ideck.collections.v1"
+        let game = BCDGame(id: "steam.1", title: "One", store: .steam, state: .ready)
+        let other = BCDGame(id: "local.2", title: "Two", store: .local, state: .ready)
+        func open() -> DeckHub {
+            let hub = DeckHub(preferences: preferences)
+            hub.load([game, other], differences: [])
+            hub.query = DeckQuery(scope: .pinned)
+            return hub
+        }
+
+        // A broken folder must not silently erase otherwise intact favorites.
+        let broken = Data(#"{"favorites":["steam.1"],"folders":[{"name":"Missing ID","games":[]}]}"#.utf8)
+        let duplicate = Data(#"{"favorites":[],"folders":[{"id":"a","name":"A","games":[]},{"id":"a","name":"B","games":[]}]}"#.utf8)
+        for value in [broken, duplicate, Data()] {
+            preferences.set(value, forKey: key)
+            let hub = open()
+            let count = preferences.writes
+            hub.changeCollections(from: .details) { $0.toggle(other.id) }
+            precondition(hub.collectionFailure?.editor == .details && hub.collectionFailure?.reason == .unreadable)
+            hub.changeCollections(from: .organize) { $0.create("待玩") }
+            precondition(hub.collectionFailure?.editor == .organize && hub.collectionFailure?.reason == .unreadable)
+            precondition(preferences.data(forKey: key) == value && preferences.writes == count)
+            precondition(hub.collections == DeckCollections() && hub.results.isEmpty)
+        }
+        preferences.set("unreadable", forKey: key)
+        let second = open()
+        second.changeCollections { $0.toggle(other.id) }
+        precondition(second.collectionFailure?.reason == .unreadable && preferences.string(forKey: key) == "unreadable")
+        preferences.removeObject(forKey: key)
+        let first = open()
+        first.changeCollections { $0.create("待玩", adding: game.id); $0.toggle(game.id) }
+        let folder = first.collections.folders[0]
+        let original = preferences.data(forKey: key)
+        let count = preferences.writes
+        second.changeCollections { $0.toggle(other.id) }
+        precondition(second.collectionFailure?.reason == .changed && second.results.map(\.id) == [game.id])
+        precondition(second.collections == first.collections && preferences.writes == count)
+        second.changeCollections { $0.toggle(other.id) }
+        precondition(second.collectionFailure == nil && open().collections.favorites == [game.id, other.id])
+
+        first.query.select(collection: folder.id)
+        second.changeCollections { $0.toggle(other.id, in: folder.id) }
+        first.changeCollections(expecting: folder) { $0.remove(folder.id) }
+        precondition(first.collectionFailure?.reason == .changed && first.results.count == 2)
+        first.changeCollections(expecting: folder) { $0.remove(folder.id) }
+        precondition(first.collectionFailure?.reason == .changed && open().collections == second.collections)
+        let current = first.collections.folders[0]
+        preferences.reject = true
+        first.changeCollections(expecting: current) { $0.remove(folder.id) }
+        precondition(first.collectionFailure?.reason == .unconfirmed && first.query.collection == folder.id)
+        precondition(first.collections == open().collections && first.results.count == 2)
+        preferences.reject = false
+        first.changeCollections(expecting: current) { $0.remove(folder.id) }
+        precondition(first.collectionFailure == nil && first.query.collection == nil && open().collections.folders.isEmpty)
+        precondition(open().collections.favorites == [game.id, other.id])
+
+        preferences.set(original, forKey: key)
+        let restored = open()
+        preferences.set(broken, forKey: key)
+        restored.changeCollections { $0.toggle(game.id) }
+        precondition(restored.collectionFailure?.reason == .unreadable && restored.favorites.first?.id == game.id)
+        preferences.set(original, forKey: key)
+        restored.changeCollections { $0.toggle(game.id) }
+        precondition(restored.collectionFailure == nil && restored.results.isEmpty && open().collections.folders == [folder])
     }
 
     private static func checkTitleSpelling(_ preferences: UserDefaults) {

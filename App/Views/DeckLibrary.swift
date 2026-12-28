@@ -307,7 +307,7 @@ struct DeckLibrary: View {
             items.append(.init("remove","移除合集","trash") {
                 menu?.confirm(.init(title:"移除合集「\(collection.name)」？",message:"游戏和存档都会保留。",
                                     confirm:"移除合集",destructive:true,defaultCancel:true)) {
-                    hub.changeCollections { $0.remove(collection.id) }
+                    hub.changeCollections(expecting: collection) { $0.remove(collection.id) }
                 }
             })
         }
