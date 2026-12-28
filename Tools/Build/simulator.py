@@ -193,12 +193,9 @@ if previewSettings in sources:
     }.items():
         assert data.count(en)==1,en
         data=data.replace(en,zh)
-    a=data.index('    let entries: [BCDConfigEntry] = [',data.index('class BCDPreviewAllSettings'))
-    b=data.index('    var catalogKeys: Set<String>',a)
-    live=(app/'BCDSettingsLive.swift').read_text()
-    c=live.index('    private static func entry(_ option: ConfigOption)')
-    d=live.index('    func set(_ key:',c)
-    content=data[:a]+'    let entries = ConfigCatalog.generated.map(BCDPreviewAllSettings.entry)\n    let categories = ConfigCatalog.categories\n'+live[c:d]+data[b:]
+    from option_catalog import preview_settings
+    content = preview_settings(data, (app/'BCDSettingsLive.swift').read_text(),
+                               (app/'Library.swift').read_text())
     sources[i]=obj/previewSettings.name
     write(sources[i],content.encode())
 for folder in ('Core','App','Tests/Simulator'):

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 GeekerwanLab
 # Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
-"""Prepare literal configuration tables for the device target and its host check."""
+"""Prepare literal configuration tables for the device, host checks, and offline preview."""
 import re
 
 BATCH_SIZE = 16
@@ -40,3 +40,28 @@ def batched_catalog(text):
         calls.append(name)
     return (prefix + header + ''.join(functions) + declaration +
             '        ' + ', '.join(calls) + '\n    ].flatMap { $0 }\n}\n' + suffix)
+
+
+def preview_settings(sample, live, library):
+    """Share the device catalog projection without linking its configuration store."""
+    def section(text, start, stop):
+        a = text.index(start)
+        return text[a:text.index(stop, a)]
+
+    # The preview does not build Library.swift. Copy only the immutable key set
+    # so both the visible rows and the in-memory reset respect Memory's scope.
+    memory = section(library, 'enum RuntimeMemorySyncSettings {', '\n}')
+    keys = section(memory, 'static let featuredKeys: Set<String> = [', ']') + ']'
+    definition = section(live, 'class BCDAllSettingsLive:', '\n}')
+    catalog = section(definition, '    let entries: [BCDConfigEntry]', '    @Published')
+    convert = section(definition, '    private static func entry(_ option: ConfigOption)', '    func set(_ key:')
+    catalog = catalog.replace('BCDAllSettingsLive.entry', 'BCDPreviewAllSettings.entry')
+    catalog = catalog.replace('RuntimeMemorySyncSettings.featuredKeys', 'BCDPreviewAllSettings.featuredKeys')
+
+    start = sample.index('    let entries: [BCDConfigEntry]', sample.index('class BCDPreviewAllSettings:'))
+    end = sample.index('    @Published private(set) var values:', start)
+    reset = 'values = values.filter { $0.key == "pool" }'
+    if sample.count(reset) != 1:
+        raise ValueError('Unexpected preview reset in BCDPreviewAllSettings')
+    tail = sample[end:].replace(reset, 'values = values.filter { Self.featuredKeys.contains($0.key) }')
+    return sample[:start] + '    private ' + keys + '\n' + catalog + convert + tail
