@@ -61,6 +61,9 @@ xcrun swiftc -parse-as-library -swift-version 6 -O \
     Core/{DeckFileRoot,DeckFileBatch,DeckFileChanges,DeckPatchDownload}.swift \
     "$tests/FileDownload.swift" -o "$tmp/file-download"
 python3 -B "$tests/download_files.py" "$tmp/file-download"
+xcrun swiftc -swift-version 6 -O -parse-as-library "$app"/BCDEpic/{EpicFormats,EpicCloudSaves}.swift \
+    "$tests/EpicCloudBackup.swift" -o "$tmp/epic-cloud-backup"
+"$tmp/epic-cloud-backup"
 # Cancel a finished staging job before its plan reaches the main actor.
 xcrun swiftc -swift-version 6 -O -parse-as-library \
     Core/{DeckFileRoot,DeckFileBatch,DeckFileChanges,DeckFileFilter}.swift \
