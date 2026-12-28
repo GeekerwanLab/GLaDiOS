@@ -64,6 +64,17 @@ import Foundation
         expect(BCDFormat.dayWord(instant,now:instant.addingTimeInterval(86400))=="昨天","Yesterday")
         expect(BCDFormat.fileStamp(instant).range(of:#"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$"#,options:.regularExpression) != nil,"Filename changed")
 
+        for (program, window, target) in [(452, 448, 512), (419, 128, 448)] {
+            let warning = ExitWords.windowTooSmall(programMiB: program, windowMB: window) ?? ""
+            let english = "The game quit with Windows error 0xC0000018 (conflicting addresses). The game's program is \(program) MB "
+                + "and needs that much room at its fixed address, but its settings keep \(window) MB for it. "
+                + "Set exe-window-mb to \(target) in the game's settings, or tap Reset to Recommended after updating GLaDiOS."
+            let chinese = "游戏退出，Windows 错误 0xC0000018（地址冲突）。游戏程序需要在固定地址分配 \(program) MB，"
+                + "但当前设置只预留了 \(window) MB。请在游戏设置中将 exe-window-mb 设为 \(target)，或在更新 GLaDiOS 后轻点“恢复推荐设置”。"
+            expect(warning == english, "Executable window warning source")
+            expect(ChineseInterface.display(warning) == chinese, "Executable window warning translation")
+        }
+
         let modules = [
             BCDReadinessModule(file:"app.exe",is64:true,imports:["steam_api64.dll","nvlowlatencyvk.dll","mfc140u.dll","mscoree.dll"]),
             BCDReadinessModule(file:"test.exe",is64:false,imports:["mfc140.dll"])
