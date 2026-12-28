@@ -281,7 +281,7 @@ final class CatalogTests: XCTestCase {
     func testNativeMacIncludesOwnedGamesAcrossInstallStates() {
         let scopes = DeckScope.allCases
         XCTAssertEqual(scopes.drop(while: { $0 != .pinned }).dropFirst().first, .nativeMac)
-        XCTAssertEqual(DeckScope.nativeMac.title, "原生Mac游戏")
+        XCTAssertEqual(DeckScope.nativeMac.title, DeckLanguage.isChinese ? "原生Mac游戏" : "Native Mac Games")
 
         let cloud = DeckRecord(id:"steam.1", title:"A", aliases:["Portal"], hasMacVersion:true)
         let installed = DeckRecord(id:"steam.2", title:"B", availability:.ready, hasMacVersion:true)

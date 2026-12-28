@@ -29,14 +29,14 @@ struct DeckHeader: View {
                 }
                 HStack(spacing:m.compact ? 0 : 2) {
                     let side: CGFloat = 44
-                    DeckIcon(symbol:"magnifyingglass",label:nav.tab == .store ? "搜索商店" : nav.tab == .library && nav.search ? "结束搜索" : "搜索游戏库",selected:nav.tab == .library && nav.search,size:side) {
+                    DeckIcon(symbol:"magnifyingglass",label:nav.tab == .store ? deckText("搜索商店", "Search Store") : nav.tab == .library && nav.search ? deckText("结束搜索", "End Search") : deckText("搜索游戏库", "Search Library"),selected:nav.tab == .library && nav.search,size:side) {
                         nav.find(hub)
                     }.bcdFocusable("deck.header.search",cornerRadius:side/2) { nav.find(hub) }
                         .accessibilityIdentifier("deck.search")
-                    DeckIcon(symbol:"slider.horizontal.3",label:"快速访问",size:side) { nav.quick=true }
+                    DeckIcon(symbol:"slider.horizontal.3",label:deckText("快速访问", "Quick Access"),size:side) { nav.quick=true }
                         .bcdFocusable("deck.header.quick",cornerRadius:side/2) { nav.quick=true }
                         .accessibilityIdentifier("deck.quick")
-                    DeckIcon(symbol:"gearshape",label:"设置",size:side) { nav.open() }
+                    DeckIcon(symbol:"gearshape",label:deckText("设置", "Settings"),size:side) { nav.open() }
                         .bcdFocusable("deck.header.settings",cornerRadius:side/2) { nav.open() }
                         .accessibilityIdentifier("deck.settings")
                 }.padding(.horizontal,3)
@@ -120,7 +120,7 @@ struct DeckTabs: View {
                 .bcdFocusable("deck.header.tab."+tab.rawValue,cornerRadius:21) { nav.tab=tab }
                 .accessibilityIdentifier("tab."+tab.rawValue)
                 .accessibilityLabel(Text(verbatim:tab.deckTitle))
-                .accessibilityValue(Text(verbatim:tab == .downloads && !store.downloads.isEmpty ? "\(store.downloads.count) 项任务" : ""))
+                .accessibilityValue(Text(verbatim:tab == .downloads && !store.downloads.isEmpty ? deckText("\(store.downloads.count) 项任务", "Tasks · \(store.downloads.count)") : ""))
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
                 .buttonStyle(DeckPress())
             }
@@ -160,7 +160,7 @@ private struct DeckSystem: View {
                     }
                 }.foregroundStyle(low ? Color.yellow : DeckInk.muted)
                 .accessibilityElement(children:.ignore)
-                .accessibilityLabel("电量 \(level)%")
+                .accessibilityLabel(deckText("电量 \(level)%", "Battery \(level)%"))
             }
             TimelineView(.everyMinute) { tick in
                 Text(tick.date,format:.dateTime.hour(.twoDigits(amPM:.omitted)).minute(.twoDigits))

@@ -21,9 +21,9 @@ struct DeckQuick: View {
     private var jit: Action {
         switch store.system.jit {
         case .on:
-            return Action(id:"jit",title:"JIT 与 VPN",icon:"bolt.fill",value:"已开启",run:useJIT)
+            return Action(id:"jit",title:deckText("JIT 与 VPN", "JIT & VPN"),icon:"bolt.fill",value:deckText("已开启", "Enabled"),run:useJIT)
         case .waiting:
-            return Action(id:"jit",title:"JIT 与 VPN",icon:"bolt",value:"正在连接",run:useJIT)
+            return Action(id:"jit",title:deckText("JIT 与 VPN", "JIT & VPN"),icon:"bolt",value:deckText("正在连接", "Connecting"),run:useJIT)
         case .off:
             return Action(id:"jit",title:link.quickPrompt.title,icon:"bolt.circle",run:useJIT)
         }
@@ -44,23 +44,23 @@ struct DeckQuick: View {
     private var actions: [Action] {
         var items = [jit]
         if !store.system.increasedMemoryLimit {
-            items.append(Action(id:"memory",title:"提高内存上限",icon:"memorychip",value:"未授权") {
+            items.append(Action(id:"memory",title:deckText("提高内存上限", "Increased Memory Limit"),icon:"memorychip",value:deckText("未授权", "Not Granted")) {
                 close { nav.open(.memory) }
             })
         }
         if store.windowsRunning, let show = store.showWindows {
-            items.append(Action(id:"return",title:"返回 Windows 桌面",icon:"macwindow") { close(show) })
+            items.append(Action(id:"return",title:deckText("返回 Windows 桌面", "Return to Windows Desktop"),icon:"macwindow") { close(show) })
         } else if let windows = store.games.first(where: { $0.isWindowsDesktop }) {
-            items.append(Action(id:"desktop",title:"Windows 桌面",icon:"macwindow",value:windows.deckState) {
+            items.append(Action(id:"desktop",title:deckText("Windows 桌面", "Windows Desktop"),icon:"macwindow",value:windows.deckState) {
                 close { nav.opened=windows }
             })
         }
         if !hub.conflicts.isEmpty {
-            items.append(Action(id:"cloud",title:"检查云存档",icon:"icloud.slash",value:"\(hub.conflicts.count) 款") {
+            items.append(Action(id:"cloud",title:deckText("检查云存档", "Check Cloud Saves"),icon:"icloud.slash",value:deckText("\(hub.conflicts.count) 款", "Games: \(hub.conflicts.count)")) {
                 close { nav.library(hub,.needsAttention) }
             })
         }
-        items.append(Action(id:"import",title:"导入本地游戏",icon:"folder.badge.plus") {
+        items.append(Action(id:"import",title:deckText("导入本地游戏", "Import Local Game"),icon:"folder.badge.plus") {
             close { store.actions?.addGameFromFiles() }
         })
         return items
@@ -68,7 +68,7 @@ struct DeckQuick: View {
 
     var body: some View {
         let items = actions
-        DeckMenuSheet(title:"快速访问",prefix:"deck.quick.",order:items.map(\.id)) {
+        DeckMenuSheet(title:deckText("快速访问", "Quick Access"),prefix:"deck.quick.",order:items.map(\.id)) {
             DeckSheetGroup {
                 ForEach(items) { item in
                     Button(action:item.run) {

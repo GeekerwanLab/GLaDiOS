@@ -63,6 +63,7 @@ def menus(add):
     add("tune-fex-cancel","game.tune",fex+"down "*6+"a wait down down a wait",
         flags=tune_flags+"tuningFEX32",end=tune+"enable")
     add("tune-search","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 自动优化",end="settings.list.logs")
+    add("tune-search-en","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery Auto-Tune",end="settings.list.logs")
     confirm="x wait "+"down "*10+"a wait"
     add("options-confirm","game.main",confirm,flags=game,end="game.ask.no",portrait=True)
     # Keep values readable on paper and the title visible on the dark confirmation card.
@@ -116,6 +117,8 @@ def menus(add):
     add("download-cancel","downloads.storage","down right a wait b wait","downloads")
     add("directory","settings.list.memory","rb rb rb rb lb",section="memory",end="settings.list.logs")
     add("directory-vpn","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery ｖｐｎ",end="settings.list.jit")
+    add("directory-zh","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 内存与性能",end="settings.list.memory")
+    add("directory-en","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery Performance",end="settings.list.memory")
     add("directory-bar","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 悬浮栏",end="settings.list.controls")
     add("directory-empty","settings.directory.search","down wait",flags="-DeckSettings YES -DeckDirectoryQuery developer",
         end="settings.directory.advanced")
@@ -404,6 +407,11 @@ def main():
     add("portrait","current","right "+"down "*13,section="jit",portrait=True)
     prompts={"auto":("","连接并开启 JIT"),"manual":("-DeckManual YES","连接 VPN 并开启 JIT"),
              "unpaired":("-DeckUnpaired YES","查看配对步骤"),"conflict":("-DeckConflict YES","检查 VPN 连接")}
+    if args.system_language=="en":
+        titles=("Connect & Enable JIT","Connect VPN & Enable JIT","View Pairing Steps","Check VPN Connection")
+        prompts={key:(value[0],title) for (key,value),title in zip(prompts.items(),titles)}
+    add("language","settings.directory.search","up wait right wait right wait right wait down",
+        end="settings.directory.search",section="memory")
     for mode,(flag,_) in prompts.items():
         add(mode,"settings.jit.enable","noop",flags="-DeckJITOff YES -DeckConfigured YES "+flag,section="jit")
     add("cpu-left","settings.memory.background-cpu","left",section="memory",end="settings.list.memory")
@@ -478,11 +486,17 @@ def main():
             if args.screens:
                 sim("io",device,"screenshot",args.out/(name+".png"))
             path=report["steps"]
+            verify(path[0]["language"] == args.system_language, (name, "unexpected preview language", path[0]["language"]))
             ids=[step["id"] for step in path]
             last=ids[-1]
             if end:verify(last==end,(end,ids))
             check_menu(name,report,ids)
-            if name=="memory-granted":
+            if name=="language":
+                changed=[(s["preference"],s["language"]) for s in path if s["key"]=="wait"]
+                verify(changed==[("system",args.system_language),("zh-Hans","zh-Hans"),
+                                ("en","en"),("system",args.system_language)],changed)
+                verify(all(s["id"]=="settings.directory.language" for s in path if s["key"]=="wait"),ids)
+            elif name=="memory-granted":
                 verify(not any(k.startswith("ideck.memory.") for k in report["actions"]),ids)
             elif name=="memory-back":
                 verify("ideck.memory.phone" in ids,ids)
@@ -501,7 +515,7 @@ def main():
             elif name=="collection":
                 n=[p["favorites"] for p in path[:3]]
                 verify(n[0]==n[2] and abs(n[0]-n[1])==1,n)
-                verify(any("收藏" in h for h in path[0]["hints"]),path[0])
+                verify(any(("收藏" in h if args.system_language=="zh-Hans" else "favorit" in h.lower()) for h in path[0]["hints"]),path[0])
                 verify(report["frames"]["game.back"][1]==report["initial"]["game.back"][1],"floating back moved")
             elif name=="cpu":
                 verify(ids[1:4]==["settings.memory.background-"+k for k in ("cpu","download","game")],ids)

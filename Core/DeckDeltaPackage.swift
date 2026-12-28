@@ -68,7 +68,7 @@ struct DeckDeltaPackage: Sendable {
             }
         }
         try Task.checkCancellation()
-        let noPatch = DeckFileError.message("没有找到可用的 xdelta 或 VCDIFF 补丁。")
+        let noPatch = DeckFileError.message(deckText("没有找到可用的 xdelta 或 VCDIFF 补丁。", "No supported xdelta or VCDIFF patch found."))
         let listing: DeckFileListing
         if let single {
             guard single.path.parent == folder, single.patch else { throw noPatch }
@@ -154,7 +154,7 @@ struct DeckDeltaPackage: Sendable {
                 throw DeckFileError.changed
             }
             if let expected = row.digest, try root.sha256(target) != expected {
-                throw DeckFileError.message("「\(target.path.string)」的 SHA-256 不符。请核对版本或先恢复原版文件。")
+                throw DeckFileError.message(deckText("「\(target.path.string)」的 SHA-256 不符。请核对版本或先恢复原版文件。", "SHA-256 mismatch for “\(target.path.string)”. Check the version or restore the original file first."))
             }
             let input = try root.read(target)
             defer { try? input.close() }

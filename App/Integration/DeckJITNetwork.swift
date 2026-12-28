@@ -7,17 +7,22 @@ enum DeckVPNError: Error, LocalizedError {
     case unavailable, busy, conflict, unreachable, stillConnected, interrupted, configuration, duplicate, foreground, cellular, shortcuts
     var errorDescription: String? {
         switch self {
-        case .shortcuts: return "请检查\(DeckVPNPlan.shortcutPair())快捷指令，确认都指向本机环回配置。"
-        case .unavailable: return "未找到 LocalDevVPN。请安装后重试，或在「设置 › JIT 与 VPN」选择其他连接方式。"
-        case .busy: return "本地连接正在切换，请稍后再试。"
-        case .conflict: return "检测到已有 VPN 连接。请先断开它，GLaDiOS 会保留原有配置。"
-        case .unreachable: return "本机 JIT 通道未就绪。请检查 Wi-Fi 及本地网络权限，再点「开始游戏」。"
-        case .stillConnected: return "尚未确认 VPN 已断开。请在「设置 › JIT 与 VPN」或系统设置中检查连接。"
-        case .interrupted: return "本地连接已中断。请检查系统 VPN 设置后重试。"
-        case .configuration: return "未能启用 GLaDiOS JIT。请允许添加 VPN 配置，并确认应用签名包含网络扩展权限。"
-        case .duplicate: return "发现多个 GLaDiOS JIT 配置。请在系统 VPN 设置中保留一个，其他 VPN 无需改动。"
-        case .foreground: return "请返回 GLaDiOS 后重新开始游戏。"
-        case .cellular: return "请先连接 Wi-Fi 再启动 JIT。GLaDiOS 不会替你关闭蜂窝数据。"
+        case .shortcuts: return deckText("请检查\(DeckVPNPlan.shortcutPair())快捷指令，确认都指向本机环回配置。", "Check that both shortcuts, \(DeckVPNPlan.shortcutPair()), use the local loopback VPN.")
+        case .unavailable: return deckText("未找到 LocalDevVPN。请安装后重试，或在「设置 › JIT 与 VPN」选择其他连接方式。",
+                "LocalDevVPN isn’t installed. Install it and try again, or choose another method in Settings › JIT & VPN.")
+        case .busy: return deckText("本地连接正在切换，请稍后再试。", "The local connection is changing. Try again in a moment.")
+        case .conflict: return deckText("检测到已有 VPN 连接。请先断开它，GLaDiOS 会保留原有配置。", "A VPN is already connected. Disconnect it first. GLaDiOS will keep its configuration.")
+        case .unreachable: return deckText("本机 JIT 通道未就绪。请检查 Wi-Fi 及本地网络权限，再点「开始游戏」。",
+                "The local JIT connection isn’t ready. Check Wi-Fi and Local Network access, then tap Play.")
+        case .stillConnected: return deckText("尚未确认 VPN 已断开。请在「设置 › JIT 与 VPN」或系统设置中检查连接。",
+                "Couldn’t confirm that the VPN disconnected. Check Settings › JIT & VPN or iOS Settings.")
+        case .interrupted: return deckText("本地连接已中断。请检查系统 VPN 设置后重试。", "The local connection was interrupted. Check your VPN in Settings and try again.")
+        case .configuration: return deckText("未能启用 GLaDiOS JIT。请允许添加 VPN 配置，并确认应用签名包含网络扩展权限。",
+                "Couldn’t enable GLaDiOS JIT. Allow the VPN configuration and check that the app was signed with the Network Extension entitlement.")
+        case .duplicate: return deckText("发现多个 GLaDiOS JIT 配置。请在系统 VPN 设置中保留一个，其他 VPN 无需改动。",
+                "Multiple GLaDiOS JIT configurations found. Keep just one in iOS VPN settings. Leave other VPNs unchanged.")
+        case .foreground: return deckText("请返回 GLaDiOS 后重新开始游戏。", "Return to GLaDiOS and start the game again.")
+        case .cellular: return deckText("请先连接 Wi-Fi 再启动 JIT。GLaDiOS 不会替你关闭蜂窝数据。", "Connect to Wi-Fi before enabling JIT. GLaDiOS won’t turn off cellular data.")
         }
     }
 }
@@ -42,9 +47,18 @@ enum DeckVPNError: Error, LocalizedError {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var notice: String?
     @Published private(set) var conflict = false
-    enum Phase: String {
-        case idle = "", saving = "等待允许添加 VPN 配置", starting = "正在连接本机", attaching = "正在开启 JIT"
-        case mapping = "正在准备游戏代码区", stopping = "正在断开 VPN"
+    enum Phase {
+        case idle, saving, starting, attaching, mapping, stopping
+        var title: String {
+            switch self {
+            case .idle: ""
+            case .saving: deckText("等待允许添加 VPN 配置", "Waiting for VPN permission…")
+            case .starting: deckText("正在连接本机", "Connecting locally…")
+            case .attaching: deckText("正在开启 JIT", "Enabling JIT…")
+            case .mapping: deckText("正在准备游戏代码区", "Preparing game code space…")
+            case .stopping: deckText("正在断开 VPN", "Disconnecting VPN…")
+            }
+        }
     }
     private var lease = false
     private var manualAttachment = false
@@ -112,7 +126,10 @@ enum DeckVPNError: Error, LocalizedError {
 
     func setAutomatic(_ value: Bool) {
         guard !busy else { return }
-        if usesWireGuard { allowWireGuard = value }
+        if usesWireGuard {
+            DeckVPNPlan.rememberShortcutLanguage()
+            allowWireGuard = value
+        }
         else { allowDefault = value }
         UserDefaults.standard.set(value,forKey:usesWireGuard ? Self.wireGuardSetting : Self.setting)
         notice = nil

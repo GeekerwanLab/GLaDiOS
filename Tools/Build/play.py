@@ -84,7 +84,8 @@ def integrate(read, files, replace, section):
         guard let done = finishedAt, installsOnly else { return closingWords }
         if restartDue(now: now) { return "安装流程已结束。请关闭并重新打开 GLaDiOS，再启动游戏。" }
         let left = restartOfferDelay - Int(max(0, now.timeIntervalSince(done)))
-        return "GLaDiOS 正在保存安装配置。若本次会话没有自动结束，\(left) 秒后可手动关闭 GLaDiOS。"
+        return deckText("GLaDiOS 正在保存安装配置。若本次会话没有自动结束，\(left) 秒后可手动关闭 GLaDiOS。",
+                        "GLaDiOS is saving setup settings. If this session doesn’t end automatically, you can close GLaDiOS in \(left) second\(left == 1 ? "" : "s").")
     }
 ''')
     replace('DockInstallers',

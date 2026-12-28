@@ -24,7 +24,7 @@ final class FXTests: XCTestCase {
         XCTAssertEqual(p.observedPercent(input:580,target:1158),50)
         XCTAssertNil(p.observedPercent(input:0,target:1158))
         XCTAssertNil(p.observedPercent(input:8400,target:8500))
-        XCTAssertTrue(p.shortGuide(wukong:true).contains("清晰度 67%"))
+        XCTAssertTrue(p.shortGuide(wukong:true).contains(DeckLanguage.isChinese ? "清晰度 67%" : "Sampling 67%"))
     }
     func testOneAtomicEditKeepsOtherSettings() throws {
         let previous="# A = on\r\nenv.CLASS = keep=all\r\nflag=1\r\n"

@@ -9,7 +9,7 @@ tmp="$2"
     sed -n '/^    static func relativePath(_ raw: String)/,/^    static let programExtensions:/{ /^    static let programExtensions:/!p; }' "$app/SteamGames.swift"
     echo '}'
 } > "$tmp/LaunchPaths.swift"
-xcrun swiftc -parse-as-library -O -swift-version 5 -I Runtime/Files/DeckCompression \
+xcrun swiftc Core/DeckLanguage.swift -parse-as-library -O -swift-version 5 -I Runtime/Files/DeckCompression \
     "$app/BCDGraphicsScan.swift" "$tmp/LaunchPaths.swift" \
     Core/{DeckFileRoot,DeckInstallLocation,DeckToolRun,DeckWindowsPolicy}.swift \
     App/Integration/{DeckFEXOptions,DeckWindowsSession}.swift Tests/Runtime/WindowsSession.swift -o "$tmp/windows-session"

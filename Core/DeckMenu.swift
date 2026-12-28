@@ -50,11 +50,11 @@ enum DeckGameFolder: String, CaseIterable {
     var id: String { "folder."+rawValue }
     var title: String {
         switch self {
-        case .launch: "启动"
-        case .input: "扩展控制"
-        case .compatibility: "兼容性与调优"
-        case .files: "存档与文件"
-        case .management: "游戏管理"
+        case .launch: deckText("启动", "Launch")
+        case .input: deckText("扩展控制", "More Controls")
+        case .compatibility: deckText("兼容性与调优", "Compatibility & Tuning")
+        case .files: deckText("存档与文件", "Saves & Files")
+        case .management: deckText("游戏管理", "Manage Game")
         }
     }
     var symbol: String {
@@ -71,30 +71,30 @@ enum DeckGameFolder: String, CaseIterable {
     private var entries: [(key:String, example:String?)] {
         switch self {
         case .launch:
-            [("group.launch","启动方式与参数"),("group.start","启动规则")]
+            [("group.launch",deckText("启动方式与参数", "Launch Method & Arguments")),("group.start",deckText("启动规则", "Launch Rules"))]
         case .input:
-            [("group.aim","瞄准"),("group.gyro","陀螺仪"),("group.binds","手柄映射"),
-             ("group.turbo","连发与宏"),("group.radial",nil),("group.gestures","触控手势"),
-             ("group.pencil","Apple Pencil"),("group.touchlook","触控外观")]
+            [("group.aim",deckText("瞄准", "Aiming")),("group.gyro",deckText("陀螺仪", "Gyroscope")),("group.binds",deckText("手柄映射", "Controller Mapping")),
+             ("group.turbo",deckText("连发与宏", "Turbo & Macros")),("group.radial",nil),("group.gestures",deckText("触控手势", "Touch Gestures")),
+             ("group.pencil","Apple Pencil"),("group.touchlook",deckText("触控外观", "Touch Appearance"))]
         case .compatibility:
             [("group.direct3d","Direct3D"),("group.compat",nil),("group.windows","Windows"),
-             ("group.components",nil),("group.fex",nil),("group.fixes",nil),("group.desktop","Wine 桌面"),
-             ("tuning","自动调优"),("config","游戏配置")]
+             ("group.components",nil),("group.fex",nil),("group.fixes",nil),("group.desktop",deckText("Wine 桌面", "Wine Desktop")),
+             ("tuning",deckText("自动调优", "Auto-Tune")),("config",deckText("游戏配置", "Game Configuration"))]
         case .files:
-            [("group.saveplace",nil),("group.savebackups","自动备份"),("backup","导出存档"),
-             ("restore",nil),("group.location",nil),("repair","修复"),("mods","模组"),("workshop","创意工坊")]
+            [("group.saveplace",nil),("group.savebackups",deckText("自动备份", "Automatic Backups")),("backup",deckText("导出存档", "Export Saves")),
+             ("restore",nil),("group.location",nil),("repair",deckText("修复", "Repair")),("mods",deckText("模组", "Mods")),("workshop",deckText("创意工坊", "Workshop"))]
         case .management:
             [("group.library",nil),("group.steam",nil),("group.gog-galaxy","GOG Galaxy"),
-             ("group.dlc","DLC"),("group.version","版本"),("group.desktopshortcuts","桌面快捷方式"),
-             ("shortcut","添加到主屏幕"),("desktopShortcut","Windows 桌面"),("group.help","本游戏帮助"),
-             ("compatibility-reports","兼容性报告"),("report",nil)]
+             ("group.dlc","DLC"),("group.version",deckText("版本", "Version")),("group.desktopshortcuts",deckText("桌面快捷方式", "Desktop Shortcuts")),
+             ("shortcut",deckText("添加到主屏幕", "Add to Home Screen")),("desktopShortcut",deckText("Windows 桌面", "Windows Desktop")),("group.help",deckText("本游戏帮助", "Game Help")),
+             ("compatibility-reports",deckText("兼容性报告", "Compatibility Reports")),("report",nil)]
         }
     }
     var keys:[String] { entries.map(\.key) }
 
     func summary(of visible:[String]) -> String? {
         let examples=entries.compactMap { visible.contains($0.key) ? $0.example : nil }.prefix(3)
-        return examples.isEmpty ? nil : examples.joined(separator:"、")
+        return examples.isEmpty ? nil : examples.joined(separator:deckText("、", ", "))
     }
 }
 
@@ -121,8 +121,8 @@ struct DeckGameMenu {
         var other=DeckGameFolder.allCases.filter { $0 != .launch }.flatMap(group)
         // Keep new engine actions reachable, even before they have a category.
         other += take(keys)
-        sections=[DeckMenuGroup("常用",common),DeckMenuGroup("更多选项",other),
-                  DeckMenuGroup("移除",removal)].filter { !$0.items.isEmpty }
+        sections=[DeckMenuGroup(deckText("常用", "Common"),common),DeckMenuGroup(deckText("更多选项", "More Options"),other),
+                  DeckMenuGroup(deckText("移除", "Remove"),removal)].filter { !$0.items.isEmpty }
         folders=children
     }
 

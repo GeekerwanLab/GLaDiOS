@@ -47,12 +47,12 @@ struct DeckTransfers: View {
             ScrollView {
                 VStack(alignment:.leading,spacing:m.compact ? 13 : 22) {
                     HStack(spacing:10) {
-                        Text("下载").font(.title.bold())
+                        Text(deckText("下载", "Downloads")).font(.title.bold())
                         if !store.downloads.isEmpty {
                             Text("\(store.downloads.count)").font(.headline.monospacedDigit()).foregroundStyle(DeckInk.muted)
                         }
                         Spacer()
-                        DeckIcon(symbol:"internaldrive",label:"存储空间",size:44,outlined:true) { nav.open(.storage) }
+                        DeckIcon(symbol:"internaldrive",label:deckText("存储空间", "Storage"),size:44,outlined:true) { nav.open(.storage) }
                             .bcdFocusable("downloads.storage") { nav.open(.storage) }.id("downloads.storage")
                     }
                     if !store.downloads.isEmpty {
@@ -62,14 +62,14 @@ struct DeckTransfers: View {
                         }
                     } else {
                         VStack(spacing:17) {
-                            DeckBlank(title:"下载队列为空",note:"从游戏库选择一款游戏就可以开始安装。",symbol:"arrow.down.circle")
-                            DeckAction(name:"打开游戏库",symbol:"books.vertical",tone:.subdued) { nav.library(hub) }
+                            DeckBlank(title:deckText("下载队列为空", "No downloads queued"),note:deckText("从游戏库选择一款游戏就可以开始安装。", "Choose a game in your library to start installing."),symbol:"arrow.down.circle")
+                            DeckAction(name:deckText("打开游戏库", "Open Library"),symbol:"books.vertical",tone:.subdued) { nav.library(hub) }
                                 .bcdFocusable("downloads.library") { nav.library(hub) }.id("downloads.library")
                         }.padding(.vertical,m.compact ? 6 : 23)
                     }
                     if !store.finishedToday.isEmpty {
                         let dates = DeckDateLabels.interface(fallback: locale)
-                        DeckHeading(text:"今天完成",count:store.finishedToday.count)
+                        DeckHeading(text:deckText("今天完成", "Completed Today"),count:store.finishedToday.count)
                         ForEach(store.finishedToday) { job in
                             HStack {
                                 Image(systemName:"checkmark.circle.fill").foregroundStyle(DeckInk.green)
@@ -106,9 +106,9 @@ struct DeckTransfers: View {
                             : AnyLayout(VStackLayout(alignment:.leading,spacing:5))
         return layout {
             HStack(alignment:.center,spacing:18) {
-                stat("当前速度",DeckBandwidth.format(meter.live))
+                stat(deckText("当前速度", "Current Speed"),DeckBandwidth.format(meter.live))
                 Divider().frame(height:32)
-                stat("本页峰值",DeckBandwidth.format(meter.peak))
+                stat(deckText("本页峰值", "Peak This Visit"),DeckBandwidth.format(meter.peak))
                 if !inline { Spacer() }
             }
             .padding(.horizontal,19).padding(.top,inline ? 0 : 17)
@@ -149,19 +149,20 @@ struct DeckTransfers: View {
             Divider()
             if let free=store.system.freeDeviceBytes,let total=store.system.totalDeviceBytes,total>0 {
                 HStack {
-                    Label("设备存储",systemImage:"internaldrive")
+                    Label(deckText("设备存储", "Device Storage"),systemImage:"internaldrive")
                     Spacer()
-                    Text("可用 \(BCDFormat.bytes(free)) / \(BCDFormat.bytes(total))")
+                    Text(deckText("可用 \(BCDFormat.bytes(free)) / \(BCDFormat.bytes(total))", "\(BCDFormat.bytes(free)) free of \(BCDFormat.bytes(total))"))
                 }.font(.subheadline)
                 ProgressView(value:min(1,max(0,1-Double(free)/Double(total)))).tint(DeckInk.muted)
             }
             if let free=store.system.freeExternalBytes {
-                Label("外接存储可用 \(BCDFormat.bytes(free))",systemImage:"externaldrive")
+                Label(deckText("外接存储可用 \(BCDFormat.bytes(free))", "External storage · \(BCDFormat.bytes(free)) free"),systemImage:"externaldrive")
             }
             if #available(iOS 26,*) {
-                Text("运行游戏时下载会暂停。系统允许 Steam 后台下载时，可从实时活动查看进度。若下载暂停，请返回 GLaDiOS 继续。")
+                Text(deckText("运行游戏时下载会暂停。系统允许 Steam 后台下载时，可从实时活动查看进度。若下载暂停，请返回 GLaDiOS 继续。",
+                        "Downloads pause while you play. If background downloads are available for Steam, follow progress in Live Activities. Return to GLaDiOS to resume paused downloads."))
             } else {
-                Text("离开 GLaDiOS 或运行游戏时下载会暂停。返回后可继续。")
+                Text(deckText("离开 GLaDiOS 或运行游戏时下载会暂停。返回后可继续。", "Downloads pause when you leave GLaDiOS or start a game. Return to resume."))
             }
         }.font(.footnote).foregroundStyle(DeckInk.muted).fixedSize(horizontal:false,vertical:true)
     }
@@ -175,12 +176,12 @@ private struct DeckTransferRow: View {
     @Environment(\.deck) private var m
     private var key: String { "downloads."+job.id }
     private var command: BCDDownloadButton { .init(paused:job.paused,failed:job.failed != nil) }
-    private var actionTitle: String { job.failed != nil ? "重试" : job.paused ? "继续" : "暂停" }
+    private var actionTitle: String { job.failed != nil ? deckText("重试", "Try Again") : job.paused ? deckText("继续", "Resume") : deckText("暂停", "Pause") }
     private var eta: String? {
         guard !command.resumes,job.bytesPerSecond.isFinite,job.bytesPerSecond>1,job.totalBytes>job.doneBytes else {return nil}
         let remaining=Double(job.totalBytes)-Double(job.doneBytes)
         let mins=Int(min(1e8,ceil(remaining/job.bytesPerSecond/60)))
-        return mins>=60 ? "约 \(mins/60) 小时 \(mins%60) 分钟" : "约 \(mins) 分钟"
+        return mins>=60 ? deckText("约 \(mins/60) 小时 \(mins%60) 分钟", "About \(mins/60) hr \(mins%60) min") : deckText("约 \(mins) 分钟", "About \(mins) min")
     }
     var body: some View {
         VStack(alignment:.leading,spacing:13) {
@@ -200,7 +201,7 @@ private struct DeckTransferRow: View {
                     ProgressView(value:job.fraction).tint(job.failed == nil ? DeckInk.active : .orange)
                     HStack(spacing:8) {
                         if job.totalBytes > job.doneBytes, job.fraction >= 0.999 {
-                            Text("剩余 \(BCDFormat.bytes(job.totalBytes - job.doneBytes))")
+                            Text(deckText("剩余 \(BCDFormat.bytes(job.totalBytes - job.doneBytes))", "\(BCDFormat.bytes(job.totalBytes - job.doneBytes)) left"))
                         } else {
                             Text("\(BCDFormat.bytes(job.doneBytes)) / \(BCDFormat.bytes(job.totalBytes))")
                         }
@@ -218,7 +219,7 @@ private struct DeckTransferRow: View {
                 DeckAction(name:actionTitle,symbol:command.symbol,tone:.subdued,small:true,action:toggle)
                     .bcdFocusable(key,action:toggle)
                     .disabled(store.windowsRunning && (store.windowsClosing || store.windowsStarting))
-                DeckIcon(symbol:"xmark",label:"停止下载",size:44,outlined:true,action:ask)
+                DeckIcon(symbol:"xmark",label:deckText("停止下载", "Stop Download"),size:44,outlined:true,action:ask)
                     .bcdFocusable(key+".cancel",action:ask)
             }
         }.padding(17).background(.white.opacity(0.055),in:RoundedRectangle(cornerRadius:14))
@@ -227,9 +228,9 @@ private struct DeckTransferRow: View {
         guard let menu,
               let job = store.downloads.first(where: { $0.id == self.job.id && $0.store == self.job.store }),
               let request = DeckTransferQueue.StopRequest(job) else { return }
-        menu.confirm(.init(title:"停止下载「\(job.title)」？",
-                            message:"新装会清除已下载内容，更新会保留原版本。",
-                            confirm:"停止下载",destructive:true,defaultCancel:true)) { [weak store] in
+        menu.confirm(.init(title:deckText("停止下载「\(job.title)」？", "Stop downloading “\(job.title)”?"),
+                            message:deckText("新装会清除已下载内容，更新会保留原版本。", "Stopping a new installation removes downloaded files. For updates, the previous version is kept."),
+                            confirm:deckText("停止下载", "Stop Download"),destructive:true,defaultCancel:true)) { [weak store] in
             guard let store, request.isCurrent,
                   store.downloads.contains(where: { $0.id == job.id && $0.store == job.store }) else { return }
             store.actions?.cancelDownload(job.id)
@@ -246,8 +247,8 @@ private struct DeckTransferRow: View {
         if !command.resumes { store.actions?.pauseDownload(job.id);return }
         guard store.windowsRunning else { store.actions?.resumeDownload(job.id);return }
         guard !windowsTransitioning else { return }
-        menu?.confirm(.init(title:"停止 Windows 并继续下载？",message:"所有 Windows 程序都将关闭，未保存的更改会丢失。",
-                             confirm:"停止 Windows",destructive:true,defaultCancel:true)) {
+        menu?.confirm(.init(title:deckText("停止 Windows 并继续下载？", "Stop Windows and resume downloads?"),message:deckText("所有 Windows 程序都将关闭，未保存的更改会丢失。", "All Windows programs will close. Unsaved changes will be lost."),
+                             confirm:deckText("停止 Windows", "Stop Windows"),destructive:true,defaultCancel:true)) {
             guard jobIsCurrent, !windowsTransitioning, let actions = store.actions else { return }
             let wasRunning = store.windowsRunning
             actions.resumeDownload(job.id)

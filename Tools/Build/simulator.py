@@ -1,5 +1,6 @@
 """Compile the same GLaDiOS views against local, offline BCD simulator adapters."""
-import argparse, json, os, plistlib, runpy, shutil, subprocess, sys
+import argparse, json, os, plistlib, runpy, shutil, subprocess, sys, tempfile
+import brand_copy
 from pathlib import Path
 from options import compile_options, fex_profiles
 
@@ -74,7 +75,7 @@ for source_name,old,new in (
      '    private var bar = DeckPlayVisibility()\n    private var eco = false, padMode = "keys", padAPI = "xinput"'),
     ('BCDPreviewSession','                out.append(BCDMenuSection(id: "controller", title: "Controller", rows: [',
      """                out.append(BCDMenuSection(id: "deckBar", rows: [
-                    BCDMenuRow(id: "deckBar", title: "显示游戏悬浮栏", detail: DeckPlayVisibility.hint,
+                    BCDMenuRow(id: "deckBar", title: deckText("显示游戏悬浮栏", "Show Game Toolbar"), detail: DeckPlayVisibility.hint,
                                kind: .toggle(bar.visible))
                 ]))
                 out.append(BCDMenuSection(id: "controller", title: "Controller", rows: ["""),
@@ -91,10 +92,10 @@ for source_name,old,new in (
     ('BCDPreviewSession','        case "fps": fps = value',
      '''        case "mm.frames": frames = DeckFrameMode(rawValue: value) ?? .off
         case "fps": fps = value'''),
-    ('BCDTouchPreview','name: "Full controller"', 'name: "完整手柄"'),
-    ('BCDTouchPreview','name: "Custom Layout 1"', 'name: "自定义布局 1"'),
-    ('BCDTouchPreview','name: "Racing"', 'name: "赛车手柄"'),
-    ('BCDTouchPreview','nextName: "Custom Layout 2"', 'nextName: "自定义布局 2"'),
+    ('BCDTouchPreview','name: "Full controller"', 'name: deckText("完整手柄", "Full Controller")'),
+    ('BCDTouchPreview','name: "Custom Layout 1"', 'name: deckText("自定义布局 1", "Custom Layout 1")'),
+    ('BCDTouchPreview','name: "Racing"', 'name: deckText("赛车手柄", "Racing")'),
+    ('BCDTouchPreview','nextName: "Custom Layout 2"', 'nextName: deckText("自定义布局 2", "Custom Layout 2")'),
     ('BCDPreviewSession','Drag to move the pointer, as on a trackpad. A tap clicks.',
      'Drag to move the pointer, as on a trackpad. A tap clicks. A game that looks around or aims with the mouse needs Mouse-look.'),
     ('BCDPreviewSession','Type into the game; Esc, Ctrl, Alt and the arrows are above the keys.',
@@ -117,8 +118,8 @@ for source_name,old,new in (
     ('BCDGamePageSample','        return d\n    }\n\n    func opened',
      '        DeckFixtures.facts(&d, game:game)\n        return d\n    }\n\n    func opened'),
     ('BCDControllerHubSample','reading.noteLast("Cross", .a)','reading.noteLast(BCDPadControl.a.title(.playStation), .a)'),
-    ('BCDPreviewDock','s.lastResult = "BCD Dock ended without errors."','s.lastResult = "GLaDiOS Dock 已正常退出。"'),
-    ('BCDPreviewJIT','            s.message = "The built-in helper has attached."', '''            s.message = "内置辅助进程已附加。"
+    ('BCDPreviewDock','s.lastResult = "BCD Dock ended without errors."','s.lastResult = deckText("GLaDiOS Dock 已正常退出。", "GLaDiOS Dock ended without errors.")'),
+    ('BCDPreviewJIT','            s.message = "The built-in helper has attached."', '''            s.message = deckText("内置辅助进程已附加。", "The built-in helper has attached.")
             if UserDefaults.standard.bool(forKey:"DeckJITOff") {
                 s.now = .off
                 s.message = nil
@@ -134,7 +135,9 @@ for source_name,old,new in (
 ):
     i=next(i for i,f in enumerate(sources) if f.stem==source_name)
     original=sources[i].read_text()
-    assert original.count(old)==1
+    if source_name == 'BCDGamePageSample' and old.startswith(('Fit shows', 'Direct3D 11 and 12')):
+        old, new = json.dumps(old), 'deckText(' + json.dumps(new,ensure_ascii=False) + ', ' + json.dumps(old) + ')'
+    assert original.count(old)==1, (source_name,old[:50])
     sources[i]=obj/(source_name+'.swift')
     write(sources[i],original.replace(old,new).encode())
 # Exercise the same display picker as on device, including its physical panel.
@@ -192,7 +195,11 @@ if previewSettings in sources:
         'A fork of Madeira by Will Faust and its contributors, below.':'基于 Will Faust 和其他贡献者开发的 Madeira，详见下方。'
     }.items():
         assert data.count(en)==1,en
-        data=data.replace(en,zh)
+        if en.startswith('Text('):
+            data = data.replace(en, 'Text(verbatim:deckText("上游项目", "Upstream Project")).font(.body.weight(.semibold))')
+        else:
+            title = json.dumps(en.replace('BCD','GLaDiOS'), ensure_ascii=False)
+            data = data.replace(json.dumps(en,ensure_ascii=False), 'deckText(' + json.dumps(zh, ensure_ascii=False) + ', ' + title + ')')
     a=data.index('    let entries: [BCDConfigEntry] = [',data.index('class BCDPreviewAllSettings'))
     b=data.index('    var catalogKeys: Set<String>',a)
     live=(app/'BCDSettingsLive.swift').read_text()
@@ -228,18 +235,35 @@ if (source/'Tests/Simulator/PreviewData.swift').exists():
     root_tab = '        if tab == "settings" {'
     assert text.count(root_tab) == 1
     text = text.replace(root_tab, '''        if tab == "setup" {
-            OnboardingView().allowsHitTesting(false)
+            OnboardingView()
         } else if tab == "settings" {''')
     key='let sample = BCDStore.preview(empty: defaults.bool(forKey: "BCDEmpty"), actions: actions)'
     assert text.count(key)==1
     wrapper = 'BCDPreviewSettingsSection.over(root, focus: focus)'
     assert text.count(wrapper) == 1
     text = text.replace(wrapper, wrapper + '''
+                .modifier(DeckInterfaceLocale())
+                .onChange(of: DeckLanguage.current) { _, _ in DeckFixtures.refreshLanguage(store) }
                 .modifier(DeckMemoryStartup(focus: focus,
                     ready: UserDefaults.standard.bool(forKey: "DeckMemoryStartup"),
                     granted: store.system.increasedMemoryLimit))''')
     text=text.replace('                    lockOrientation()', '                    DeckFocusWalk.start(focus, store:store)\n                    lockOrientation()')
     write(sources[idx], text.replace(key,key+'\n        DeckFixtures.prepare(sample)').encode())
+# Apply exactly the same label and attribution rules to the upstream
+# fixtures as to the installed app. Leave the restored sources untouched.
+with tempfile.TemporaryDirectory() as staging:
+    copies = Path(staging)
+    for fixture in sample.glob("*.swift"):
+        current = next((f for f in sources if f.name == fixture.name), None)
+        if current:
+            shutil.copyfile(current, copies / current.name)
+    for rows in brand_copy.scan(copies):
+        file = copies / rows[0]["file"]
+        data, count = brand_copy.rewrite(file.read_bytes(), rows)
+        if count:
+            idx = next(i for i, f in enumerate(sources) if f.name == file.name)
+            sources[idx] = obj / file.name
+            write(sources[idx], data)
 assert len({f.name for f in sources}) == len(sources)
 outputs = {str(f):{'object':str(obj/(f.stem+'.o')), 'dependencies':str(obj/(f.stem+'.d')),
                   'swift-dependencies':str(obj/(f.stem+'.swiftdeps'))} for f in sources}
@@ -260,7 +284,7 @@ info={
  'CFBundleIdentifier':name, 'CFBundleName':'GLaDiOS Preview', 'CFBundleDisplayName':'GLaDiOS',
  'CFBundleVersion':'1','CFBundleShortVersionString':'1.0','CFBundleExecutable':binary.name,
  'CFBundlePackageType':'APPL','MinimumOSVersion':'18.0','UIDeviceFamily':[1,2],
- 'CFBundleDevelopmentRegion':'zh-Hans','CFBundleSupportedPlatforms':['iPhoneSimulator'],
+ 'CFBundleDevelopmentRegion':'en','CFBundleSupportedPlatforms':['iPhoneSimulator'],
  'UISupportedInterfaceOrientations':['UIInterfaceOrientationPortrait','UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight'],
  'UIApplicationSceneManifest':{'UIApplicationSupportsMultipleScenes':False},'UILaunchScreen':{},
  'UIRequiresFullScreen':True
@@ -278,7 +302,7 @@ if not partial.is_file() or not (dist/'Assets.car').is_file() or (dist/'Assets.c
     invoke('xcrun','actool',assets,'--compile',dist,'--platform','iphonesimulator','--minimum-deployment-target','18.0',
            '--app-icon','AppIcon','--output-partial-info-plist',partial,'--target-device','ipad','--target-device','iphone')
 info.update(plistlib.loads(partial.read_bytes()))
-info['CFBundleLocalizations']=['zh-Hans']
+info['CFBundleLocalizations']=['en', 'zh-Hans']
 write(dist/'Info.plist',plistlib.dumps(info))
 from locale_resources import build_preview
 build_preview(dist,sdk,arch,invoke)

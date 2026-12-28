@@ -8,7 +8,7 @@ func winios_display_mode_changed(_ w: Int32, _ h: Int32) {}
 struct DeckMediaLive: View {
     var body: some View {
         if UserDefaults.standard.bool(forKey: "DeckPreviewMedia") {
-            DeckMediaStatus(hdr: true, audio: "6 声道 → 空间音频")
+            DeckMediaStatus(hdr: true, audio: deckText("6 声道 → 空间音频", "6 Channels → Spatial Audio"))
         }
     }
 }

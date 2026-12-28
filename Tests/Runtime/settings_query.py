@@ -37,6 +37,10 @@ source = page[:page.index("import SwiftUI")] + Template("""
 import SwiftUI
 import AppKit
 
+extension EnvironmentValues {
+    @Entry var deckFullOptionNotes = true
+}
+
 @MainActor final class Model: ObservableObject {
     $request
     var appeared = 0, left = 0, mounts = 0
@@ -48,6 +52,7 @@ import AppKit
 struct Search: View {
     @EnvironmentObject private var model: Model
     private var backend: Model { model }
+    @State private var technicalNotes = false
     $state
     $focus
     $search
@@ -179,5 +184,5 @@ with tempfile.TemporaryDirectory() as tmp:
     swift, binary = Path(tmp) / "Query.swift", Path(tmp) / "check"
     swift.write_text(source)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-j1",
-                    "-num-threads", "1", "-whole-module-optimization", swift, "-o", binary], check=True)
+                    "-num-threads", "1", "-whole-module-optimization", swift, Path(__file__).resolve().parents[2] / "Core/DeckLanguage.swift", "-o", binary], check=True)
     sys.exit(subprocess.run([binary], timeout=30).returncode)

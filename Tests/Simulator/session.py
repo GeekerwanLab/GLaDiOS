@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--device", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--screens", action="store_true")
+    parser.add_argument("--system-language", choices=("zh-Hans","en"), default="zh-Hans")
     args = parser.parse_args()
     device = args.device
     booted = json.loads(sim("list", "devices", "booted", "-j"))["devices"]
@@ -30,7 +31,7 @@ def main():
         file.unlink(missing_ok=True)
         sim("launch", "--terminate-running-process", device, APP_ID,
             "-BCDTab", "ingame-menu" + ("-" + tab if tab else ""),
-            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-AppleLanguages", f"({args.system_language})", "-AppleLocale", "en_US" if args.system_language=="en" else "zh_CN",
             "-BCDOrientation", "portrait" if portrait else "landscape",
             "-DeckPreviewMedia", "YES" if name.startswith("media-") else "NO",
             "-DeckSessionPad", "YES", "-DeckSessionWalk", ",".join(keys.split()),

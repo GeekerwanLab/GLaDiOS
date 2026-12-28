@@ -42,7 +42,7 @@ struct DeckDeltaHeader: Sendable {
     }
 }
 
-private let badDelta = DeckFileError.message("差分文件损坏、格式不支持或与目标文件不匹配。")
+private var badDelta: DeckFileError { DeckFileError.message(deckText("差分文件损坏、格式不支持或与目标文件不匹配。", "The delta file is corrupt, unsupported or incompatible with the target.")) }
 private let deltaLimit = 32 << 20
 private let outputLimit = Int(DeckFileBatch.maxArchiveBytes)
 
@@ -337,13 +337,13 @@ final class DeckDeltaDecoder {
                     throw DeckFileError.space
                 }
                 guard checksum || header.result != nil else {
-                    throw DeckFileError.message("补丁缺少输出校验，无法确认是否适用。")
+                    throw DeckFileError.message(deckText("补丁缺少输出校验，无法确认是否适用。", "The patch lacks an output checksum, so compatibility can’t be verified."))
                 }
                 var bytes = Data(count: size)
                 try bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
                     try window.decode(source: (prior ? output : source).fileDescriptor, into: buffer.baseAddress)
                     if checksum && ideck_delta_adler(buffer.bindMemory(to: UInt8.self).baseAddress, UInt32(size)) != adler {
-                        throw DeckFileError.message("补丁校验未通过，请检查游戏版本和补丁文件。")
+                        throw DeckFileError.message(deckText("补丁校验未通过，请检查游戏版本和补丁文件。", "Patch verification failed. Check the game version and patch file."))
                     }
                 }
                 hash.update(data: bytes)
@@ -357,7 +357,7 @@ final class DeckDeltaDecoder {
         guard windows > 0, total > 0, try DeckFileStamp.read(input.handle.fileDescriptor) == patch.stamp else { throw badDelta }
         let digest = output == nil ? nil : hash.finalize().map { String(format: "%02x", $0) }.joined()
         if let expected = header.result, let digest, expected != digest {
-            throw DeckFileError.message("补丁生成的文件与预期 SHA-256 不符。未覆盖原件。")
+            throw DeckFileError.message(deckText("补丁生成的文件与预期 SHA-256 不符。未覆盖原件。", "The patched file doesn’t match the expected SHA-256. The original is unchanged."))
         }
         return Report(size: Int64(total), windows: windows, digest: digest)
     }

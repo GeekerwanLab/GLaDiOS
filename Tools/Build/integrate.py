@@ -719,7 +719,7 @@ replace('BCDJIT','''            BCDSectionKit.SwitchRow(title: "Use the JIT shor
 replace("SwiftSteam/Content/SteamLANPeer", 'static let deviceName = "BCD"', 'static let deviceName = "GLaDiOS"')
 
 from native_zh import localize
-localize(read,files)
+pairs=localize(read,files)
 from artwork import adapt
 adapt(read,files,replace,section)
 # Explain the selected transport only after the existing localization overlay.
@@ -755,7 +755,7 @@ replace("BCDGamePage",r'''line += ", \(BCDFormat.bytes(free)) free"''',r'''line 
 replace("BCDGameDLC",r'''let more = size(offer.bytes).map { " (\($0) in all)" }''',r'''let more = size(offer.bytes).map { "（共 \($0)）" }''')
 
 from options import integrate as settings_copy
-settings_copy(read,files,replace,section)
+settings_copy(read,files,replace,section,pairs)
 # Native controls also run in the offline preview with no runtime translation hooks.
 for unit in ("BCDSettings","BCDSettingsAppearance","BCDSettingsFeedback","BCDComponents"):
     s=read(unit)
@@ -852,7 +852,8 @@ replace("BCDPrefixTools",r'"要还原副本「\(item.id)」吗？"',r'"要还原
 punit="BCDGameSetup/BCDPrefixToolsLive"
 replace(punit,r'''    private nonisolated static func plural(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }''',
         r'''    private nonisolated static func plural(_ n: Int, _ word: String) -> String {
-        word == "file" ? "\(n) 个文件" : "\(n) 个存档文件夹"
+        deckText(word == "file" ? "\(n) 个文件" : "\(n) 个存档文件夹",
+                 "\(n) \(word)\(n == 1 ? "" : "s")")
     }''')
 replace(punit,r'''"Windows user\(info.users.count == 1 ? "" : "s") \(info.users.isEmpty ? "none" : info.users.joined(separator: ", "))."''',
         r'''"Windows 用户为 \(info.users.isEmpty ? "无" : info.users.joined(separator: "、"))。"''')
@@ -1040,4 +1041,7 @@ branding.integrate(read, files, replace)
 game_files.integrate_config_edits(read, replace)
 import auto_tune
 auto_tune.integrate(replace, section, read)
+import bilingual
+bilingual.integrate(read, files, replace, section)
 emit()
+bilingual.apply(out, pairs)

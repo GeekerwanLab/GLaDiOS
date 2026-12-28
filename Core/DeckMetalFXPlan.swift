@@ -5,13 +5,13 @@ enum BCDLocalFX {
     static let key = "bcd-fx-mode", source = "bcd-fx-source"
     static let input = "bcd-fx-input", temporal = "bcd-fx-temporal", spatial = "bcd-fx-spatial"
     static let settings: Set<String> = [key, source, input, temporal, spatial]
-    static let presets: [(String, String, Double, Double)] = [
-        ("cool", "省电", 2, 2),
-        ("speed", "性能", 1.5, 2),
-        ("balanced", "均衡", 1.5, 1.6),
-        ("quality", "画质", 1.5, 1.25),
-        ("temporal", "仅时域", 1.5, 1)
-    ]
+    static var presets: [(String, String, Double, Double)] { [
+        ("cool", deckText("省电", "Power Saver"), 2, 2),
+        ("speed", deckText("性能", "Performance"), 1.5, 2),
+        ("balanced", deckText("均衡", "Balanced"), 1.5, 1.6),
+        ("quality", deckText("画质", "Quality"), 1.5, 1.25),
+        ("temporal", deckText("仅时域", "Temporal Only"), 1.5, 1)
+    ] }
     struct Size: Equatable, CustomStringConvertible {
         let w: Int, h: Int
         init(_ w: Int,_ h: Int) { self.w = w; self.h = h }
@@ -30,12 +30,13 @@ enum BCDLocalFX {
         case dimensions, ratio, scale, fit, limits, mode
         var message: String {
             switch self {
-            case .dimensions: return "请输入偶数宽高，例如 960×626。留空可按屏幕自动计算。"
-            case .ratio: return "渲染宽高比与游戏不符。请按原比例输入，或留空自动计算。"
-            case .scale: return "倍率范围为 1.00 到 2.00。留空代表自动。"
-            case .fit: return "三项数值无法匹配屏幕。清空一项倍率后会自动计算。"
-            case .limits: return "目标尺寸超出范围。请调整渲染分辨率或倍率。"
-            case .mode: return "未知的超分模式。请重新选择档位。"
+            case .dimensions: return deckText("请输入偶数宽高，例如 960×626。留空可按屏幕自动计算。", "Enter even dimensions such as 960×626. Leave blank to match the screen automatically.")
+            case .ratio: return deckText("渲染宽高比与游戏不符。请按原比例输入，或留空自动计算。",
+                    "The aspect ratio doesn’t match the game. Use the original ratio or leave blank to calculate automatically.")
+            case .scale: return deckText("倍率范围为 1.00 到 2.00。留空代表自动。", "Scale must be between 1.00 and 2.00. Leave blank for automatic scaling.")
+            case .fit: return deckText("三项数值无法匹配屏幕。清空一项倍率后会自动计算。", "These values don’t match the screen. Clear one scale factor to calculate it automatically.")
+            case .limits: return deckText("目标尺寸超出范围。请调整渲染分辨率或倍率。", "Target size is out of range. Adjust the render resolution or scale.")
+            case .mode: return deckText("未知的超分模式。请重新选择档位。", "Unknown upscaling mode. Select a preset again.")
             }
         }
     }
@@ -46,14 +47,15 @@ enum BCDLocalFX {
         var percent: Int { Int((100 / t).rounded()) }
         var gameScale: String { "\(percent)%" }
         func gameNote(path: String, wukong: Bool) -> String {
-            if path == "native" {return "在游戏内选择时域超分，把渲染比例设为 \(gameScale) 左右。"}
-            let title = wukong ? "超采样清晰度" : "渲染比例"
+            if path == "native" {return deckText("在游戏内选择时域超分，把渲染比例设为 \(gameScale) 左右。", "Choose temporal upscaling in the game and set the render scale to about \(gameScale).")}
+            let title = wukong ? deckText("超采样清晰度", "Super Resolution Sampling") : deckText("渲染比例", "Render Scale")
             let source = path == "xess" ? "XeSS" : "DLSS"
             if percent == 100 {
-                return "选择 \(source)。等比例模式下部分游戏会停用时域重建。"
+                return deckText("选择 \(source)。等比例模式下部分游戏会停用时域重建。", "Select \(source). Some games disable temporal reconstruction at native resolution.")
             }
-            let note = wukong && path == "ngx" ? "清晰度 100 会进入 DLAA。" : ""
-            return "在游戏内选择 \(source)，\(title)设为 \(gameScale) 左右。\(note)实际尺寸由游戏决定。"
+            let note = wukong && path == "ngx" ? deckText("清晰度 100 会进入 DLAA。", "A value of 100 enables DLAA. ") : ""
+            return deckText("在游戏内选择 \(source)，\(title)设为 \(gameScale) 左右。\(note)实际尺寸由游戏决定。",
+                    "Select \(source) in the game and set \(title) to about \(gameScale). \(note)The game determines the actual size.")
         }
         /// Use the observed viewport, not the swapchain. A 16:9 scene on
         /// a taller iPad and ordinary tile rounding must not raise warnings.
@@ -65,13 +67,13 @@ enum BCDLocalFX {
             return Int((100 * observed).rounded())
         }
         func shortGuide(wukong:Bool, path:String = "ngx") -> String {
-            let value = wukong ? "超采样清晰度" : "渲染比例"
+            let value = wukong ? deckText("超采样清晰度", "Super Resolution Sampling") : deckText("渲染比例", "Render Scale")
             let source = path == "xess" ? "XeSS" : "DLSS"
-            if percent == 100 { return "游戏内选 \(source)  ·  等比例模式可能只启用空域" }
-            return "游戏内选 \(source)  ·  \(value) \(gameScale)  ·  关闭游戏内帧生成"
+            if percent == 100 { return deckText("游戏内选 \(source)  ·  等比例模式可能只启用空域", "Choose \(source) in the game · Native resolution may use only spatial upscaling") }
+            return deckText("游戏内选 \(source)  ·  \(value) \(gameScale)  ·  关闭游戏内帧生成", "In game · \(source) · \(value) \(gameScale) · Turn off frame generation")
         }
         var labels: String { "\(render) → \(middle) → \(output)" }
-        var factors: String { "时域 \(BCDLocalFX.factor(t))× · 空域 \(BCDLocalFX.factor(s))×" }
+        var factors: String { deckText("时域 \(BCDLocalFX.factor(t))× · 空域 \(BCDLocalFX.factor(s))×", "Temporal \(BCDLocalFX.factor(t))× · Spatial \(BCDLocalFX.factor(s))×") }
         var encoded: String { "\(render.w),\(render.h),\(middle.w),\(middle.h),\(output.w),\(output.h)" }
     }
     static func clean(_ raw: String) -> String {

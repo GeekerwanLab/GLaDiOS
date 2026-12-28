@@ -13,7 +13,7 @@ enum DeckGameFiles {
         let documents = URL.documentsDirectory
         let folder = documents.appendingPathComponent("Preview")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return try DeckFileRoot(base: documents, relative: DeckFilePath("Preview"), windows: "C:\\Games\\演示游戏")
+        return try DeckFileRoot(base: documents, relative: DeckFilePath("Preview"), windows: deckText("C:\\Games\\演示游戏", "C:\\Games\\Demo Game"))
         #else
         return try resolve(game.id).root
         #endif
@@ -63,7 +63,8 @@ enum DeckGameFiles {
         let root = try location.open(drive: libraryDrive(), other: neighbors) { mount in
             ExternalDrives.shared.mountAll()
             do { return try ExternalDrives.nativeURL(mount, write: true) }
-            catch { throw DeckFileError.message("无法写入外置存储。请在「设置 → 存储」中重新连接原文件夹。") }
+            catch { throw DeckFileError.message(deckText("无法写入外置存储。请在「设置 → 存储」中重新连接原文件夹。",
+                    "Can’t write to external storage. Reconnect the original folder in Settings → Storage & Installation.")) }
         }
         return (entry, root)
     }
@@ -85,7 +86,7 @@ enum DeckGameFiles {
         let stage = try DeckToolStage(request: request, drive: libraryDrive(),
                                       binary: Bundle.main.bundleURL.appendingPathComponent("arm64ec-windows/" + DeckToolStage.host))
         let source = owner.matchingPanel()
-        var entry = LibraryEntry(title: "临时程序 · " + request.program.name, relativePath: stage.relative, bits: 64)
+        var entry = LibraryEntry(title: deckText("临时程序 · ", "Temporary app · ") + request.program.name, relativePath: stage.relative, bits: 64)
         entry.id = request.id
         entry.launchMode = "desktop"
         entry.deckPlayBar = true

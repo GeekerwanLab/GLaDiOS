@@ -72,14 +72,14 @@ def rewrite(text, rows):
     return text, len(edits)
 
 
-def scan(app):
+def scan(app, mode="--product", extra=()):
     with tempfile.TemporaryDirectory() as folder:
         binary = Path(folder) / "copy"
         swiftc = Path(subprocess.check_output(["xcrun", "--find", "swiftc"], text=True).strip())
         host = swiftc.parent.parent / "lib/swift/host"
         subprocess.run(["xcrun", "--sdk", "macosx", "swiftc", "-I", host, "-L", host,
                         "-Xlinker", "-rpath", "-Xlinker", host, SCANNER, "-o", binary], check=True)
-        output = subprocess.check_output([binary, "--product", app])
+        output = subprocess.check_output([binary, *([mode] if mode else []), app, *extra])
         for line in output.splitlines():
             rows = json.loads(line)
             if rows:
@@ -102,6 +102,24 @@ def apply(app):
     generated_copy(app)
 
 
+def tuning_guidance(text):
+    """Update English recommendations only. Matching rules and evidence stay intact."""
+    if 'GetMoreRam' not in text:
+        return text
+    text = re.sub(r"([Aa])dd (?:it|them|the limit) with GetMoreRam .*?paid developer account\.",
+                  lambda m: ("R" if m[1]=="A" else "r") +
+                  "equest the missing entitlements when signing, then verify them in Installation Check.", text)
+    text = (text.replace("Reinstall GLaDiOS with those entitlements (GetMoreRam, or a paid developer account).",
+                         "Request both entitlements when signing and verify them in Installation Check.")
+            .replace("Extended virtual addressing (with GetMoreRam)", "Extended Virtual Addressing")
+            .replace("Sign GLaDiOS with a paid developer account, or add extended virtual addressing (GetMoreRam with SideStore or LiveContainer),",
+                     "Request Extended Virtual Addressing when signing")
+            .replace(" (GetMoreRam with SideStore or LiveContainer, or a paid developer account)", ""))
+    if 'GetMoreRam' in text:
+        raise ValueError("Review new signing guidance in AutoTune")
+    return text
+
+
 def generated_copy(app):
     # The generated lists contain both explanatory copy and machine-read
     # matching rules. Do not touch evidence, flags, choice keys, file paths
@@ -113,7 +131,8 @@ def generated_copy(app):
         text = path.read_text()
         pattern = re.compile(prefix + '(' + literal + ')', re.MULTILINE)
         def render(match):
-            return match[1] + LABEL.sub("GLaDiOS", match[2])
+            text = LABEL.sub("GLaDiOS", match[2])
+            return match[1] + tuning_guidance(text)
         labelled, count = pattern.subn(render, text)
         if not count:
             raise ValueError("Unknown generated copy layout: " + file)

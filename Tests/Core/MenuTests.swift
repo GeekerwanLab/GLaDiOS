@@ -68,11 +68,11 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(menu.parent(of:"group.gog-galaxy"),.management)
         XCTAssertEqual(menu.parent(of:"group.components"),.compatibility)
         XCTAssertEqual(menu.parent(of:"group.savebackups"),.files)
-        XCTAssertEqual(DeckGameFolder.files.summary(of:menu.folders[.files] ?? []),"自动备份、修复")
+        XCTAssertEqual(DeckGameFolder.files.summary(of:menu.folders[.files] ?? []),DeckLanguage.isChinese ? "自动备份、修复" : "Automatic Backups, Repair")
         XCTAssertNil(DeckGameFolder.files.summary(of:["group.location","group.saveplace"]))
-        XCTAssertEqual(DeckGameFolder.launch.summary(of:menu.folders[.launch] ?? []),"启动方式与参数、启动规则")
-        XCTAssertEqual(DeckGameFolder.input.summary(of:["group.pencil","group.gestures"]),"触控手势、Apple Pencil")
-        XCTAssertEqual(DeckGameFolder.input.summary(of:DeckGameFolder.input.keys)?.split(separator:"、").count,3)
+        XCTAssertEqual(DeckGameFolder.launch.summary(of:menu.folders[.launch] ?? []),DeckLanguage.isChinese ? "启动方式与参数、启动规则" : "Launch Method & Arguments, Launch Rules")
+        XCTAssertEqual(DeckGameFolder.input.summary(of:["group.pencil","group.gestures"]),DeckLanguage.isChinese ? "触控手势、Apple Pencil" : "Touch Gestures, Apple Pencil")
+        XCTAssertEqual(DeckGameFolder.input.summary(of:DeckGameFolder.input.keys)?.split(separator:DeckLanguage.isChinese ? "、" : ",").count,3)
     }
 
     func testNoEmptyOrSingleActionSubmenus() {

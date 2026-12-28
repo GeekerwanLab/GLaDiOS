@@ -210,7 +210,8 @@ private extension SteamLaunchOption {
 
 enum DeckMacInstall {
     static let marker = "ideck-macos"
-    static let incomplete = "Steam 的 Mac 内容清单不完整或已变化，请刷新游戏库后重试。已保留原有文件。"
+    static var incomplete: String { deckText("Steam 的 Mac 内容清单不完整或已变化，请刷新游戏库后重试。已保留原有文件。",
+            "The Steam manifest for Mac is incomplete or has changed. Refresh your library and try again. Existing files were kept.") }
 
     static let automatic = "auto"
 
@@ -265,23 +266,25 @@ enum DeckMacInstall {
             switch observed {
             case .apple:
                 arm = true
-                reason = "已检测到 Mac 启动程序包含 ARM64 版本。"
+                reason = deckText("已检测到 Mac 启动程序包含 ARM64 版本。", "The Mac launcher includes an ARM64 build.")
             case .intel64:
                 arm = false
-                reason = "Steam 指定的 Mac 启动程序仅支持 Intel（x86_64），本机需要 ARM64。"
+                reason = deckText("Steam 指定的 Mac 启动程序仅支持 Intel（x86_64），本机需要 ARM64。",
+                        "The Mac launcher listed by Steam is Intel only (x86_64). This device requires ARM64.")
             case .intel32:
                 arm = false
-                reason = "Steam 指定的 Mac 启动程序仅支持 32 位 Intel（i386），本机需要 ARM64。"
+                reason = deckText("Steam 指定的 Mac 启动程序仅支持 32 位 Intel（i386），本机需要 ARM64。",
+                        "The Mac launcher listed by Steam is 32-bit Intel only (i386). This device requires ARM64.")
             case .script:
                 arm = false
-                reason = "Mac 版使用桌面启动脚本，本机暂不支持。"
+                reason = deckText("Mac 版使用桌面启动脚本，本机暂不支持。", "The Mac version uses a desktop launch script, which isn’t supported on this device.")
             case .unknown, nil:
                 arm = cpu == .appleSilicon
                 switch cpu {
-                case .appleSilicon: reason = "Steam 标明 Mac 版支持 Apple 芯片。"
-                case .only32: reason = "Steam 只列出 32 位 Mac 版，本机需要 ARM64 程序。"
-                case .unspecified: reason = "Steam 未标明 Mac 版是否支持 Apple 芯片。"
-                case nil: reason = "本机还没有 Mac 版的架构信息，可下拉刷新游戏库。"
+                case .appleSilicon: reason = deckText("Steam 标明 Mac 版支持 Apple 芯片。", "Steam lists Apple silicon support for the Mac version.")
+                case .only32: reason = deckText("Steam 只列出 32 位 Mac 版，本机需要 ARM64 程序。", "Steam only lists a 32-bit Mac version. This device requires ARM64.")
+                case .unspecified: reason = deckText("Steam 未标明 Mac 版是否支持 Apple 芯片。", "Steam doesn’t specify whether the Mac version supports Apple silicon.")
+                case nil: reason = deckText("本机还没有 Mac 版的架构信息，可下拉刷新游戏库。", "Mac architecture information isn’t available yet. Pull down to refresh your library.")
                 }
             }
             recommended = !windows || arm ? .macos : .windows
@@ -342,7 +345,7 @@ enum DeckMacInstall {
         let fm = FileManager.default
         if fm.fileExists(atPath: steamApps.appendingPathComponent("appmanifest_\(id).acf").path),
            record?["installdir"]?.string?.isEmpty != false {
-            throw SteamFileError.invalid("无法识别原安装版本，请先检查 Steam 的安装记录。")
+            throw SteamFileError.invalid(deckText("无法识别原安装版本，请先检查 Steam 的安装记录。", "Can’t identify the installed version. Check the Steam installation record."))
         }
         let installed: DeckMacGame.Platform? = record.map {
             isMac($0, macDepots: info.deckMacDepotIDs) ? .macos : .windows
@@ -357,7 +360,8 @@ enum DeckMacInstall {
                 let files = try fm.contentsOfDirectory(atPath: folder.path)
                 if (info.deckOffersMac && files.contains(where: { !$0.hasPrefix(".") })) ||
                     files.contains(where: { $0.lowercased().hasSuffix(".app") }) {
-                    throw SteamFileError.invalid("已找到游戏文件，但缺少 Steam 安装记录。请恢复安装记录或选择其他游戏库。")
+                    throw SteamFileError.invalid(deckText("已找到游戏文件，但缺少 Steam 安装记录。请恢复安装记录或选择其他游戏库。",
+                            "Game files found without a Steam installation record. Restore the record or choose another library."))
                 }
             }
         }
@@ -380,13 +384,13 @@ enum DeckMacInstall {
         // rely on the complete manifest set, never execute the launcher here.
         guard channel.bundles.isEmpty || channel.bundles.contains(where: {
             files?.containsApplication($0, in: folder) == true
-        }) else { throw SteamFileError.invalid("Mac 游戏程序不完整，请校验游戏文件。") }
+        }) else { throw SteamFileError.invalid(deckText("Mac 游戏程序不完整，请校验游戏文件。", "The Mac game is incomplete. Verify the game files.")) }
     }
 
     static func validate(_ build: DeckMacGame.Build, at folder: URL) throws {
         guard build.valid, let file = DeckMacBundle.executable(in: folder, bundle: build.bundle),
               DeckMacBundle.isArmMacExecutable(file) else {
-            throw SteamFileError.invalid("未找到匹配的 Apple 芯片 Mac 游戏程序，请校验游戏文件。")
+            throw SteamFileError.invalid(deckText("未找到匹配的 Apple 芯片 Mac 游戏程序，请校验游戏文件。", "No matching Apple silicon game executable found. Verify the game files."))
         }
     }
 }

@@ -32,9 +32,11 @@ struct DeckFXHistory {
         case .failure(let error): return error.message
         case .success(nil): return nil
         case .success(let plan?):
-            if draft.xess && !canXeSS { return "XeSS 接口需要 64 位 DX12 游戏。请确认游戏的启动方式和图形设置。" }
-            if draft.bridged && !temporal { return "此设备不支持 MetalFX 时域重建，可使用游戏自身的时域算法。" }
-            if !spatial && plan.middle != plan.output { return "此设备不支持 MetalFX 空域放大，请将空域倍率设为 1。" }
+            if draft.xess && !canXeSS { return deckText("XeSS 接口需要 64 位 DX12 游戏。请确认游戏的启动方式和图形设置。",
+                    "XeSS requires a 64-bit DirectX 12 game. Check the game’s launch and graphics settings.") }
+            if draft.bridged && !temporal { return deckText("此设备不支持 MetalFX 时域重建，可使用游戏自身的时域算法。",
+                    "This device doesn’t support MetalFX temporal upscaling. Use the game’s own temporal upscaler.") }
+            if !spatial && plan.middle != plan.output { return deckText("此设备不支持 MetalFX 空域放大，请将空域倍率设为 1。", "This device doesn’t support MetalFX spatial upscaling. Set the spatial scale to 1.") }
             return nil
         }
     }

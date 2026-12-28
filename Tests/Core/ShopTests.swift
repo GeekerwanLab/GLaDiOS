@@ -11,7 +11,7 @@ final class ShopTests: XCTestCase {
             XCTAssertFalse((issue.title+issue.detail).contains("secret"))
         }
         XCTAssertTrue(DeckShopError.service(503).title.contains("503"))
-        XCTAssertTrue(DeckShopError.service(429).detail.contains("稍等"))
+        XCTAssertTrue(DeckShopError.service(429).detail.contains(DeckLanguage.isChinese ? "稍等" : "Wait a few minutes"))
     }
     func testInvalidReplyIsNotEmptySearch() throws {
         XCTAssertThrowsError(try DeckShowcase.parse(Data("<html>redirect</html>".utf8),search:true)) {
@@ -24,9 +24,9 @@ final class ShopTests: XCTestCase {
         let url=DeckSteamLink.search(q).url
         let parts=try XCTUnwrap(URLComponents(url:url,resolvingAgainstBaseURL:false))
         XCTAssertEqual(parts.queryItems?.first?.value,q)
-        XCTAssertEqual(parts.queryItems?.last?.value,"schinese")
+        XCTAssertEqual(parts.queryItems?.last?.value,DeckLanguage.current.storeCode)
         XCTAssertFalse(url.absoluteString.contains("+"))
-        XCTAssertEqual(DeckSteamLink.product(620).url.absoluteString,"https://store.steampowered.com/app/620/?l=schinese")
+        XCTAssertEqual(DeckSteamLink.product(620).url.absoluteString,"https://store.steampowered.com/app/620/?l=\(DeckLanguage.current.storeCode)")
         XCTAssertTrue(DeckSteamLink.accepts(DeckSteamLink.cart.url))
         XCTAssertNil(DeckSteamLink.region("apple"))
         XCTAssertEqual(DeckSteamLink.region("cn"),"CN")
@@ -162,11 +162,30 @@ extension ShopTests {
         XCTAssertEqual(renewed[.hot].first?.id, 5)
     }
 
+    func testSwitchingLanguageInvalidatesFeaturedRequestsButKeepsRegion() async throws {
+        let client = DeckShopClient(protocolClass: ShopStub.self)
+        for (index, language) in [DeckLanguage.chinese, .english, .chinese].enumerated() {
+            ShopStub.next = { stub in
+                let components = URLComponents(url: stub.request.url!, resolvingAgainstBaseURL: false)
+                let query = components?.queryItems ?? []
+                XCTAssertEqual(query.first { $0.name == "cc" }?.value, "JP")
+                XCTAssertEqual(query.first { $0.name == "l" }?.value, language == .english ? "english" : "schinese")
+                XCTAssertEqual(stub.request.value(forHTTPHeaderField: "Accept-Language"),
+                               language == .english ? "en-US,en;q=0.9" : "zh-CN,zh;q=0.9,en;q=0.5")
+                stub.finish(index + 1)
+            }
+            let page = try await client.load(region: "jp", language: language)
+            XCTAssertEqual(page[.hot].first?.id, UInt32(index + 1))
+            let cached = try await client.load(region: "JP", language: language)
+            XCTAssertEqual(cached[.hot].first?.id, page[.hot].first?.id)
+        }
+    }
+
     func testShopRegionRefreshAndIndependentSearch() async throws {
         let client = DeckShopClient(protocolClass: ShopStub.self)
         ShopStub.next = { stub in
             XCTAssertEqual(stub.request.url, DeckSteamLink.link("/api/featuredcategories", country: "CN"))
-            XCTAssertEqual(stub.request.value(forHTTPHeaderField: "Accept-Language"), "zh-CN,zh;q=0.9,en;q=0.5")
+            XCTAssertEqual(stub.request.value(forHTTPHeaderField: "Accept-Language"), DeckLanguage.current.acceptLanguage)
             stub.finish(1, paddedTo: 2_000_000)
         }
         let page = try await client.load(region: "cn")

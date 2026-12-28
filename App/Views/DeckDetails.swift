@@ -52,12 +52,12 @@ struct DeckDetails: View {
         do {
             let session=try DeckFXSession.open(model)
             hasFX=true
-            fxTitle=session.saved.enabled ? session.saved.sourceTitle+" → MetalFX" : "MetalFX 超分辨率"
+            fxTitle=session.saved.enabled ? session.saved.sourceTitle+" → MetalFX" : deckText("MetalFX 超分辨率", "MetalFX Upscaling")
             if let plan = try? session.saved.plan(resolution:session.resolution,screen:session.screen).get() {
                 fxSummary=session.saved.friendly+"  ·  "+plan.labels
                 if session.saved.bridged { fxGuide=plan.shortGuide(wukong:session.wukong,path:session.saved.source) }
             } else {
-                fxSummary=session.saved.enabled ? "请检查设置" : "配置渲染分辨率、时域倍率与空域倍率"
+                fxSummary=session.saved.enabled ? deckText("请检查设置", "Check Settings") : deckText("配置渲染分辨率、时域倍率与空域倍率", "Adjust render resolution, temporal scale and spatial scale")
             }
             if open { fxContext=session }
         } catch let reason as DeckFXWriteError {
@@ -188,7 +188,7 @@ struct DeckDetails: View {
                 }
                 .buttonStyle(DeckPress()).deckControlGroup()
                 .bcdFocusable("game.back",cornerRadius:22,action:close)
-                .accessibilityLabel("返回")
+                .accessibilityLabel(deckText("返回", "Back"))
                 .accessibilityHint(Text(verbatim:from))
                 .accessibilityIdentifier("detail.back")
             }
@@ -208,7 +208,7 @@ struct DeckDetails: View {
             }
             .buttonStyle(DeckPress()).deckControlGroup()
             .bcdFocusable("game.favorite",cornerRadius:22,action:toggle)
-            .accessibilityLabel(pinned ? "取消收藏" : "加入收藏")
+            .accessibilityLabel(pinned ? deckText("取消收藏", "Remove from Favorites") : deckText("加入收藏", "Add to Favorites"))
             .accessibilityIdentifier("detail.favorite")
         }
         .padding(.horizontal,m.margin)
@@ -285,7 +285,7 @@ struct DeckDetails: View {
             layout {
                 if let main=plan.main { choice(main,id:"game.main",primary:true,small:m.compact || m.upright) }
                 if options {
-                    DeckAction(name:"游戏选项",symbol:"slider.horizontal.3",tone:.subdued,small:m.compact || m.upright,action:configure)
+                    DeckAction(name:deckText("游戏选项", "Game Options"),symbol:"slider.horizontal.3",tone:.subdued,small:m.compact || m.upright,action:configure)
                         .bcdFocusable("game.options",cornerRadius:11,action:configure).id("game.options")
                         .accessibilityIdentifier("detail.options")
                 }
@@ -322,22 +322,22 @@ struct DeckDetails: View {
     private func translated(_ item: Choice) -> String {
         switch item.action {
         case .play:
-            if model.details.deckMacAttempt { return "尝试运行" }
-            return game.isWindowsDesktop ? "进入桌面" : "开始游戏"
+            if model.details.deckMacAttempt { return deckText("尝试运行", "Try Running") }
+            return game.isWindowsDesktop ? deckText("进入桌面", "Open Desktop") : deckText("开始游戏", "Play")
         case .install:
             if item.title == "Install",model.details.deckEdition != nil {
-                return model.details.deckMacInstall ? "安装 Mac 版" : "安装 Windows 版"
+                return model.details.deckMacInstall ? deckText("安装 Mac 版", "Install for Mac") : deckText("安装 Windows 版", "Install for Windows")
             }
-            return ["Install":"安装","This device":"本机存储","External drive":"外置存储"][item.title] ?? item.title
-        case .pause: return "暂停"
-        case .resume: return item.title=="Try again" ? "重试" : "继续下载"
-        case .repair: return "修复"
-        case .update: return item.title.replacingOccurrences(of:"Update",with:"更新")
-        case .cancelDownload: return "停止下载"
-        case .enableJIT: return "开启 JIT"
-        case .signIn: return "登录"
-        case .syncCloud: return "同步存档"
-        case .turnOnCloud: return "启用云存档"
+            return ["Install":deckText("安装", "Install"),"This device":deckText("本机存储", "On This Device"),"External drive":deckText("外置存储", "External Drive")][item.title] ?? item.title
+        case .pause: return deckText("暂停", "Pause")
+        case .resume: return item.title=="Try again" ? deckText("重试", "Try Again") : deckText("继续下载", "Resume")
+        case .repair: return deckText("修复", "Repair")
+        case .update: return item.title.replacingOccurrences(of:"Update",with:deckText("更新", "Update"))
+        case .cancelDownload: return deckText("停止下载", "Stop Download")
+        case .enableJIT: return deckText("开启 JIT", "Enable JIT")
+        case .signIn: return deckText("登录", "Sign In")
+        case .syncCloud: return deckText("同步存档", "Sync Saves")
+        case .turnOnCloud: return deckText("启用云存档", "Enable Cloud Saves")
         default: return item.title
         }
     }
@@ -354,7 +354,7 @@ struct DeckDetails: View {
                         HStack(spacing:9) {
                             Image(systemName:"lock").font(.callout)
                             Text(verbatim:row.value).font(.subheadline.bold()).foregroundStyle(.white)
-                            Text("如何切换版本").font(.subheadline)
+                            Text(deckText("如何切换版本", "How to Switch Versions")).font(.subheadline)
                             Image(systemName:explainEdition ? "chevron.up" : "chevron.down").font(.caption.bold())
                         }.foregroundStyle(DeckInk.active).frame(minHeight:44).contentShape(Rectangle())
                     }
@@ -372,9 +372,9 @@ struct DeckDetails: View {
             let layout=stack ? AnyLayout(VStackLayout(alignment:.leading,spacing:7)) : AnyLayout(HStackLayout(spacing:8))
             VStack(alignment:.leading,spacing:7) {
                 HStack(spacing:10) {
-                    Text("游戏版本").font(.callout.bold()).fixedSize(horizontal:!type.isAccessibilitySize,vertical:true)
+                    Text(deckText("游戏版本", "Game Version")).font(.callout.bold()).fixedSize(horizontal:!type.isAccessibilitySize,vertical:true)
                     if row.isDefault {
-                        Text("自动选择").font(.subheadline).foregroundStyle(DeckInk.muted)
+                        Text(deckText("自动选择", "Automatic")).font(.subheadline).foregroundStyle(DeckInk.muted)
                     } else {
                         let reset={
                             if focus.controllerActive { focus.focused="game.edition."+selected }
@@ -383,7 +383,7 @@ struct DeckDetails: View {
                         Button(action:reset) {
                             HStack(spacing:5) {
                                 Image(systemName:"arrow.counterclockwise").accessibilityHidden(true)
-                                Text("恢复自动")
+                                Text(deckText("恢复自动", "Reset to Automatic"))
                             }
                             .font(.subheadline).fixedSize(horizontal:!type.isAccessibilitySize,vertical:true)
                             .foregroundStyle(DeckInk.active).frame(minHeight:44).contentShape(Rectangle())
@@ -410,10 +410,10 @@ struct DeckDetails: View {
                         }
                         .buttonStyle(DeckPress()).bcdFocusable(id,cornerRadius:11,action:choose).id(id)
                         .accessibilityIdentifier(id).accessibilityAddTraits(checked ? [.isSelected] : [])
-                        .accessibilityHint("只切换版本，点安装后才会下载")
+                        .accessibilityHint(deckText("只切换版本，点安装后才会下载", "Changing versions won’t download anything until you tap Install."))
                     }
                 }
-                Text("也可在「游戏选项 › 下载 › 游戏版本」更改。").font(.footnote)
+                Text(deckText("也可在「游戏选项 › 下载 › 游戏版本」更改。", "You can also change this in Game Options › Download › Game Version.")).font(.footnote)
                     .foregroundStyle(DeckInk.muted).fixedSize(horizontal:false,vertical:true)
             }
         }
@@ -433,15 +433,15 @@ struct DeckDetails: View {
                 HStack(spacing:7) {
                     if running { ProgressView().controlSize(.small) }
                     else { Image(systemName:"cpu").accessibilityHidden(true) }
-                    Text(running ? "取消检测" : "检测 Mac 架构").font(.subheadline.bold())
+                    Text(running ? deckText("取消检测", "Cancel Check") : deckText("检测 Mac 架构", "Check Mac Architecture")).font(.subheadline.bold())
                 }
                 .foregroundStyle(DeckInk.active).frame(minHeight:44).contentShape(Rectangle())
             }
             .buttonStyle(DeckPress()).bcdFocusable("game.edition.check",cornerRadius:9,action:check)
             .id("game.edition.check").accessibilityIdentifier("game.edition.check")
-            .accessibilityHint("从 Steam 读取清单和少量程序数据，不会安装游戏")
-            Text(verbatim:cpuNotice ?? (running ? "正在读取 Steam 清单和程序头…" :
-                "联网读取 Steam 清单和少量程序数据，不会安装游戏。"))
+            .accessibilityHint(deckText("从 Steam 读取清单和少量程序数据，不会安装游戏", "Reads a Steam manifest and small parts of the executable without installing the game"))
+            Text(verbatim:cpuNotice ?? (running ? deckText("正在读取 Steam 清单和程序头…", "Reading the Steam manifest and executable headers…") :
+                deckText("联网读取 Steam 清单和少量程序数据，不会安装游戏。", "Reads a Steam manifest and small parts of the executable online without installing the game.")))
                 .font(.footnote).foregroundStyle(DeckInk.muted).fixedSize(horizontal:false,vertical:true)
         }
         .task(id:checkingCPU) {
@@ -456,11 +456,13 @@ struct DeckDetails: View {
                 guard !Task.isCancelled,checkingCPU==id else { return }
                 switch error {
                 case DeckMacProbe.Failure.unknown:
-                    cpuNotice="从程序头无法确认架构。可手动选择版本，安装后会再检查。"
+                    cpuNotice=deckText("从程序头无法确认架构。可手动选择版本，安装后会再检查。",
+                            "Couldn’t identify the architecture from the header. Select a version manually. It will be checked again after installation.")
                 case DeckMacProbe.Failure.stale:
-                    cpuNotice="游戏或账号信息已变化。请刷新游戏库后重试。"
+                    cpuNotice=deckText("游戏或账号信息已变化。请刷新游戏库后重试。", "Game or account information changed. Refresh your library and try again.")
                 default:
-                    cpuNotice="暂时无法连接 Steam 或取得清单。可以重试，也可以手动选择版本。"
+                    cpuNotice=deckText("暂时无法连接 Steam 或取得清单。可以重试，也可以手动选择版本。",
+                            "Can’t connect to Steam or retrieve the manifest right now. Try again or select a version manually.")
                 }
             }
         }
@@ -488,19 +490,19 @@ struct DeckDetails: View {
                 .font(.callout).foregroundStyle(note.warning && note.fix?.action != .enableJIT ? .orange : DeckInk.muted)
                 if let fix=note.fix { choice(fix,id:"game.fix.\(i)",small:true) }
                 if note.memoryGuide {
-                    shortcut("game.fix.memory",symbol:"memorychip",title:"如何提高内存上限",
-                             note:"检查当前签名并查看修复步骤") { memoryGuide=true }
+                    shortcut("game.fix.memory",symbol:"memorychip",title:deckText("如何提高内存上限", "How to Increase the Memory Limit"),
+                             note:deckText("检查当前签名并查看修复步骤", "Check your signature and see how to fix it")) { memoryGuide=true }
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
         }
     }
     private static func message(_ note:String) -> String {
         switch note {
-        case "JIT is off. Games need it to start.": "JIT 待开启。已配置自动连接时，点「开始游戏」即可。"
-        case "Turning on JIT…": "正在开启 JIT…"
-        case "This game needs Wine Mono (.NET). Download it in Settings › .NET Framework.": "本游戏需要 Wine Mono，请前往「设置 › .NET 环境」下载。"
-        case "Downloads pause while you play and carry on afterwards.": "游玩时将暂停下载，退出游戏后自动继续。"
-        case "No controller connected. Touch controls are in the game's menu.": "未连接手柄。可在游戏菜单中开启触控。"
+        case "JIT is off. Games need it to start.": deckText("JIT 待开启。已配置自动连接时，点「开始游戏」即可。", "JIT is off. If automatic connection is set up, just tap Play.")
+        case "Turning on JIT…": deckText("正在开启 JIT…", "Enabling JIT…")
+        case "This game needs Wine Mono (.NET). Download it in Settings › .NET Framework.": deckText("本游戏需要 Wine Mono，请前往「设置 › .NET 环境」下载。", "This game requires Wine Mono. Download it in Settings › .NET Runtime.")
+        case "Downloads pause while you play and carry on afterwards.": deckText("游玩时将暂停下载，退出游戏后自动继续。", "Downloads pause while you play and resume when you quit.")
+        case "No controller connected. Touch controls are in the game's menu.": deckText("未连接手柄。可在游戏菜单中开启触控。", "No controller connected. You can enable touch controls in the game menu.")
         default: note
         }
     }
@@ -514,13 +516,13 @@ struct DeckDetails: View {
                 }
             }
             if DeckGameFiles.canOpen(game,model:model) {
-                shortcut("game.files",symbol:"folder",title:"管理游戏文件",note:"导入补丁 · 解压 · 运行其他 EXE") {
+                shortcut("game.files",symbol:"folder",title:deckText("管理游戏文件", "Manage Game Files"),note:deckText("导入补丁 · 解压 · 运行其他 EXE", "Import patches · Extract archives · Run another EXE")) {
                     guard !model.details.updating else { issue=DeckFileError.busy.localizedDescription; return }
                     focus.enabled=false
                     filePanel=true
                 }
             } else if game.isWindowsDesktop {
-                shortcut("game.fonts",symbol:"character.book.closed",title:"Windows 字体",note:"安装中文字体 · 修复 Wine 字体 · 导入字体") {
+                shortcut("game.fonts",symbol:"character.book.closed",title:deckText("Windows 字体", "Windows Fonts"),note:deckText("安装中文字体 · 修复 Wine 字体 · 导入字体", "Install Chinese fonts · Repair Wine fonts · Import fonts")) {
                     focus.enabled=false
                     windowsFonts=true
                 }
@@ -530,17 +532,17 @@ struct DeckDetails: View {
             }
             if configured, !model.details.deckMacInstall, let tuning = model.details.tuning {
                 let last = tuning.performance?.latest
-                let summary = last?.sample.map { "上次 · " + $0.rates } ?? "兼容性修复 · 性能探索"
-                shortcut("game.tune",symbol:"speedometer",title:"自动调优",
-                         note:tuning.on ? summary : "本游戏已关闭",run:tune)
+                let summary = last?.sample.map { deckText("上次 · ", "Last run · ") + $0.rates } ?? deckText("兼容性修复 · 性能探索", "Compatibility fixes · Performance tuning")
+                shortcut("game.tune",symbol:"speedometer",title:deckText("自动调优", "Auto-tune"),
+                         note:tuning.on ? summary : deckText("本游戏已关闭", "Off for this game"),run:tune)
             }
             if let issue { Text(verbatim:issue).font(.footnote).foregroundStyle(.orange) }
             if let route=BCDAchievementRoute(game) {
-                shortcut("game.achievements",symbol:"medal",title:"成就",note:"查看解锁进度") { achievements(route) }
+                shortcut("game.achievements",symbol:"medal",title:deckText("成就", "Achievements"),note:deckText("查看解锁进度", "View unlock progress")) { achievements(route) }
             }
             let memberships=hub.collections.folders.filter { $0.games.contains(game.id) }
-            shortcut("game.organize",symbol:"rectangle.stack",title:"管理合集",
-                     note:memberships.isEmpty ? "加入已有合集或新建合集" : "已加入 \(memberships.count) 个合集") {
+            shortcut("game.organize",symbol:"rectangle.stack",title:deckText("管理合集", "Manage Collections"),
+                     note:memberships.isEmpty ? deckText("加入已有合集或新建合集", "Add to an existing collection or create one") : deckText("已加入 \(memberships.count) 个合集", "Collections joined · \(memberships.count)")) {
                 organize=true
             }
         }

@@ -6,13 +6,13 @@ enum DeckScope: String, CaseIterable, Sendable {
     case all, installed, pinned, nativeMac, recentlyPlayed, downloading, needsAttention
     var title: String {
         switch self {
-        case .all: "全部游戏"
-        case .installed: "已安装"
-        case .pinned: "收藏"
-        case .nativeMac: "原生Mac游戏"
-        case .recentlyPlayed: "最近玩过"
-        case .downloading: "下载中"
-        case .needsAttention: "需要处理"
+        case .all: deckText("全部游戏", "All Games")
+        case .installed: deckText("已安装", "Installed")
+        case .pinned: deckText("收藏", "Favorites")
+        case .nativeMac: deckText("原生Mac游戏", "Native Mac Games")
+        case .recentlyPlayed: deckText("最近玩过", "Recently Played")
+        case .downloading: deckText("下载中", "Downloading")
+        case .needsAttention: deckText("需要处理", "Needs Attention")
         }
     }
 }
@@ -21,11 +21,11 @@ enum DeckOrder: String, CaseIterable, Sendable {
     case recent, title, hours, added, size
     var title: String {
         switch self {
-        case .recent: "最近游玩"
-        case .title: "名称"
-        case .hours: "游玩时长"
-        case .added: "入库时间"
-        case .size: "游戏大小"
+        case .recent: deckText("最近游玩", "Last Played")
+        case .title: deckText("名称", "Name")
+        case .hours: deckText("游玩时长", "Play Time")
+        case .added: deckText("入库时间", "Date Added")
+        case .size: deckText("游戏大小", "Game Size")
         }
     }
 }

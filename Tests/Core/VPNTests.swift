@@ -6,12 +6,14 @@ final class VPNTests: XCTestCase {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        // Both earlier generations already have named Chinese shortcuts.
+        defaults.set(false, forKey: "GLaDiOS.JIT.wireguard.automatic.v1")
         for brand in ["GLaDiOS", "iDeck"] {
             if brand == "iDeck" { defaults.set(false, forKey: "iDeck.JIT.wireguard.automatic.v1") }
             let guide = DeckVPNPlan.shortcutGuide(defaults)
             XCTAssertFalse(guide.contains("iDeck"))
             XCTAssertFalse(DeckVPNPlan.shortcutPair(defaults).contains("iDeck"))
-            XCTAssertTrue(guide.contains(brand == "iDeck" ? "保留原名称" : "GLaDiOS 连接"))
+            XCTAssertTrue(guide.contains(brand == "iDeck" ? (DeckLanguage.isChinese ? "保留原名称" : "original names") : "GLaDiOS 连接"))
             for (action, suffix) in [(DeckVPNPlan.Action.connect, "连接"), (.disconnect, "断开")] {
                 let url = action.shortcutURL(defaults)
                 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
@@ -20,6 +22,21 @@ final class VPNTests: XCTestCase {
             }
         }
     }
+    func testNewShortcutNamesStayFixedAcrossInterfaceSwitches() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        DeckVPNPlan.rememberShortcutLanguage(defaults, current: .english)
+        defaults.set(true, forKey: DeckVPNPlan.automaticKey)
+        DeckVPNPlan.rememberShortcutLanguage(defaults, current: .chinese)
+        XCTAssertEqual(DeckVPNPlan.shortcutLanguage(defaults, current: .chinese), .english)
+        for (action, name) in [(DeckVPNPlan.Action.connect,"GLaDiOS Connect"),(.disconnect,"GLaDiOS Disconnect")] {
+            XCTAssertTrue(DeckVPNPlan.shortcutGuide(defaults).contains(name))
+            let items = URLComponents(url: action.shortcutURL(defaults), resolvingAgainstBaseURL: false)?.queryItems
+            XCTAssertEqual(items?.first { $0.name == "name" }?.value, name)
+        }
+    }
+
     func testLoopbackEndpointConstants() {
         XCTAssertEqual(DeckLoopback.host, "10.7.1.1")
         XCTAssertEqual(DeckLoopback.peer, "10.7.0.1")

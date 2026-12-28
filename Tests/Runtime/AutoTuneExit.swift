@@ -81,11 +81,11 @@ enum ExitChecks {
             precondition(prior.deckTrialCountNote.isEmpty)
             trial.kept = false
             prior.attempts += [trial, trial]
-            precondition(prior.deckTrialCountNote == "（已验证 1 条调优规则）")
+            precondition(prior.deckTrialCountNote == deckText("（已验证 1 条调优规则）", " (rules checked: 1)"))
             trial.kept = true
             trial.rule = "another"
             prior.attempts.append(trial)
-            precondition(prior.deckTrialCountNote == "（已验证 2 条调优规则）")
+            precondition(prior.deckTrialCountNote == deckText("（已验证 2 条调优规则）", " (rules checked: 2)"))
         }
         var known = AutoTuneState()
         known.status = "known"
@@ -302,10 +302,10 @@ enum ExitChecks {
         }
 
         // Even persisted English rule text from earlier builds is handled.
-        precondition(AutoTuneState.deckRuleReason("dbgcore-forward-optin")?.contains("仍可能崩溃") == true)
-        precondition(AutoTuneState.deckRuleReason("unreal-wmfmedia-no-mfplay")?.contains("播放组件") == true)
-        precondition(AutoTuneState.deckRuleReason("app-dll-shadow-vcruntime")?.contains("保留游戏目录") == true)
-        precondition(AutoTuneState.deckRuleReason("vcrt-arm64-marker")?.contains("运行库文件保持不变") == true)
+        precondition(AutoTuneState.deckRuleReason("dbgcore-forward-optin")?.contains(deckText("仍可能崩溃", "may still crash")) == true)
+        precondition(AutoTuneState.deckRuleReason("unreal-wmfmedia-no-mfplay")?.contains(deckText("播放组件", "playback component")) == true)
+        precondition(AutoTuneState.deckRuleReason("app-dll-shadow-vcruntime")?.contains(deckText("保留游戏目录", "game’s copy intact")) == true)
+        precondition(AutoTuneState.deckRuleReason("vcrt-arm64-marker")?.contains(deckText("运行库文件保持不变", "runtime files untouched")) == true)
         precondition(AutoTuneState.deckRuleReason("other") == nil)
         var state = AutoTuneState()
         state.known = "jit-pool-exec-exhausted"
@@ -316,19 +316,25 @@ enum ExitChecks {
         precondition(!state.knownAdvice.contains("No setting"))
         state.knownLeadText = nil
         state.known = "dock-licence-list-timeout"
-        precondition(state.knownLead == "Steam 启动检查超时" && state.knownAdvice.contains("当前账号"))
-        precondition(!state.knownAdvice.contains("完成登录或返回"))
-        for (rule, description) in [("dock-licence-list-timeout", "已安装的版本"),
-                                    ("app-dll-shadow-vcruntime", "系统目录"),
-                                    ("loader-lock-protector-deadlock", "调用栈"),
-                                    ("steam-cloud-save-transfer-paused-before-write", "写入前"),
-                                    ("exe-window-not-held", "固定地址")] {
+        var offer = AutoTuneOffer(title: "Test 游戏", windowsPath: "test.exe", report: report(scanner), state: state)
+        offer.state.status = "known"
+        precondition(offer.headline == deckText("《Test 游戏》Steam 启动检查超时", "Test 游戏: Steam launch check timed out"))
+        offer.state.known = "custom-test-rule"
+        offer.state.knownLeadText = "Some advice"
+        precondition(offer.headline == deckText("《Test 游戏》Some advice", "Test 游戏: some advice"))
+        precondition(state.knownLead == deckText("Steam 启动检查超时", "Steam launch check timed out") && state.knownAdvice.contains(deckText("当前账号", "this account")))
+        precondition(!state.knownAdvice.contains(deckText("完成登录或返回", "finish signing in or return")))
+        for (rule, description) in [("dock-licence-list-timeout", deckText("已安装的版本", "installed edition")),
+                                    ("app-dll-shadow-vcruntime", deckText("系统目录", "system vcruntime140.dll")),
+                                    ("loader-lock-protector-deadlock", deckText("调用栈", "thread stacks")),
+                                    ("steam-cloud-save-transfer-paused-before-write", deckText("写入前", "before writing")),
+                                    ("exe-window-not-held", deckText("固定地址", "fixed address"))] {
             state.known = rule
             precondition(state.knownAdvice.contains(description) && !state.knownAdvice.contains("BCD"))
         }
         state.knownLeadText = "Choose a newer Steam client in Settings > BCD Dock"
-        for (id, detail) in [(adapter, "SteamUtils011"), ("exe-too-large-for-fixed-window", "连续地址"),
-                             ("exe-window-widened-below-intruder", "连续地址")] {
+        for (id, detail) in [(adapter, "SteamUtils011"), ("exe-too-large-for-fixed-window", deckText("连续地址", "contiguous address space")),
+                             ("exe-window-widened-below-intruder", deckText("连续地址", "contiguous address space"))] {
             state.known = id
             precondition(state.knownAdvice.contains(detail) && !state.knownAdvice.contains("BCD"))
         }
@@ -343,8 +349,8 @@ enum ExitChecks {
         state.knownLeadText = "Legacy BCD advice"
         state.knownReason = "BCD cached an old English message"
         state.known = "protection-layer-after-vendor-server"
-        precondition(state.knownLead == "启动时发生访问冲突")
-        precondition(state.knownAdvice.contains("0xC0000005") && state.knownAdvice.contains("无法据此判断"))
+        precondition(state.knownLead == deckText("启动时发生访问冲突", "Access violation at launch"))
+        precondition(state.knownAdvice.contains("0xC0000005") && state.knownAdvice.contains(deckText("无法据此判断", "doesn’t establish")))
         precondition(!state.knownAdvice.contains("BCD"))
         precondition(AutoTuneState.deckRuleReason("fex-avx-on")?.contains("0xC000001D") == true)
         for id in families + ["pool-split-exhausted", "x64-image-nocopy", "anon-store-self-modifying-stub-optin",
@@ -352,7 +358,8 @@ enum ExitChecks {
                               "wine12-avx-exception-state", "totono-wow64-vex-instruction-rejected", "thread-stack-spill"] {
             state.known = id
             guard let localized = AutoTuneState.deckRuleReason(id) else { fatalError(id) }
-            precondition(localized.range(of: "[一-龥]", options: .regularExpression) != nil, id)
+            let hasChinese = localized.range(of: "[一-龥]", options: .regularExpression) != nil
+            precondition(!localized.isEmpty && hasChinese == DeckLanguage.isChinese, id)
             precondition(state.knownAdvice.contains(localized) && !state.knownAdvice.contains("BCD"), id)
         }
         state.known = "user-supplied-rule"

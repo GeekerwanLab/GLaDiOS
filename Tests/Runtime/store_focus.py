@@ -52,6 +52,6 @@ with tempfile.TemporaryDirectory() as work:
         "xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-O",
         "-j", "1", "-num-threads", "1", "-whole-module-optimization",
         d / "Focus.swift", d / "Support.swift", d / "Store.swift", base / "Core/DeckFocusLayout.swift",
-        base / "App/Integration/DeckShellRoute.swift", base / "Core/DeckShop.swift", "-o", d / "check",
+        base / "App/Integration/DeckShellRoute.swift", base / "Core/DeckLanguage.swift", base / "Core/DeckShop.swift", "-o", d / "check",
     ], check=True)
     sys.exit(subprocess.run([d / "check"]).returncode)

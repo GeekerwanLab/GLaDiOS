@@ -1,8 +1,15 @@
 """Messages rendered outside of the normal SwiftUI localized-string pathway."""
 def localize(read,files):
+    # Record the two reviewed literals while applying each overlay. Subsequent
+    # adapters still match the exact upstream Chinese text until final emission.
+    pairs={}
+    def remember(unit,zh,en):
+        pairs.setdefault((unit+'.swift',zh),en)
+
     def render(unit, rows):
         s=read(unit)
         for source,target in rows.items():
+            remember(unit,'"'+target+'"','"'+source+'"')
             key='"'+source+'"'
             if key not in s:raise ValueError(('Missing GLaDiOS native string',unit,source[:66]))
             s=s.replace(key,'"'+target+'"')
@@ -20,7 +27,7 @@ def localize(read,files):
         'Follow the device': '跟随设备', 'Landscape': '横屏',
         'Landscape, camera on the left': '横屏，摄像头在左侧',
         'Landscape, camera on the right': '横屏，摄像头在右侧',
-        'As in Settings: ': '沿用全局设置 · ',
+        'As in Settings: ': '全局默认 · ',
     })
     # The HUD uses Text(verbatim:) to avoid localization work during sampling.
     render('BCDHUDCore', {'Cool': '凉爽', 'Warm': '温热', 'Hot': '发热', 'Too hot': '过热'})
@@ -108,6 +115,7 @@ def localize(read,files):
     def actions(unit, labels):
         src=read(unit)
         for a,b in labels.items():
+            remember(unit,'"'+b+'"','"'+a+'"')
             key='UIAlertAction(title: "'+a+'"'
             assert key in src,(unit,a)
             src=src.replace(key,'UIAlertAction(title: "'+b+'"')
@@ -157,7 +165,8 @@ def localize(read,files):
     var message: String {
         let consent = "\n\n可以添加说明并将日志发送给上游项目，协助查找原因。发送前会在设备上移除文件路径、用户名、电子邮件和 IP 地址。"
         if background, let seconds, seconds < BCDCrashRules.shortStart {
-            return "轻点「开始游戏」\(seconds) 秒后，GLaDiOS 切到了后台。当时 \(title) 还在启动，系统可能会暂停或关闭游戏。请留在 GLaDiOS，直到出现游戏画面。如果需要切换应用登录或启用 JIT，完成后请返回并再次轻点「开始游戏」。" + consent
+            return deckText("轻点「开始游戏」\(seconds) 秒后，GLaDiOS 切到了后台。当时 \(title) 还在启动，系统可能会暂停或关闭游戏。请留在 GLaDiOS，直到出现游戏画面。如果需要切换应用登录或启用 JIT，完成后请返回并再次轻点「开始游戏」。",
+                            "GLaDiOS moved to the background \(seconds) second\(seconds == 1 ? "" : "s") after you tapped Play. \(title) was still starting, so the system may have paused or closed it. Stay in GLaDiOS until the game appears. If you switch apps to sign in or enable JIT, return here and tap Play again.") + consent
         }
         let played = minutes < 1 ? "" : "约 \(minutes) 分钟"
         if background {
@@ -237,6 +246,7 @@ def localize(read,files):
     for unit,translations in entries.items():
         source=read(unit)
         for old,new in sorted(translations.items(),key=lambda item:-len(item[0])):
+            remember(unit,new,old)
             if old not in source: raise ValueError(("Direct localization changed",unit,old[:52]))
             # Only English plural and singular strings can disappear.
             delta=old.count("\\(")-new.count("\\(")
@@ -246,3 +256,4 @@ def localize(read,files):
                 if delta==2: assert ' == 1 ? "copy" : "copies"' in old
             source=source.replace(old,new)
         files[unit]=source
+    return pairs

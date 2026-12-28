@@ -8,7 +8,7 @@ private extension DeckOptionGuide {
 }
 
 @main enum OptionChecks {
-    static func main() {
+    @MainActor static func main() {
         let page = DeckOptionGuide()
         var seen = Set<String>()
         let all = ConfigCatalog.generated.map { spec -> BCDConfigEntry in
@@ -51,6 +51,12 @@ private extension DeckOptionGuide {
                 precondition(technical.note == row.note && page.matches(row,term:technical.note))
                 let scalar = row.key == "env.GLADIOS_FEX_SCALAR"
                 let researchScalar = scalar && profile.hasPrefix("research-")
+                let english = page.display(row, technical: false, in: .english)
+                precondition(english.title == row.title && english.key == row.key)
+                precondition(english.note.contains("across blocks") == researchScalar)
+                precondition(page.matches(row, term: english.note))
+                precondition(page.matches(row, term: "initial translation may take longer") == researchScalar)
+                precondition(page.display(row, technical: true, in: .english) == row)
                 precondition(display.title.contains("跨基本块") == researchScalar)
                 precondition(display.note.contains("首次转译耗时") == researchScalar)
                 precondition(page.matches(row,term:"首次转译耗时") == researchScalar)
@@ -154,6 +160,23 @@ private extension DeckOptionGuide {
         }
         let spent=ProcessInfo.processInfo.systemUptime-start
         precondition(hits==want && hits==compared)
+        // Change the language on the same page, retaining its search index.
+        let defaults = UserDefaults.standard
+        let domain = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        var english = domain
+        english[DeckLanguage.Preference.key] = "en"
+        defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+        defaults.setVolatileDomain(english, forName: UserDefaults.argumentDomain)
+        DeckLanguage.refresh()
+        precondition(DeckLanguage.current == .english)
+        for entry in all {
+            let display = page.display(entry, technical: false)
+            precondition(display == entry && page.category(entry.category) == entry.category)
+            let text = [display.title, display.note] + display.choices.map(\.label)
+            precondition(text.joined().range(of:"[一-龥]", options:.regularExpression) == nil, entry.key)
+        }
+        precondition(page.matches(probe, term: "异步提交"))
+        precondition(page.matches(probe, term: "asynchronous submission"))
         print(String(format:"Same data Swift.contains %.3f ms, Data.range %.3f ms",(pre-before)*1000/80,(start-pre)*1000/80))
         print("Checked \(all.count) settings, \(count) localized, \(all.flatMap(\.choices).count) choice payloads, \(hits) matches")
         print(String(format:"Host mean for one full warm search %.3f ms",spent*1000/80))

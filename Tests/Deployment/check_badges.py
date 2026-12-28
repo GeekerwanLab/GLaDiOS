@@ -61,7 +61,7 @@ extension GameRecommendations {
 }
 """)
     out = Path(temp) / "badges"
-    subprocess.run(["xcrun", "swiftc", "-parse-as-library", types,
+    subprocess.run(["xcrun", "swiftc", "-parse-as-library", root/"Core/DeckLanguage.swift", types,
                     app / "GameRecommendations.swift",
                     root / "App/Integration/DeckSteamBadges.swift",
                     root / "Tests/Runtime/SteamBadges.swift", "-o", out], check=True)

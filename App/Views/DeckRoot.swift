@@ -4,10 +4,10 @@ import Observation
 extension BCDTab {
     var deckTitle: String {
         switch self {
-        case .home: "主页"
-        case .library: "游戏库"
-        case .store: "商店"
-        case .downloads: "下载"
+        case .home: deckText("主页", "Home")
+        case .library: deckText("游戏库", "Library")
+        case .store: deckText("商店", "Store")
+        case .downloads: deckText("下载", "Downloads")
         }
     }
     var deckIcon: String {
@@ -188,8 +188,8 @@ struct DeckRoot: View {
         .accessibilityHidden(nav.coversShell)
         .bcdGamePage($route.opened, from:nav.tab.deckTitle)
         .onChange(of:nav.opened?.id) { _,opened in if opened == nil { install() } }
-        .alert("接收游戏文件", isPresented: Binding(get: { fileInbox.message != nil }, set: { if !$0 { fileInbox.message = nil } })) {
-            Button("好") { fileInbox.message = nil }
+        .alert(deckText("接收游戏文件", "Receive Game Files"), isPresented: Binding(get: { fileInbox.message != nil }, set: { if !$0 { fileInbox.message = nil } })) {
+            Button(deckText("好", "OK")) { fileInbox.message = nil }
         } message: { Text(fileInbox.message ?? "") }
         #if IDECK_PREVIEW
         .onOpenURL { url in if url.isFileURL { fileInbox.receive(url) } }
@@ -224,12 +224,7 @@ struct DeckRoot: View {
         }
     }
     private var hints: some View {
-        HStack(spacing:19) {
-            Spacer()
-            ForEach(focus.hints.filter { $0.button != .leftShoulder && $0.button != .rightShoulder }) {
-                BCDHintView(hint:$0)
-            }
-        }
+        DeckHintStrip(hints: focus.hints.filter { $0.button != .leftShoulder && $0.button != .rightShoulder })
         .opacity(focus.layerOpen ? 0 : 1)
         .padding(.horizontal,22).frame(height:38)
         .overlay(alignment:.top) { Divider() }
@@ -245,26 +240,47 @@ struct DeckRoot: View {
     private func install() {
         guard !focus.layerOpen, !nav.settings, !nav.quick, nav.arrange == nil, nav.opened == nil else { return }
         var list: [(BCDHint, () -> Void)] = [
-            (.init(button:.leftShoulder,title:"上一页"), { [weak nav] in nav?.step(-1) }),
-            (.init(button:.rightShoulder,title:"下一页"), { [weak nav] in nav?.step(1) }),
-            (.init(button:.a,title:"选择"), {})
+            (.init(button:.leftShoulder,title:deckText("上一页", "Previous Page")), { [weak nav] in nav?.step(-1) }),
+            (.init(button:.rightShoulder,title:deckText("下一页", "Next Page")), { [weak nav] in nav?.step(1) }),
+            (.init(button:.a,title:deckText("选择", "Select")), {})
         ]
         if nav.tab != .downloads {
-            list.append((.init(button:.y,title:nav.tab == .library && nav.search ? "结束搜索" : "搜索"),{ [weak nav, weak store] in
+            list.append((.init(button:.y,title:nav.tab == .library && nav.search ? deckText("结束搜索", "End Search") : deckText("搜索", "Search")),{ [weak nav, weak store] in
                 if let store { nav?.find(store.deck) }
             }))
         }
         if let id=BCDMenuModel.gameID(focused:focus.focused,store:store) {
-            list.append((.init(button:.x,title:"游戏菜单"),{ [weak menu] in menu?.showCard(id) }))
+            list.append((.init(button:.x,title:deckText("游戏菜单", "Game Menu")),{ [weak menu] in menu?.showCard(id) }))
         }
         if nav.tab != .home {
-            list.append((.init(button:.b,title:"返回"),{ [weak nav, weak store, weak focus] in
+            list.append((.init(button:.b,title:deckText("返回", "Back")),{ [weak nav, weak store, weak focus] in
                 guard let nav else { return }
                 if nav.tab == .store,let focus,focus.hasControl("store.clear") { focus.activate("store.clear") }
                 else if nav.search, let store { nav.find(store.deck) } else { nav.tab = .home }
             }))
         }
-        list.append((.init(button:.menu,title:"设置"),{ [weak nav] in nav?.open() }))
+        list.append((.init(button:.menu,title:deckText("设置", "Settings")),{ [weak nav] in nav?.open() }))
         focus.setHandlers(list)
+    }
+}
+
+/// Prefer full-size hints. A narrow screen can fit the same controls on
+/// one line by tightening the gaps and using a smaller label.
+struct DeckHintStrip: View {
+    let hints: [BCDHint]
+    var leading = false
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            buttons(compact: false).fixedSize(horizontal: true, vertical: false)
+            buttons(compact: true)
+        }
+        .frame(maxWidth: .infinity, alignment: leading ? .leading : .trailing)
+    }
+
+    private func buttons(compact: Bool) -> some View {
+        HStack(spacing: compact ? 9 : 20) {
+            ForEach(hints) { BCDHintView(hint: $0, compact: compact) }
+        }
     }
 }

@@ -40,11 +40,11 @@ def check(path):
     catalog = catalog_for_check(generated, path)
     binary=path/'options'
     flags = [] if '--partial' in sys.argv else ['-D', 'CHECK_FEX_OPTIONS']
-    subprocess.run(['xcrun','swiftc','-O','-j','1','-num-threads','1','-parse-as-library',*flags,
+    subprocess.run(['xcrun','swiftc','-O','-j','1','-num-threads','1','-parse-as-library',ROOT/'Core/DeckLanguage.swift',*flags,
                     base/'ConfigCatalog.swift',catalog,
                     ROOT/'App/Integration/DeckFEXOptions.swift',
                     ROOT/'App/Integration/DeckOptionGuide.swift',records,ROOT/'Tests/Runtime/OptionChecks.swift','-o',binary],check=True)
-    subprocess.run([binary]+sys.argv[2:],check=True,cwd=path)
+    subprocess.run([binary,"-GLaDiOS.interfaceLanguage","zh-Hans"]+sys.argv[2:],check=True,cwd=path)
 
 
 if __name__ == '__main__':

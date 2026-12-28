@@ -15,7 +15,7 @@ extension BCDAspectRatioInstaller {
               data.count < 8192,
               fingerprint(data) == "f8bcace7d3e31cc30ac912bc27e9b6e77c32b790b39d8911c662163b7ca726ae",
               let text = String(data: data, encoding: .utf8) else {
-            throw BCDAspectRatioFailure("画幅修复配置与已验证的版本不匹配，未安装。")
+            throw BCDAspectRatioFailure(deckText("画幅修复配置与已验证的版本不匹配，未安装。", "The aspect ratio configuration doesn’t match the verified version. Nothing was installed."))
         }
         let changes = [
             "[Developer Console]": "Enabled = false",
@@ -30,7 +30,7 @@ extension BCDAspectRatioInstaller {
         }
         let configured = Data(lines.joined(separator: "\r\n").utf8)
         guard fingerprint(configured) == "7195cc997f1e34930605230d87600366f996ab016ab148c1a1848807ea456978" else {
-            throw BCDAspectRatioFailure("无法验证画幅修复的默认设置，未安装。")
+            throw BCDAspectRatioFailure(deckText("无法验证画幅修复的默认设置，未安装。", "Couldn’t verify the default aspect ratio settings. Nothing was installed."))
         }
         return configured
     }
@@ -39,14 +39,14 @@ extension BCDAspectRatioInstaller {
     /// Copy to app-private staging before the usual digest and ZIP checks.
     static func stageArchive(_ source: URL, at destination: URL) throws {
         guard source.isFileURL, source.pathExtension.lowercased() == "zip" else {
-            throw BCDAspectRatioFailure("请选择目录中指定版本的 ZIP 文件。")
+            throw BCDAspectRatioFailure(deckText("请选择目录中指定版本的 ZIP 文件。", "Select the ZIP version specified in the catalog."))
         }
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true,
               let count = values.fileSize, count > 0, UInt64(count) <= maxArchiveBytes else {
-            throw BCDAspectRatioFailure("文件为空、不是普通文件或超过大小限制。")
+            throw BCDAspectRatioFailure(deckText("文件为空、不是普通文件或超过大小限制。", "The file is empty, isn’t a regular file or exceeds the size limit."))
         }
         try FileManager.default.copyItem(at: source, to: destination)
     }
@@ -103,18 +103,18 @@ extension BCDAspectRatioInstaller {
         guard mod.supportsResolutionSync, rec.modID == mod.id, rec.schemaVersion == 1,
               !files.isEmpty, files.count == rec.iniFiles.count, files.isSubset(of: allowed),
               files.isSubset(of: rec.installedFiles) else {
-            throw BCDAspectRatioFailure("安装记录与画幅配置不匹配，未同步分辨率。")
+            throw BCDAspectRatioFailure(deckText("安装记录与画幅配置不匹配，未同步分辨率。", "The installation record and aspect ratio configuration don’t match. Resolution sync skipped."))
         }
         return try rec.iniFiles.map { path in
             let url = try resolveInside(path, requireFileIfExists: true)
             guard regularFileExists(url), let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                   size <= BCDAspectRatioINI.maxBytes else {
-                throw BCDAspectRatioFailure("画幅配置缺失或过大，未同步分辨率。")
+                throw BCDAspectRatioFailure(deckText("画幅配置缺失或过大，未同步分辨率。", "The aspect ratio configuration is missing or too large. Resolution sync skipped."))
             }
             let data = try Data(contentsOf: url)
             let next = try BCDAspectRatioINI.rewrite(data, width: width, height: height, rules: mod.effectiveIniRules)
             guard next.matched else {
-                throw BCDAspectRatioFailure("分辨率字段缺失、重复或格式不符，已保留原配置。")
+                throw BCDAspectRatioFailure(deckText("分辨率字段缺失、重复或格式不符，已保留原配置。", "A resolution field is missing, duplicated or invalid. Original settings kept."))
             }
             return INIEdit(path: path, original: data, updated: next.data)
         }
@@ -142,7 +142,7 @@ extension BCDAspectRatioInstaller {
             for edit in plan {
                 let url = try resolveInside(edit.path, requireFileIfExists: true)
                 guard try Self.sha256Hex(of: url, limit: UInt64(BCDAspectRatioINI.maxBytes)) == Self.fingerprint(edit.original) else {
-                    throw BCDAspectRatioFailure("画幅配置已被修改，已停止同步。")
+                    throw BCDAspectRatioFailure(deckText("画幅配置已被修改，已停止同步。", "The aspect ratio configuration changed. Sync stopped."))
                 }
                 if edit.original != edit.updated {
                     try edit.updated.write(to: url, options: .atomic)

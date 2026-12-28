@@ -61,7 +61,7 @@ struct SampleDetail: View {
 
 subprocess.run([
     "xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-j1", "-whole-module-optimization",
-    d/"Focus.swift", d/"Views.swift", base/"Core/DeckFocusLayout.swift",
+    d/"Focus.swift", d/"Views.swift", base/"Core/DeckLanguage.swift", base/"Core/DeckFocusLayout.swift",
     base/"App/Integration/DeckShellRoute.swift", Path(__file__).with_name("HomeFocus.swift"),
     "-o", d/"check",
 ], check=True)

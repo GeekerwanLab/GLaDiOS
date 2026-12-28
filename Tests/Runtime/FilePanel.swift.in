@@ -79,7 +79,7 @@ struct Session:View {
         model.filter.query="fresh"
         log("selected")
         let finish=DispatchSemaphore(value:0)
-        model.stage("complete") { b,p in
+        model.stage(.receive) { b,p in
             try b.file(p.child("fresh.dat"),size:1) { try $0.write(contentsOf:Data([7])) }
             guard finish.wait(timeout:.now()+25) == .success else { throw DeckFileError.busy }
         }

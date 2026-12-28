@@ -47,7 +47,7 @@ def main(app):
     assert (mark / 'GLaDiOSMark.png').read_bytes()[:8] == b'\x89PNG\r\n\x1a\n'
     wizard = (app / 'BCDSetupView.swift').read_text()
     assert wizard.count('DeckMark(decorative: false)') == 2
-    titles = re.findall(r'DeckSetupHeading\(title: "([^"]+)"\)', wizard)
+    titles = re.findall(r'DeckSetupHeading\(title: \(DeckLanguage\.isChinese \? "([^"]+)" : "[^"]+"\)\)', wizard)
     assert len(titles) == 10
     for title in ['本地连接', '开启 JIT', r'配对此 \(device)', '添加配对文件', '使用 StikDebug', '自动连接']:
         assert titles.count(title) == 1, title
@@ -55,8 +55,11 @@ def main(app):
     assert 'DeckSetupHeading(title: title, compact: true)' in (app / 'BCDSectionKit.swift').read_text()
     pairing = (app / 'JITPairing.swift').read_text()
     assert 'static let hostName = "GLaDiOS"' in pairing
-    assert pairing.count('task.updateTitle("GLaDiOS 配对码') == 2
-    assert 'notify("GLaDiOS 配对码' in pairing
+    assert pairing.count('task.updateTitle((DeckLanguage.isChinese ? "GLaDiOS 配对码') == 2
+    assert 'notify((DeckLanguage.isChinese ? "GLaDiOS 配对码' in pairing
+    assert pairing.count('Your GLaDiOS pairing code:') == 3
+    assert 'DeckLanguagePicker()' in wizard
+    assert 'DeckInterfaceLocale()' in (app / 'MadeiraApp.swift').read_text()
     check_notifications(app)
     assert 'appendingPathComponent("GLaDiOS-Loopback.conf")' in (app / 'JITNetwork.swift').read_text()
     assert 'Includes work from BCD by thebcd69 (https://github.com/thebcd69/bcd-games)' in (app / 'Library.swift').read_text()

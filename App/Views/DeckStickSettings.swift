@@ -37,7 +37,7 @@ import SwiftUI
 }
 
 extension DeckStickTuning.Mode {
-    var title: String { self == .stick ? "推杆" : "滑屏" }
+    var title: String { self == .stick ? deckText("推杆", "Stick") : deckText("滑屏", "Swipe") }
 }
 
 #if !IDECK_MAC_LAB
@@ -51,7 +51,7 @@ struct DeckStickDisclosure: View {
         VStack(alignment: .leading, spacing: 8) {
             Button { expanded.toggle() } label: {
                 HStack {
-                    Label("右摇杆", systemImage: "r.joystick").font(.headline)
+                    Label(deckText("右摇杆", "Right Stick"), systemImage: "r.joystick").font(.headline)
                     Spacer(minLength: 8)
                     Text("\(preferences.value.mode.title) · \(preferences.value.sensitivity)%")
                         .font(.subheadline.monospacedDigit()).foregroundStyle(DeckInk.active)
@@ -90,30 +90,32 @@ struct DeckStickSettings: View {
             .padding(4)
             .background(.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 12))
             Text(tuning.mode == .stick
-                 ? "轻推微调，推到底快速转向。松开回中。"
-                 : "在右摇杆一侧的空白处滑动转向，停手即停。自定义触控区优先。")
+                 ? deckText("轻推微调，推到底快速转向。松开回中。", "Nudge to aim precisely or push all the way to turn quickly. Release to center.")
+                 : deckText("在右摇杆一侧的空白处滑动转向，停手即停。自定义触控区优先。",
+                         "Swipe in the empty area on the right stick side to turn. Lift to stop. Custom touch zones take priority."))
                 .font(.subheadline).foregroundStyle(DeckInk.muted).fixedSize(horizontal: false, vertical: true)
             DeckStickPreview(tuning: tuning, compensate: !preferences.pointer, diameter: diameter)
-            slider("灵敏度", "sensitivity", \.sensitivity, 50...180, step: 5)
-            slider("纵向灵敏度", "vertical", \.vertical, 50...150, step: 5)
-            slider("低速精度", "precision", \.precision, 0...100, step: 5)
-            slider("中心死区", "deadZone", \.deadZone, 0...15)
+            slider(deckText("灵敏度", "Sensitivity"), "sensitivity", \.sensitivity, 50...180, step: 5)
+            slider(deckText("纵向灵敏度", "Vertical Sensitivity"), "vertical", \.vertical, 50...150, step: 5)
+            slider(deckText("低速精度", "Fine Control"), "precision", \.precision, 0...100, step: 5)
+            slider(deckText("中心死区", "Center Dead Zone"), "deadZone", \.deadZone, 0...15)
             if !preferences.pointer {
-                slider("起步补偿", "compensation", \.compensation, 0...30)
+                slider(deckText("起步补偿", "Initial Boost"), "compensation", \.compensation, 0...30)
             }
             Text(preferences.pointer
-                 ? "轻推容易过头时提高低速精度。静止时有漂移可增大死区。"
-                 : "瞄准容易过头时提高低速精度。轻推没反应可增加起步补偿，静止时漂移可增大死区。")
+                 ? deckText("轻推容易过头时提高低速精度。静止时有漂移可增大死区。", "Increase fine control if small movements overshoot. Increase the dead zone if the stick drifts.")
+                 : deckText("瞄准容易过头时提高低速精度。轻推没反应可增加起步补偿，静止时漂移可增大死区。",
+                         "Increase fine control if you overshoot while aiming. Raise initial boost if small movements do nothing, or increase the dead zone to reduce drift."))
                 .font(.footnote).foregroundStyle(DeckInk.muted).fixedSize(horizontal: false, vertical: true)
-            Toggle("反转上下方向", isOn: Binding(get: { tuning.invertY }, set: { set(\.invertY, $0) }))
+            Toggle(deckText("反转上下方向", "Invert Vertical Axis"), isOn: Binding(get: { tuning.invertY }, set: { set(\.invertY, $0) }))
                 .tint(DeckInk.blue)
                 .frame(minHeight: 44)
                 .deckStickFocus(prefix, "invert") { set(\.invertY, !tuning.invertY) }
             Divider().overlay(.white.opacity(0.15))
             HStack {
-                Text("自动保存到当前游戏").font(.footnote).foregroundStyle(DeckInk.muted)
+                Text(deckText("自动保存到当前游戏", "Saved automatically for this game")).font(.footnote).foregroundStyle(DeckInk.muted)
                 Spacer()
-                Button("恢复默认") { preferences.update(DeckStickTuning()) }
+                Button(deckText("恢复默认", "Restore Defaults")) { preferences.update(DeckStickTuning()) }
                     .font(.subheadline.bold()).foregroundStyle(DeckInk.active)
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("session.stick.reset")
@@ -198,10 +200,10 @@ private struct DeckStickPreview: View {
             }
             .frame(width: 96, height: 96)
             VStack(alignment: .leading, spacing: 6) {
-                Text("在这里试手").font(.subheadline.bold())
-                Text("输出 \(Int((amount * 100).rounded()))%")
+                Text(deckText("在这里试手", "Test Here")).font(.subheadline.bold())
+                Text(deckText("输出 \(Int((amount * 100).rounded()))%", "Output \(Int((amount * 100).rounded()))%"))
                     .font(.headline.monospacedDigit()).foregroundStyle(DeckInk.active)
-                Text("不会控制游戏").font(.caption).foregroundStyle(DeckInk.muted)
+                Text(deckText("不会控制游戏", "This won’t control the game")).font(.caption).foregroundStyle(DeckInk.muted)
             }
             Spacer(minLength: 0)
         }

@@ -8,7 +8,7 @@ struct DeckMenuSheet<Content:View>: View {
     let prefix:String
     let order:[String]
     var initial:String? = nil
-    var done:String = "完成"
+    var done:String = deckText("完成", "Done")
     @ViewBuilder let content:Content
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var type
@@ -52,7 +52,7 @@ struct DeckSheetKeys: ViewModifier {
     let prefix:String
     let initial:String?
     let order:[String]
-    var done:String = "完成"
+    var done:String = deckText("完成", "Done")
     var onClose:(() -> Void)? = nil
     @EnvironmentObject private var focus:BCDFocus
     @Environment(\.dismiss) private var dismiss
@@ -77,7 +77,7 @@ struct DeckSheetKeys: ViewModifier {
         .onAppear {
             focus.openLayer(prefix)
             register()
-            focus.setHandlers([(.init(button:.a,title:"选择"),{}),
+            focus.setHandlers([(.init(button:.a,title:deckText("选择", "Select")),{}),
                                (.init(button:.b,title:done),close)])
         }
         .onChange(of:order) { _,_ in register() }
@@ -168,7 +168,7 @@ struct BCDGameQuestionView: View {
                         ScrollView { explanation }.scrollBounceBehavior(.basedOnSize)
                     }
                     choices {
-                        choice("取消",id:"no",role:.cancel) { answer(false) }
+                        choice(deckText("取消", "Cancel"),id:"no",role:.cancel) { answer(false) }
                         if let other=question.alternative,let alternate=answerAlternative {
                             choice(other,id:"alt",role:nil,action:alternate)
                         }

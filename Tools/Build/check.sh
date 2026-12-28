@@ -8,7 +8,9 @@ tests="$root/Tests/Runtime"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$root"
+python3 -B Tools/Localization/verify.py
 swift test --scratch-path "$tmp/SwiftTests" -c release
+bash Tests/Runtime/languages.sh "$(swift build --scratch-path "$tmp/SwiftTests" -c release --show-bin-path)"
 xcrun swiftc -parse-as-library Core/DeckPoolLayout.swift \
     Runtime/Base/LocalChinese/{EarlySpace,WukongCheck}.swift Runtime/Launch/DeckSpaceLease.swift \
     "$tests/LaunchLease.swift" -o "$tmp/lease"
@@ -51,17 +53,17 @@ sed '/^struct BCDDownload:/,$d' "$app/BCDStore.swift" > "$tmp/GridModel.swift"
     sed -En '/^    (@inline\(never\) )?private func (setGrid|restoreGridFocus|gameAction)\(/,/^    }$/p' App/Views/DeckLibrary.swift
     echo '}'
 } > "$tmp/GridCheck.swift"
-xcrun swiftc -swift-version 6 -O -parse-as-library Core/{DeckCatalog,DeckCollections}.swift \
+xcrun swiftc Core/DeckLanguage.swift -swift-version 6 -O -parse-as-library Core/{DeckCatalog,DeckCollections}.swift \
     App/Integration/DeckHub.swift "$tests/LibraryRefresh.swift" "$tmp"/{GridModel,GridCheck}.swift -o "$tmp/library-grid"
 "$tmp/library-grid"
 xcrun clang -std=c11 -O2 -Wall -Werror -I"$app" "$tests/StartMenuBrand.c" -o "$tmp/start-menu-brand"
 "$tmp/start-menu-brand" "$tmp/start-menu-fixture"
 xcrun clang -std=c11 -fshort-wchar -O2 -Wall -Wextra -Werror "$tests/ToolHost.c" -o "$tmp/tool-host"
 "$tmp/tool-host"
-xcrun swiftc -swift-version 6 -O -parse-as-library "$app"/BCDEpic/{EpicFormats,EpicCloudSaves}.swift \
+xcrun swiftc Core/DeckLanguage.swift -swift-version 6 -O -parse-as-library "$app"/BCDEpic/{EpicFormats,EpicCloudSaves}.swift \
     "$tests/EpicCloudUpload.swift" -o "$tmp/epic-cloud-upload"
 "$tmp/epic-cloud-upload"
-xcrun swiftc -parse-as-library -swift-version 6 -O \
+xcrun swiftc Core/DeckLanguage.swift -parse-as-library -swift-version 6 -O \
     Core/{DeckFileRoot,DeckFileBatch,DeckFileChanges,DeckPatchDownload}.swift \
     "$tests/FileDownload.swift" -o "$tmp/file-download"
 python3 -B "$tests/download_files.py" "$tmp/file-download"
@@ -73,17 +75,19 @@ if [[ -f Core/DeckLanguage.swift ]]; then
         HOME="$tmp" CFFIXED_USER_HOME="$tmp" "$tmp/backup-language" -AppleLanguages "($lang)"
     done
 else
-    xcrun swiftc -swift-version 6 -O -parse-as-library "$app"/BCDEpic/{EpicFormats,EpicCloudSaves}.swift \
+    xcrun swiftc Core/DeckLanguage.swift -swift-version 6 -O -parse-as-library "$app"/BCDEpic/{EpicFormats,EpicCloudSaves}.swift \
         "$tests/EpicCloudBackup.swift" -o "$tmp/epic-cloud-backup"
     "$tmp/epic-cloud-backup"
 fi
 # Cancel a finished staging job before its plan reaches the main actor.
-xcrun swiftc -swift-version 6 -O -parse-as-library \
+xcrun swiftc Core/DeckLanguage.swift -swift-version 6 -O -parse-as-library \
     Core/{DeckFileRoot,DeckFileBatch,DeckFileChanges,DeckFileFilter}.swift \
     App/Integration/{DeckFileInbox,DeckFileModel}.swift "$tests/FileStage.swift" -o "$tmp/file-stage"
-"$tmp/file-stage"
+for language in en zh-Hans; do
+    "$tmp/file-stage" -GLaDiOS.interfaceLanguage "$language"
+done
 bash "$tests/windows_session.sh" "$app" "$tmp"
-xcrun swiftc -O -parse-as-library "$app"/{DockReset,BCDGameSetupRules,BCDGameSetup/BCDRegistryEdit}.swift \
+xcrun swiftc Core/DeckLanguage.swift -O -parse-as-library "$app"/{DockReset,BCDGameSetupRules,BCDGameSetup/BCDRegistryEdit}.swift \
     Core/DeckFileRoot.swift App/Integration/{DeckLauncherFont,DeckWineFonts}.swift \
     "$tests/LauncherFont.swift" -o "$tmp/launcher-font"
 tar -xzf "$app/prefix-template.tar.gz" -C "$tmp" prefix/system.reg prefix/user.reg prefix/drive_c/windows/Fonts
@@ -97,7 +101,7 @@ fi
 awk '/^import Foundation$/ { active=1 } /^\/\/ MARK: - Model/ { exit } active' "$app/WineMono.swift" > "$tmp/Mono.swift"
 awk '/^import Foundation$/ { active=1 } /^\/\/ MARK: - Download/ { exit } active' "$app/VCRuntimeDownload.swift" > "$tmp/VC.swift"
 xcrun clang -c -O2 -I "$app" "$app/BCDCab.c" -o "$tmp/BCDCab.o"
-xcrun swiftc -parse-as-library -I "$app" -import-objc-header "$app/BCDCab.h" \
+xcrun swiftc Core/DeckLanguage.swift -parse-as-library -I "$app" -import-objc-header "$app/BCDCab.h" \
     "$tmp/Mono.swift" "$tmp/VC.swift" "$tests/SteamRuntime.swift" "$tmp/BCDCab.o" -lz -o "$tmp/vc"
 "$tmp/vc"
 bash Tests/Runtime/mac_games.sh "$app" "$tmp/mac-games"
@@ -108,7 +112,7 @@ bash Tests/Runtime/mac_install_scan.sh "$native"
     sed -n '/^enum BCDSteamLAN {/,/^}/p' "$app/BCDAccounts.swift"
     sed -n '/^enum SteamLANSetting {/,/^}/p' "$app/SwiftSteam/Content/SteamLANPeer.swift"
 } >"$tmp/LAN.swift"
-xcrun swiftc -parse-as-library "$tmp/LAN.swift" "$tests/SteamLAN.swift" -o "$tmp/lan"
+xcrun swiftc Core/DeckLanguage.swift -parse-as-library "$tmp/LAN.swift" "$tests/SteamLAN.swift" -o "$tmp/lan"
 "$tmp/lan"
 # Run the restored settings reader without the device memory probe.
 {
@@ -126,7 +130,7 @@ xcrun swiftc -parse-as-library "$tmp/LAN.swift" "$tests/SteamLAN.swift" -o "$tmp
         /^    func (refresh|setSchedHints)\(/,/^    }/p'
     echo '}'
 } > "$tmp/MemorySettings.swift"
-xcrun swiftc -j1 -parse-as-library "$app"/{MadeiraConfig,BCDBackgroundCPU,BCDSchedHints}.swift \
+xcrun swiftc Core/DeckLanguage.swift -j1 -parse-as-library "$app"/{MadeiraConfig,BCDBackgroundCPU,BCDSchedHints}.swift \
     "$tmp/MemorySettings.swift" "$tests/ConfigOverrides.swift" -o "$tmp/config-overrides"
 config_home="$(cd "$tmp" && pwd -P)/config-home"
 mkdir "$config_home"
@@ -140,7 +144,7 @@ xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" "$tests/PadNotifications
 xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" "$tests/NFSWindow.c" \
     -pthread -o "$tmp/nfs-window"
 "$tmp/nfs-window"
-xcrun swiftc -parse-as-library "$app"/{BCDGraphicsScan,BCDReadinessCore}.swift \
+xcrun swiftc Core/DeckLanguage.swift -parse-as-library "$app"/{BCDGraphicsScan,BCDReadinessCore}.swift \
     "$tests/Readiness.swift" -o "$tmp/readiness"
 "$tmp/readiness"
 # Exercise the restored artwork loader, ImageIO decoder and glow on macOS with gated local input.
@@ -160,13 +164,25 @@ s = source.read_text()
 output.write_text('import Foundation\n' + s[s.index('enum BCDStartStep:'):s.index('@MainActor final class BCDStartingFeed')] +
                   s[s.index('enum BCDDockStart {'):s.index('// MARK: - The screen\n')])
 PY
-xcrun swiftc -parse-as-library "$tmp/StartStatus.swift" "$tests/SignInWait.swift" -o "$tmp/sign-in"
+xcrun swiftc Core/DeckLanguage.swift -parse-as-library "$tmp/StartStatus.swift" "$tests/SignInWait.swift" -o "$tmp/sign-in"
 "$tmp/sign-in"
-xcrun swiftc -parse-as-library Core/DeckProductText.swift "$app"/{AutoTuneCore,AutoTuneRules.generated}.swift "$tests/AutoTuneExit.swift" -o "$tmp/ending"
-"$tmp/ending"
+python3 -B - "$app/AutoTune.swift" "$tmp/Headline.swift" <<'PY'
+from pathlib import Path
+import sys
+source, output = map(Path, sys.argv[1:])
+s = source.read_text()
+i = s.index("struct AutoTuneOffer: Equatable {")
+j = s.index("    static func outcomeText(", i)
+output.write_text("import Foundation\n" + s[i:s.index("    var message: String {", i)] + s[j:s.index("\n}", j)+2])
+PY
+xcrun swiftc Core/DeckLanguage.swift -parse-as-library Core/DeckProductText.swift Core/DeckTune*.swift "$app"/{AutoTuneCore,AutoTuneRules.generated}.swift \
+    "$tmp/Headline.swift" "$tests/AutoTuneExit.swift" -o "$tmp/ending"
+for language in en zh-Hans; do
+    "$tmp/ending" -GLaDiOS.interfaceLanguage "$language"
+done
 python3 -B Tests/Runtime/date_labels.py "$native"
 bash Tests/Runtime/tune_session.sh "$app"
-xcrun swiftc -parse-as-library "$app"/{BCDMods,BCDGameSetupTables,BCDAspectRatioMods}.swift \
+xcrun swiftc Core/DeckLanguage.swift -parse-as-library "$app"/{BCDMods,BCDGameSetupTables,BCDAspectRatioMods}.swift \
     "$app"/BCDMods/{BCDModPackages,BCDModImport,BCDAspectRatioInstaller,DeckModArchive}.swift \
     "$tests/AspectRatio.swift" -lz -o "$tmp/aspect"
 "$tmp/aspect" "$app/aspect-ratio-catalog.json"
@@ -219,11 +235,14 @@ for i in NGXMock XeSSMock KMT; do
   xcrun clang -std=c11 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I"$tests/stub" -IRuntime/Graphics/MetalFX -I"$native/build/win32u-unix" "$tests/$i.c" -o "$tmp/$i"
   "$tmp/$i"
 done
-xcrun swiftc -parse-as-library Core/DeckMetalFXPlan.swift "$tests/FXInputs.swift" -o "$tmp/plans"
+xcrun swiftc Core/DeckLanguage.swift -parse-as-library Core/DeckMetalFXPlan.swift "$tests/FXInputs.swift" -o "$tmp/plans"
 "$tmp/plans"
-xcrun swiftc -parse-as-library "$tmp/Receipt.swift" "$tests/Receipts.swift" -o "$tmp/receipt-tests"
-"$tmp/receipt-tests"
-xcrun swiftc -parse-as-library "$tmp/EngineAdapter.swift" "$native/app/Madeira/BCDGPUCards.swift" "$tests/Adapter.swift" -o "$tmp/adapter-tests"
+xcrun swiftc Core/DeckLanguage.swift -parse-as-library "$tmp/Receipt.swift" "$tests/Receipts.swift" -o "$tmp/receipt-tests"
+for language in en zh-Hans; do
+    echo "Testing upscaling receipts in $language"
+    "$tmp/receipt-tests" -GLaDiOS.interfaceLanguage "$language"
+done
+xcrun swiftc Core/DeckLanguage.swift -parse-as-library "$tmp/EngineAdapter.swift" "$native/app/Madeira/BCDGPUCards.swift" "$tests/Adapter.swift" -o "$tmp/adapter-tests"
 "$tmp/adapter-tests"
 xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all Tests/Graphics/DeckCommands.c -o "$tmp/commands"
 "$tmp/commands"

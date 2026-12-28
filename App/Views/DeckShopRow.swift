@@ -49,7 +49,7 @@ struct DeckShopRow: View {
         }
     }
     private func card(_ quote:DeckQuote?) -> some View {
-        let label=quote?.amount ?? (coming ? "即将推出" : "查看详情")
+        let label=quote?.amount ?? (coming ? deckText("即将推出", "Coming Soon") : deckText("查看详情", "View Details"))
         let cut=quote?.discount
         let price=priceLabel(label,cut:cut,muted:quote == nil)
         return Button(action:show) {
@@ -87,8 +87,8 @@ struct DeckShopRow: View {
         }.buttonStyle(DeckPress())
         .bcdFocusable(key,cornerRadius:radius,action:show)
         .accessibilityElement(children:.ignore)
-        .accessibilityLabel(Text(verbatim:[game.title,owned ? "已在游戏库中":nil,cut.map{"优惠百分之\($0)"},label].compactMap{$0}.joined(separator:"，")))
-        .accessibilityHint("在 Steam 商店打开")
+        .accessibilityLabel(Text(verbatim:[game.title,owned ? deckText("已在游戏库中", "In Library"):nil,cut.map{deckText("优惠百分之\($0)", "\($0)% off")},label].compactMap{$0}.joined(separator:deckText("，", ", "))))
+        .accessibilityHint(deckText("在 Steam 商店打开", "Open in Steam Store"))
         .accessibilityIdentifier(key)
     }
     private var heading:some View {
@@ -107,7 +107,7 @@ struct DeckShopRow: View {
         }
         .overlay(alignment:.topLeading) {
             if owned {
-                Label("已入库",systemImage:"checkmark")
+                Label(deckText("已入库", "In Library"),systemImage:"checkmark")
                     .font(.caption2.weight(.semibold)).fixedSize()
                     .padding(.horizontal,7).padding(.vertical,4)
                     .foregroundStyle(.white)

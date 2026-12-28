@@ -50,9 +50,9 @@ enum DeckInk {
     static let quick = Animation.spring(response: 0.24, dampingFraction: 0.88)
     static let backdrop = LinearGradient(colors: [top, base], startPoint: .top, endPoint: .bottom)
     static func time(_ minutes: Int) -> String {
-        guard minutes >= 60 else { return "\(max(0,minutes)) 分钟" }
+        guard minutes >= 60 else { return deckText("\(max(0,minutes)) 分钟", "\(max(0,minutes)) min") }
         let tenth = (minutes % 60) / 6
-        return "\(minutes/60)" + (tenth == 0 ? "" : ".\(tenth)") + " 小时"
+        return "\(minutes/60)" + (tenth == 0 ? "" : ".\(tenth)") + deckText(" 小时", " hr")
     }
 }
 
@@ -198,11 +198,6 @@ extension DeckInk {
     }
 }
 
-// Keep the original copy when the bilingual app's concrete overload is absent.
-private func deckText<Label: StringProtocol>(_ chinese: Label, _ english: Label) -> String {
-    String(chinese)
-}
-
 // BCDFormat rounds to milliseconds. These labels truncate even just before midnight.
 private extension Date {
     var wholeSecond: Date { Date(timeIntervalSinceReferenceDate: timeIntervalSinceReferenceDate.rounded(.down)) }
@@ -240,13 +235,13 @@ extension DeckDateLabels {
 extension BCDGame {
     var deckState: String {
         switch state {
-        case .ready: isWindowsDesktop ? "桌面" : "已安装"
-        case .queued: "等待下载"
-        case .notInstalled: "未安装"
-        case .downloading(let n): "下载中 \(Int(min(1,max(0,n))*100))%"
-        case .installing: "正在安装"
-        case .updateAvailable: "有更新"
-        case .broken: "需修复"
+        case .ready: isWindowsDesktop ? deckText("桌面", "Desktop") : deckText("已安装", "Installed")
+        case .queued: deckText("等待下载", "Queued")
+        case .notInstalled: deckText("未安装", "Not Installed")
+        case .downloading(let n): deckText("下载中 \(Int(min(1,max(0,n))*100))%", "Downloading \(Int(min(1,max(0,n))*100))%")
+        case .installing: deckText("正在安装", "Installing")
+        case .updateAvailable: deckText("有更新", "Update Available")
+        case .broken: deckText("需修复", "Repair Needed")
         }
     }
     var deckStatusSymbol: String {

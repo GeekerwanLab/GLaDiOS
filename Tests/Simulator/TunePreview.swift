@@ -36,7 +36,8 @@ import Foundation
     }()
 
     static var tuning: BCDGameTuning {
-        BCDGameTuning(on: true, status: "上次运行无需兼容性修复。", canUndo: state.latest != nil,
+        BCDGameTuning(on: true, status: deckText("上次运行无需兼容性修复。", "The last session needed no compatibility fixes."),
+                      canUndo: state.latest != nil,
                       performance: state, asksPerformance: scenario == "tuningAsk")
     }
 

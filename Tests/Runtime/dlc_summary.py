@@ -10,7 +10,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / 'Tools/Build'))
-from locale_resources import compile_locale
+from locale_resources import compile_locale, make_interface
 
 app = Path(sys.argv[1])
 store = (app / 'BCDStore.swift').read_text()
@@ -35,7 +35,12 @@ for game: Int64 in [1 << 30, 0] {
             let bytes: Int64 = mask & 1 == 0 ? 0 : 1 << 28
             let selected = "已选 \(mask.nonzeroBitCount)/\(count) 个 DLC" + (bytes > 0 ? " \(size(bytes))" : "")
             let expected: String
-            if game == 0 { expected = "下载：" + selected }
+            if !DeckLanguage.isChinese {
+                let countLabel = "\(mask.nonzeroBitCount) of \(count) DLC" + (bytes > 0 ? " \(size(bytes))" : "")
+                if game == 0 { expected = "Download: " + countLabel }
+                else if mask == 0 { expected = "Download: the game \(size(game)), no DLC" }
+                else { expected = "Download: the game \(size(game)) + \(countLabel) =\u{00A0}\(size(game + bytes))" }
+            } else if game == 0 { expected = "下载：" + selected }
             else if mask == 0 { expected = "下载游戏本体 \(size(game))，不含 DLC" }
             else { expected = "下载量为游戏本体 \(size(game)) + \(selected) =\u{00A0}\(size(game + bytes))" }
             let shown = ChineseInterface.display(chooser.summary)
@@ -58,6 +63,7 @@ with tempfile.TemporaryDirectory() as folder:
         'CFBundlePackageType': 'APPL', 'CFBundleDevelopmentRegion': 'zh-Hans'}))
     compile_locale(bundle, preview=True)
     binary = bundle / 'summary'
-    interface = root / 'Runtime/Base/LocalChinese/ChineseInterface.swift'
-    subprocess.run(['xcrun', 'swiftc', '-j', '1', '-num-threads', '1', main, interface, '-o', binary], check=True)
-    subprocess.run([binary, '-AppleLanguages', '(zh-Hans)'], check=True)
+    interface = make_interface(Path(folder))
+    subprocess.run(['xcrun', 'swiftc', '-j', '1', '-num-threads', '1', main, interface, root/'Core/DeckLanguage.swift', '-o', binary], check=True)
+    for language in ('zh-Hans', 'en'):
+        subprocess.run([binary, '-GLaDiOS.interfaceLanguage', language], check=True)

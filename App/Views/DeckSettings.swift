@@ -1,58 +1,64 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var deckFullOptionNotes = true
+}
+
 extension BCDSettingsSection {
     typealias Group = DeckMenuGroup<BCDSettingsSection>
-    static let deckGroups: [Group] = [
-        Group("常用设置",[.accounts,.storage,.controls,.graphics,.memory,.jit]),
-        Group("游戏与兼容性",[.recommended,.dock,.dotnet,.vcruntime,.gecko]),
-        Group("应用与高级设置",[.appearance,.all,.developer]),
-        Group("诊断与支持",[.logs,.feedback,.updates,.about])
-    ]
+    static var deckGroups: [Group] { [
+        Group(deckText("常用设置", "General"),[.accounts,.storage,.controls,.graphics,.memory,.jit]),
+        Group(deckText("游戏与兼容性", "Games & Compatibility"),[.recommended,.dock,.dotnet,.vcruntime,.gecko]),
+        Group(deckText("应用与高级设置", "App & Advanced"),[.appearance,.all,.developer]),
+        Group(deckText("诊断与支持", "Diagnostics & Support"),[.logs,.feedback,.updates,.about])
+    ] }
 
-    var deckLabel: (String,String) {
+    var deckLabel: (String,String) { labels(in: .current) }
+
+    private func labels(in language: DeckLanguage) -> (String, String) {
         switch self {
-        case .accounts: ("商店与账号","连接 Steam、Epic 和 GOG，管理账号与云存档")
-        case .storage: ("存储与安装","管理本机与外置存储空间")
-        case .controls: ("控制与输入","手柄、指针、键盘和触控布局")
-        case .graphics: ("图形与显示","分辨率和帧率上限。超分可在每款游戏的详情页设置。")
-        case .memory: ("内存与性能","内存限制、同步、省电模式和后台运行")
-        case .jit: ("JIT 与 VPN","选择连接方式，管理设备配对")
-        case .recommended: ("推荐配置","查看游戏的兼容性建议")
-        case .dock: ("Steam 客户端","使用完整的 Windows 客户端启动游戏")
-        case .dotnet: (".NET 环境","安装或维护游戏需要的 Wine Mono")
-        case .vcruntime: ("Visual C++","管理 Windows 游戏常用的运行库")
-        case .gecko: ("网页组件","为安装程序提供 Wine Gecko")
-        case .appearance: ("外观与配置","界面配色和保存的配置")
-        case .all: ("高级设置","搜索或修改运行环境选项")
-        case .developer: ("开发者","Windows 桌面、调试与输入测试")
-        case .logs: ("日志与诊断","自动调优、运行记录和日志导出")
-        case .feedback: ("反馈","查看反馈与支持渠道")
-        case .updates: ("上游更新","查看上游项目发布的版本")
-        case .about: ("关于 GLaDiOS","本机版本、安装自检、项目贡献与开源许可")
+        case .accounts: (deckText("商店与账号", "Stores & Accounts", in: language),deckText("连接 Steam、Epic 和 GOG，管理账号与云存档", "Connect Steam, Epic and GOG. Manage accounts and cloud saves.", in: language))
+        case .storage: (deckText("存储与安装", "Storage & Installation", in: language),deckText("管理本机与外置存储空间", "Manage internal and external storage", in: language))
+        case .controls: (deckText("控制与输入", "Controls & Input", in: language),deckText("手柄、指针、键盘和触控布局", "Controllers, pointer, keyboard and touch layouts", in: language))
+        case .graphics: (deckText("图形与显示", "Graphics & Display", in: language),deckText("分辨率和帧率上限。超分可在每款游戏的详情页设置。", "Resolution and frame rate limit. Set upscaling per game.", in: language))
+        case .memory: (deckText("内存与性能", "Memory & Performance", in: language),deckText("内存限制、同步、省电模式和后台运行", "Memory limits, sync, power saving and background activity", in: language))
+        case .jit: (deckText("JIT 与 VPN", "JIT & VPN", in: language),deckText("选择连接方式，管理设备配对", "Choose a connection method and manage pairing", in: language))
+        case .recommended: (deckText("推荐配置", "Recommended Settings", in: language),deckText("查看游戏的兼容性建议", "See game compatibility tips", in: language))
+        case .dock: (deckText("Steam 客户端", "Steam Client", in: language),deckText("使用完整的 Windows 客户端启动游戏", "Launch games with the full Windows client", in: language))
+        case .dotnet: (deckText(".NET 环境", ".NET Runtime", in: language),deckText("安装或维护游戏需要的 Wine Mono", "Install or maintain Wine Mono for games", in: language))
+        case .vcruntime: ("Visual C++",deckText("管理 Windows 游戏常用的运行库", "Manage runtimes used by Windows games", in: language))
+        case .gecko: (deckText("网页组件", "Web Components", in: language),deckText("为安装程序提供 Wine Gecko", "Set up Wine Gecko for installers", in: language))
+        case .appearance: (deckText("外观与配置", "Appearance & Profiles", in: language),deckText("界面配色和保存的配置", "Colors and saved profiles", in: language))
+        case .all: (deckText("高级设置", "Advanced Settings", in: language),deckText("搜索或修改运行环境选项", "Find and change runtime options", in: language))
+        case .developer: (deckText("开发者", "Developer", in: language),deckText("Windows 桌面、调试与输入测试", "Windows desktop, debugging and input tests", in: language))
+        case .logs: (deckText("日志与诊断", "Logs & Diagnostics", in: language),deckText("自动调优、运行记录和日志导出", "Auto-Tune, session history and log export", in: language))
+        case .feedback: (deckText("反馈", "Feedback", in: language),deckText("查看反馈与支持渠道", "Find feedback and support channels", in: language))
+        case .updates: (deckText("上游更新", "Upstream Updates", in: language),deckText("查看上游项目发布的版本", "Check releases from the upstream project", in: language))
+        case .about: (deckText("关于 GLaDiOS", "About GLaDiOS", in: language),deckText("本机版本、安装自检、项目贡献与开源许可", "Build, installation check, credits and open-source licenses", in: language))
         }
     }
 
     private var keywords: String {
         switch self {
-        case .accounts: "账户 登录 登出 注销 云同步"
-        case .storage: "磁盘 空间 文件夹 硬盘 路径 下载"
-        case .controls: "控制器 手柄测试 摇杆 操控 鼠标 按键 映射 触屏 游戏悬浮栏 快捷栏 gamepad"
-        case .graphics: "画面 屏幕 帧数 限帧 FPS MetalFX Metal3 Metal4 Metal 4 实验性"
-        case .memory: "提高内存上限 内存授权 签名 续签 Increased Memory Limit RAM CPU 后台下载 后台声音 电池"
-        case .jit: "即时编译 配对文件 LocalDevVPN WireGuard 本机通道"
-        case .recommended: "兼容性 推荐设置"
+        case .accounts: "账户 登录 登出 注销 云同步 account login log in logout sign in sign out cloud sync"
+        case .storage: "磁盘 空间 文件夹 硬盘 路径 下载 disk space folder drive path download"
+        case .controls: "控制器 手柄测试 摇杆 操控 鼠标 按键 映射 触屏 游戏悬浮栏 快捷栏 gamepad controller gamepad test joystick stick mouse buttons mapping touchscreen floating bar shortcuts"
+        case .graphics: "画面 屏幕 横屏 锁定横屏 横屏锁定 竖屏 自动旋转 跟随设备 帧数 限帧 实验性 screen resolution frame rate limit FPS MetalFX Metal3 Metal4 Metal 4 experimental landscape orientation lock portrait rotate follow device"
+        case .memory: "提高内存上限 内存授权 签名 续签 后台下载 后台声音 电池 Increased Memory Limit entitlement signing renewal RAM CPU background download audio battery"
+        case .jit: "即时编译 配对文件 本机通道 just in time pairing file LocalDevVPN WireGuard local tunnel"
+        case .recommended: "兼容性 推荐设置 compatibility recommendations settings"
         case .dock: "Dock"
-        case .dotnet: "运行库 dotnet framework"
-        case .vcruntime: "VC++ vcredist 依赖"
-        case .gecko: "运行库 HTML 浏览器"
-        case .appearance: "颜色 主题 配置文件"
-        case .all: "全部设置 环境变量"
-        case .developer: "调试 手柄测试"
-        case .logs: "报错 故障 排查 崩溃 自动优化 自动调优 性能探索 稳帧 低帧"
-        case .feedback: "帮助 问题"
-        case .updates: "上游 发布记录 版本"
-        case .about: "签名 证书 自检 通知图标 下载通知 许可协议 版本号"
+        case .dotnet: "运行库 runtime dotnet framework"
+        case .vcruntime: "依赖 VC++ vcredist dependencies"
+        case .gecko: "运行库 HTML 浏览器 runtime HTML browser"
+        case .appearance: "颜色 主题 配置文件 color theme profile"
+        case .all: "全部设置 环境变量 all settings environment variables"
+        case .developer: "调试 手柄测试 debug gamepad controller test"
+        case .logs: "报错 故障 排查 崩溃 自动优化 自动调优 性能探索 稳帧 低帧 error troubleshooting crash auto-tune autotune auto tune performance tuning optimization frame pacing low fps"
+        case .feedback: "帮助 问题 help issue"
+        case .updates: "上游 发布记录 版本 upstream release notes version"
+        case .about: "签名 证书 自检 通知图标 下载通知 许可协议 版本号 signature certificate installation check notification icon download notification licenses version"
         }
     }
 
@@ -62,8 +68,9 @@ extension BCDSettingsSection {
             group.keeping { item in
                 guard item != .developer || developerShown else { return false }
                 guard !search.isEmpty else { return true }
-                let (name,detail)=item.deckLabel
-                return search.matches([name,detail,item.keywords,item.rawValue].joined(separator:" "))
+                let zh = item.labels(in: .chinese)
+                let en = item.labels(in: .english)
+                return search.matches([zh.0, en.0, zh.1, en.1, item.keywords, item.rawValue].joined(separator: " "))
             }
         }
     }
@@ -80,7 +87,7 @@ struct DeckControllerReadout: View {
         Button(action:model.showControllers) {
             VStack(alignment:.leading,spacing:8) {
                 HStack {
-                    Text(verbatim:name ?? "未连接手柄").font(.headline)
+                    Text(verbatim:name ?? deckText("未连接手柄", "No Controller Connected")).font(.headline)
                     Spacer()
                     Image(systemName:"chevron.right").font(.footnote.bold()).accessibilityHidden(true)
                 }
@@ -94,7 +101,7 @@ struct DeckControllerReadout: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(DeckPress())
-        .accessibilityHint("打开手柄详情与按键测试")
+        .accessibilityHint(deckText("打开手柄详情与按键测试", "Open controller details and test buttons"))
         .bcdSettingsControl(BCDSettingsID.control(.developer,"readout"),action:model.showControllers)
     }
 }
@@ -135,7 +142,17 @@ extension BCDSettingsModel {
 
     func steerDirectory(_ move:BCDMove,focus:BCDFocus) -> Bool {
         guard let id=focus.focused else {return false}
+        if id == DeckLanguagePicker.focusID {
+            switch move {
+            case .up: break
+            case .down: focus.focused = Self.directorySearch
+            case .left: DeckLanguagePicker.step(-1)
+            case .right: DeckLanguagePicker.step(1)
+            }
+            return true
+        }
         if id==Self.directorySearch {
+            if move == .up { focus.focused = DeckLanguagePicker.focusID }
             if move == .down {
                 focus.focused=visibleSections.first.map(BCDSettingsID.list) ?? Self.advancedSearch
             }
@@ -174,6 +191,10 @@ struct DeckSettingsDirectory: View {
     var body: some View {
         let groups=model.directoryGroups
         VStack(spacing:0) {
+            DeckLanguagePicker()
+                .bcdFocusable(DeckLanguagePicker.focusID, cornerRadius: 12) { DeckLanguagePicker.step(1) }
+                .padding(.horizontal, compact ? 18 : 14)
+                .onChange(of: DeckLanguage.current) { _, _ in model.installButtons() }
             search
             ScrollViewReader { proxy in
                 ScrollView {
@@ -212,8 +233,8 @@ struct DeckSettingsDirectory: View {
     private var search: some View {
         let id=BCDSettingsModel.directorySearch
         return HStack(spacing:7) {
-            TextField("搜索设置",text:$model.deckQuery,
-                      prompt:Text("\(Image(systemName:"magnifyingglass"))  搜索设置").foregroundColor(DeckInk.muted))
+            TextField(deckText("搜索设置", "Search settings"),text:$model.deckQuery,
+                      prompt:Text("\(Image(systemName:"magnifyingglass"))  \(deckText("搜索设置", "Search settings"))").foregroundColor(DeckInk.muted))
                 .accessibilityIdentifier(id)
                 .focused($editing)
                 .padding(.leading,12)
@@ -230,7 +251,7 @@ struct DeckSettingsDirectory: View {
                     editing=true
                 } label: {
                     Image(systemName:"xmark.circle.fill").frame(width:44,height:44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("清空设置搜索")
+                }.buttonStyle(.plain).accessibilityLabel(deckText("清空设置搜索", "Clear Settings Search"))
             }
         }
         .padding(.trailing,4).frame(minHeight:44)
@@ -252,9 +273,9 @@ struct DeckSettingsDirectory: View {
             model.openAll(query)
         }
         return VStack(alignment:.leading,spacing:8) {
-            Text("没有匹配的设置页面").font(.subheadline).foregroundStyle(DeckInk.muted)
+            Text(deckText("没有匹配的设置页面", "No matching settings pages")).font(.subheadline).foregroundStyle(DeckInk.muted)
             Button(action:open) {
-                Label("在高级设置中搜索",systemImage:"magnifyingglass").frame(minHeight:44)
+                Label(deckText("在高级设置中搜索", "Search Advanced Settings"),systemImage:"magnifyingglass").frame(minHeight:44)
             }
             .bcdFocusable(id,action:open).id(id)
         }.padding(.horizontal,8).padding(.top,8)

@@ -236,6 +236,23 @@ def prepare_targets(folder):
             raise ValueError('Review JIT helper wording: ' + old)
         source = source.replace('"' + old + '"', '"' + new + '"')
     helper.write_text('// Modified for GLaDiOS: localized user-facing responses.\n' + source)
+    # Responses are sent by a separate extension. Keep the existing payload
+    # and translate only the helper's own fixed strings at the receiving end.
+    host = folder / 'Madeira/JITBuiltInHost.swift'
+    text = host.read_text()
+    boundary = '        end(.success(response))'
+    if text.count(boundary) != 1:
+        raise ValueError('Review JIT helper response decoding')
+    labels = json.dumps({zh: brand(en, False) for en, zh in JIT_MESSAGES.items()}, ensure_ascii=False, indent=12)
+    localized = """        if !DeckLanguage.isChinese {
+            let labels: [String:String] = [""" + labels[1:-1] + """        ]
+            if let message = labels[response.message] {
+                end(.success(.init(success: response.success, message: message, txmPresent: response.txmPresent)))
+                return
+            }
+        }
+"""
+    host.write_text(text.replace(boundary, localized + boundary))
     update_theme(folder / 'Madeira')
     report = folder / 'Madeira/MemoryHostTest.m'
     previous = report.read_text()
@@ -346,6 +363,7 @@ def convert(app):
             'BCD Settings':'GLaDiOS 设置','BCD Log':'GLaDiOS 日志','BCD logs':'GLaDiOS 日志',
             'BCD Memory':'GLaDiOS 内存助手','About BCD':'关于 GLaDiOS','ABOUT BCD':'关于 GLaDiOS',
             'BCD Updates':'上游更新','BCD Update':'上游更新','BCD version':'GLaDiOS 版本'}
+    extras.update({brand(k,False):v for k,v in extras.items()})
     for key,label in list(table['exact'].items()):
         if OLD.search(key) or 'iDeck' in key:table['exact'].setdefault(brand(key,False),label)
     table['exact'].update(extras)

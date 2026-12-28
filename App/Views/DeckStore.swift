@@ -103,6 +103,15 @@ struct DeckStore: View {
             }
             .onDisappear { focus.removeNavigator("store.",owner:owner) }
         }
+        .onChange(of: DeckLanguage.current) { _, _ in
+            // Preserve the draft and submitted query. Until the new language
+            // returns, cancellation must still offer a retry, not an empty page.
+            feed = DeckShowcase()
+            matches = nil
+            loading = true
+            issue = nil
+            revision &+= 1
+        }
         .task(id:revision) { await fetch(revision,revision > 0 && canRetry) }
         .bcdGamePage($opening,from:"Store")
         .bcdCompatibility($review)
@@ -122,7 +131,7 @@ struct DeckStore: View {
         let layout = stacked ? AnyLayout(VStackLayout(alignment:.leading,spacing:10)) : AnyLayout(HStackLayout(spacing:14))
         return layout {
             HStack(spacing:10) {
-                Text("Steam 商店")
+                Text(deckText("Steam 商店", "Steam Store"))
                     .font(m.compact ? .title3.bold() : .title.bold()).lineLimit(m.accessibility ? nil : 1)
                     .fixedSize(horizontal:!m.accessibility,vertical:true)
                     .accessibilityAddTraits(.isHeader)
@@ -132,19 +141,19 @@ struct DeckStore: View {
             HStack(spacing:5) {
                 Button(action:submit) {
                     Image(systemName:"magnifyingglass").font(.system(size:18,weight:.medium)).frame(width:44,height:44)
-                }.buttonStyle(.plain).accessibilityLabel("搜索 Steam")
+                }.buttonStyle(.plain).accessibilityLabel(deckText("搜索 Steam", "Search Steam"))
                     .bcdFocusable("store.search") { typing=true }
-                TextField(m.accessibility ? "搜索" : "搜索 Steam 商店",text:$term)
+                TextField(m.accessibility ? deckText("搜索", "Search") : deckText("搜索 Steam 商店", "Search Steam Store"),text:$term)
                     .submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
                     .focused($typing).onSubmit(submit)
-                    .frame(minHeight:44).accessibilityLabel("搜索 Steam 商店")
+                    .frame(minHeight:44).accessibilityLabel(deckText("搜索 Steam 商店", "Search Steam Store"))
                     .accessibilityIdentifier("store.query")
                 if canClear {
                     Button(action:reset) {
                         Image(systemName:"xmark.circle.fill").symbolRenderingMode(.hierarchical)
                             .font(.system(size:21))
                             .frame(width:44,height:44)
-                    }.accessibilityLabel("清除搜索").bcdFocusable("store.clear",action:reset)
+                    }.accessibilityLabel(deckText("清除搜索", "Clear Search")).bcdFocusable("store.clear",action:reset)
                 }
             }
             .padding(.horizontal,7)
@@ -157,32 +166,43 @@ struct DeckStore: View {
 
     private var links: some View {
         HStack(spacing:1) {
-            DeckIcon(symbol:"cart",label:"Steam 购物车",size:44) { present(.cart) }
+            DeckIcon(symbol:"cart",label:deckText("Steam 购物车", "Steam Cart"),size:44) { present(.cart) }
                 .bcdFocusable("store.cart") { present(.cart) }
                 .accessibilityIdentifier("store.cart")
-            DeckIcon(symbol:"globe",label:"打开 Steam 官网",size:44) { present(.store) }
+            DeckIcon(symbol:"globe",label:deckText("打开 Steam 官网", "Open Steam Website"),size:44) { present(.store) }
                 .bcdFocusable("store.web") { present(.store) }
                 .accessibilityIdentifier("store.web")
         }.padding(.horizontal,4).deckControlGroup()
     }
+    private func categoryTitle(_ shelf: DeckShelf) -> String {
+        guard m.upright && !DeckLanguage.isChinese else { return shelf.title }
+        switch shelf {
+        case .hot: return m.width < 380 ? "Top" : "Top Sellers"
+        case .sale: return "Deals"
+        case .new: return "New"
+        case .soon: return "Upcoming"
+        }
+    }
+
     private var bar:some View {
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
                 HStack(spacing:8) {
                     if filtering {
                         Text(verbatim:"“\(submitted)”").font(.headline).lineLimit(1)
-                        if !loading && !canRetry { Text("\(games.count) 项").foregroundStyle(DeckInk.muted).font(.subheadline) }
+                        if !loading && !canRetry { Text(deckText("\(games.count) 项", "Results: \(games.count)")).foregroundStyle(DeckInk.muted).font(.subheadline) }
                     } else {
                         ForEach(DeckShelf.allCases) { shelf in
                             let active=selected == shelf
                             Button { selected=shelf } label: {
-                                Text(verbatim:shelf.title).font(.subheadline.weight(.semibold))
+                                Text(verbatim:categoryTitle(shelf)).font(.subheadline.weight(.semibold))
                                     .foregroundStyle(active ? DeckInk.base : Color.white.opacity(0.87))
-                                    .padding(.horizontal,m.upright ? 13 : 17).padding(.vertical,m.accessibility ? 5 : 0)
+                                    .padding(.horizontal,m.upright ? 10 : 17).padding(.vertical,m.accessibility ? 5 : 0)
                                     .frame(minHeight:m.compact ? 34 : 38)
                                     .background(active ? Color.white : .white.opacity(0.085),in:Capsule())
                                     .frame(minHeight:44).contentShape(Rectangle())
                             }.buttonStyle(DeckPress())
+                            .accessibilityLabel(Text(verbatim:shelf.title))
                             .accessibilityAddTraits(active ? [.isSelected] : [])
                             .bcdFocusable("store.category."+shelf.rawValue) { selected=shelf }
                             .id("store.category."+shelf.rawValue)
@@ -191,7 +211,7 @@ struct DeckStore: View {
                     if loading { ProgressView().padding(.leading,5) }
                 }.padding(.vertical,3)
             }.scrollIndicators(.hidden)
-            .onChange(of:focus.focused) { _,id in
+            .onChange(of:focus.focused, initial:true) { _,id in
                 guard focus.controllerActive,let id,id.hasPrefix("store.category.") else {return}
                 withAnimation(reduce ? nil : DeckInk.quick) { reader.scrollTo(id,anchor:.center) }
             }
@@ -200,17 +220,17 @@ struct DeckStore: View {
 
     @ViewBuilder private var content:some View {
         if failure && !games.isEmpty {
-            Text((issue?.title ?? "刷新失败")+"。当前展示上次载入的内容。").foregroundStyle(DeckInk.muted)
+            Text((issue?.title ?? deckText("刷新失败", "Refresh Failed"))+deckText("。当前展示上次载入的内容。", ". Showing the last results.")).foregroundStyle(DeckInk.muted)
         }
         if games.isEmpty {
             VStack(spacing:15) {
                 if loading {
-                    Text("正在连接 Steam…").foregroundStyle(DeckInk.muted)
+                    Text(deckText("正在连接 Steam…", "Connecting to Steam…")).foregroundStyle(DeckInk.muted)
                 } else {
                     if !interruptedSearch {
                         Image(systemName:failure ? "wifi.exclamationmark" : "magnifyingglass")
                             .font(.largeTitle).foregroundStyle(DeckInk.muted)
-                        Text(issue?.title ?? "没有找到相关游戏").font(.title3.bold())
+                        Text(issue?.title ?? deckText("没有找到相关游戏", "No games found")).font(.title3.bold())
                     }
                     if let issue {
                         Text(issue.detail)
@@ -219,10 +239,10 @@ struct DeckStore: View {
                     let actions=m.stackActions ? AnyLayout(VStackLayout(spacing:12)) : AnyLayout(HStackLayout(spacing:12))
                     actions {
                         if canRetry {
-                            DeckAction(name:"重新载入",symbol:"arrow.clockwise",tone:.subdued,small:true) { revision &+= 1 }
+                            DeckAction(name:deckText("重新载入", "Reload"),symbol:"arrow.clockwise",tone:.subdued,small:true) { revision &+= 1 }
                                 .bcdFocusable("store.retry") { revision &+= 1 }
                         }
-                        DeckAction(name:filtering ? "在 Steam 搜索" : "打开 Steam 商店",symbol:"safari",small:true) { present(address) }
+                        DeckAction(name:filtering ? deckText("在 Steam 搜索", "Search on Steam") : deckText("打开 Steam 商店", "Open Steam Store"),symbol:"safari",small:true) { present(address) }
                             .bcdFocusable("store.browser") {present(address)}
                     }
                 }
@@ -261,10 +281,10 @@ struct DeckStore: View {
             present(.product(item.id))
         }
         .contextMenu {
-            Button { present(.product(item.id)) } label: { Label("在 Steam 中查看",systemImage:"safari") }
+            Button { present(.product(item.id)) } label: { Label(deckText("在 Steam 中查看", "View on Steam"),systemImage:"safari") }
             if let game {
-                Button { opening=game } label: {Label("在游戏库中查看",systemImage:"books.vertical")}
-                Button { review=game } label: {Label("查看兼容性",systemImage:"checkmark.seal")}
+                Button { opening=game } label: {Label(deckText("在游戏库中查看", "View in Library"),systemImage:"books.vertical")}
+                Button { review=game } label: {Label(deckText("查看兼容性", "View Compatibility"),systemImage:"checkmark.seal")}
             }
         }.id(id)
     }
@@ -274,12 +294,13 @@ struct DeckStore: View {
         VStack(alignment:.leading,spacing:14) {
             if !games.isEmpty {
                 Button { present(address) } label: {
-                    Label(filtering ? "在 Steam 查看全部结果" : "在 Steam 浏览更多游戏",systemImage:"safari")
+                    Label(filtering ? deckText("在 Steam 查看全部结果", "See All Results on Steam") : deckText("在 Steam 浏览更多游戏", "Browse More on Steam"),systemImage:"safari")
                         .frame(minHeight:44).multilineTextAlignment(.leading)
                 }.bcdFocusable("store.all") { present(address) }
                     .font(.subheadline.weight(.medium)).foregroundStyle(DeckInk.active)
             }
-            Text("登录和购买由 Steam 官网处理。标价仅供参考，实际价格和可用地区以 Steam 结算页为准。")
+            Text(deckText("登录和购买由 Steam 官网处理。标价仅供参考，实际价格和可用地区以 Steam 结算页为准。",
+                    "Steam handles sign-in and purchases on its website. Confirm final prices and regional availability at checkout."))
                 .font(.footnote).foregroundStyle(DeckInk.muted).fixedSize(horizontal:false,vertical:true)
         }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,5)
     }

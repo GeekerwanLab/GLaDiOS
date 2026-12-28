@@ -49,7 +49,7 @@ def compile_options(dist,catalog,preview=False):
     (dist/'DeckOptions.plist').write_bytes(plistlib.dumps(blob,fmt=plistlib.FMT_BINARY))
     print('Localized settings',len(rows),'of',len(keys),'keys,',len(categories),'groups,',len(choices),'distinct choices')
 
-def integrate(read,files,replace,section):
+def integrate(read,files,replace,section,pairs):
     # Match parse and resetOverrides: keep the UTF-8 BOM outside the editable lines.
     replace("MadeiraConfig",'''        var lines = data.split(separator: 0x0A, omittingEmptySubsequences: false).map { line -> Data in
             line.last == 0x0D ? Data(line.dropLast()) : Data(line)
@@ -98,10 +98,14 @@ def integrate(read,files,replace,section):
     edit('            searchField(count: shown.count)','''            searchField(count: shown.count)
             BCDSettingsGroup {
                 BCDSettingsActionRow(id: BCDSettingsID.control(.all, "guide"),
-                    title: "选项说明", detail: technicalNotes ? "技术原文" : "简体中文",
+                    title: "选项说明", detail: technicalNotes ? deckText("技术原文", "Full") : deckText("简体中文", "Compact"),
                     symbol: "character.bubble") { technicalNotes.toggle() }
             }''')
     edit('BCDEyebrow(text: title)','BCDEyebrow(text: guide.category(title))')
+    # English technical notes range up to several thousand characters.
+    # Offer full descriptions in the same control as the Chinese guide.
+    edit('        .onChange(of: model.allQuery)', '        .environment(\\.deckFullOptionNotes, DeckLanguage.isChinese || technicalNotes)\n        .onChange(of: model.allQuery)')
+    edit('struct BCDConfigRow: View {', 'struct BCDConfigRow: View {\n    @Environment(\\.deckFullOptionNotes) private var fullNotes')
     edit('BCDConfigRow(entry: entry,','BCDConfigRow(entry: guide.display(entry,technical:technicalNotes),')
 
     # Share successful All settings edits with the other pages in this window.
@@ -188,7 +192,7 @@ def integrate(read,files,replace,section):
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("选项说明")
-                    .accessibilityValue(technicalNotes ? "技术原文" : "简体中文")
+                    .accessibilityValue(technicalNotes ? deckText("技术原文", "Full") : deckText("简体中文", "Compact"))
                     .bcdSettingsControl(BCDSettingsID.control(.all, "guide"),cornerRadius:23) { technicalNotes.toggle() }
                 }
             }
@@ -209,7 +213,7 @@ def integrate(read,files,replace,section):
         }
         return first + rows
 ''')
-    edit('Text(BCDSettingsText.scrub(entry.note))','Text(verbatim:entry.note)')
+    edit('Text(BCDSettingsText.scrub(entry.note))','Text(verbatim:entry.note).lineLimit(fullNotes ? nil : 5)')
     replace('BCDSettingsLive','var schedHints = BCDSchedHints.mode(MadeiraConfig.get(BCDSchedHints.key)).rawValue',
             'var schedHints = ""')
     replace('BCDSettingsLive','        var out: [BCDMemoryKey: String] = [:]','''        let config = MadeiraConfig.all()
@@ -241,6 +245,7 @@ def integrate(read,files,replace,section):
         'On':'开启','Off':'关闭',r'Yours: \(value)':r'自定义（\(value)）'
     }.items():
         token='"'+old+'"'
+        pairs[unit+".swift",'"'+localized+'"']=token
         s=read(unit)
         if token not in s:raise ValueError(('Settings wording changed',token))
         files[unit]=s.replace(token,'"'+localized+'"')
