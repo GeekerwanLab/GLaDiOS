@@ -76,6 +76,9 @@ def check(files, get, daily):
     for bundle,label in HELPERS.items():
         base = "PlugIns/"+bundle+".appex/"
         helper = decode(get(base+"Info.plist"))
+        if daily:
+            require(not any(key.startswith("UIRequiresFullScreen") for key in helper),
+                    "Unexpected game window setting in "+bundle)
         require(bilingual(helper) and helper.get("CFBundleExecutable")==bundle and
                 helper.get("CFBundleDisplayName")==helper.get("CFBundleName")==HELPERS_EN[bundle],
                 "Invalid extension fallback: "+bundle)
@@ -158,7 +161,8 @@ def check(files, get, daily):
     for phrase in ["重开 BCD","关闭 BCD","Reopen BCD","BCD 下次将跳过","Swipe BCD","BCD 已自带"]:
         require(phrase.encode() not in framework,"Old startup message: "+phrase)
     if daily:
-        require(info.get("UIRequiresFullScreen~ipad") is True and not info.get("UIRequiresFullScreen"),
+        window_keys = {key for key in info if key.startswith("UIRequiresFullScreen")}
+        require(window_keys == {"UIRequiresFullScreen~ipad"} and info["UIRequiresFullScreen~ipad"] is True,
                 "Game orientation compatibility must be scoped to iPad")
         require(b'BCDLogo' not in host and b'iDeckLogo' not in host, "Former mark reference in UI")
         require(b'Includes work from BCD by thebcd69 (https://github.com/thebcd69/bcd-games)' in host,

@@ -149,8 +149,10 @@ class BrandTests(unittest.TestCase):
                                       "CFBundleURLSchemes": ["ideckjitreturn", "bcd"]}]}
         scene = {"UISceneConfigurationName": "BCD TV", "UISceneDelegateClassName": "BCDTVSceneDelegate"}
         item["UIApplicationSceneManifest"] = {"UISceneConfigurations": {"external": [scene]}}
-        branding.bundle_names(item)
-        branding.bundle_names(item)
+        branding.configure_host(item)
+        branding.configure_host(item)
+        self.assertIs(item["UIRequiresFullScreen~ipad"], True)
+        self.assertNotIn("UIRequiresFullScreen", item)
         self.assertEqual(item["CFBundleName"], "GLaDiOS")
         self.assertEqual(item["CFBundleDisplayName"], "GLaDiOS")
         self.assertEqual(item["CFBundleExecutable"], "Madeira")

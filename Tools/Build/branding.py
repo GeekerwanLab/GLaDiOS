@@ -216,7 +216,11 @@ JIT_MESSAGES = {
 }
 
 
-def bundle_names(info):
+def configure_host(info):
+    """Apply the same scene settings to the Xcode target and the packaged template."""
+    # A continuously resizable iPad scene rejects BCDOrientation's request
+    # for a specific landscape side during play (UISceneError 101).
+    info['UIRequiresFullScreen~ipad'] = True
     info['CFBundleDisplayName'] = info['CFBundleName'] = 'GLaDiOS'
     for entry in info.get('CFBundleURLTypes', []):
         if entry.get('CFBundleURLName') == 'iDeck JIT return':
@@ -234,11 +238,7 @@ def prepare_targets(folder):
         path = folder / name / 'Info.plist'
         info = read(path)
         if name == 'Madeira':
-            bundle_names(info)
-            # BCDOrientation requests a specific landscape side during play.
-            # A continuously resizable iPad scene rejects that request (UISceneError 101).
-            # Keep the compatibility mode off iPhones and out of both helpers.
-            info['UIRequiresFullScreen~ipad'] = True
+            configure_host(info)
             for key in info:
                 if key.endswith('UsageDescription'):
                     info[key] = brand(info[key])
@@ -399,7 +399,7 @@ def convert(app):
         write(file,values)
     file=app/'Info.plist'
     info=read(file)
-    bundle_names(info)
+    configure_host(info)
     for k,v in list(info.items()):
         if k.endswith('UsageDescription') and isinstance(v,str):info[k]=display(v,'privacy')
     write(file,info)

@@ -88,6 +88,15 @@ class LanguageResources(unittest.TestCase):
         self.assertEqual(read(system/"Root.strings"), read(system/"en.lproj/Root.strings"))
         self.assertEqual(read(system/"Root.strings").keys(), read(system/"zh-Hans.lproj/Root.strings").keys())
 
+    def test_template_gets_the_same_ipad_window_setting_as_the_preview(self):
+        def window_settings(bundle):
+            return {key: value for key, value in read(bundle / "Info.plist").items()
+                    if key.startswith("UIRequiresFullScreen")}
+
+        self.assertEqual(window_settings(self.app), {"UIRequiresFullScreen~ipad": True})
+        for name in HELPERS:
+            self.assertEqual(window_settings(self.app / "PlugIns" / (name + ".appex")), {})
+
     def test_unknown_system_permissions_are_rejected(self):
         path = self.app/"Info.plist"
         write(path, {**read(path), "NSExampleUsageDescription": "old"})
