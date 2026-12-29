@@ -38,6 +38,30 @@ import Foundation
         let autoTuned: Bool
     }
 
+    // An uninstalled folder can only match by App ID or Steam folder.
+    // For the badge we need existence, not the first matching rule.
+    private struct FolderIndex {
+        private var ids = Set<Int>()
+        private var folders = Set<String>()
+
+        init(_ rules: [GameRecommendationList.Rule]) {
+            for rule in rules {
+                guard let match = rule.match else { continue }
+                ids.formUnion(match.steamAppIDs)
+                folders.formUnion(match.steamFolders)
+            }
+        }
+
+        func match(_ query: Query) -> Bool? {
+            let path = query.folder.replacingOccurrences(of: "/", with: "\\").lowercased()
+            let parts = path.split(separator: "\\")
+            guard let last = parts.last, !last.hasSuffix(".exe") else { return nil }
+            if ids.contains(query.appID) { return true }
+            let name = String(last)
+            return folders.contains(name) && GameRecommendations.steamCommonFolder(parts.map(String.init)) == name
+        }
+    }
+
     private struct Snapshot: Sendable {
         var rules: [GameRecommendationList.Rule] = []
         var files: Set<String>?
@@ -98,6 +122,10 @@ import Foundation
         guard !Task.isCancelled else { return nil }
         let list = GameRecommendations.active
         let sameRules = list.rules == previous.rules
+        // A small refresh costs less than building both sets. Count only
+        // rows we know are new and never keep the index across refreshes.
+        let added = queries.count - (sameRules ? previous.entries.count : 0)
+        lazy var index = FolderIndex(list.rules)
         // GameProfile.directory creates the folder. Look it up once, even
         // for a large library with very few saved tuning results.
         let names = AutoTune.enabled ? GameProfile.directory.flatMap {
@@ -115,6 +143,8 @@ import Foundation
             let recommended: Bool
             if !query.installed, sameRules, let old {
                 recommended = old.recommended
+            } else if !query.installed, added >= 32, let match = index.match(query) {
+                recommended = match
             } else {
                 recommended = list.match(windowsPath: query.folder, steamAppID: query.appID,
                                          fileExists: { query.installed && GameRecommendations.driveFileExists($0) },
