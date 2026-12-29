@@ -29,6 +29,9 @@ focus += span(src, "    // MARK: Registration", "    // MARK: Controllers") + "}
 model = (app / "BCDStore.swift").read_text().split("struct BCDDownload:")[0]
 view = (base / "App/Views/DeckLibrary.swift").read_text()
 check = Path(__file__).with_name("LibraryFocus.swift").read_text()
+root = (base / "App/Views/DeckRoot.swift").read_text()
+check += "\nextension DeckNavigation {\n"
+check += span(root, "    func closeSettings(", "\n    }") + "\n    }\n}\n"
 check += "\nextension LibraryFocus {\n"
 check += span(view, "    @inline(never) private func gameAction(", "    private func updateSearch(")
 # Extract only the grid methods, regardless of which SwiftUI view comes next.
