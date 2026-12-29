@@ -136,6 +136,15 @@ final class MetalBackedView: UIView, DeckInputTarget {
     func touch(owner: UUID, control: UUID, value: GamepadSample?) {
         state.update(owner: owner, control: control, value: value)
         let v = state.sample
+        if Trace.counts["padWidth"] != nil {
+            // Decode the delivered sample independently of the expected tap target.
+            if let button = TouchPadAction.buttons.first(where: { $0.value == v.buttons }) { Trace.hit(button.key) }
+            if v.lt == 255 { Trace.hit("LT") }
+            if v.rt == 255 { Trace.hit("RT") }
+            if v.lx > 0 { Trace.hit("LS") }
+            if v.rx < 0 { Trace.hit("RS") }
+            if value == nil && !state.hasActiveTouches { Trace.hit("released") }
+        }
         if v.rt > 0 { Trace.hit("trigger") }
         if v.rx != 0 || v.ry != 0 {
             Trace.hit("right")
@@ -158,6 +167,8 @@ final class ProbeController: UIViewController {
     let overlay = PadOverlay()
     let game = MetalBackedView()
     let status = UILabel()
+    private var fullPad: UIHostingController<BCDTouchLayer>?
+    private var lastScreen: ControlPresetScreen?
     override func viewDidLoad() {
         super.viewDidLoad()
         let params = UserDefaults.standard
@@ -166,14 +177,6 @@ final class ProbeController: UIViewController {
         prefs.update(DeckStickTuning(mode: params.bool(forKey: "swipe") ? .swipe : .stick))
         let pad = TouchControlsModel.shared
         pad.visible = !params.bool(forKey: "hidden")
-        for (name, x, y, size) in [("RS", 0.76, 0.70, 1.5), ("LS", 0.19, 0.70, 1.5), ("RT", 0.85, 0.38, 1.0)] {
-            var c = TouchControl()
-            c.action = .pad(name)
-            c.scale = size
-            c.nx = x
-            c.ny = y
-            pad.controls.append(c)
-        }
         game.isMultipleTouchEnabled = true
         game.isAccessibilityElement = true
         game.accessibilityIdentifier = "game"
@@ -182,13 +185,30 @@ final class ProbeController: UIViewController {
         MetalBackedView.keyboardTarget = game
         view.addSubview(game)
         view.addSubview(overlay)
-        input.state.configure(Set(pad.controls.map(\.id)))
-        let items = pad.controls.map(BCDTouchItem.init(stored:))
-        let sink = input
-        let root = UIHostingController(rootView: GeometryReader { g in
-            BCDTouchLayer(items: items, screen: g.size, input: sink)
-        })
-        root.safeAreaRegions = []
+        let root: UIViewController
+        if params.bool(forKey: "fullPad") {
+            let host = UIHostingController(rootView: BCDTouchLayer(items: [], screen: .zero, input: input))
+            host.safeAreaRegions = []
+            fullPad = host
+            root = host
+        } else {
+            for (name, x, y, size) in [("RS", 0.76, 0.70, 1.5), ("LS", 0.19, 0.70, 1.5), ("RT", 0.85, 0.38, 1.0)] {
+                var c = TouchControl()
+                c.action = .pad(name)
+                c.scale = size
+                c.nx = x
+                c.ny = y
+                pad.controls.append(c)
+            }
+            input.state.configure(Set(pad.controls.map(\.id)))
+            let items = pad.controls.map(BCDTouchItem.init(stored:))
+            let sink = input
+            let host = UIHostingController(rootView: GeometryReader { g in
+                BCDTouchLayer(items: items, screen: g.size, input: sink)
+            })
+            host.safeAreaRegions = []
+            root = host
+        }
         root.view.backgroundColor = .clear
         root.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         root.view.frame = overlay.bounds
@@ -230,6 +250,27 @@ final class ProbeController: UIViewController {
         game.frame = view.bounds
         overlay.frame = view.bounds
         status.frame = CGRect(x: 32, y: 18, width: 180, height: 40)
+        guard let fullPad, let edges = view.window?.safeAreaInsets, !overlay.bounds.isEmpty else { return }
+        let size = overlay.bounds.size
+        let screen = ControlPresetScreen(width: size.width, height: size.height, left: edges.left,
+                                         right: edges.right, top: edges.top, bottom: edges.bottom)
+        guard screen != lastScreen else { return }
+        lastScreen = screen
+        let controls = ControlPresetLayout.xbox(for: screen)
+        TouchControlsModel.shared.controls = controls
+        input.state.configure(Set(controls.map(\.id)))
+        TouchMouseGate.refresh()
+        fullPad.rootView = BCDTouchLayer(items: controls.map(BCDTouchItem.init(stored:)), screen: size, input: input)
+        Trace.counts = Trace.counts.filter { !$0.key.hasPrefix("x.") && !$0.key.hasPrefix("y.") }
+        for c in controls {
+            guard let name = c.action.padName else { continue }
+            Trace.counts["x." + name] = Int((c.nx * size.width).rounded())
+            Trace.counts["y." + name] = Int((c.ny * size.height).rounded())
+        }
+        Trace.counts["padCount"] = controls.count
+        Trace.counts["padPortrait"] = size.height > size.width ? 1 : 0
+        Trace.counts["padHeight"] = Int(size.height.rounded())
+        Trace.hit("padWidth", value: Int(size.width.rounded()))
     }
 }
 

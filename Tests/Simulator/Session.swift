@@ -74,7 +74,10 @@ struct DeckPlayLive: View {
             pad.visible = pad.deckEditing || args.bool(forKey: "DeckSessionTouch")
         }
         .onChange(of: viewport, initial: true) { _, size in
-            pad.configure(keys: false, screen: size)
+            pad.configure(keys: false, screen: size, insets: insets)
+        }
+        .onChange(of: insets) { _, edges in
+            pad.configure(keys: false, screen: viewport, insets: edges)
         }
     }
 }

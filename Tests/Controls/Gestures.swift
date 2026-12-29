@@ -5,11 +5,12 @@ import XCTest
     let app = XCUIApplication()
     private func launch(mode: String = "touch", hidden: Bool = false, swipe: Bool = false,
                         takeover: Double = 0, lifetime: Bool = false, mac: Bool = false,
-                        clientPrompt: Bool = false) {
+                        clientPrompt: Bool = false, fullPad: Bool = false) {
         continueAfterFailure = false
         app.launchArguments = ["-pointer", mode, "-hidden", hidden ? "YES" : "NO", "-swipe", swipe ? "YES" : "NO"]
         app.launchArguments += ["-takeover", String(takeover), "-lifetime", lifetime ? "YES" : "NO"]
         app.launchArguments += ["-mac", mac ? "YES" : "NO", "-clientPrompt", clientPrompt ? "YES" : "NO"]
+        if fullPad { app.launchArguments += ["-fullPad", "YES"] }
         app.launchEnvironment["MADEIRA_DESKTOP"] = mode == "desktop" ? "1" : "0"
         app.launch()
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -136,6 +137,42 @@ import XCTest
         }
         XCTAssertEqual(trace()["macQuit"], 1)
         XCTAssertEqual(trace()["down"], 1)
+    }
+
+    func testFullControllerAfterRotation() throws {
+        launch(fullPad: true)
+        defer { XCUIDevice.shared.orientation = .landscapeLeft }
+        let actions = ["LS", "RS", "LT", "LB", "RT", "RB", "D↑", "D←", "D→", "D↓",
+                       "Y", "X", "B", "A", "L3", "R3", "View", "Menu"]
+        for portrait in [false, true] {
+            if portrait { XCUIDevice.shared.orientation = .portrait }
+            let ready = NSPredicate(format: "identifier == 'trace' AND value CONTAINS %@", "padPortrait=\(portrait ? 1 : 0)")
+            XCTAssertTrue(app.staticTexts.matching(ready).firstMatch.waitForExistence(timeout: 6))
+            let size = app.frame.size
+            XCTAssertEqual(size.height > size.width, portrait)
+            var before = trace()
+            XCTAssertEqual(before["padWidth"], Int(size.width.rounded()))
+            XCTAssertEqual(before["padHeight"], Int(size.height.rounded()))
+            XCTAssertEqual(before["padCount"], actions.count)
+            for name in actions {
+                let x = try XCTUnwrap(before["x." + name]), y = try XCTUnwrap(before["y." + name])
+                let target = point(CGFloat(x) / size.width, CGFloat(y) / size.height)
+                if name == "LS" || name == "RS" {
+                    let end = target.withOffset(CGVector(dx: name == "LS" ? 48 : -48, dy: 0))
+                    target.press(forDuration: 0.08, thenDragTo: end)
+                } else {
+                    target.tap()
+                }
+                let after = trace()
+                let context = "\(name) at (\(x), \(y)) on \(size)"
+                XCTAssertGreaterThan(after[name] ?? 0, before[name] ?? 0, context)
+                XCTAssertEqual(after["released"], (before["released"] ?? 0) + 1, context)
+                XCTAssertEqual(after["neutral"], 1, context)
+                XCTAssertNil(after["contacts"], context)
+                XCTAssertNil(after["down"], context)
+                before = after
+            }
+        }
     }
 
     func testTwoSeparateSticks() {
