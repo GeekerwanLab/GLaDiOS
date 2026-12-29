@@ -83,10 +83,40 @@ final class DeckOptionGuide {
         deckText("没有匹配的已设置选项。试试关闭筛选。", "No matching overrides. Try turning off the filter.")
     }
 
+    // Fold only the fullwidth forms used in option keys. Keep Chinese punctuation,
+    // compatibility characters and the actual keys passed to the editor intact.
+    private static func searchWidth(_ text: String) -> String {
+        // All fullwidth ASCII scalars start with EF in UTF-8.
+        let scalars = text.unicodeScalars
+        var start = text.startIndex, pos = start
+        var result = String.UnicodeScalarView()
+        while let i = text.utf8[pos...].firstIndex(of: 0xEF) {
+            let value = scalars[i].value
+            pos = scalars.index(after: i)
+            switch value {
+            case 0xFF0D, 0xFF0E, 0xFF10...0xFF19, 0xFF21...0xFF3A, 0xFF3F, 0xFF41...0xFF5A:
+                result.append(contentsOf: scalars[start..<i])
+                result.append(Unicode.Scalar(value - 0xFEE0)!)
+                start = pos
+            default: continue
+            }
+        }
+        guard start != text.startIndex else { return text }
+        result.append(contentsOf: scalars[start...])
+        return String(result)
+    }
+
+    // Custom keys are not indexed. Keep the localized match on their real and displayed names.
+    static func matchesCustomKey(_ key: String, query: String) -> Bool {
+        let q = searchWidth(query.trimmingCharacters(in: .whitespaces))
+        return q.isEmpty || searchWidth(key).localizedCaseInsensitiveContains(q)
+            || searchWidth(BCDSettingsText.key(key)).localizedCaseInsensitiveContains(q)
+    }
+
     /// Normalize both sides before matching UTF-8. Build the needle only once per
     /// query, and retain the index no longer than the settings page itself.
     static func searchKey(_ text: String) -> Data {
-        Data(text.lowercased().precomposedStringWithCanonicalMapping.utf8)
+        Data(searchWidth(text).lowercased().precomposedStringWithCanonicalMapping.utf8)
     }
 
     func category(_ name: String) -> String {
