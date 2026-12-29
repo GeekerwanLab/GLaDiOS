@@ -2,6 +2,7 @@
 // Copyright (c) 2026 GeekerwanLab
 // Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 
+import Combine
 import Foundation
 
 // Only the controller hardware and unrelated shell state are absent.
@@ -195,7 +196,43 @@ struct BCDStore {
         precondition(choices == 1)
     }
 
+    static func checkControllerHandoff() {
+        let focus = BCDFocus(), owner = UUID()
+        let row = "library.game.1"
+        var moves = 0, actions = 0, transitions: [Bool] = []
+        focus.scope(to: "library.")
+        focus.setAction(row, { actions += 1 }, owner: owner)
+        focus.register(row, frame: CGRect(x: 0, y: 0, width: 44, height: 44), owner: owner)
+        focus.preview(focused: row)
+        focus.touched()
+        focus.deckRoute = { id, _ in
+            precondition(id == row)
+            moves += 1
+            return true
+        }
+        let observer = focus.$controllerActive.dropFirst().sink { transitions.append($0) }
+        defer { observer.cancel() }
+        focus.move(.left)
+        precondition(focus.controllerActive && focus.focused == row && moves == 0)
+        for _ in 0..<8 {
+            focus.move(.left)
+            focus.press(.a)
+        }
+        precondition(moves == 8 && actions == 8 && transitions == [true])
+        focus.touched()
+        focus.touched()
+        focus.enabled = false
+        focus.press(.a)
+        focus.move(.right)
+        precondition(!focus.controllerActive && actions == 8 && moves == 8)
+        focus.enabled = true
+        focus.press(.a)
+        focus.press(.a)
+        precondition(actions == 10 && transitions == [true, false, true])
+    }
+
     static func main() {
+        checkControllerHandoff()
         checkSettingsDismissal()
         let suite = "test.library.focus." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
