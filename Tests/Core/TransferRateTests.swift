@@ -14,14 +14,34 @@ final class TransferRateTests: XCTestCase {
         let active = rate(4)
         for idle in [rate(5, paused: true), rate(5, failed: true), rate(7, done: 100)] {
             XCTAssertEqual(idle + active, 4)
-            XCTAssertEqual(DeckBandwidth.shortcut(in: [idle, active]) { $0 }, 4)
+            let shortcut = DeckBandwidth.shortcut(in: [idle, active]) { $0 }
+            XCTAssertEqual(shortcut?.job, 4)
+            XCTAssertEqual(shortcut?.totalRate, 4)
         }
-        XCTAssertEqual(DeckBandwidth.shortcut(in: [active, 8]) { $0 }, 4)
+        let shortcut = DeckBandwidth.shortcut(in: [active, 8]) { $0 }
+        XCTAssertEqual(shortcut?.job, 4)
+        XCTAssertEqual(shortcut?.totalRate, 12)
     }
 
     func testShortcutFallsBackToQueueOrder() {
-        XCTAssertEqual(DeckBandwidth.shortcut(in: ["A", "B"]) { _ in 0 }, "A")
+        let shortcut = DeckBandwidth.shortcut(in: ["A", "B"]) { _ in 0 }
+        XCTAssertEqual(shortcut?.job, "A")
+        XCTAssertEqual(shortcut?.totalRate, 0)
         XCTAssertNil(DeckBandwidth.shortcut(in: [Double]()) { $0 })
+    }
+
+    func testShortcutMeasuresEachJobOnceInQueueOrder() {
+        let jobs = Array(0..<60)
+        for first in [0, 19, 59, 60] {
+            var measured = [Int]()
+            let shortcut = DeckBandwidth.shortcut(in: jobs) { index in
+                measured.append(index)
+                return index >= first ? 0.5 : 0
+            }
+            XCTAssertEqual(measured, jobs)
+            XCTAssertEqual(shortcut?.job, first < jobs.count ? first : 0)
+            XCTAssertEqual(shortcut?.totalRate, Double(jobs.count - first) * 0.5)
+        }
     }
 
     func testRateBoundaries() {

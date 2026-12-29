@@ -14,8 +14,17 @@ struct DeckBandwidth: Equatable, Sendable {
         return total > 0 && done >= total ? 0 : rate
     }
 
-    static func shortcut<Job>(in jobs: [Job], rate: (Job) -> Double) -> Job? {
-        jobs.first { rate($0) > 0 } ?? jobs.first
+    // Home shows the first contributing job and the total across the same snapshot.
+    static func shortcut<Job>(in jobs: [Job], rate: (Job) -> Double) -> (job: Job, totalRate: Double)? {
+        guard !jobs.isEmpty else { return nil }
+        var firstActive: Int?
+        var total = 0.0
+        for i in jobs.indices {
+            let speed = rate(jobs[i])
+            if firstActive == nil, speed > 0 { firstActive = i }
+            total += speed
+        }
+        return (jobs[firstActive ?? jobs.startIndex], total)
     }
 
     // A partially downloaded file must not round up to "100.0%".
