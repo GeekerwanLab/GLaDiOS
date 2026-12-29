@@ -94,6 +94,13 @@ __attribute__((constructor)) static void deckMonitor(void) {
     # Both standalone hosts use the viewport's touch and quit checks.
     for name in ("DeckViews.h", "DeckViews.m"):
         shutil.copy(LAB / "Adapters" / name, kit)
+    # NSTag is a signed value on the control itself, independent of NSvFlags.
+    flags = '    long long flags = [nib number:@"NSvFlags" at:index].longLongValue;'
+    change(kit / "Storyboards.m", flags, flags + """
+    if ([view isKindOfClass:NSControl.class]) {
+        NSNumber *tag = [nib number:@"NSTag" at:index];
+        if (tag) ((NSControl *)view).tag = tag.integerValue;
+    }""")
     main = kit / "AppKit.m"
     change(main, '#import "AppKit.h"', '#import "AppKit.h"\n#import "DeckViews.h"')
     change(main, '#import "TouchControls.h"', '#import "TouchControls.h"\n#import "DeckInput.h"')
