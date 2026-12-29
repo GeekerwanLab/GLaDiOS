@@ -13,6 +13,7 @@ from compact import from_build
 from tunnel import sign_package,NAME
 from locale_resources import compile_locale
 from media_bridge import stage_media
+import app_version
 import branding, fetch_inputs, kosmickrisp
 P=Path('r17')
 R=Path('r18')
@@ -64,6 +65,7 @@ def build(tag,graphics,mode='probe',edition='standard'):
  info=a.plist(app/'Info.plist')
  info['ChineseEdition']=f'Local Simplified Chinese 1023-local-{tag} {mode} / Steam CM + adaptive CDN / graphics {graphics}'
  info['CFBundleDisplayName']=info['CFBundleName']='GLaDiOS'
+ app_version.stamp(info)
  info['IDeckBuild']=tag
  info['IDeckManagedJIT']=embedded
  info['IDeckAutoJITDefault']=True
@@ -97,6 +99,7 @@ def build(tag,graphics,mode='probe',edition='standard'):
   bundle=app/'PlugIns'/(plugin+'.appex')
   original=old/'PlugIns'/bundle.name
   data=a.plist(bundle/'Info.plist');data['CFBundleDisplayName']=data['CFBundleName']=label
+  data[app_version.SHORT]=info[app_version.SHORT]
   a.save(bundle/'Info.plist',data)
   a.sign(bundle,original)
  vendor=app/'arm64ec-windows'

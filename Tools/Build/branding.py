@@ -1,5 +1,6 @@
 """Stage the GLaDiOS identity while preserving lookup keys, signatures and routes."""
 from collections import Counter
+import app_version
 import json
 from pathlib import Path
 import plistlib
@@ -239,6 +240,7 @@ def prepare_targets(folder):
         info = read(path)
         if name == 'Madeira':
             configure_host(info)
+            app_version.stamp(info)
             for key in info:
                 if key.endswith('UsageDescription'):
                     info[key] = brand(info[key])

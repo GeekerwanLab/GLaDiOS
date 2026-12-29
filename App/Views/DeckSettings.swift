@@ -35,7 +35,7 @@ extension BCDSettingsSection {
         case .logs: (deckText("日志与诊断", "Logs & Diagnostics", in: language),deckText("自动调优、运行记录和日志导出", "Auto-Tune, session history and log export", in: language))
         case .feedback: (deckText("反馈", "Feedback", in: language),deckText("查看反馈与支持渠道", "Find feedback and support channels", in: language))
         case .updates: (deckText("上游更新", "Upstream Updates", in: language),deckText("查看上游项目发布的版本", "Check releases from the upstream project", in: language))
-        case .about: (deckText("关于 GLaDiOS", "About GLaDiOS", in: language),deckText("本机版本、安装自检、项目贡献与开源许可", "Build, installation check, credits and open-source licenses", in: language))
+        case .about: (deckText("关于 GLaDiOS", "About GLaDiOS", in: language),deckText("本机版本、安装自检、项目贡献与开源许可", "App version, installation check, credits and open-source licenses", in: language))
         }
     }
 

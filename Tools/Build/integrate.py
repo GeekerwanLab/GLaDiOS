@@ -733,6 +733,8 @@ replace("SwiftSteam/Content/SteamLANPeer", 'static let deviceName = "BCD"', 'sta
 
 from native_zh import localize
 pairs=localize(read,files)
+import app_version
+app_version.integrate(replace, section, pairs)
 from artwork import adapt
 adapt(read,files,replace,section)
 # Explain the selected transport only after the existing localization overlay.

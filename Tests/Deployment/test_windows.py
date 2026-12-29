@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Tools/Build"))
 import deploy as d
 import device_check as dc
 import universal
+import app_version
 import windows_sign as win
 from test_device import CHECK, REPORT, TARGET
 
@@ -32,7 +33,8 @@ FULL = dict(REPORT, jitHelper=True, memoryHost=True, packetTunnel=True, manual=T
 HOST = "org.example.ideck"
 
 
-def fake_ipa(path, *, omit=None, extra="", base=d.BASE, bad_plugin=False, mixed=False, request_memory=False):
+def fake_ipa(path, *, omit=None, extra="", base=d.BASE, bad_plugin=False, mixed=False, request_memory=False,
+             release=False):
     with zipfile.ZipFile(path, "w") as z:
 
         def bundle(folder, exe, suffix, minimum):
@@ -45,6 +47,9 @@ def fake_ipa(path, *, omit=None, extra="", base=d.BASE, bad_plugin=False, mixed=
                 "IDeckBuild": "iu",
                 "IDeckManagedJIT": False,
             }
+            if release:
+                info[app_version.SHORT] = "0.1.1023"
+                app_version.stamp(info)
             if request_memory and not suffix:
                 info["IDeckSigningRequest"] = d.PERSONAL_REQUEST
             z.writestr(folder + "Info.plist", plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
@@ -123,6 +128,44 @@ class PrepareTests(unittest.TestCase):
         with self.assertRaises(dc.Problem):
             self.prepare("--offline")
         self.assertEqual(report["preparedSHA256"], d.digest(self.out))
+
+    def test_product_version_survives_windows_preparation_and_repackaging(self):
+        # Build a prerelease, then prepare it from a checkout with a different VERSION.
+        with patch.dict(app_version.MANAGER, read_version=lambda: "4.7.11-rc.2"):
+            sha = fake_ipa(self.source, release=True)
+            with zipfile.ZipFile(self.source) as ipa:
+                app_version.check_package(ipa, d.EXTENSIONS, d.KIT, d.TUNNEL)
+        guide = self.dir / "guide.html"
+        universal.windows_assistant(self.source, sha, guide)
+        page = guide.read_text()
+        self.assertIn('"version": "v4.7.11-rc.2"', page)
+        self.assertIn('"build": "1023-local-iu"', page)
+        self.assertIn(sha, page)
+        self.prepare("--offline", sha=sha)
+        with zipfile.ZipFile(self.out) as prepared:
+            for name in (ROOT, *(ROOT + "PlugIns/" + plugin + "/" for plugin in HELPERS)):
+                info = plistlib.loads(prepared.read(name + "Info.plist"))
+                self.assertEqual(info["CFBundleShortVersionString"], "4.7.11")
+                self.assertEqual(info["CFBundleVersion"], "1023")
+                self.assertEqual(info["IDeckBuild"], "iu")
+            host = plistlib.loads(prepared.read(ROOT + "Info.plist"))
+            self.assertEqual(host["GLaDiOSReleaseVersion"], "4.7.11-rc.2")
+            self.assertEqual(host["GLaDiOSUpstreamVersion"], "0.1.1023")
+
+    def test_app_and_each_extension_require_the_current_short_version(self):
+        fake_ipa(self.source, release=True)
+        with zipfile.ZipFile(self.source) as ipa:
+            files = {name: ipa.read(name) for name in ipa.namelist() if name.endswith("/Info.plist")}
+        self.assertEqual(len(files), 4)
+        self.assertEqual(plistlib.loads(files[ROOT + "Info.plist"])["GLaDiOSReleaseVersion"],
+                         (universal.ROOT / "VERSION").read_text().strip())
+        for name, contents in files.items():
+            with self.subTest(name=name):
+                archive = unittest.mock.Mock()
+                invalid = plistlib.dumps({**plistlib.loads(contents), "CFBundleShortVersionString": "old"})
+                archive.read.side_effect = {**files, name: invalid}.__getitem__
+                with self.assertRaises(ValueError):
+                    app_version.check_package(archive, d.EXTENSIONS, d.KIT, d.TUNNEL)
 
     def test_wrong_digest_no_output(self):
         with self.assertRaises(dc.Problem):

@@ -186,6 +186,7 @@ const I18N = {
     copyAgent: "Copy Agent Prompt", copied: "Copied", selected: "Selected — Press Ctrl+C",
     h1Check: "Verify Your GLaDiOS Package",
     introDefault: "Select the universal IPA and provide the trusted SHA-256 checksum. Once verified, you can save a signing-ready copy for Windows sideloading tools.",
+    introPinnedLegacy: "Select the GLaDiOS IPA included with this assistant. Its checksum will be verified locally before signing.",
     introPinned: b => "Select the universal IPA for GLaDiOS " + b + ". This assistant verifies the checksum locally and prepares a signing-ready copy.",
     pickDefault: "Select Universal IPA", sizeDefault: "Or drag and drop a .ipa file here", sizePicked: m => m + " MiB · Click to replace",
     shaLabel: "SHA-256 Checksum",
@@ -239,6 +240,7 @@ const I18N = {
     copyAgent: "复制给 Agent", copied: "已复制", selected: "已选中，请按 Ctrl+C 复制",
     h1Check: "检查你的 GLaDiOS 安装包",
     introDefault: "准备通用 IPA 和发布方提供的校验值。检查通过后，可保存一份供 Windows 签名工具使用的临时文件。",
+    introPinnedLegacy: "选择随助手提供的 GLaDiOS 通用 IPA，助手会在签名前于本机核对校验值。",
     introPinned: b => "选择 GLaDiOS " + b + " 的通用 IPA，助手会自动核对版本并准备待签文件。",
     pickDefault: "选择通用 IPA", sizeDefault: "也可以将 .ipa 文件拖到这里", sizePicked: m => m + " MiB · 点击更换",
     shaLabel: "SHA-256 校验值",
@@ -303,7 +305,7 @@ function applyLang(next) {
   document.querySelectorAll("[data-i18n-html]").forEach(n => { const k = n.dataset.i18nHtml; if (t[k]) n.innerHTML = t[k]; });
   el("sha").placeholder = t.shaPlaceholder;
   el("prompt").textContent = t.prompt;
-  el("intro").textContent = release ? t.introPinned(release.build) : t.introDefault;
+  el("intro").textContent = !release ? t.introDefault : release.version ? t.introPinned(release.version) : t.introPinnedLegacy;
   el("digestTip").textContent = release ? t.digestPinned : t.digestDefault;
   el("filename").textContent = input ? input.name : t.pickDefault;
   el("size").textContent = input ? t.sizePicked((input.size / 1048576).toFixed(1)) : t.sizeDefault;

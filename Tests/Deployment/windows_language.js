@@ -12,7 +12,7 @@ const html = fs.readFileSync(path.join(__dirname, "../../Tools/Deploy/gladios-de
 const script = html.split("<script>")[1].split("</script>")[0];
 const store = new Map();
 
-function openPage(languages, blocked = false) {
+function openPage(languages, blocked = false, release = null) {
   const nodes = new Map();
   const listeners = {};
   for (const [, id] of html.matchAll(/\bid="([^"]+)"/g)) {
@@ -34,7 +34,7 @@ function openPage(languages, blocked = false) {
     },
   });
   const run = source => vm.runInContext(source, context);
-  run(script);
+  run(script.replace("const release = null;", "const release = " + JSON.stringify(release) + ";"));
   const choose = value => el("langToggle").onchange({target: {value}});
   const system = language => {
     context.navigator.languages = [language];
@@ -73,6 +73,17 @@ async function check() {
   choose("system");
   assert.equal(store.size, 0);
   assert.equal(openPage(["ja", "zh-CN"]).run("lang"), "en");
+  const pinned = {version: "v4.2.1-rc.2", build: "1023-local-dev", sha256: "b".repeat(64)};
+  const guide = openPage(["en"], false, pinned);
+  assert.equal(guide.el("intro").textContent, en.introPinned(pinned.version));
+  guide.choose("zh");
+  assert.equal(guide.el("intro").textContent, zh.introPinned(pinned.version));
+  assert.equal(guide.el("sha").value, pinned.sha256);
+  const legacy = openPage(["en"], false, {...pinned, version: undefined});
+  assert.equal(legacy.el("intro").textContent, zh.introPinnedLegacy);
+  legacy.choose("system");
+  assert.equal(legacy.el("intro").textContent, en.introPinnedLegacy);
+  assert.equal(legacy.el("sha").value, pinned.sha256);
   const privatePage = openPage(["zh_CN"], true);
   assert.equal(privatePage.run("lang"), "zh");
   privatePage.choose("en");
