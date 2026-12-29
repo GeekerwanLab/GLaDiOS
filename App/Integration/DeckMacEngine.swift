@@ -18,6 +18,7 @@ import Darwin
     private typealias Inspect = @convention(c) (UnsafePointer<CChar>, CFArray) -> Unmanaged<CFDictionary>?
     private typealias Issue = @convention(c) () -> UnsafePointer<CChar>?
     private let issue: Issue
+    private(set) var returnIssue: DeckMacTrial.Startup.Issue?
     var missingInterface: String? {
         guard let name = issue() else { return nil }
         return String(validatingUTF8: name)
@@ -78,10 +79,11 @@ import Darwin
                 verified: DeckMacTrial.Verified?, didOpen: @escaping @MainActor () -> Void,
                 played: @escaping @MainActor () -> Void,
                 report: @escaping @MainActor (DeckMacTrial.Startup.Issue) -> Void) async -> Int32 {
+        returnIssue = nil
         let path = root.resolvingSymlinksInPath().path
         return await withCheckedContinuation { result in
             DeckMacSession.usesPlayerMenu = verified?.usesPlayerMenu == true
-            start = { [run, trial, issue] in
+            start = { [weak self, run, trial, issue] in
                 DeckMacSession.firstWindow = didOpen
                 defer { DeckMacSession.firstWindow = nil }
                 if let verified {
@@ -159,6 +161,10 @@ import Darwin
                                        verified.supplemental as CFArray, verified.managed as CFDictionary)
                     if !DeckMacSession.openedWindow && [8, 9, 11].contains(status) {
                         observation.record(.interface)
+                    } else if let failure = observation.issueOnReturn(status, monitor: monitor) {
+                        self?.returnIssue = failure
+                        if failure == .applicationMenu { observation.record(failure) }
+                        LogStore.shared.log("[mac] return issue=\(failure.rawValue)")
                     }
                     result.resume(returning: status)
                 } else {

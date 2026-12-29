@@ -94,6 +94,13 @@ __attribute__((constructor)) static void deckMonitor(void) {
     # Both standalone hosts use the viewport's touch and quit checks.
     for name in ("DeckViews.h", "DeckViews.m"):
         shutil.copy(LAB / "Adapters" / name, kit)
+    # NSTag is a signed value on the control itself, independent of NSvFlags.
+    flags = '    long long flags = [nib number:@"NSvFlags" at:index].longLongValue;'
+    change(kit / "Storyboards.m", flags, flags + """
+    if ([view isKindOfClass:NSControl.class]) {
+        NSNumber *tag = [nib number:@"NSTag" at:index];
+        if (tag) ((NSControl *)view).tag = tag.integerValue;
+    }""")
     main = kit / "AppKit.m"
     change(main, '#import "AppKit.h"', '#import "AppKit.h"\n#import "DeckViews.h"')
     change(main, '#import "TouchControls.h"', '#import "TouchControls.h"\n#import "DeckInput.h"')
@@ -121,6 +128,17 @@ __attribute__((constructor)) static void deckMonitor(void) {
     a = code.index("- (void)installTouchControls {")
     b = code.index("- (UIView *)hitTest:", a)
     change(main, code[a:b], (LAB / "Adapters/DeckViewport.inc").read_text() + "\n")
+    # Consume the originating view's callback before entering guest code.
+    # A second terminate: while waiting for a reply must not claim it too.
+    change(main, "    _terminating=YES;", """    _terminating=YES;
+    SEL key = sel_registerName("gladios_macQuitDeclined");
+    dispatch_block_t refused = sender ? nil : objc_getAssociatedObject(self, key);
+    if (refused) objc_setAssociatedObject(self, key, nil, OBJC_ASSOCIATION_ASSIGN);""")
+    change(main, "    if(reply!=1) { _terminating=NO;return; }", """    if(reply!=1) {
+        _terminating=NO;
+        if (refused) refused();
+        return;
+    }""")
     a = code.index("    if (AKTouchControls.enabled) {")
     b = code.index("    @synchronized (AKHostView.class)", a)
     change(main, code[a:b], """    double w, h;
@@ -418,10 +436,33 @@ def configure_bg3(source: Path) -> None:
     change(source / "runtime/NativeGuest.m", anchor, """    if (!strcmp(name, "OBJC_CLASS_$_WKWebView")) name = "OBJC_CLASS_$_DeckMacWebView";
     if (!strcmp(name, "OBJC_METACLASS_$_WKWebView")) name = "OBJC_METACLASS_$_DeckMacWebView";
 """ + anchor)
-    change(kit / "ldflags", "-framework UIKit", "-framework UIKit -framework WebKit")
+    shutil.copy(LAB / "Adapters/DeckBitmap.inc", kit)
+    change(kit / "ldflags", "-framework UIKit", "-framework UIKit -framework WebKit -framework ImageIO")
     change(kit / "Storyboards.m", "    [self viewWillAppear];\n    [self viewDidAppear];",
            "    [self viewWillAppear];\n    [self viewWillLayout];\n    [self viewDidLayout];\n    [self viewDidAppear];")
     main = kit / "AppKit.m"
+    shutil.copy(LAB / "Adapters/DeckWindowVisibility.inc", kit)
+    change(main, "#pragma mark - NSWindow\n", '#pragma mark - NSWindow\n#include "DeckWindowVisibility.inc"\n')
+    change(main, "- (NSUInteger)occlusionState { return self.isVisible && "
+           "_uiWindow.windowScene.activationState!=UISceneActivationStateBackground ? 2 : 0; }",
+           "- (NSUInteger)occlusionState { return DeckVisibility(self); }")
+    change(main, "- (NSWindow *)mainWindow { for(NSWindow *window in _windows.reverseObjectEnumerator) "
+           "if(window.visible) return window; return nil; }",
+           "- (NSWindow *)mainWindow { return DeckMainWindow(); }")
+    anchor = "NSApp=self; _queue = [NSMutableArray new]; _windows = [NSMutableArray new];"
+    change(main, anchor, anchor + "\n        DeckObserveVisibility(self);")
+    # Hiding a window can synchronously notify observers. Invalidate every
+    # window from this process before anyone can query its retired code.
+    change(main, """    for (NSWindow *window in windows.copy) {
+        if (window->_processSlot!=slot) continue;
+        window->_processExited=YES;""", """    NSArray *snapshot = windows.copy;
+    for (NSWindow *window in snapshot)
+        if (window->_processSlot == slot) window->_processExited = YES;
+    for (NSWindow *window in snapshot) {
+        if (window->_processSlot!=slot) continue;""")
+    for event in ("[_uiWindow makeKeyAndVisible];", "_uiWindow.hidden=NO;", "_uiWindow.hidden = YES;",
+                  "window->_uiWindow.hidden=YES;"):
+        change(main, event, event + " DeckPublishVisibility();")
     change(main, "l.frame = _frame; l.delegate", "l.frame = DeckLayerFrame(self); l.delegate")
     change(main, "    _layer.frame = f;", """    _layer.frame = DeckLayerFrame(self);
     if (!CGSizeEqualToSize(oldSize, f.size)) {
@@ -463,6 +504,10 @@ def configure_bg3(source: Path) -> None:
     [[NSApplication sharedApplication] run];
     return 0;""", """    extern int DeckApplicationMain(void);
     return DeckApplicationMain();""")
+    shutil.copy(LAB / "Adapters/DeckICNS.inc", kit)
+    flags = kit / "ldflags"
+    extra = " -lz" + ("" if "-framework ImageIO" in flags.read_text() else " -framework ImageIO")
+    change(flags, "-framework QuartzCore", "-framework QuartzCore" + extra)
     nib = kit / "Nibs.m"
     change(nib, "    BOOL directory=NO;", """    if (![NSFileManager.defaultManager fileExistsAtPath:path]) {
         path = [[path.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Base.lproj"]
@@ -475,6 +520,7 @@ def configure_bg3(source: Path) -> None:
     anchor = '- (void)postEvent:(NSEvent *)e atStart:(BOOL)atStart {'
     change(main, anchor, anchor + '\n    DeckObserveInput(e);')
     change(main, '        _active=NO; [self ak_notify:', '        DeckObserveInput(nil);\n        _active=NO; [self ak_notify:')
+    shutil.copy(LAB / "Adapters/DeckCursors.inc", kit)
     for name in ("DeckCocoa.m", "DeckMacDisplay.m", "DeckMacWebView.m", "DeckPasteboardItem.inc",
                  "DeckDesktopEvents.m", "DeckDesktopGL.m", "DeckDisplayLink.m", "DeckDesktopOptions.m", "DeckDesktopAccessibility.m"):
         shutil.copy(LAB / "Adapters" / name, kit)

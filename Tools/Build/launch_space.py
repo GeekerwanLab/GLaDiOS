@@ -18,7 +18,7 @@ def integrate(read, replace):
                 applied = DeckPoolLayout.settings(gameConfigText, steamID: steamAppID,
                                                   active: active, global: MadeiraConfig.url, dockGame: dockGame)
             } else { applied = gameConfigText }
-            let pairs = try MadeiraConfig.applyGame(applied, fexKeys: DeckFEXOptions.defaultKeys,
+            let pairs = try MadeiraConfig.applyGame(applied, fexKeys: DeckFEXOptions.configurationKeys,
                                                      onFailure: { gameConfigReady = false }) {
                 guard !temporary else { return nil }
                 guard let url = GameProfile(windowsPath: windowsPath).url else { gameConfigReady = false; return nil }

@@ -51,6 +51,19 @@
     self.awake = YES;
 }
 @end
+@protocol DeckSessionBridge <NSObject>
++ (void)runtimeIssue:(int32_t)kind code:(int32_t)code;
+@end
+static int menuReports, lastResult;
+@interface MenuBridge : NSObject <DeckSessionBridge>
+@end
+@implementation MenuBridge
++ (void)runtimeIssue:(int32_t)kind code:(int32_t)code {
+    assert(kind == 12);
+    lastResult = code;
+    ++menuReports;
+}
+@end
 #include "PlayerMenu.inc"
 #include "LaunchIssue.inc"
 
@@ -74,7 +87,19 @@ static void check(NSString *reason, NSString *expected) {
 int main(void) {
     @autoreleasepool {
         NSApplication *app = [NSApplication new];
+        assert(!DeckApplicationMenuReady(MenuBridge.class, app, NO));
+        assert(menuReports == 1 && lastResult == 1);
+        assert(!DeckApplicationMenuReady(MenuBridge.class, app, YES));
+        assert(menuReports == 2 && lastResult == 1);
         @autoreleasepool { assert(playerMenu(app)); }
+        assert(!DeckApplicationMenuReady(MenuBridge.class, app, NO));
+        assert(menuReports == 3 && lastResult == 1);
+        assert(DeckApplicationMenuReady(MenuBridge.class, app, YES));
+        assert(menuReports == 4 && lastResult == 0);
+        assert(DeckApplicationMenuReady(Nil, app, YES));
+        assert(!DeckApplicationMenuReady(Nil, app, NO));
+        assert(DeckApplicationMenuReady((Class)NSObject.class, app, YES));
+        assert(menuReports == 4);
         assert(app.mainMenu.items.count == 3);
         assert([(PlayerAppDelegate *)app.delegate awake]);
         NSString *suffix = @"]: unrecognized selector sent to instance 0x1234";

@@ -10,6 +10,7 @@
 | 省略 FEX 参数 | 1023 原始源码与[默认目标清单](../Tools/Build/FEX/default.json) | 两个目标均用排程和反馈，WoW64 另加链接时优化 | 原版 |
 | `--no-fex-lto` | 1023 原始源码与[基础编译配置](../Tools/Build/FEX/build.json) | 两个目标只用排程和反馈 | 原版 |
 | `--fex-lto` | 1023 原始源码与[链接优化配置](../Tools/Build/FEX/lto.json) | 在默认配置上另给 ARM64EC 两个单元启用链接时优化 | 原版 |
+| `--fex-wide-lto` | 1023 原始源码与[扩展链接配置](../Tools/Build/FEX/wide.json) | 试验 ARM64EC 53 个、WoW64 57 个单元的链接时优化 | 原版 |
 | `--template-fex` | 原 iv 模板 | 隐藏这些设置 | 原版 |
 | `--fex-link-lifetime CHECKOUT` | 原始 1023 与[块链接页回收清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/f1e64bf5b7815bd1a5eb8ec9cd0da82039dbefa4/GLaDiOS/1023/research/block-links-lifetime/series.json) | 基础配置不加链接优化，另测最终回收，不提供指令开关 | 原版 |
 | `--standard-fex CHECKOUT` | [标准候选清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/series.json) | 默认关闭，可独立开启 | 保留原版文件名、版本与失效逻辑 |
@@ -17,10 +18,10 @@
 | `--source-fex CHECKOUT` | [第二轮实验清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023/series.json)或[第一轮](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/8a49c630d35a2340189f13acae5cb1fb4287aefe/GLaDiOS/1023/series.json) | 条件满足时默认开启，可独立关闭 | 使用独立进程键与 FXCC 版本 |
 | `--research-fex CHECKOUT --variant scalar` | 单独锁定的跨基本块标量候选 | 默认尝试标量，其余关闭 | 与标准候选相同 |
 | `--research-fex CHECKOUT --variant scalar-rip` | 单独锁定的标量与寻址候选 | 默认尝试标量，RIP 等其余项关闭 | 与标准候选相同 |
-| `--research-fex CHECKOUT --variant scalar-mask` | 本地标量比较研究输入 | 七项默认关闭 | 与标准候选相同 |
-| `--research-fex CHECKOUT --variant integer` | 本地整数研究输入 | 十项默认关闭 | 与标准候选相同 |
+| `--research-fex CHECKOUT --variant scalar-mask` | 本地标量比较研究输入 | 默认尝试标量，比较掩码等其余项关闭 | 与标准候选相同 |
+| `--research-fex CHECKOUT --variant integer` | 本地整数研究输入 | 默认尝试标量，四项整数改写等其余项关闭 | 与标准候选相同 |
 | `--research-fex CHECKOUT --variant vector` | 本地向量研究输入 | 默认尝试标量、MOVMSKPS 与 BLENDV 掩码，其余关闭 | 与标准候选相同 |
-| `--research-fex CHECKOUT --variant wow64-absolute` | 本地 32 位寻址研究输入 | 七项默认关闭 | 与标准候选相同 |
+| `--research-fex CHECKOUT --variant wow64-absolute` | 本地 32 位寻址研究输入 | 默认尝试标量，绝对寻址等其余项关闭 | 与标准候选相同 |
 
 [更换转译器源码的旧提案](https://github.com/GeekerwanLab/GLaDiOS/pull/95)保留为草稿。低电量真机复验中，标准候选在不同输入上出现相反的冷转译结果，暂不将该下游源码设为默认。个人下游的[标准候选归档](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/3)与应用原审查提交 `6290717` 使用相同的转译器输入，清单 SHA-256 为 `ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6`。历史测量只适用于原受测版本。将候选改为默认值前，须由维护者按[组织贡献规范第 4 节](https://github.com/GeekerwanLab/.github/blob/main/CONTRIBUTING.md#4-cross-repository-change-workflow)完成依赖评审和合入、带校验和的版本发布、主应用依赖锁和声明更新，再重新验收。本地标准候选仍需显式指定检出，与普通构建为指定游戏加载的独立输入分开。
 
@@ -40,13 +41,16 @@ python3 -B Tools/Build/device.py --build fexiv02 --template-fex
 
 ### 按目标选择链接时优化
 
-普通版和只关闭链接优化的 `--no-fex-lto` 版都保留[指定游戏的专用转译器](RDR2.md)。从 Steam Dock 启动《荒野大镖客 2》时，两者默认选用相同的专用模块。`--fex-lto`、回收试验与其他显式试验包不附带第二套 DLL。对照链接优化或回收成本时请用其他游戏。
+普通版和只关闭链接优化的 `--no-fex-lto` 版都保留[指定游戏的专用转译器](RDR2.md)。从 Steam Dock 启动《荒野大镖客 2》时，两者默认选用相同的专用模块。`--fex-lto`、`--fex-wide-lto`、回收试验与其他显式试验包不附带第二套 DLL。对照链接优化或回收成本时请用其他游戏。
 
 普通版在 WoW64 的 57 个核心单元启用完整 LTO，保留磁盘缓存、解释器回退和浮点状态三个单元的原生对象。ARM64EC 的两个 DLL 沿用基础配置的成品。给 `device.py` 加上 `--fex-lto` 可让 ARM64EC 的寄存器分配和 IR 属性查询也一起优化。对照时保持同一个提交、缓存和其余参数，另选构建号。
 
 ~~~sh
 python3 -B Tools/Build/device.py --build fexlto01 --fex-lto
+python3 -B Tools/Build/device.py --build fexwide01 --fex-wide-lto
 ~~~
+
+使用 `--fex-wide-lto` 可把 ARM64EC 的优化范围从两个单元扩大到 53 个，WoW64 仍使用相同的 57 个单元。与 `--fex-lto` 做同一游戏的对照，分别检查首次转译和重复进入同一段代码的耗时。扩展范围会影响打包开销，首次转译更快时也可能遇到重复查找变慢。移除该参数即可回到普通构建。
 
 两套目标的编译选项、位码来源与成品摘要分别检查。若链接优化校验失败，构建会停止。要单独撤销链接时优化，可用 `--no-fex-lto` 重新构建。这些选择只影响打包。见[适用范围与验证](../Tools/Build/FEX/README.md#链接时优化)。
 
@@ -141,7 +145,7 @@ python3 -B Tools/Build/device.py --build fexmask01 --research-fex "$RESEARCH_FEX
 python3 -B Tools/Build/device.py --build fexint01 --research-fex "$RESEARCH_FEX" --variant integer
 ~~~
 
-**只有 `scalar`、`scalar-rip` 和 `vector` 在清单摘要匹配时会默认尝试表中的选项。** Wine 依次读取全局配置和最终的单游戏配置后，应用才为仍缺失的键设置本次启动的请求。继承值、配置锁和显式的 `0`、空值或其他值都优先于自动请求。请求不会写入文件。会话结束、失败或重试时恢复进程初始值。应用识别到调试、单步或完整自修改检查时不追加请求。临时工具、安装脚本及可检测到的配置读写失败也不自动开启，既有显式设置仍按模块原规则判断。
+**表中六种研究构建在清单摘要匹配时默认尝试标量，只有 `vector` 另请求两个向量开关。** Wine 依次读取全局配置和最终的单游戏配置后，应用才为仍缺失的键设置本次启动的请求。继承值、配置锁和显式的 `0`、空值或其他值都优先于自动请求。请求不会写入文件。会话结束、失败或重试时恢复这些转译器选项的进程初始值。应用识别到调试、单步或完整自修改检查时不追加请求。临时工具、安装脚本及可检测到的配置读写失败也不自动开启，既有显式设置仍按模块原规则判断。
 
 「默认尝试」与「请求开启」说明本次配置意图。模块仍会检查 AFP、SVE、架构及缓存条件，启动日志中的 `scalar fold=`、`WoW64 bitfields=` 行里的 `scalar=`、`MOVMSKPS=` 与 `BLENDV masks=` 可核对模块许可。具体指令还需满足匹配条件。研究构建不进入标准版的手选调优，也不沿用此前的手选批准。
 
@@ -153,15 +157,19 @@ python3 -B Tools/Build/device.py --build fexint01 --research-fex "$RESEARCH_FEX"
 
 `vector` 同时请求已有的跨块标量优化与两个向量开关。硬件 AFP 开启时，模块会跳过标量优化，两个向量开关仍各自判断。只想保留向量请求时，在全局或单游戏配置中写入 `env.GLADIOS_FEX_SCALAR = 0` 并完整重启。`env.GLADIOS_FEX_MOVMSKPS` 用整数向量运算提取四个单精度数的符号位。`env.GLADIOS_FEX_BLEND_MASK` 在完整的向量比较结果符合选择宽度时省去掩码移位。旧的 SIMD 开关仍独立，默认关闭。
 
-`wow64-absolute` 只给 32 位程序增加 `env.GLADIOS_FEX_WOW64_ABSOLUTE_LOADS`，在同一基本块内为相邻读取复用基址，仍分别执行每次读取。部分游戏会变慢，首次转译也可能更久。
+`wow64-absolute` 的标量请求适用于两个模块，AFP 生效时会被拒绝。此构建只给 32 位程序增加 `env.GLADIOS_FEX_WOW64_ABSOLUTE_LOADS`，在同一基本块内为相邻读取复用基址，仍分别执行每次读取。部分游戏会变慢，首次转译也可能更久。
+
+**已有 SIMD 设置的游戏。** `wow64-absolute`、`scalar-mask` 和 `integer` 在本次启动读取到 `env.GLADIOS_FEX_SIMD = 1` 时保留用户的选择，不再自动请求标量。部分 CPU 绘图场景同时开启两者会变慢。要同时使用，请明确写入 `env.GLADIOS_FEX_SCALAR = 1`。当最终生效的 SIMD 设置为关闭时，仍默认尝试标量。已有标量值、空值和配置锁仍然优先，改动后请完整退出并重启。
+
+自动调优在交接前和成功计分前复核研究包支持的全局及单游戏设置，包括大小写不同的环境变量名。相关值在交接前变化时撤回本次性能试验。若本局未确认 Wine 导出的设置、实际请求与预期不符，或计分时发现设置有变，则跳过本次成功成绩。玩家明确否决和运行失败仍按原规则回退。配置接近 64 KiB 时应先精简内容。交接后追加的环境值可由 Wine 读取，原生读取器只看前 65,535 字节。
 
 `vector` 与 `wow64-absolute` 都不含 RIP 相对加载开关。调试、逐条自修改检查、持久缓存、代码映射或重定位路径会跳过新增优化。启动日志反映模块请求状态，实际应用范围还受每次编译的限制。手动调优仍只接受标准候选的六项。下方的标量与寻址历史结果不适用于其他候选。
 
 ### 标量比较和整数指令
 
-`scalar-mask` 和 `integer` 都保留六项基本设置，其中三项适用于 32 位程序。两种构建的所有选项均默认关闭，已有的全局、单游戏和继承值仍然生效。新增的五项分别出现在对应构建中，均支持 ARM64EC 与 WoW64。修改后完整退出并重新打开应用。模块日志只能确认启动条件，实际改写还取决于目标指令。
+`scalar-mask` 和 `integer` 都保留六项基本设置，其中三项适用于 32 位程序。两种构建只默认请求标量。已有的全局、单游戏和继承值仍然生效。新增的五项分别出现在对应构建中，均支持 ARM64EC 与 WoW64。修改后完整退出并重新打开应用。模块日志只能确认启动条件，实际改写还取决于目标指令。
 
-- `scalar-mask` 要求 AFP 关闭且标量运算已经生效。只打开掩码不会开启标量运算。对照时保持 `env.GLADIOS_FEX_SCALAR = 1`，只切换 `env.GLADIOS_FEX_SCALAR_MASK` 的 0 与 1。查看模块日志中的 `scalar compare masks=`。
+- `scalar-mask` 要求 AFP 关闭且标量运算已经生效。掩码开关本身不会强制开启标量。如果之前已手动打开掩码，新增的标量请求可能让它首次生效。要撤销这项联动，显式关闭标量或单独关闭掩码。对照时保持 `env.GLADIOS_FEX_SCALAR = 1`，只切换 `env.GLADIOS_FEX_SCALAR_MASK` 的 0 与 1。查看模块日志中的 `scalar compare masks=`。
 - `integer` 提供窄整数比较、零扩展后右移、移位与算术运算合并、整数乘加四项。可分别开启，日志中的 `narrow cmp=`、`movzx shr=`、`shift ALU=` 和 `product ALU=` 按此顺序列出。
 
 **整数候选保留原有的异常恢复差异。** [归档的主机对照](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/7727fc5a32772081a978938f5aa45ae1300b8d26/GLaDiOS/1023/research/integer/README.md#正确性边界)中，普通整数读取触发异常后，部分已定义的算术标志与手工计算不符。原 `scalar`、整数候选四项全关、相关选项单开以及四项全开各有 64/240 次出现差异，输入相同。关闭四项无法消除这一差异。
@@ -210,7 +218,7 @@ python3 -B Tests/Runtime/Translation/check.py --research-fex "$RESEARCH_FEX" --v
 
 构建器检查补丁的目标文件、模板 DLL 摘要、架构、Wine 内置标志、混合架构元数据和导入导出。两个目标都通过后才写入临时应用目录。封包阶段核对三份模块的 SHA-256。安装模板、引擎缓存、`engine.lock.json`、签名身份与依赖版本保持原样。
 
-在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 对普通构建为 `optimized-wow64-lto`，对 `--no-fex-lto` 为 `optimized`，对 `--fex-lto` 为 `optimized-lto`。其余构建使用 `block-links-lifetime`、`standard`、`standard-apple-m1`、`experimental` 或 `research-*`。`GLaDiOSFEXSeries` 记录对应清单的 SHA-256。普通构建使用 `default.json`，其中固定了每个目标的编译清单摘要。两种标准候选的清单摘要相同。`--template-fex` 不写这两个字段。
+在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 对普通构建为 `optimized-wow64-lto`，对 `--no-fex-lto` 为 `optimized`，对 `--fex-lto` 为 `optimized-lto`，对 `--fex-wide-lto` 为 `optimized-wide-lto`。其余构建使用 `block-links-lifetime`、`standard`、`standard-apple-m1`、`experimental` 或 `research-*`。`GLaDiOSFEXSeries` 记录对应清单的 SHA-256。普通构建使用 `default.json`，其中固定了每个目标的编译清单摘要。两种标准候选的清单摘要相同。`--template-fex` 不写这两个字段。
 
 ## 运行时开关
 

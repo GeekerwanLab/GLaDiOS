@@ -715,7 +715,7 @@ def integrate(replace, read):
             '            DeckMacPlayer.jitCanceled()\n            DeckJITNetwork.shared.finish(reason:"launch.canceled")')
     entry = "    private func launchLibraryEntry(_ entry: LibraryEntry) {"
     replace("ContentView", entry, '''    private func startMac(_ install: DeckMacPlayer.Install) {
-        guard launchAfterJIT == nil, !DeckJITNetwork.shared.busy, !DeckPartnerInstaller.shared.busy else { return }
+        guard launchAfterJIT == nil, !DeckPartnerInstaller.shared.busy else { return }
         guard !Self.wineSequenceStarted, LibraryModel.sessionsThisRun == 0 else {
             library.restartNotice = LibraryModel.restartMessage
             return

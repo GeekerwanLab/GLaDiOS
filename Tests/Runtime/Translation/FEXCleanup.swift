@@ -14,12 +14,47 @@ public func testGameOverrides(_ load: @convention(c) () -> Void) {
     let other = "GLADIOS_OTHER_FIXTURE"
     precondition(DeckLanguage.current.rawValue == CommandLine.arguments.last)
     let chinese = DeckLanguage.isChinese
-    let keys = DeckFEXOptions.defaultKeys
+    let keys = DeckFEXOptions.configurationKeys
+    let profile = Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String
+    let separate = ["research-wow64-absolute", "research-scalar-mask", "research-integer"].contains(profile ?? "")
+    let counts = ["research-scalar": 6, "research-scalar-rip": 7, "research-vector": 8,
+                  "research-wow64-absolute": 7, "research-scalar-mask": 7, "research-integer": 10]
+    precondition(DeckFEXOptions.tuningKeys.count == counts[profile ?? "", default: 0])
+    precondition(keys.isSubset(of: DeckFEXOptions.tuningKeys))
+    if separate {
+        precondition(DeckFEXOptions.defaultKeys == ["env.GLADIOS_FEX_SCALAR"])
+        var expected: Set<String> = ["env.GLADIOS_FEX_SCALAR", "env.GLADIOS_FEX_SIMD"]
+        if profile == "research-scalar-mask" { expected.insert("env.GLADIOS_FEX_SCALAR_MASK") }
+        precondition(keys == expected)
+    } else {
+        precondition(keys == DeckFEXOptions.defaultKeys)
+    }
     let global = MadeiraConfig.url!
     let workingDirectory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
     precondition(global.deletingLastPathComponent().resolvingSymlinksInPath().path ==
                  workingDirectory.resolvingSymlinksInPath().path)
-    for key in keys {
+    if !DeckFEXOptions.tuningKeys.isEmpty {
+        let profileText = "# previous\renv.gladios_fex_simd = 1\n"
+        let globalText = "env.GLADIOS_FEX_SCALAR = 0\n"
+        let cfg = workingDirectory.appendingPathComponent("read-test.cfg")
+        try! Data(globalText.utf8).write(to: global)
+        try! Data(profileText.utf8).write(to: cfg)
+        setenv("MADEIRA_CFG_GAME", cfg.path, 1)
+        let id = UUID()
+        DeckFEXOptions.trialReader.start(id) { env in
+            env["GLADIOS_FEX_SCALAR"] == "0" && env["gladios_fex_simd"] == "1"
+        }
+        load()
+        load()
+        precondition(!DeckFEXOptions.trialReader.finish(UUID()))
+        precondition(DeckFEXOptions.trialReader.finish(id))
+        precondition(!DeckFEXOptions.trialReader.finish(id))
+        try! FileManager.default.removeItem(at: cfg)
+        try! FileManager.default.removeItem(at: global)
+        unsetenv("MADEIRA_CFG_GAME")
+        DeckFEXOptions.restoreEnvironment()
+    }
+    for key in DeckFEXOptions.defaultKeys {
         let name = String(key.dropFirst(4))
         let alias = name.lowercased()
         let entry = BCDConfigEntry(key: key, title: "", kind: .toggle, defaultValue: "1", category: "", note: "", choices: [])
@@ -56,7 +91,7 @@ public func testGameOverrides(_ load: @convention(c) () -> Void) {
             load()
             precondition(getenv(name).map { String(cString: $0) } == expected, "\(key), \(String(reflecting: entry)), \(String(reflecting: own))")
             precondition(getenv(other).map { String(cString: $0) } == unrelated)
-            for sibling in keys where sibling != key {
+            for sibling in DeckFEXOptions.defaultKeys where sibling != key {
                 precondition(String(cString: getenv(String(sibling.dropFirst(4)))) == "1")
             }
             unsetenv(other)
@@ -65,8 +100,82 @@ public func testGameOverrides(_ load: @convention(c) () -> Void) {
             precondition(getenv(alias) == nil)
         }
         check(nil, nil, "1")
+        // Exercise the real file-selection gates, including a profile or
+        // tuning overlay that the LF-only parser would otherwise skip.
+        func checkSIMD(_ entry: String?, _ saved: String?, globalValue: String, simd: String, scalar: String?,
+                       desktop: Bool = false, tuning: String? = nil) {
+            let bytes = Data("env.GLADIOS_FEX_SIMD = \(globalValue)\n".utf8)
+            try! bytes.write(to: global)
+            try! exportGame(entry, saved, desktop: desktop, tuning: tuning)
+            load()
+            precondition(getenv("GLADIOS_FEX_SIMD").map { String(cString: $0) } == simd, "Wrong SIMD override")
+            precondition(getenv("GLADIOS_FEX_SCALAR").map { String(cString: $0) } == scalar, "Wrong scalar request")
+            precondition((try! Data(contentsOf: global)) == bytes)
+            try! FileManager.default.removeItem(at: global)
+            unsetenv("MADEIRA_CFG_GAME")
+            DeckFEXOptions.restoreEnvironment()
+            precondition(getenv("GLADIOS_FEX_SIMD") == nil && getenv("GLADIOS_FEX_SCALAR") == nil)
+        }
+        if separate {
+            // Already measured to fit. A late repair must not move any of
+            // the original native settings past the reader's byte limit.
+            let start = "env.GLADIOS_FEX_SIMD = 1\n#"
+            let end = "\nsched-hints = 0\nrt-compress-ext = 0\n"
+            let old = start + String(repeating: "x", count: 65535 - start.utf8.count - end.utf8.count) + end
+            for launch in [nil, "", "# note"] {
+                try! exportGame(launch, "env.GLADIOS_FEX_SIMD = 0\n", tuning: old)
+                let selected = URL(fileURLWithPath: String(cString: getenv("MADEIRA_CFG_GAME")))
+                let written = try! Data(contentsOf: selected)
+                precondition(written.starts(with: old.utf8))
+                load()
+                precondition(getenv("GLADIOS_FEX_SIMD").map { String(cString: $0) } == "0")
+                unsetenv("MADEIRA_CFG_GAME")
+                DeckFEXOptions.restoreEnvironment()
+            }
+        }
         for separator in ["\n", "\r\n", "\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}"] {
             let head = "# note" + separator
+            if profile == "research-scalar-mask" {
+                // Requesting scalar can make a previously dormant mask take effect.
+                // A game override must still take priority over the global value.
+                let mask = "env.GLADIOS_FEX_SCALAR_MASK"
+                let enabled = mask + " = 1\n"
+                try! Data(enabled.utf8).write(to: global)
+                for value in ["0", "", "1"] {
+                    let saved = head + mask + " = " + value + "\n"
+                    for overlay in [nil, enabled] {
+                        try! exportGame(nil, saved, tuning: overlay)
+                        load()
+                        precondition(getenv("GLADIOS_FEX_SCALAR_MASK").map { String(cString: $0) } == value,
+                                     "Wrong scalar-mask override")
+                        precondition(getenv("GLADIOS_FEX_SCALAR").map { String(cString: $0) } == "1")
+                        unsetenv("MADEIRA_CFG_GAME")
+                        DeckFEXOptions.restoreEnvironment()
+                        precondition(getenv("GLADIOS_FEX_SCALAR_MASK") == nil && getenv("GLADIOS_FEX_SCALAR") == nil)
+                    }
+                }
+                try! FileManager.default.removeItem(at: global)
+            }
+            if separate {
+                let on = head + "env.GLADIOS_FEX_SIMD = 1\n"
+                let off = head + "env.GLADIOS_FEX_SIMD = 0\n"
+                let both = head + "env.GLADIOS_FEX_SIMD = 0" + separator + "env.GLADIOS_FEX_SCALAR = 1\n"
+                checkSIMD(nil, both, globalValue: "1", simd: "0", scalar: "1")
+                checkSIMD(nil, on, globalValue: "0", simd: "1", scalar: nil)
+                checkSIMD(nil, off, globalValue: "1", simd: "0", scalar: "1", desktop: true)
+                checkSIMD(on, nil, globalValue: "0", simd: "1", scalar: nil)
+                checkSIMD(off, on, globalValue: "0", simd: "1", scalar: nil, tuning: off)
+                checkSIMD(on, both, globalValue: "1", simd: "0", scalar: "1", tuning: on)
+                checkSIMD(nil, on, globalValue: "0", simd: "1", scalar: nil, desktop: true)
+                checkSIMD(nil, on + key + " = 1\n", globalValue: "0", simd: "1", scalar: "1")
+                try! Data(on.utf8).write(to: global)
+                let option = "env.GLADIOS_FEX_SIMD"
+                precondition(MadeiraConfig.all(fexKeys: keys)[option] == "1")
+                precondition(MadeiraConfig.set(option, nil, fexKeys: keys))
+                precondition(MadeiraConfig.all(fexKeys: keys)[option] == nil)
+                try! FileManager.default.removeItem(at: global)
+                check(nil, nil, "1")
+            }
             let off = head + key + " = 0\n"
             let on = key + " = 1\n"
             let extra = "env." + other + " = keep\n"

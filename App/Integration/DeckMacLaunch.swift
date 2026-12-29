@@ -27,6 +27,32 @@ import UIKit
     private var previousIdle: Bool?
     private var stage: BCDStartStep = .starting
     private var loadingSince: TimeInterval?
+    private weak var quitAlert: UIAlertController?
+    private var quitPending = false
+    private var quitSent = false
+    private var waitingLong: Bool {
+        guard stage == .loading, let loadingSince else { return false }
+        return ProcessInfo.processInfo.systemUptime - loadingSince >= 30
+    }
+
+    private var canRequestQuit: Bool {
+        #if !IDECK_PREVIEW || DECK_MAC_PREVIEW
+        guard waitingLong, !ended, !presented, !canceled, active, !quitPending, !quitSent,
+              warning == nil, cover.isKeyWindow, let host = cover.rootViewController,
+              host.presentedViewController == nil,
+              let owner = NSClassFromString("DeckWaitingGame") as? DeckWaitingApplication.Type else { return false }
+        return owner.canAskToQuit()
+        #else
+        return false
+        #endif
+    }
+
+    #if DECK_MAC_PREVIEW
+    func previewLongWait() {
+        loadingSince = ProcessInfo.processInfo.systemUptime - 31
+        refresh()
+    }
+    #endif
     private var detail = ""
     private var failure: String?
     private var cancel: (() -> Void)?
@@ -128,6 +154,10 @@ import UIKit
                 dismissFailure()
                 return
             }
+            if canRequestQuit {
+                confirmWaitingQuit()
+                return
+            }
             guard let cancel else { return }
             self.cancel = nil
             canceled = true
@@ -137,13 +167,71 @@ import UIKit
         }
     }
 
+    private func confirmWaitingQuit() {
+        guard canRequestQuit, let host = cover.rootViewController, quitAlert == nil else { return }
+        let alert = UIAlertController(
+            title: deckText("请求退出这款游戏？", "Ask this game to quit?"),
+            message: deckText("游戏尚未显示窗口。它可以拒绝退出。退出后可能需要重新打开 GLaDiOS。",
+                              "The game hasn’t opened a window yet. It can decline the request. You may need to reopen GLaDiOS."),
+            preferredStyle: .alert)
+        quitAlert = alert
+        alert.addAction(UIAlertAction(title: deckText("继续等待", "Keep Waiting"), style: .cancel) { [weak self] _ in
+            self?.quitAlert = nil
+        })
+        alert.addAction(UIAlertAction(title: deckText("请求退出", "Request Quit"), style: .destructive) { [weak self] _ in
+            self?.submitWaitingQuit()
+        })
+        host.present(alert, animated: true)
+    }
+
+    private func submitWaitingQuit() {
+        guard !quitPending, !quitSent, let alert = quitAlert else { return }
+        quitPending = true
+        Task { @MainActor [weak self, weak alert] in
+            for _ in 0..<30 {
+                guard alert?.presentingViewController != nil else { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let self, self.quitPending else { return }
+            self.quitAlert = nil
+            guard alert?.presentingViewController == nil else {
+                self.quitPending = false
+                return
+            }
+            // Termination can run a nested event loop until the game answers
+            // on the main queue. Leave the current main-queue job first.
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                MainActor.assumeIsolated { self?.deliverWaitingQuit() }
+            }
+        }
+    }
+
+    private func deliverWaitingQuit() {
+        guard quitPending else { return }
+        quitPending = false
+        guard canRequestQuit else { return }
+        #if !IDECK_PREVIEW || DECK_MAC_PREVIEW
+        guard let owner = NSClassFromString("DeckWaitingGame") as? DeckWaitingApplication.Type else { return }
+        quitSent = true
+        owner.askToQuit()
+        #endif
+        refresh()
+    }
+
+    private func dismissQuitAlert() {
+        quitPending = false
+        quitAlert?.dismiss(animated: false)
+        quitAlert = nil
+    }
+
     private func refresh(progress: Double? = nil) {
         guard !ended, !presented, warning == nil else { return }
         var info = feed.info
         info.seconds = Int(max(0, ProcessInfo.processInfo.systemUptime - started))
         info.preparationButton = dismissFailure != nil
             ? deckText("返回游戏库", "Back to Library")
-            : (cancel != nil ? deckText("取消启动", "Cancel Launch") : nil)
+            : (cancel != nil ? deckText("取消启动", "Cancel Launch") :
+                (canRequestQuit ? deckText("请求退出游戏", "Request Quit") : nil))
         info.stepProgress = progress ?? (info.step == stage ? info.stepProgress : nil)
         info.step = stage
         var note = detail
@@ -171,7 +259,7 @@ import UIKit
         }
         info.notes = note.isEmpty ? [] : [.init(id: "mac", text: note)]
         if stage == .stopped { info.failure = failure }
-        if stage == .loading, let loadingSince, ProcessInfo.processInfo.systemUptime - loadingSince >= 30 {
+        if waitingLong {
             info.notes = [.init(id: "mac", text: deckText("仍在等待游戏窗口。首次启动可能较慢，可查看实时日志。",
                 "Still waiting for the game window. The first launch can take longer. Check the live log for details."))]
         }
@@ -190,6 +278,7 @@ import UIKit
     /// Called only after preflight or the native entry has returned. A
     /// live guest blocked in initialization still owns its stack.
     func showFailure(_ text: String, dismiss: @escaping () -> Void) -> Bool {
+        dismissQuitAlert()
         guard active, !presented, cover.isKeyWindow, cover.rootViewController?.presentedViewController == nil else {
             return false
         }
@@ -226,6 +315,7 @@ import UIKit
     func windowPresented() {
         guard !ended, !presented else { return }
         presented = true
+        dismissQuitAlert()
         timer?.invalidate()
         timer = nil
         // Drop the artwork, live log and SwiftUI work behind a memory-hungry
@@ -241,6 +331,7 @@ import UIKit
     // Paint the failure immediately without waiting for another SwiftUI pass.
     func stopped(_ message: String) {
         guard !presented, !ended, let host = cover.rootViewController else { return }
+        dismissQuitAlert()
         timer?.invalidate()
         let label = warning ?? UILabel()
         if label.superview == nil {
@@ -273,6 +364,7 @@ import UIKit
     func finish() {
         guard !ended else { return }
         ended = true
+        dismissQuitAlert()
         timer?.invalidate()
         timer = nil
         cancel = nil

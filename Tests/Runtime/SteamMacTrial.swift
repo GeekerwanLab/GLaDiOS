@@ -5,6 +5,7 @@ import Darwin
 
 extension SteamMacCheck {
     @MainActor static func testSourceRecovery() async throws {
+        await MacLaunchFailure.test()
         try await testClientEvents()
         typealias F = DeckMacTrial.Failure
         let cases: [(Error,F)] = [
@@ -287,6 +288,56 @@ extension SteamMacCheck {
         print("Steam Mac: standalone CPU, verified program, ambiguity and path confinement passed")
     }
 
+    private static func testApplicationMenu(_ startup: DeckMacTrial.Startup) {
+        let observation = DeckMacLaunchObservation.shared
+        var menu = DeckMacTrial.Startup.Monitor()
+        precondition(observation.issueOnReturn(6, monitor: menu) == nil)
+        startup.begin(52, build: 199, issue: .steamInit)
+        observation.start(startup, id: 52, build: 199)
+        precondition(observation.issueOnReturn(6, monitor: menu) == nil)
+        precondition(menu.failure(kind: 12, code: 2) == nil && !menu.menuFailed)
+        DeckMacLaunchObservation.observe(1, result: 1)
+        precondition(observation.issueOnReturn(6, monitor: menu) == .steamInit)
+        DeckMacLaunchObservation.observe(1, result: 0)
+        precondition(observation.issueOnReturn(6, monitor: menu) == nil)
+        DeckMacLaunchObservation.observe(5, result: 0)
+        precondition(observation.issueOnReturn(6, monitor: menu) == .steamClient)
+        DeckMacLaunchObservation.observe(5, result: 1)
+        precondition(menu.failure(kind: 12, code: 1) == nil && menu.menuFailed)
+        for status: Int32 in [0, 1, 5, 7, 8, 9, 11, 12] {
+            precondition(observation.issueOnReturn(status, monitor: menu) == nil)
+        }
+        precondition(observation.issueOnReturn(6, monitor: menu) == .applicationMenu)
+        precondition(menu.failure(kind: 12, code: 0) == nil && !menu.menuFailed)
+        precondition(observation.issueOnReturn(6, monitor: menu) == nil)
+        precondition(menu.failure(kind: 12, code: 1) == nil)
+        var monitor = DeckMacTrial.Startup.Monitor()
+        precondition(monitor.failure(kind: 9, code: -1) == .managedEntry)
+        precondition(monitor.failure(kind: 12, code: 1) == nil)
+        precondition(observation.issueOnReturn(6, monitor: monitor) == .managedEntry)
+        for hint: DeckMacTrial.Startup.Issue in [.managedEntry, .steamInit, .steamClient] {
+            precondition(!hint.returnNote.isEmpty && hint.returnNote != hint.note)
+            precondition(!hint.returnNote.contains(deckText("上次", "last time")))
+        }
+        observation.opened()
+        precondition(observation.issueOnReturn(6, monitor: menu) == nil)
+        observation.stop()
+        precondition(observation.issueOnReturn(6, monitor: menu) == nil)
+        startup.begin(52, build: 200)
+        observation.start(startup, id: 52, build: 200)
+        guard let failure = observation.issueOnReturn(6, monitor: menu) else { preconditionFailure() }
+        observation.record(failure)
+        DeckMacLaunchObservation.observe(1, result: 1)
+        DeckMacLaunchObservation.observe(1, result: 0)
+        precondition(failure.returnNote == failure.note)
+        observation.stop()
+        precondition(startup.lastIssue(52, build: 200) == .applicationMenu)
+        precondition(startup.lastIssue(52, build: 199) == nil)
+        precondition(failure.note.contains(deckText("启动界面", "startup interface")) && !failure.note.contains("Steam"))
+        startup.finish(52)
+        print("Steam Mac: launch interface failure, recovery, service evidence and scoped returns passed")
+    }
+
     /// The iOS container may be /var/... to Foundation but /private/var/...
     /// to GuestLink. Use the same physical names as its realpath() calls.
     static func testTrial(in directory: URL) throws {
@@ -303,6 +354,7 @@ extension SteamMacCheck {
         precondition(monitor.failure(kind: 9, code: -1) == .managedEntry && monitor.persistent == .managedEntry)
 
         let startup = DeckMacTrial.Startup(directory: directory)
+        testApplicationMenu(startup)
         startup.begin(55, build: 123)
         precondition(startup.lastIssue(55, build: 123) == .interrupted)
         precondition(startup.lastIssue(55, build: 124) == nil)
@@ -407,6 +459,23 @@ extension SteamMacCheck {
         launch.opened(at: 10)
         precondition(!launch.claimRecent(blocked: false, at: 10))
         precondition(launch.claimRecent(blocked: false, at: 10 + DeckMacLaunchObservation.recentDelay))
+        launch.stop()
+        launch.start(startup, id: 870780, build: 21225456)
+        DeckMacLaunchObservation.observe(4, result: 1)
+        launch.opened(at: 10)
+        precondition(!launch.claimRecent(blocked: false, at: 25))
+        precondition(!launch.claimRecent(blocked: false, at: 180))
+        DeckMacLaunchObservation.observe(4, result: 1)
+        precondition(launch.claimRecent(blocked: false, at: 181))
+        precondition(!launch.claimRecent(blocked: false, at: 182))
+        launch.stop()
+        launch.start(startup, id: 870781, build: 21225456)
+        launch.opened(at: 10)
+        precondition(launch.claimRecent(blocked: false, at: 25))
+        launch.stop()
+        launch.start(startup, id: 870780, build: 21225457)
+        launch.opened(at: 10)
+        precondition(launch.claimRecent(blocked: false, at: 25))
         launch.stop()
         launch.start(startup, id: 59, build: 228)
         launch.opened()

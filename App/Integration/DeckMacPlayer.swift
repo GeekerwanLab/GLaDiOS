@@ -39,6 +39,9 @@ import os
     // resolving its current installation. The window belongs to that action,
     // and is offered only inside its synchronous start callback.
     private static var handoff: DeckMacLaunch?
+    // Keep controller commands out of the library while the details sheet
+    // dismisses. The sheet transition owns this cover until handOver.
+    private static weak var dismissalCover: DeckMacLaunch?
 
     static func coverForDismissal(_ game: BCDGame) -> DeckMacLaunch? {
         guard case .steam(let id)? = BCDLiveID.parse(game.id),
@@ -48,7 +51,9 @@ import os
               let scene = UIApplication.shared.bcdAppScenes.first(where: {
                   $0.activationState == .foregroundActive && $0.keyWindow?.rootViewController?.presentedViewController != nil
               }) else { return nil }
-        return DeckMacLaunch(game: game, scene: scene, connecting: !installed.deckMacReady, passive: true)
+        let cover = DeckMacLaunch(game: game, scene: scene, connecting: !installed.deckMacReady, passive: true)
+        dismissalCover = cover
+        return cover
     }
 
     static func handOver(_ cover: DeckMacLaunch?, start: () -> Void) {
@@ -56,6 +61,7 @@ import os
         handoff = cover
         defer {
             handoff = nil
+            if dismissalCover === cover { dismissalCover = nil }
             if pending !== cover { cover.finish() }
         }
         start()
@@ -85,8 +91,11 @@ import os
     }
 
     static func routeCommand(_ name: String) -> Bool {
-        pending?.command(name)
-        return busy
+        // Closing a failure screen clears pending synchronously. The same
+        // button must not also activate the newly exposed library selection.
+        guard let pending else { return running || dismissalCover?.active == true }
+        pending.command(name)
+        return true
     }
 
     private static func failed(_ message: String, on cover: DeckMacLaunch) {
@@ -105,6 +114,10 @@ import os
         let library = LibraryModel.shared
         guard !busy, free, library.startingJIT == nil else {
             if !busy && library.startingJIT == nil { library.restartNotice = LibraryModel.restartMessage }
+            return
+        }
+        guard !DeckJITNetwork.shared.busy else {
+            library.error = DeckVPNError.busy.localizedDescription
             return
         }
         guard DeckMacEngine.available else {
@@ -139,12 +152,17 @@ import os
                 guard pending === state else { return }
                 guard libraryEntryPending(install) else { jitCanceled(); return }
                 library.startingJIT = nil
-                if error is CancellationError || state.canceled { jitCanceled(); return }
+                // Steam may cancel an individual lookup or invalidate an on-demand
+                // plan. Only the user canceling this launch should dismiss it silently.
+                if state.canceled { jitCanceled(); return }
                 if let reason = error as? DeckMacTrial.Failure {
                     LogStore.shared.log("[mac] preparation failed app=\(install.match.appID) reason=\(reason.rawValue)")
                 }
                 let message: String
-                if error is DeckMacTrial.Failure || error is DeckMacEngine.Failure || error is SteamFileError {
+                if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    message = deckText("启动准备已中断。请检查网络连接、Steam 登录状态和下载进度后重试。",
+                                       "Launch preparation was interrupted. Check your connection, Steam sign-in and downloads, then try again.")
+                } else if error is DeckMacTrial.Failure || error is DeckMacEngine.Failure || error is SteamFileError {
                     message = error.localizedDescription
                 } else if (error as? POSIXError)?.code == .ENOSPC {
                     message = deckText("可用空间不足。按需下载要为系统预留 4 GiB。请释放空间后重试。", "Not enough space. On-demand downloads require 4 GiB of free space for the system. Free up space and try again.")
@@ -158,6 +176,13 @@ import os
             }
             guard pending === state else { return }
             guard libraryEntryPending(install) else { jitCanceled(); return }
+            // The connection may have changed while Steam verified the files.
+            // Do not leave this launch marked as waiting if JIT cannot take it.
+            guard !DeckJITNetwork.shared.busy else {
+                library.startingJIT = nil
+                failed(DeckVPNError.busy.localizedDescription, on: state)
+                return
+            }
             state.advance(.preparing, deckText("请保持应用在前台，系统可能会打开连接工具。", "Keep GLaDiOS in the foreground. The system may open the connection tool."))
             ready(session)
         }
@@ -348,7 +373,7 @@ import os
                         LogStore.shared.log("[mac] missing system interface \(name)")
                         failed(DeckMacLaunch.missingInterface(name), on: progress)
                     } else {
-                        failed(DeckLanguage.sentences(failure(status),
+                        failed(DeckLanguage.sentences(engine.returnIssue?.returnNote ?? failure(status),
                             deckText("请完全退出 GLaDiOS 后再启动其他游戏。",
                                      "Close GLaDiOS in the app switcher before starting another game.")), on: progress)
                     }
@@ -366,7 +391,7 @@ import os
         case 3: deckText("游戏目录不可用。请检查安装文件和外置存储的连接。", "Game folder unavailable. Check the installation and external drive connection.")
         case 4: deckText("内置 Mac 运行环境没有完整载入。", "The built-in Mac runtime didn’t finish loading.")
         case 5: deckText("无法加载 Mac 程序或其依赖库。这个版本可能需要额外适配。", "Can’t load the Mac executable or a required library. This version may need additional support.")
-        case 6: deckText("Mac 游戏报告启动失败。部分游戏需要桌面 Steam 服务。", "The Mac game failed to start. Some games require Steam desktop services.")
+        case 6: deckText("Mac 游戏在启动时返回了错误。", "The Mac game returned an error during startup.")
         case 7: deckText("启动前文件已变化。请校验 Mac 版安装。", "Files changed before launch. Verify the Mac installation.")
         case 8, 9: deckText("游戏需要的 macOS 接口或动态库暂不兼容。无需重新下载游戏。", "A required macOS interface or library isn’t supported yet. There’s no need to download the game again.")
         case 11: deckText("Mac 游戏在启动时调用了不兼容的系统接口。无需重新下载游戏。", "The Mac game called an unsupported system interface at startup. There’s no need to download it again.")
@@ -407,9 +432,9 @@ private extension DeckMacLaunch {
         case .coreCodeSpace: reason = deckText("系统拒绝了额外的 JIT 内存请求，游戏的 .NET 运行时初始化失败。", "The system denied a request for more JIT memory, so the game’s .NET runtime couldn’t start.")
         case .coreCLR: reason = deckText("游戏的 .NET 运行时初始化失败。", "The game’s .NET runtime couldn’t start.")
         case .steamClient, .steamInit, .desktopGL: return
-        case .managedEntry: reason = deckText("无法载入游戏的 .NET 入口。", "Couldn’t load the game’s .NET entry point.")
+        case .managedEntry: reason = issue.returnNote
         case .interface: reason = deckText("游戏需要的 macOS 接口或动态库暂不兼容。", "A required macOS interface or library isn’t supported yet.")
-        case .interrupted, .unity, .monoLoading: return
+        case .interrupted, .unity, .monoLoading, .applicationMenu: return
         }
         stopped(DeckLanguage.sentences(reason,
             deckText("如果启动停在这里，请从应用切换器关闭 GLaDiOS，再打开游戏详情查看说明。",

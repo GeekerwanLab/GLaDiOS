@@ -88,6 +88,18 @@ static void *hook(const char *name) {
         void *binding = DeckHadesImport(name);
         if (binding) return binding;
     }""")
+    # Keep the original syscall first. A differently cased name is a
+    # compatibility fallback for reads, never a second write target.
+    for lookup in ("case_variant(path,found,sizeof found)", "case_variant_at(directory,path,found,sizeof found)"):
+        change(guest, "    if (fd<0 && !(flags&O_CREAT) && " + lookup,
+               """    const int readOptions = O_CLOEXEC | O_DIRECTORY | O_NOCTTY | O_NOFOLLOW | O_NOFOLLOW_ANY | O_NONBLOCK;
+    if (fd<0 && (flags & ~readOptions) == O_RDONLY && """ + lookup)
+    change(guest, """    bool creates=mode && (strchr(mode,'w') || strchr(mode,'a'));
+    if (!file && !creates && case_variant(""",
+           """    if (!file && (!strcmp(mode,"r") || !strcmp(mode,"rb") || !strcmp(mode,"re") ||
+                  !strcmp(mode,"rbe") || !strcmp(mode,"reb")) && case_variant(""")
+    change(guest, "    if (result && case_variant(path,found,sizeof found) && !(result=access(found,mode)))",
+           "    if (result && (mode==F_OK || mode==R_OK) && case_variant(path,found,sizeof found) && !(result=access(found,mode)))")
     # Missing optional private libraries must not be mapped to the system
     # by their last component. Libraries present in the graph still use
     # the normal loader and the verified-file checks above.
@@ -104,6 +116,18 @@ static void *hook(const char *name) {
         [native_profile_identifier isEqualToString:@"steam-macos"]) {
         *value = 0;
         return weak;
+    }""")
+    # libobjc can export this legacy data symbol at absolute zero. Only
+    # accept a null result if the named library's own lookup succeeded.
+    lookup = '    if (!pointer && host && !absent) pointer=dlsym(host,name);'
+    change(guest, lookup, """    if (!pointer && host && !absent) {
+        const char *library = binder->image->dylibs[ordinal-1];
+        bool vtable = !weak && !lazy && !strcmp(symbol, "__objc_empty_vtable") &&
+            library && !strcmp(library, "/usr/lib/libobjc.A.dylib") &&
+            [native_profile_identifier isEqualToString:@"steam-macos"];
+        if (vtable) (void)dlerror();
+        pointer=dlsym(host,name);
+        if (vtable && !pointer && !dlerror()) { *value=0; return true; }
     }""")
     # Avoid sending an allocation made by a guest engine's weak override
     # to the host libc++ allocator. Only affect a generic launch and keep

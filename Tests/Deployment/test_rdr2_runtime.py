@@ -206,6 +206,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_default_is_paired_explicit_selections_are_preserved(self):
         for flags, paired in (([], True), (['--no-fex-lto'], True), (['--fex-lto'], False),
+                              (['--fex-wide-lto'], False),
                               (['--template-fex'], False), (['--source-fex', 'sample'], False),
                               (['--standard-fex', 'sample'], False), (['--fex-link-lifetime', 'sample'], False)):
             with self.subTest(flags=flags), contextlib.ExitStack() as stack:
@@ -218,7 +219,7 @@ class ReleaseTests(unittest.TestCase):
                 stack.enter_context(patch.object(runtime, 'locked', return_value=self.pins))
                 get = stack.enter_context(patch.object(runtime, 'resolve'))
                 kit = stack.enter_context(patch.object(fex, 'resolve'))
-                if flags and flags[0] not in ('--fex-lto', '--no-fex-lto'):
+                if flags and flags[0] in ('--source-fex', '--standard-fex', '--fex-link-lifetime', '--research-fex'):
                     stack.enter_context(patch.object(device.translator, 'SourceKit'))
                     stack.enter_context(patch.object(device.translator, 'LinkLifetimeKit'))
                 host = stack.enter_context(patch.object(device, 'compile_host'))
