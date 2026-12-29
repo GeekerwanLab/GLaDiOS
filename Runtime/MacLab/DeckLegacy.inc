@@ -46,7 +46,11 @@ static void *DeckMapGLBuffer(uint32_t target, uint32_t access) {
     return DeckMapBufferRange(query, map, target, access);
 }
 
+#include "DeckDisplayProfile.inc"
 static void *DeckLegacyAPI(const char *name) {
+    void *device = DeckDesktopDeviceAPI(name);
+    if (device) return device;
+    if (!strcmp(name, "OBJC_CLASS_$_NSFont")) return (__bridge void *)NSClassFromString(@"UIFont");
     if (!strcmp(name, "glMapBuffer")) return (void *)DeckMapGLBuffer;
     if (!strcmp(name, "SecTrustCopyAnchorCertificates")) return (void *)DeckUnavailableAnchors;
     if (!strcmp(name, "syslog$DARWIN_EXTSN")) return (void *)syslog;

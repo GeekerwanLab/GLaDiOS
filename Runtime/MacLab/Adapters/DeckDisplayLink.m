@@ -82,6 +82,9 @@ CVReturn CVDisplayLinkCreateWithCGDisplay(uint32_t display, CFTypeRef *out) {
 CVReturn CVDisplayLinkCreateWithActiveCGDisplays(CFTypeRef *out) {
     return CVDisplayLinkCreateWithCGDisplay(1, out);
 }
+uint32_t CVDisplayLinkGetCurrentCGDisplay(CFTypeRef link) {
+    return link && [(__bridge id)link isKindOfClass:DeckDisplayLink.class] ? 1 : 0;
+}
 CVReturn CVDisplayLinkSetCurrentCGDisplay(CFTypeRef link, uint32_t display) {
     if (!link) return kCVReturnInvalidArgument;
     return display == 1 ? kCVReturnSuccess : kCVReturnInvalidDisplay;

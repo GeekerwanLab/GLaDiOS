@@ -187,3 +187,19 @@ void NSBeep(void) {
         }
     });
 }
+
+// Each notification is a distinct value. Keep the desktop names used by
+// -[NSApplication ak_notify:sel:] and by the caller's observer table.
+NSString *const NSApplicationWillResignActiveNotification = @"NSApplicationWillResignActiveNotification";
+NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotification";
+NSString *const NSViewFrameDidChangeNotification = @"NSViewFrameDidChangeNotification";
+NSString *const NSWindowDidEndLiveResizeNotification = @"NSWindowDidEndLiveResizeNotification";
+NSString *const NSWindowWillMoveNotification = @"NSWindowWillMoveNotification";
+NSString *const NSWindowWillStartLiveResizeNotification = @"NSWindowWillStartLiveResizeNotification";
+NSString *const NSWorkspaceActiveSpaceDidChangeNotification = @"NSWorkspaceActiveSpaceDidChangeNotification";
+NSString *const NSWorkspaceSessionDidBecomeActiveNotification = @"NSWorkspaceSessionDidBecomeActiveNotification";
+NSString *const NSWorkspaceSessionDidResignActiveNotification = @"NSWorkspaceSessionDidResignActiveNotification";
+NSString *const NSGlyphInfoAttributeName = @"NSGlyphInfo";
+NSString *const NSMarkedClauseSegmentAttributeName = @"NSMarkedClauseSegment";
+
+#import "DeckPasteboardItem.inc"

@@ -4,6 +4,14 @@
 #define AX_ROLE(name) NSString *const NSAccessibility##name##Role = @"AX" #name
 #define AX_SUBROLE(name) NSString *const NSAccessibility##name##Subrole = @"AX" #name
 #define AX_NOTICE(name) NSString *const NSAccessibility##name##Notification = @"AX" #name
+AX_ROLE(LayoutArea);
+AX_ROLE(Window);
+AX_SUBROLE(TextLink);
+NSString *NSAccessibilityRoleDescription(NSString *role, NSString *subrole) {
+    NSString *name = subrole.length && ![subrole isEqualToString:@"AXUnknown"] ? subrole : role;
+    if (name.length > 2 && [name hasPrefix:@"AX"]) return [name substringFromIndex:2];
+    return name;
+}
 AX_ROLE(Button);
 AX_ROLE(Cell);
 AX_ROLE(CheckBox);
