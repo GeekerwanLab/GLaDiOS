@@ -122,7 +122,12 @@ def adapt(read,files,replace,section):
         }
     }
 
+    private typealias RepairInput = (damaged: Data, temporary: Data?)
+
     @MainActor private final class Flight {
+        let key: String
+        init(key: String) { self.key = key }
+
         var waiters: [UUID: Waiter] = [:]
         var task: Task<Void, Never>?
         var previewTask: Task<Void, Never>?
@@ -137,7 +142,26 @@ def adapt(read,files,replace,section):
             waiters.max { $0.value.frame.scale(in: size) < $1.value.frame.scale(in: size) }
         }
 
+        // Wait only for this URL, never for another list's own fallback.
+        // Recheck the files at the reader's size. Only an unpublished
+        // download needs to travel with the original damaged bytes.
+        private(set) weak var supplier: Flight?
+        var readers: [ObjectIdentifier: CheckedContinuation<RepairInput?, Never>] = [:]
+
+        func receive(from owner: Flight) async -> RepairInput? {
+            supplier = owner
+            defer { supplier = nil }
+            return await withCheckedContinuation { owner.readers[ObjectIdentifier(self)] = $0 }
+        }
+
+        func send(_ data: RepairInput?) {
+            for reader in readers.values { reader.resume(returning: data) }
+            readers.removeAll()
+        }
+
         func cancel() {
+            supplier?.readers.removeValue(forKey: ObjectIdentifier(self))?.resume(returning: nil)
+            send(nil)
             task?.cancel()
             previewTask?.cancel()
             preview = nil
@@ -169,6 +193,24 @@ def adapt(read,files,replace,section):
     private let memory = NSCache<NSString, Box>()
     private var running: [String: Flight] = [:]
     private var missing = DeckArtRetry()
+    // Only arm a retry after the decoder and the on-disk header both failed.
+    private var rejected: [URL: SHA256.Digest] = [:]
+    // Distinct URL lists may start with the same damaged image.
+    private var repairs: [URL: Flight] = [:]
+
+    // The last view on this list may still be supplying another list.
+    // Detaching the last reader also releases an otherwise unused supplier.
+    private func stopIfUnused(_ flight: Flight) {
+        guard flight.waiters.isEmpty, running[flight.key] === flight else { return }
+        flight.previewTask?.cancel()
+        flight.preview = nil
+        guard flight.readers.isEmpty else { return }
+        running[flight.key] = nil
+        if !repairs.isEmpty { repairs = repairs.filter { $0.value !== flight } }
+        let owner = flight.supplier
+        flight.cancel()
+        if let owner { stopIfUnused(owner) }
+    }
 """)
     section(art, "    func load(_ urls: [URL]", "        if glow, box.glow == nil", """    func load(_ urls: [URL], pixels: CGSize, fit: Fit, glow: Bool, shape: CGFloat? = nil,
               prior: [URL] = [], preview: (@MainActor (UIImage) -> Void)? = nil) async -> Loaded? {
@@ -191,7 +233,7 @@ def adapt(read,files,replace,section):
                     continuation.resume(returning: nil)
                     return
                 }
-                let flight = running[key] ?? Flight()
+                let flight = running[key] ?? Flight(key: key)
                 if !prior.isEmpty, preview != nil, flight.preview == nil,
                    let image = retained(prior, for: urls) {
                     flight.previewTask?.cancel()
@@ -236,10 +278,7 @@ def adapt(read,files,replace,section):
             Task { @MainActor in
                 guard let flight = self.running[key],
                       let waiter = flight.waiters.removeValue(forKey: id) else { return }
-                if flight.waiters.isEmpty {
-                    self.running[key] = nil
-                    flight.cancel()
-                }
+                self.stopIfUnused(flight)
                 waiter.continuation.resume(returning: nil)
             }
         }
@@ -261,8 +300,8 @@ def adapt(read,files,replace,section):
         return box.image
     }
 
-    @concurrent private static func decode(_ data: Data, for frame: Frame, glow: Bool, record: Bool) async
-        -> (image: CGImage, full: Bool, glow: BCDGlow?, digest: SHA256.Digest?)? {
+    private typealias Picture = (image: CGImage, full: Bool, glow: BCDGlow?, digest: SHA256.Digest?)
+    @concurrent private static func decode(_ data: Data, for frame: Frame, glow: Bool, record: Bool) async -> Picture? {
         guard !Task.isCancelled,
               let picture = BCDArtFiles.decode(data, pixels: frame.pixels, fit: frame.fit, shape: frame.shape),
               !Task.isCancelled else { return nil }
@@ -277,15 +316,102 @@ def adapt(read,files,replace,section):
         SHA256.hash(data: data)
     }
 
+    private struct Recovery {
+        var replacement: (Data, Picture)?
+        var temporary: Data?
+        var rejected: SHA256.Digest?
+        var absent = false
+    }
+
+    // A file from an older release can have a frame count but no dimensions.
+    // Never remove or replace it. A verified replacement belongs only to this
+    // URL and this exact damaged payload. Healthy disk hits do no extra work.
+    @concurrent private static func recover(_ bad: Data, for url: URL, retry: SHA256.Digest?,
+                                             temporary: Data?, frame: Frame, glow: Bool) async -> Recovery {
+        guard !Task.isCancelled, url.scheme == "https", !bad.isEmpty, bad.count <= 2 << 20,
+              !BCDArtFiles.canCacheDownload(bad) else { return Recovery() }
+        let invalid = SHA256.hash(data: bad)
+        let folder = BCDArtFiles.folder
+        let name = BCDArtFiles.name(for: url)
+        guard !name.contains("/") else { return Recovery() }
+        let primary = folder.appendingPathComponent(name)
+        let fm = FileManager.default
+        func read(_ file: URL) -> Data? {
+            guard !Task.isCancelled, let attrs = try? fm.attributesOfItem(atPath: file.path),
+                  attrs[.type] as? FileAttributeType == .typeRegular,
+                  let count = (attrs[.size] as? NSNumber)?.intValue, count > 0, count <= 32 << 20 else { return nil }
+            return try? Data(contentsOf: file)
+        }
+        func unchanged() -> Bool {
+            guard let current = read(primary), current.count == bad.count else { return false }
+            return SHA256.hash(data: current) == invalid
+        }
+        // A replacement can itself change during decode. Follow one change,
+        // then leave a still-moving file for the next retry.
+        func verified(_ file: URL) async -> (Data, Picture)? {
+            guard var bytes = read(file) else { return nil }
+            for _ in 0..<2 {
+                let picture = await decode(bytes, for: frame, glow: glow, record: false)
+                guard let current = read(file) else { return nil }
+                if current == bytes { return picture.map { (bytes, $0) } }
+                bytes = current
+            }
+            return nil
+        }
+        guard unchanged() else { return Recovery(replacement: await verified(primary)) }
+        let key = SHA256.hash(data: Data(invalid) + Data(url.absoluteString.utf8))
+        let path = folder.appendingPathComponent("recovered-" + key.map { String(format: "%02x", $0) }.joined())
+        if let existing = await verified(path) {
+            guard unchanged() else { return Recovery(replacement: await verified(primary)) }
+            return Recovery(replacement: existing)
+        }
+        if let temporary {
+            let picture = await decode(temporary, for: frame, glow: glow, record: false)
+            guard unchanged() else { return Recovery(replacement: await verified(primary)) }
+            return Recovery(replacement: picture.map { (temporary, $0) })
+        }
+        guard retry == invalid, !Task.isCancelled else { return Recovery(rejected: invalid) }
+        let fresh = await BCDArtFiles.download(for: url, refresh: true)
+        guard unchanged() else { return Recovery(replacement: await verified(primary)) }
+        guard let data = fresh.data, let picture = await decode(data, for: frame, glow: glow, record: false)
+        else { return Recovery(rejected: invalid, absent: fresh.absent) }
+        // Publish a complete file without clobbering a concurrent repair.
+        let draft = folder.appendingPathComponent(UUID().uuidString)
+        let staged = !Task.isCancelled && (try? data.write(to: draft, options: .withoutOverwriting)) != nil
+        defer { if staged { try? fm.removeItem(at: draft) } }
+        guard unchanged() else { return Recovery(replacement: await verified(primary)) }
+        if staged, !Task.isCancelled, (try? fm.linkItem(at: draft, to: path)) != nil {
+            return Recovery(replacement: (data, picture))
+        }
+        let winner = await verified(path)
+        guard unchanged() else { return Recovery(replacement: await verified(primary)) }
+        if let winner { return Recovery(replacement: winner) }
+        return Recovery(replacement: (data, picture), temporary: data)
+    }
+
     // One worker per ordered URL list. Purge and last-waiter cancellation stop that
     // worker, so check cancellation after each suspension before publishing anything.
     private func run(_ candidates: [URL], key: String) async {
         guard !Task.isCancelled, let flight = running[key] else { return }
         for url in candidates {
-            let bytes = await BCDArtFiles.fetch(for: url)
+            guard !flight.waiters.isEmpty else { break }
+            // A second list can use its fallback, but must not put the
+            // preferred URL back on cooldown while its owner is repairing it.
+            var recheck = false
+            var temporary: Data?
+            let bytes: (data: Data?, absent: Bool)
+            if !repairs.isEmpty, let owner = repairs[url] {
+                guard url == candidates.last else { continue }
+                let input = await flight.receive(from: owner)
+                bytes = (input?.damaged, false)
+                temporary = input?.temporary
+                recheck = true
+            } else {
+                bytes = await BCDArtFiles.fetch(for: url)
+            }
             guard !Task.isCancelled else { return }
-            guard let data = bytes.data else {
-                missing.failed([url], absent: bytes.absent)
+            guard var data = bytes.data else {
+                if !recheck && repairs[url] == nil { missing.failed([url], absent: bytes.absent) }
                 continue
             }
 
@@ -294,10 +420,11 @@ def adapt(read,files,replace,section):
             flight.previewTask?.cancel()
             // Pick after I/O. A larger frame joining during decode can reuse these same bytes.
             let previous = memory.object(forKey: key as NSString)
-            let checkHero = previous == nil && url.scheme == "https" && data.count <= 2 << 20 &&
+            let checkHero = !recheck && previous == nil && url.scheme == "https" && data.count <= 2 << 20 &&
                 flight.waiters.values.contains { !$0.glow && ($0.frame.shape ?? 0) > 2.6 }
             let hit = checkHero ? recent.last(where: { $0.key == key && $0.source == url }) : nil
-            let digest = hit?.digest != nil && hit?.image != nil ? await Self.digest(data) : nil
+            var digest = hit?.digest != nil && hit?.image != nil ? await Self.digest(data) : nil
+            var recovered = false
             guard !Task.isCancelled else { return }
             var size = previous?.source == url ? previous?.image.size : nil
             while let target = flight.largest(in: size) {
@@ -308,15 +435,55 @@ def adapt(read,files,replace,section):
                     // Reuse an existing view's image without reinserting it into NSCache.
                     box = Box(image: image, full: hit.full, glow: nil, source: url)
                 } else {
-                    let picture = await Self.decode(data, for: frame, glow: glow, record: checkHero && digest == nil)
+                    var picture = recheck && !recovered ? nil :
+                        await Self.decode(data, for: frame, glow: glow, record: checkHero && digest == nil)
                     guard !Task.isCancelled else { return }
+                    if picture == nil, !recovered, url.scheme == "https" {
+                        // An overlapping flight may have entered the retry window
+                        // since this worker collected its original candidates.
+                        if let owner = repairs[url] {
+                            guard url == candidates.last else { break }
+                            let input = await flight.receive(from: owner)
+                            guard !Task.isCancelled else { return }
+                            guard let input else { break }
+                            data = input.damaged
+                            temporary = input.temporary
+                            recheck = true
+                        }
+                        guard !missing.candidates([url]).isEmpty else { break }
+                        // Cancellation must not consume a retry that was already due.
+                        let retry = recheck ? nil : rejected[url]
+                        if retry != nil { repairs[url] = flight }
+                        let result = await Self.recover(data, for: url, retry: retry,
+                                                        temporary: temporary, frame: frame, glow: glow)
+                        guard !Task.isCancelled else { return }
+                        if repairs[url] === flight {
+                            repairs[url] = nil
+                            rejected[url] = nil
+                            flight.send(result.replacement == nil ? nil : (data, result.temporary))
+                        }
+                        guard let replacement = result.replacement else {
+                            if recheck { break }
+                            missing.failed([url], absent: result.absent)
+                            // If the bounded retry table is full, fail closed.
+                            if let hash = result.rejected, missing.candidates([url]).isEmpty {
+                                if rejected.count >= 32, let victim = rejected.keys.first { rejected[victim] = nil }
+                                rejected[url] = hash
+                            }
+                            break
+                        }
+                        recovered = true
+                        digest = nil
+                        (data, picture) = replacement
+                    }
                     guard let picture else {
-                        missing.failed([url])
+                        if !recovered { missing.failed([url]) }
                         break
                     }
                     let decoded = Box(image: UIImage(cgImage: picture.image), full: picture.full, glow: picture.glow, source: url)
                     box = store(decoded, key: key, digest: digest ?? picture.digest)
                 }
+                if !rejected.isEmpty { rejected[url] = nil }
                 size = box.image.size
                 // Deliver directly even if NSCache evicts immediately. ImageIO can round a
                 // dimension down, so always finish the frame we actually decoded for.
@@ -385,6 +552,8 @@ def adapt(read,files,replace,section):
     change('        running.removeAll()', '''        for flight in running.values { flight.cancel() }
         running.removeAll()
         recent.removeAll()
+        rejected.removeAll()
+        repairs.removeAll()
         missing.reset()''')
     section(art, "    static func data(for url: URL) async -> Data? {","    /// A stable file name", """    static func data(for url: URL) async -> Data? {
         await fetch(for:url).data
@@ -408,20 +577,40 @@ def adapt(read,files,replace,section):
         guard url.scheme == "https" else { return (nil,true) }
         let file = folder.appendingPathComponent(name(for:url))
         if let data = try? Data(contentsOf:file,options:.mappedIfSafe), !data.isEmpty { return (data,false) }
-        let request = URLRequest(url:url,timeoutInterval:8)
-        guard !Task.isCancelled,let (data,response) = try? await URLSession.shared.data(for:request),
-              !Task.isCancelled,let http=response as? HTTPURLResponse else {return (nil,false)}
-        guard http.statusCode == 200, !data.isEmpty, data.count <= 32 * 1024 * 1024,
-              let source=CGImageSourceCreateWithData(data as CFData,nil), CGImageSourceGetCount(source)>0
-        else {return (nil,http.statusCode == 404 || http.statusCode == 410)}
+        let received = await download(for: url, refresh: false)
+        guard let data = received.data, !Task.isCancelled else { return (nil,received.absent) }
         try? FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         try? data.write(to:file,options:.atomic)
+        return (data,false)
+    }
+
+    @concurrent static func download(for url: URL, refresh: Bool) async -> (data: Data?, absent: Bool) {
+        guard url.scheme == "https" else { return (nil,true) }
+        var request = URLRequest(url:url,timeoutInterval:8)
+        if refresh { request.cachePolicy = .reloadIgnoringLocalCacheData }
+        guard !Task.isCancelled,let (data,response) = try? await URLSession.shared.data(for:request),
+              !Task.isCancelled,let http=response as? HTTPURLResponse else {return (nil,false)}
+        guard http.statusCode == 200, canCacheDownload(data)
+        else {return (nil,http.statusCode == 404 || http.statusCode == 410)}
         return (data,false)
     }
 
 """)
     change("static func decode(_ data: Data, pixels: CGSize, fit: BCDArt.Fit)", """static func decode(_ data: Data, pixels: CGSize, fit: BCDArt.Fit, shape: CGFloat? = nil,
                        preview: Bool = false)""")
+    change("    /// The long side, in pixels,", """    // ImageIO can report a frame for a truncated header. Once written,
+    // those bytes would mask every later response, even after a relaunch.
+    static func canCacheDownload(_ data: Data) -> Bool {
+        guard !data.isEmpty, data.count <= 32 * 1024 * 1024 else { return false }
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, options), CGImageSourceGetCount(source) > 0,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? NSNumber,
+              let height = properties[kCGImagePropertyPixelHeight] as? NSNumber else { return false }
+        return width.doubleValue > 0 && height.doubleValue > 0
+    }
+
+    /// The long side, in pixels,""")
     change("let long = longSide(of: size, in: pixels, fit: fit)", """let target = longSide(of:size,in:pixels,fit:DeckArtLayout.letterbox(size,in:shape) ? .fit : fit)
         // A wide hero filling a portrait frame can span several screens. Only
         // the temporary image stops at the standard 1920-pixel hero width.
