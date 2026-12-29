@@ -25,6 +25,10 @@ NS_SWIFT_UI_ACTOR
 + (instancetype)sourceForLayer:(CALayer *)layer NS_SWIFT_NAME(source(for:));
 - (NSArray<NSNumber *> *)drain;
 - (void)stop;
+@optional
+// New hosts can sort a drained batch directly. Only use the writable
+// snapshot inside the callback. Older adapters still supply drain.
+- (void)drainTimes:(void (NS_NOESCAPE ^)(double *times, NSInteger count))consume;
 @end
 
 NS_SWIFT_UI_ACTOR

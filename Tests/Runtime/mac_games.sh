@@ -4,6 +4,22 @@ set -euo pipefail
 app=$1
 out=$2
 mkdir -p "$out"
+# Run the actual frame calculations and the restored HUD layouts without UIKit.
+{
+    cat Tests/Runtime/MacHUDFrames.swift
+    echo 'extension MacHUDFrames {'
+    sed -En '/^    private static func (lowFPS|graph)\(/,/^    }$/p' App/Integration/DeckMacHUD.swift
+    echo '    static func readings(_ frames: [BCDFrameSample], now: Double, mode: BCDHUDLayout) -> BCDHUDData {'
+    sed -n '/^        var data = BCDHUDData()/,/^        if let size = layer/ { /^        if let size = layer/!p; }' App/Integration/DeckMacHUD.swift
+    echo '        return data'
+    echo '    }'
+    echo '}'
+} >"$out/MacHUDFrames.swift"
+xcrun swiftc -O -whole-module-optimization -parse-as-library Core/DeckLanguage.swift "$app/BCDHUDCore.swift" \
+    "$out/MacHUDFrames.swift" -o "$out/mac-hud"
+for language in en zh-Hans; do
+    "$out/mac-hud" -GLaDiOS.interfaceLanguage "$language"
+done
 xcrun swiftc Core/DeckLanguage.swift -parse-as-library -swift-version 5 \
     "$app"/BCDContent/BCDContent{Plan,Codec,Journal,Fetch,Engine,Queue,Secrets}.swift \
     "$app"/BCDGOG/BCDGOG{Auth,Catalog}.swift "$app"/BCDEpic/BCDEpic{Log,Auth,Session,Catalog}.swift \

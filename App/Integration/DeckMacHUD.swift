@@ -133,6 +133,67 @@ import QuartzCore
         return best
     }
 
+    // At 120 Hz we need just the slowest 37 intervals for the 1% low
+    // and 8 for the 0.1% low. Keep that tail in a small min-heap, so
+    // the root gives the same nearest rank as BCDFrameMath.lowsSummary.
+    private static func lowFPS(_ frames: ArraySlice<BCDFrameSample>, oneIn n: Int) -> Double? {
+        guard frames.count >= n else { return nil }
+        // count - ceil(count * (1 - 1/n)) + 1, including ties.
+        var tail = [Double](repeating: 0, count: frames.count / n + 1)
+        // Visit every eighth interval first to avoid replacing the root
+        // on nearly every step of a long ramp in frame times.
+        let step = 8
+        for offset in 0..<step {
+            for i in stride(from: frames.startIndex + offset, to: frames.endIndex, by: step) {
+                let dt = frames[i].dt
+                guard dt > tail[0] else { continue }
+                var parent = 0
+                while parent < tail.count / 2 {
+                    var child = 2 * parent + 1
+                    if child + 1 < tail.count, tail[child + 1] < tail[child] { child += 1 }
+                    if tail[child] >= dt { break }
+                    tail[parent] = tail[child]
+                    parent = child
+                }
+                tail[parent] = dt
+            }
+        }
+        return tail[0] > 0 ? 1 / tail[0] : nil
+    }
+
+    // Read the ordered history once, from newest to oldest. A missing
+    // column after the first sample represents a 250 ms stall.
+    private static func graph(_ frames: [BCDFrameSample], now: Double, count: Int) -> [Float] {
+        guard let first = frames.first else { return [] }
+        let start = now - Double(count) * 0.25
+        var result = [Float](repeating: 0, count: count)
+        var end = frames.endIndex
+        for column in result.indices.reversed() {
+            let lower = Double(column) * 0.25
+            let previous = end
+            var peak = 0.0
+            while end > 0, frames[end - 1].t - start >= lower {
+                end -= 1
+                peak = max(peak, frames[end].dt)
+            }
+            if end != previous { result[column] = Float(peak * 1000) }
+            else if start + Double(column + 1) * 0.25 > first.t { result[column] = 250 }
+        }
+        return result
+    }
+
+    private func appendFrames(_ batch: UnsafeMutableBufferPointer<Double>) {
+        var times = batch
+        times.sort()
+        for time in times {
+            if let lastFrame {
+                guard time > lastFrame else { continue }
+                frames.append(BCDFrameSample(t: time, dt: time - lastFrame))
+            }
+            lastFrame = time
+        }
+    }
+
     private func update() {
         guard let session, let layout, let view = layout.touch.target, view.window?.isKeyWindow == true else { return }
         let layer = gameLayer(view.layer)
@@ -144,28 +205,34 @@ import QuartzCore
             }
         }
         let now = CACurrentMediaTime()
-        for time in (source?.drain() ?? []).map(\.doubleValue).sorted() {
-            if let lastFrame {
-                guard time > lastFrame else { continue }
-                frames.append(BCDFrameSample(t: time, dt: time - lastFrame))
+        if let drain = source?.drainTimes {
+            drain { times, count in
+                self.appendFrames(UnsafeMutableBufferPointer(start: times, count: count))
             }
-            lastFrame = time
+        } else if let source {
+            var times = source.drain().map(\.doubleValue)
+            times.withUnsafeMutableBufferPointer { self.appendFrames($0) }
         }
         if let first = frames.firstIndex(where: { $0.t >= now - 60 }) {
             if first > 0 { frames.removeFirst(first) }
-        } else { frames.removeAll(keepingCapacity: true) }
+        } else {
+            // No presentation for a minute. Release the old storage, but
+            // keep lastFrame so the next interval still includes the stall.
+            frames.removeAll()
+        }
 
         let mode = session.setup.layout
         var data = BCDHUDData()
         data.fps = BCDFrameMath.fps(frames, now: now)
         data.frameMs = BCDFrameMath.averageMs(frames, now: now)
         if mode == .tune || mode == .report {
-            let lows = BCDFrameMath.lowsSummary(frames, now: now)
-            data.low1 = lows.low1
-            data.low01 = lows.low01
-            data.worstMs = lows.worst
-            data.stutters = lows.stutters
-            data.graph = BCDFrameMath.graph(frames, now: now, count: mode == .tune ? 60 : 120)
+            // These presets never show stutters or the worst frame. Select only
+            // the percentiles they draw instead of sorting a minute of samples.
+            data.low1 = Self.lowFPS(frames.trailing { $0.t >= now - 30 }, oneIn: 100)
+            if mode == .report {
+                data.low01 = Self.lowFPS(frames[...], oneIn: 1000)
+            }
+            data.graph = Self.graph(frames, now: now, count: mode == .tune ? 60 : 120)
         }
         if let size = layer?.drawableSize, size.width > 0, size.height > 0 {
             data.api = "Metal"

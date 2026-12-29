@@ -38,6 +38,24 @@ import Foundation
             }
         }
         expect(BCDOrientationChoice.free.label == (zh ? "跟随设备" : "Follow the device"), "Desktop orientation label")
+        // Check the actual VoiceOver label, including generated frames and
+        // the displayed rounding threshold. The numeric panel stays unchanged.
+        let hudCases: [(Double, Double, String, String, String)] = [
+            (0, 0, "–", "还没有画面", "No frames yet"),
+            (1, 0, "1", "每秒 1 帧", "1 frame a second"),
+            (2, 0, "2", "每秒 2 帧", "2 frames a second"),
+            (59.9, 0.49, "60", "每秒 60 帧", "60 frames a second"),
+            (1.4, 0.5, "1+1", "游戏每秒渲染 1 帧，另外生成 1 帧", "1 frame a second, and 1 more made by frame generation"),
+            (29.8, 14.9, "30+15", "游戏每秒渲染 30 帧，另外生成 15 帧", "30 frames a second, and 15 more made by frame generation"),
+        ]
+        for (fps, made, number, chineseRate, englishRate) in hudCases {
+            var data = BCDHUDData()
+            data.fps = fps
+            data.madeFps = made
+            let plan = BCDHUDRows.plan(layout: .pulse, custom: BCDHUDCustom(), data: data, width: 320)
+            expect(plan?.spoken == (zh ? chineseRate : englishRate), "Spoken frame rate")
+            expect(BCDHUDRules.rate(data) == number, "Displayed frame rate")
+        }
         let clients = BCDDockComponents.builds
         expect(clients.map(\.id) == [202601, 202609, 202611], "Keep the Steam client IDs stable")
         expect(clients.map(\.short) == (zh ? ["2026.01", "2026.09", "2026.11"] : ["Jan 2026", "Sep 2026", "Nov 2026"]),
