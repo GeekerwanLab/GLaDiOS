@@ -4,7 +4,7 @@ import XCTest
 final class FactTextTests: XCTestCase {
     func testDetailsBeforeInstallation() {
         XCTAssertEqual(DeckFactText.title("Download size"), DeckLanguage.isChinese ? "下载大小" : "Download size")
-        XCTAssertEqual(DeckFactText.title("Size on this device"), DeckLanguage.isChinese ? "安装后占用" : "Size on this device")
+        XCTAssertEqual(DeckFactText.title("Size on this device"), DeckLanguage.isChinese ? "安装后占用" : "Install size")
         XCTAssertEqual(DeckFactText.value("About 2.3 GB", for:"Download size"), DeckLanguage.isChinese ? "约 2.3 GB" : "About 2.3 GB")
         XCTAssertEqual(DeckFactText.value("About 2,5 GB", for:"Size on this device"), DeckLanguage.isChinese ? "约 2,5 GB" : "About 2,5 GB")
         XCTAssertEqual(DeckFactText.value("10 MB", for:"Size on this device"), "10 MB")

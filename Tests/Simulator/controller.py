@@ -425,6 +425,13 @@ def main():
     for kind in ("download","custom","automatic"):
         add("facts-"+kind,"game.main","down "*6+"wait",flags="-DeckOpenID "+GAME+" -DeckFactSample "+kind,
             end="game.store",portrait=True)
+    for kind in ("low","external","unknown"):
+        add("install-"+kind,"game.main","down wait up wait",
+            flags="-DeckOpenID "+GAME+" -DeckFactSample download -DeckSpaceSample "+kind,
+            end="game.main",portrait=True)
+    add("install-drive","game.main","down wait down wait",
+        flags="-DeckOpenID "+GAME+" -DeckFactSample download -DeckSpaceSample low",
+        portrait=True,gap=415)
     add("game-options","game.main","x wait "+"down "*11,flags="-DeckOpenID "+GAME)
     add("cpu","settings.memory.background-sound","up up up down down left",section="memory",end="settings.list.memory")
     add("edit","settings.memory.background-cpu","a right b left",section="memory",end="settings.list.memory")
@@ -594,6 +601,13 @@ def main():
                     if step["key"]=="wait" and step["id"]==scope:visible(report,step=step)
             elif name in ("page-recommended","vertical-recommended","recommended-return","recommended-filter","recommended-empty"):
                 check_recommended(name,report,ids)
+            elif name=="install-drive":
+                # A stacked Options button adds one stop before the external drive.
+                stops=[s for s in path if s["key"]=="wait"]
+                verify(len(stops)==2,ids)
+                drive=stops[1] if stops[0]["id"]=="game.options" else stops[0]
+                verify(drive["id"]=="game.other.0",ids)
+                visible(report,step=drive)
             elif name=="game-options":
                 verify(last.startswith("game.panel.") and len(set(ids))>=9,ids)
             elif name in prompts:

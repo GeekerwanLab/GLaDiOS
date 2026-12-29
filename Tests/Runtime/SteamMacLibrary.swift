@@ -68,6 +68,31 @@ extension SteamMacCheck {
         let legacy = try JSONDecoder().decode(SteamOwnedGame.self, from: JSONSerialization.data(withJSONObject: old))
         precondition(legacy.id == id && legacy.deckMacOffer == nil)
         precondition(!DeckMacPorts.canInstall(legacy) && DeckMacPorts.canInstall(cached))
+        // The cached figures here are entirely compressed downloads.
+        precondition(cached.installBytes == 73 && cached.deckMacOffer?.install == 45)
+        precondition(DeckSteamInstallEstimate(info, os: "windows") == nil)
+        precondition(DeckSteamInstallEstimate(info, os: "macos") == nil)
+        var sized = info
+        for i in sized.depots.indices { sized.depots[i].publicSizeBytes = UInt64(sized.depots[i].depotID) * 10 }
+        let windows = DeckSteamInstallEstimate(sized, os: "windows")!
+        let native = DeckSteamInstallEstimate(sized, os: "macos")!
+        precondition(windows.bytes == 880 && native.bytes == 890)
+        precondition(windows.size(for: cached, os: "windows", branch: "beta") == nil)
+        precondition(native.size(for: cached, os: "windows", branch: "public") == nil)
+        var other = cached
+        other.id += 1
+        precondition(windows.size(for: other, os: "windows", branch: "public") == nil)
+        other = cached
+        other.buildID += 1
+        precondition(windows.size(for: other, os: "windows", branch: "public") == nil)
+        let shared = sized.depots.firstIndex { $0.depotID == 45 }!
+        for missing: UInt64 in [0, .max, UInt64(Int64.max) - 1] {
+            sized.depots[shared].publicSizeBytes = missing
+            precondition(DeckSteamInstallEstimate(sized, os: "windows") == nil)
+        }
+        sized.depots[shared].fromApp = 54
+        sized.depots[shared].manifests = [:]
+        precondition(DeckSteamInstallEstimate(sized, os: "macos") == nil)
         // Even an old catalog with no Mac compatibility hint must leave an
         // installed Mac game playable. Authorization still belongs to Steam.
         let installed = DockGame(id: id, deckMac: true)
@@ -98,13 +123,16 @@ extension SteamMacCheck {
         precondition(row.choices.first?.label.contains("Windows") == true)
         var details = BCDGameDetails()
         let automatic = DeckMacPorts.downloadInfo(cached, into: &details)
-        precondition(automatic.downloadBytes == 73 && !details.deckMacInstall)
+        precondition(automatic.downloadBytes == 73 && automatic.installBytes == nil && !details.deckMacInstall)
+        precondition(DeckMacPorts.downloadInfo(cached, estimate: windows, into: &details).installBytes == 880)
         precondition(details.installWarning?.contains(deckText("未标明", "doesn’t specify")) == true && details.installWarning?.contains("Intel") == false)
         let autoInstall = try DeckMacInstall.choose(info, steamApps: account.folder)
         precondition(autoInstall == nil)
         DeckMacPorts.setEdition("macos", appID: id)
         details = BCDGameDetails()
-        let mac = DeckMacPorts.downloadInfo(cached, into: &details)
+        let mac = DeckMacPorts.downloadInfo(cached, estimate: native, into: &details)
+        precondition(mac.installBytes == 890)
+        precondition(DeckMacPorts.downloadInfo(cached, estimate: windows, into: &details).installBytes == nil)
         precondition(details.deckMacInstall && DeckMacPorts.versionRow(cached)?.value == "macos")
         precondition(mac.downloadBytes == 45 && details.installWarning?.contains(deckText("尝试运行", "try running")) == true)
         let selected = try DeckMacInstall.choose(info, steamApps: account.folder)

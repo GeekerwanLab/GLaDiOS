@@ -11,7 +11,9 @@ import Foundation
             details.program = "\(DeckTunePreview.bits)-bit · Direct3D 12"
         case "download":
             details.downloadBytes = 12_340_000_000
-            details.installBytes = 17_500_000_000
+            if UserDefaults.standard.string(forKey: "DeckSpaceSample") != "unknown" {
+                details.installBytes = 17_500_000_000
+            }
         case "custom":
             details.settings = "Your own"
             details.program = "32-bit · Direct3D 9"
@@ -137,6 +139,16 @@ import Foundation
             shown[0].size = nil
             shown[0].lastPlayed = nil
             shown[0].minutesPlayed = 0
+            if let scenario = UserDefaults.standard.string(forKey: "DeckSpaceSample") {
+                shown[0].title = deckText("示例游戏", "Sample Game")
+                shown[0].size = 12_340_000_000 // ambiguous fallback must not become the estimate
+                sample.system.freeDeviceBytes = 14_000_000_000
+                if scenario == "external" {
+                    sample.system.installsToExternal = true
+                    sample.system.externalDriveName = "USB"
+                    sample.system.freeExternalBytes = nil
+                }
+            }
         }
         sample.games=shown
         if UserDefaults.standard.bool(forKey:"DeckNoDownloads") { sample.downloads=[];sample.finishedToday=[] }

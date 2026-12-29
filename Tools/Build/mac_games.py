@@ -144,7 +144,8 @@ def integrate(replace, read):
     integrate_duo_library(replace, read)
     replace("BCDGamePageLive", 'if let id, !game.state.isInstalled, let owned = steam.game(id) {',
             '''if let id, !game.state.isInstalled, let original = steam.game(id) {
-            let owned = DeckMacPorts.downloadInfo(original, into: &d)
+            let estimate = steam.dlc.report(id)?.deckInstall
+            let owned = DeckMacPorts.downloadInfo(original, estimate: estimate, into: &d)
             d.deckEdition = DeckMacPorts.versionRow(original)
             d.deckMacCheckAvailable = DeckMacProbe.available(original)''')
     replace("BCDGamePageLive", "        var settings = [languageSetting(appID, owned)]", '''        var settings = [languageSetting(appID, owned)]
@@ -159,12 +160,6 @@ def integrate(replace, read):
                 }
                 if settings {
                     d.groups = [downloadGroup(id, owned)]''')
-    # Keep the install button, space check, details and per-game options on
-    # the same platform. BCDGame.size can still contain the Windows estimate.
-    replace("BCDGamePage", 'let size = game.size ?? details.installBytes',
-            'let size = details.deckEdition == nil ? game.size ?? details.installBytes : details.installBytes')
-    replace("BCDGamePage", 'let estimate = game.size == nil && details.installBytes != nil',
-            'let estimate = (details.deckEdition != nil || game.size == nil) && details.installBytes != nil')
     group = '    private func downloadGroup(_ appID: Int, _ owned: SteamOwnedGame) -> BCDGameSettingGroup {'
     replace("BCDGamePageLive", group, '''    private func editionGroup(_ version: BCDGameSetting) -> BCDGameSettingGroup {
         BCDGameSettingGroup(id: "download", title: "下载", symbol: "arrow.down.circle",
@@ -173,7 +168,8 @@ def integrate(replace, read):
 
 ''' + group)
     warning = '            if let warning = details.installWarning { notes.append(Note(text: warning, warning: false)) }'
-    replace("BCDGamePage", warning, '''            if !external, let size, let free = system.freeDeviceBytes, size > free, free >= DeckMacPacks.suggestedFree,
+    replace("BCDGamePage", warning, '''            if !external, let size = space?.estimate, let free = space?.available,
+               size > free, free >= DeckMacPacks.suggestedFree,
                let edition = details.deckEdition, details.deckMacInstall,
                edition.isDefault || edition.value == "macos",
                edition.choices.contains(where: { $0.value == DeckMacPacks.edition }), !notes.isEmpty {
@@ -251,8 +247,12 @@ def integrate(replace, read):
             '''let os = DeckMacInstall.preferred(app, steamApps: steamApps).rawValue
         let product = os == "macos" ? app.deckMacWithDLC : app
         let lacking = SteamDLC.needingOwnInfo(app: product, candidates: ownedDLC, os: os)''')
+    # The existing page lookup has the full base manifest before filtering
+    # out unresolved shared depots. No extra requests or persistent cache.
+    replace(dlc, 'struct SteamDLCReport: Equatable, Sendable {',
+            'struct SteamDLCReport: Equatable, Sendable {\n    var deckInstall: DeckSteamInstallEstimate?')
     replace(fetch, 'SteamDLC.report(for: app.addingDLCDepots(own), ownedApps: owned, names: dlcNames)',
-            'SteamDLC.report(for: product.addingDLCDepots(own), ownedApps: owned, names: dlcNames, os: os, language: os == "macos" ? product.deckMacProduct.depotLanguage : nil)')
+            'SteamDLC.report(for: product.addingDLCDepots(own), ownedApps: owned, names: dlcNames, os: os, language: os == "macos" ? product.deckMacProduct.depotLanguage : nil)\n        report.deckInstall = DeckSteamInstallEstimate(app, os: os)')
     replace(service, 'self.fetcher.dlcReport(appID: UInt32(appID))',
             'self.fetcher.dlcReport(appID: UInt32(appID), steamApps: self.steamApps(appID))')
     replace(service, 'fetcher.dlcReport(appID: UInt32(id))',

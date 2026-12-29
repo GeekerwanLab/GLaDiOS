@@ -761,10 +761,75 @@ replace("BCDSetupView",'''        } else if !JITShortcutFile.supported || !local
 '''        } else if jitPath != .stikDebug && link.automatic && link.available && !link.usesWireGuard && getenv("LC_HOME_PATH") == nil {
             note("点「开始游戏」时会短暂打开 LocalDevVPN，JIT 就绪后自动断开并返回。", symbol:"network")
         } else if link.embedded || !JITShortcutFile.supported || !localDevVPNInstalled || getenv("LC_HOME_PATH") != nil {''')
-replace("BCDGamePage",r'''            let place = external ? "on \(drive ?? "the external drive")" : "on this device"''',
-    r'''            let place = external ? "安装到「\(drive ?? "外置存储")」" : "安装到本机"''')
-replace("BCDGamePage",'''size.map { (estimate ? "About " : "")''','''size.map { (estimate ? "约 " : "")''')
-replace("BCDGamePage",r'''line += ", \(BCDFormat.bytes(free)) free"''',r'''line += "，可用 \(BCDFormat.bytes(free))"''')
+# The generic freeSpace helper can walk up to an internal parent. Only
+# read the registered root and keep the last value for the same mount.
+replace("BCDLiveStore", "system.freeExternalBytes = target.flatMap { externalFree[$0.name] }",
+        "system.freeExternalBytes = externalSpace(target)")
+replace("BCDLiveStore", "        if let target { measureExternal(target.name, MadeiraDock.drive.appendingPathComponent(target.library)) }\n", "")
+section("BCDLiveStore", "    /// The external drives' free room", '    private var storageKey =', '''    private struct ExternalVolume: Equatable {
+        let id: UUID
+        let root: URL
+        let name: String
+    }
+
+    private var externalVolume: ExternalVolume?
+    private var measuringExternal: UUID?
+
+    private func externalSpace(_ target: (name: String, library: String)?) -> Int64? {
+        let drives = ExternalDrives.shared
+        guard let target, let id = drives.folders.first(where: { $0.name == target.name })?.id,
+              let root = drives.mounted[id] else {
+            externalVolume = nil
+            measuringExternal = nil
+            return nil
+        }
+        let volume = ExternalVolume(id: id, root: root, name: target.name)
+        let same = externalVolume == volume
+        if same && measuringExternal != nil { return store.system.freeExternalBytes }
+        externalVolume = volume
+        let request = UUID()
+        measuringExternal = request
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let registered = try? ExternalDrives.externalRoot(for: target.library)?.root
+            let values = registered == root ? try? root.resourceValues(forKeys: [
+                .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey
+            ]) : nil
+            let free = values?.volumeAvailableCapacityForImportantUsage ?? values?.volumeAvailableCapacity.map(Int64.init)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, measuringExternal == request else { return }
+                measuringExternal = nil
+                let current = ExternalDrives.shared.mounted[id] == root ? free : nil
+                if store.system.freeExternalBytes != current { store.system.freeExternalBytes = current }
+            }
+        }
+        return same ? store.system.freeExternalBytes : nil
+    }
+''')
+# A failed job can still say notInstalled and retain a different target.
+# Only a fresh install has an unambiguous destination and size source.
+section("BCDGamePage", "            // A game whose size is not known yet", "            if game.store != .local, let account", '''
+            let estimate: Int64?
+            switch game.store {
+            case .steam: estimate = details.installBytes
+            case .epic, .ea: estimate = game.size // manifest or expanded archive, only without a job
+            default: estimate = nil
+            }
+            let internalOnly = details.deckEdition?.value == DeckMacPacks.edition
+            let space = download == nil && !(external && internalOnly) ?
+                DeckInstallSpace(estimate: estimate, external: external, drive: drive,
+                                 deviceFree: system.freeDeviceBytes, externalFree: system.freeExternalBytes) : nil
+            installLine = space?.line
+''')
+section("BCDGamePage", "            if let size, let free = external ?", "            if let warning = details.installWarning", '''            if let warning = space?.warning {
+                notes.append(Note(text: warning, warning: true))
+            }
+''')
+replace("BCDGamePage", "if let bytes = details.installBytes { facts.append",
+        "if let bytes = details.installBytes, bytes > 0, bytes < Int64.max { facts.append")
+# An uninstalled game's generic size can be an install estimate or progress.
+replace("BCDGamePage", '''        } else if let bytes = game.size {
+            facts.append(BCDGameFact(label: "Download",''', '''        } else if game.state != .notInstalled, let bytes = game.size {
+            facts.append(BCDGameFact(label: "Download",''')
 replace("BCDGameDLC",r'''let more = size(offer.bytes).map { " (\($0) in all)" }''',r'''let more = size(offer.bytes).map { "（共 \($0)）" }''')
 
 from options import integrate as settings_copy

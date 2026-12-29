@@ -78,6 +78,11 @@ struct DeckDetails: View {
                     VStack(alignment:.leading, spacing:0) {
                         top(plan,m).id("game.top")
                         VStack(alignment:.leading,spacing:m.compact ? 13 : 20) {
+                            if let line=plan.installLine {
+                                Text(verbatim:line).font(.callout).foregroundStyle(DeckInk.muted)
+                                    .fixedSize(horizontal:false,vertical:true)
+                                    .accessibilityIdentifier("detail.installSpace")
+                            }
                             if let version=model.details.deckEdition { edition(version,m) }
                             #if !IDECK_PREVIEW
                             if model.details.deckMacCheckAvailable,let id=game.deckSteamID {
@@ -85,7 +90,6 @@ struct DeckDetails: View {
                             }
                             #endif
                             if let progress=plan.progress { transfer(progress) }
-                            if let line=plan.installLine { Text(line).font(.callout).foregroundStyle(DeckInk.muted) }
                             warnings(plan.notes)
                             if m.width - 2*m.margin > 750 && !type.isAccessibilitySize {
                                 HStack(alignment:.top,spacing:20) {
@@ -267,18 +271,31 @@ struct DeckDetails: View {
         return true
     }
 
+    private func gameStatus(stacked:Bool) -> some View {
+        let layout=stacked ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout(spacing:10))
+        return layout {
+            Text(verbatim:game.deckSource.uppercased()).tracking(1.25).foregroundStyle(DeckInk.muted)
+            if !type.isAccessibilitySize {
+                Image(systemName:game.deckStatusSymbol).foregroundStyle(game.deckStatusColor)
+            }
+            Text(verbatim:game.deckState).foregroundStyle(game.deckStatusColor)
+        }.font(.caption.bold())
+    }
+
     private func top(_ plan:BCDGamePagePlan,_ m:DeckMetrics) -> some View {
-        VStack(alignment:.leading,spacing:m.compact ? 9 : 14) {
+        // Give the install estimate and warning space below the actions at large text sizes.
+        let tight=m.stackActions && plan.installLine != nil && plan.notes.contains(where:\.warning)
+        return VStack(alignment:.leading,spacing:tight ? 8 : m.compact ? 9 : 14) {
             Color.clear.frame(height:44).accessibilityHidden(true)
-            Spacer(minLength:m.compact ? 0 : m.upright ? 51 : 32)
-            let status=type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout(spacing:10))
-            status {
-                Text(verbatim:game.deckSource.uppercased()).tracking(1.25).foregroundStyle(DeckInk.muted)
-                if !type.isAccessibilitySize {
-                    Image(systemName:game.deckStatusSymbol).foregroundStyle(game.deckStatusColor)
+            if tight {
+                ViewThatFits(in:.horizontal) {
+                    gameStatus(stacked:false).fixedSize(horizontal:true,vertical:false)
+                    gameStatus(stacked:true)
                 }
-                Text(verbatim:game.deckState).foregroundStyle(game.deckStatusColor)
-            }.font(.caption.bold())
+            } else {
+                Spacer(minLength:m.compact ? 0 : m.upright ? 51 : 32)
+                gameStatus(stacked:type.isAccessibilitySize)
+            }
             Text(verbatim:game.title)
                 .font(.system(size:m.compact ? 28 : m.upright ? 32 : min(59,0.048*m.width),weight:.bold))
                 .frame(maxWidth:m.upright ? .infinity : m.width*0.69,alignment:.leading)
@@ -305,8 +322,8 @@ struct DeckDetails: View {
         }
         .padding(.horizontal,m.margin)
         .padding(.top,embedded ? 3 : 14)
-        .padding(.bottom,m.compact ? 11 : 24)
-        .frame(maxWidth:.infinity,minHeight:m.compact ? m.height*0.56 : min(470,max(305,m.height*0.485)),alignment:.bottomLeading)
+        .padding(.bottom,tight ? 8 : m.compact ? 11 : 24)
+        .frame(maxWidth:.infinity,minHeight:tight ? nil : m.compact ? m.height*0.56 : min(470,max(305,m.height*0.485)),alignment:.bottomLeading)
         .background {
             BCDGameArt(game:game,kind:.hero,showTitle:false)
                 .overlay(LinearGradient(colors:[DeckInk.base.opacity(0.79),DeckInk.base.opacity(0.06)],startPoint:.leading,endPoint:.trailing))
@@ -512,9 +529,15 @@ struct DeckDetails: View {
     private func tools(_ plan:BCDGamePagePlan,_ m:DeckMetrics) -> some View {
         VStack(alignment:.leading,spacing:12) {
             if !plan.others.isEmpty {
-                LazyVGrid(columns:[GridItem(.adaptive(minimum:165),alignment:.leading)],alignment:.leading,spacing:10) {
-                    ForEach(Array(plan.others.enumerated()),id:\.offset) { i,item in
-                        choice(item,id:"game.other.\(i)",small:true)
+                let choices=ForEach(Array(plan.others.enumerated()),id:\.offset) { i,item in
+                    choice(item,id:"game.other.\(i)",small:true)
+                }
+                if type.isAccessibilitySize {
+                    // Register offscreen choices before controller navigation, and leave room for large text.
+                    VStack(alignment:.leading,spacing:10) { choices }
+                } else {
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum:165),alignment:.leading)],alignment:.leading,spacing:10) {
+                        choices
                     }
                 }
             }
