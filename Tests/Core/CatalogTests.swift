@@ -264,6 +264,47 @@ final class CatalogTests: XCTestCase {
         }
     }
 
+    func testNarrowSearchAndFullOrdersAfterInstallAndFavoriteChanges() {
+        let a = "local.7", b = "steam.7", c = "steam.8", d = "steam.9"
+        let time = Date(timeIntervalSince1970: 12)
+        let names = ["星海", "Cafe\u{301}"]
+        var rows = [
+            DeckRecord(id: d, title: "Game 10", aliases: names, minutes: 2, added: 9),
+            DeckRecord(id: c, title: "Game 2", aliases: names, availability: .ready, minutes: 5, bytes: 2),
+            DeckRecord(id: b, title: "Game 1", aliases: names, availability: .update, played: time, added: 9, bytes: 1),
+            DeckRecord(id: a, title: "Game 1", aliases: names, source: "local", played: time, minutes: 5, bytes: 2)
+        ]
+        // The alias postings cover less than half the catalog even after warming all orders.
+        for i in 0..<6 { rows.append(DeckRecord(id: "other.\(i)", title: "Other \(i)")) }
+        var catalog = DeckCatalog()
+        var pinned: Set<String> = [a, b, d]
+        func check(_ recent: [String]) {
+            XCTAssertTrue(catalog.update(rows))
+            let expected: [DeckOrder: [String]] = [
+                .recent: recent, .title: [a, b, c, d], .hours: [a, c, d, b],
+                .added: [b, d, a, c], .size: [a, c, b, d]
+            ]
+            for order in DeckOrder.allCases {
+                let ids = expected[order]!
+                let full = catalog.results(.init(order: order), memberIDs: [a, b, c, d])
+                XCTAssertEqual(full, ids)
+                for text in ["星", "星海", "星海 CAFÉ", "星海", "ＣＡＦＥ"] {
+                    var query = DeckQuery(text: text, order: order)
+                    XCTAssertEqual(catalog.results(query), ids)
+                    query.scope = .pinned
+                    XCTAssertEqual(catalog.results(query, pinned: pinned, limit: 2),
+                                   Array(ids.filter(pinned.contains).prefix(2)))
+                }
+            }
+        }
+        check([b, a, c, d])
+        rows[3].availability = .ready
+        pinned = [b, c, d]
+        check([a, b, c, d])
+        XCTAssertEqual(catalog.indexBuilds, 1)
+        XCTAssertEqual(catalog.titleBuilds, 1)
+    }
+
     func testBroadSearchKeepsTieBreakWhenMissingValuesAndSentinelsCoexist() {
         var catalog = DeckCatalog()
         catalog.update([
