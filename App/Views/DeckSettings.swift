@@ -44,7 +44,7 @@ extension BCDSettingsSection {
         case .accounts: "账户 登录 登出 注销 云同步 account login log in logout sign in sign out cloud sync"
         case .storage: "磁盘 空间 文件夹 硬盘 路径 下载 disk space folder drive path download"
         case .controls: "控制器 手柄测试 摇杆 操控 鼠标 按键 映射 触屏 游戏悬浮栏 快捷栏 gamepad controller gamepad test joystick stick mouse buttons mapping touchscreen floating bar shortcuts"
-        case .graphics: "画面 屏幕 横屏 锁定横屏 横屏锁定 竖屏 自动旋转 跟随设备 帧数 限帧 实验性 screen resolution frame rate limit FPS MetalFX Metal3 Metal4 Metal 4 experimental landscape orientation lock portrait rotate follow device"
+        case .graphics: "画面 桌面和工具的屏幕方向 横屏 锁定横屏 横屏锁定 竖屏 自动旋转 跟随设备 帧数 限帧 实验性 screen resolution frame rate limit FPS MetalFX Metal3 Metal4 Metal 4 experimental landscape desktop and tool orientation lock portrait rotate follow device"
         case .memory: "提高内存上限 内存授权 签名 续签 后台下载 后台声音 电池 Increased Memory Limit entitlement signing renewal RAM CPU background download audio battery"
         case .jit: "即时编译 配对文件 本机通道 just in time pairing file LocalDevVPN WireGuard local tunnel"
         case .recommended: "兼容性 推荐设置 compatibility recommendations settings"

@@ -294,17 +294,12 @@ import os
         LogStore.shared.log("[mac] preparing JIT app=\(id) build=\(install.match.buildID)")
         let lock = BCDOrientationLock.shared
         let previousOrientation = lock.choice
-        let preference = BCDOrientationLive.choice(for: install.entry)
-        // On phones, default to landscape for desktop content. Respect a
-        // per-game choice and never persist a temporary lock to Settings.
-        let useLandscape = scene.traitCollection.userInterfaceIdiom == .phone &&
-            install.entry.orientationLock?.isEmpty != false && BCDOrientationLive.global?.isEmpty != false
-        lock.apply(useLandscape ? .landscape : preference)
+        lock.begin(.landscape, playing: true)
         Task {
             defer {
                 if pending !== progress { progress.finish() }
                 running = false
-                lock.apply(previousOrientation)
+                lock.end(restoring: previousOrientation)
                 LibraryController.shared.configure(enabled: true, ownsInput: true)
                 GamepadInput.shared.endMacSession()
                 SteamOwnedLibrary.shared.sessionChanged(active: false)
