@@ -40,6 +40,11 @@ extension BCDTab {
         self.section = section
         settings = true
     }
+    func closeSettings(focus: BCDFocus) {
+        guard settings else { return }
+        focus.endInput(in: "settings.")
+        settings = false
+    }
     func find(_ hub: DeckHub) {
         if tab == .store { storeSearch += 1; return }
         if tab == .library && search { search = false; hub.query.text = ""; return }
@@ -201,7 +206,7 @@ struct DeckRoot: View {
             install()
             BCDPresentation.didClose()
         }) {
-            BCDSettingsRoot(store:store,close:{ nav.settings=false },section:nav.section)
+            BCDSettingsRoot(store:store,close:{ nav.closeSettings(focus:focus) },section:nav.section)
                 .environmentObject(focus)
                 .environmentObject(store)
                 .environment(\.colorScheme, BCDEdition.colorScheme)

@@ -10,6 +10,7 @@ enum BCDFocusSteppers { static func step(_ id: String?, _ direction: BCDMove) ->
 enum BCDTab: String { case home, library, store, downloads }
 @MainActor final class DeckNavigation {
     static let tabs: [BCDTab] = [.home, .library, .store, .downloads]
+    var settings = false
     var tab = BCDTab.library
     var tabsBelowContent = false
     var returnFromHeader: String?
@@ -152,7 +153,50 @@ struct BCDStore {
         precondition(focus.focused == (grid.tiles.first?.id ?? "library.empty"))
     }
 
+    // Menu requests dismissal before SwiftUI removes the old rows. A second
+    // sample must not reopen a prompt, reset a value, or move the old ring.
+    static func checkSettingsDismissal() {
+        let focus = BCDFocus(), nav = DeckNavigation()
+        let row = "settings.all.reset-defaults", old = UUID()
+        var choices = 0, resets = 0, moves = 0, menus = 0
+        focus.openLayer("settings.")
+        nav.settings = true
+        focus.setAction(row, { choices += 1 }, owner: old)
+        focus.preview(focused: row)
+        focus.steer = { _ in moves += 1; return true }
+        focus.setHandlers([
+            (BCDHint(button: .menu, title: ""), { [weak focus] in
+                guard let focus else { return }
+                menus += 1
+                nav.closeSettings(focus: focus)
+            }),
+            (BCDHint(button: .y, title: ""), { resets += 1 })
+        ])
+        focus.press(.menu)
+        focus.press(.a)
+        focus.press(.y)
+        focus.move(.up)
+        focus.press(.menu)
+        precondition(!nav.settings && focus.ownsLayer("settings.") && menus == 1)
+        precondition(choices == 0 && resets == 0 && moves == 0)
+        focus.openLayer("system.")
+        focus.setHandlers([(BCDHint(button: .y, title: ""), { resets += 1 })])
+        focus.press(.y)
+        focus.closeLayer("system.")
+        focus.press(.y)
+        precondition(resets == 1)
+        focus.closeLayer("settings.")
+        nav.settings = true
+        focus.openLayer("settings.")
+        focus.setAction(row, { choices += 1 }, owner: UUID())
+        focus.unregister(row, owner: old)
+        focus.preview(focused: row)
+        focus.press(.a)
+        precondition(choices == 1)
+    }
+
     static func main() {
+        checkSettingsDismissal()
         let suite = "test.library.focus." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
