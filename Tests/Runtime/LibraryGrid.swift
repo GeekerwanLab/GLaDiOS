@@ -15,7 +15,8 @@ enum BCDMove { case up, down, left, right }
     var notice: (() -> Void)?
     var route: ((BCDMove) -> Bool)?
     func ownsRoot(_ prefix: String) -> Bool { prefix == "library." && !layerOpen }
-    func setNavigator(_ prefix: String, owner: UUID, move: @escaping (BCDMove) -> Bool) {
+    func setNavigator(_ prefix: String, owner: UUID, recycle: ((String) -> String?)? = nil,
+                      move: @escaping (BCDMove) -> Bool) {
         precondition(prefix == "library.game.")
         route = move
     }

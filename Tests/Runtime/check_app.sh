@@ -37,6 +37,7 @@ if [[ $group != views ]]; then
         run "$name.py" "$native"
     done
     run game_config_draft.py "$native" "$tests/../../Core/DeckLanguage.swift"
+    run library_focus.py "$native"
     run library_sources.sh
     run memory_pressure.sh "$native"
 fi
