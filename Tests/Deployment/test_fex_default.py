@@ -24,7 +24,7 @@ class DefaultBuildTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix='profile-instr test ')
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.plan = fex.DefaultBuild()
+        self.plan = fex.ProfiledBuild()
 
     def test_inputs_pinned_to_source_and_toolchain(self):
         self.assertNotIn(self.plan.profile, fex.options.fex_profiles()[1])
@@ -33,7 +33,7 @@ class DefaultBuildTests(unittest.TestCase):
         self.assertNotEqual(self.plan.counts['arm64ec'], self.plan.counts['wow64'])
         for key in ['SOURCE_SHA256', 'MINGW_SHA256']:
             with patch.object(fex.fetch_inputs, key, '0' * 64), self.assertRaises(ValueError):
-                fex.DefaultBuild()
+                fex.ProfiledBuild()
         origin = Path(fex.__file__).with_name('FEX')
         shutil.copytree(origin, self.root / 'FEX')
         with patch.object(fex, '__file__', str(self.root / 'translator.py')):
@@ -42,11 +42,11 @@ class DefaultBuildTests(unittest.TestCase):
                 good = path.read_bytes()
                 path.write_bytes(good + b' ')
                 with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'SHA-256'):
-                    fex.DefaultBuild()
+                    fex.ProfiledBuild()
                 path.unlink()
                 path.symlink_to(origin / name)
                 with self.assertRaisesRegex(ValueError, 'regular file'):
-                    fex.DefaultBuild()
+                    fex.ProfiledBuild()
                 path.unlink()
                 path.write_bytes(good)
 
@@ -101,7 +101,7 @@ class DefaultBuildTests(unittest.TestCase):
                 path.write_bytes(original + b' ')
                 with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'SHA-256'):
                     fex.LTOBuild()
-                self.assertEqual(fex.DefaultBuild().script, self.plan.script)
+                self.assertEqual(fex.ProfiledBuild().script, self.plan.script)
                 path.write_bytes(original)
             path = self.root / 'FEX' / 'lto.json'
             obj = json.loads(path.read_bytes())
@@ -110,6 +110,82 @@ class DefaultBuildTests(unittest.TestCase):
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             with patch.object(fex.LTOBuild, 'recipe_sha256', digest), self.assertRaisesRegex(ValueError, 'configuration'):
                 fex.LTOBuild()
+
+    def test_default_binds_both_recipes_and_keeps_non_lto_rollback_independent(self):
+        default = fex.DefaultBuild()
+        self.assertNotIn(default.profile, fex.options.fex_profiles()[1])
+        self.assertEqual(set(default.recipes), set(fex.MODULES))
+        self.assertIs(type(default.recipes['arm64ec']), fex.ProfiledBuild)
+        self.assertIs(type(default.recipes['wow64']), fex.LTOBuild)
+        self.assertEqual(default.targets['arm64ec'], self.plan.targets['arm64ec'])
+        self.assertEqual(default.targets['wow64'], fex.LTOBuild().link_targets['wow64'])
+        self.assertNotEqual(default.targets['wow64']['module'], self.plan.targets['wow64']['module'])
+        self.assertEqual(len({default.series_sha256, self.plan.series_sha256, fex.LTOBuild.recipe_sha256}), 3)
+        for kind, recipe in default.recipes.items():
+            self.assertEqual(recipe.counts, self.plan.counts)
+            self.assertEqual(recipe.sources, self.plan.sources)
+            self.assertEqual(b'-flto=full' in recipe.script, kind == 'wow64')
+            with patch.object(recipe, 'prepare') as prepare, patch.object(recipe, 'check') as check:
+                default.prepare(self.root, kind, self.root, {})
+                default.check(self.root, kind, b'dll')
+                prepare.assert_called_once_with(self.root, kind, self.root, {})
+                check.assert_called_once_with(self.root, kind, b'dll')
+
+        folder = self.root / 'FEX'
+        shutil.copytree(Path(fex.__file__).with_name('FEX'), folder)
+        with patch.object(fex, '__file__', str(self.root / 'translator.py')):
+            for name in ('default.json', 'lto.json', 'lto.cmake'):
+                path = folder / name
+                original = path.read_bytes()
+                path.write_bytes(original + b' ')
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'SHA-256'):
+                    fex.DefaultBuild()
+                self.assertEqual(fex.ProfiledBuild().script, self.plan.script)
+                path.write_bytes(original)
+            path = folder / 'default.json'
+            plan = json.loads(path.read_bytes())
+            plan['arm64ec'], plan['wow64'] = plan['wow64'], plan['arm64ec']
+            path.write_text(json.dumps(plan))
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            with patch.object(fex.DefaultBuild, 'series_sha256', digest), self.assertRaisesRegex(ValueError, 'recipes'):
+                fex.DefaultBuild()
+
+    def test_default_rejects_a_wrong_wow64_selection_even_with_57_bitcode_objects(self):
+        build = self.root / 'out'
+        kind = 'wow64'
+        rows = self.commands(build, kind)
+        root = build.parent / 'FEX/FEXCore/Source'
+        data = b'linked 32-bit module'
+        default = fex.DefaultBuild()
+        target = default.recipes[kind].link_targets[kind]
+        names = sorted(Path(row['file']).relative_to(root).as_posix() for row in rows[:57])
+        target['sources'] = hashlib.sha256(('\n'.join(names) + '\n').encode()).hexdigest()
+        target['module'] = hashlib.sha256(data).hexdigest()
+        rows[57]['file'] = str(root / 'Interface/Core/DiskCache.cpp')
+        rows[58]['file'] = str(root / 'Interface/Core/Interpreter/Fallbacks/InterpreterFallbacks.cpp')
+        rows[59]['file'] = str(root / 'Utils/FPState.cpp')
+
+        def stage(indices):
+            table = []
+            for i, row in enumerate(rows):
+                obj = build / row['output']
+                obj.parent.mkdir(parents=True, exist_ok=True)
+                obj.write_bytes(b'BC\xc0\xde' if i in indices else b'COFF')
+                args = shlex.split(row['command'])[:-2]
+                if i in indices:
+                    args.append('-flto=full')
+                cmd = shlex.join([*args, '-o', row['output'], '-c', row['file']])
+                table.append(dict(row, command=cmd))
+            (build / 'compile_commands.json').write_text(json.dumps(table))
+
+        stage(range(57))
+        default.check(build, kind, data)
+        with self.assertRaisesRegex(ValueError, 'LTO translator'):
+            default.check(build, kind, b'plain module')
+        for other in range(57, 60):
+            stage([*range(56), other])
+            with self.subTest(other=other), self.assertRaisesRegex(ValueError, 'LTO sources'):
+                default.check(build, kind, data)
 
     def lto_commands(self, build):
         build.mkdir()
@@ -207,6 +283,7 @@ class DefaultBuildTests(unittest.TestCase):
     def test_lifetime_trial_reuses_feedback_but_never_the_ordinary_module_pin(self):
         with patch.object(fex.LinkLifetimeKit, '_load'):
             trial = fex.LinkLifetimeKit(self.root)
+        self.assertIs(type(trial.recipe), fex.ProfiledBuild)
         self.assertNotIn(trial.profile, fex.options.fex_profiles()[1])
         self.assertEqual(trial.recipe.counts, self.plan.counts)
         self.assertEqual(trial.recipe.sources, self.plan.sources)

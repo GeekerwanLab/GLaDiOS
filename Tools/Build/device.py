@@ -363,7 +363,9 @@ def main():
     fex.add_argument('--template-fex', action='store_true',
                      help='Keep the original iv Windows translators instead of the optimized 1023 build.')
     fex.add_argument('--fex-lto', action='store_true',
-                     help='Use link-time optimization for selected Windows translator sources.')
+                     help='Use selective link-time optimization for both targets (default: WoW64 only).')
+    fex.add_argument('--no-fex-lto', action='store_true',
+                     help='Keep scheduling and profile feedback but disable link-time optimization for both targets.')
     fex.add_argument('--fex-link-lifetime', type=Path, metavar='CHECKOUT',
                      help='Test releasing block link pages at final teardown with the pinned local kit.')
     fex.add_argument('--standard-fex', type=Path, metavar='CHECKOUT',
@@ -403,6 +405,8 @@ def main():
     kit = translator.research_kit(parser, args)
     if args.fex_lto:
         kit = translator.LTOBuild()
+    elif args.no_fex_lto:
+        kit = translator.ProfiledBuild()
     elif args.fex_link_lifetime:
         kit = translator.LinkLifetimeKit(args.fex_link_lifetime)
     elif args.standard_fex:
@@ -424,8 +428,10 @@ def main():
     sources, resource, engine, toolchain, bison = fetch_inputs.resolve(args.cache, args.offline)
     pair = rdr2_runtime.locked()
     rdr2_runtime.resolve(args.cache, args.offline, pair)
-    # Keep explicit research, template and source selections in charge.
-    secondary = rdr2_fex.resolve(args.cache, args.offline) if pair and type(kit) is translator.DefaultBuild else None
+    # Rolling back only WoW64 LTO keeps the game-specific translator. The
+    # explicit dual-LTO trial subclasses ProfiledBuild and stays unpaired.
+    paired = pair and type(kit) in (translator.DefaultBuild, translator.ProfiledBuild)
+    secondary = rdr2_fex.resolve(args.cache, args.offline) if paired else None
     args.ea_font = resolve_font(args.cache, args.offline, args.ea_font)
     kk_cache = kosmickrisp.resolve(args.cache, args.offline)
     mac_cache = args.cache.parent / 'MacLab/archives' if args.cache == CACHE else args.cache / 'MacRuntime'

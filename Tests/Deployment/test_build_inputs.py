@@ -101,6 +101,11 @@ class BuildInputTests(unittest.TestCase):
                          ['--fex-lto', '--standard-fex', folder], ['--fex-lto', '--source-fex', folder],
                          ['--fex-lto', '--research-fex', folder, '--variant', 'scalar'],
                          ['--fex-lto', '--variant', 'vector'],
+                         ['--no-fex-lto', '--fex-lto'], ['--no-fex-lto', '--template-fex'],
+                         ['--no-fex-lto', '--fex-apple-tune'], ['--no-fex-lto', '--variant', 'vector'],
+                         ['--no-fex-lto', '--fex-link-lifetime', folder],
+                         ['--no-fex-lto', '--standard-fex', folder], ['--no-fex-lto', '--source-fex', folder],
+                         ['--no-fex-lto', '--research-fex', folder, '--variant', 'scalar'],
                          ['--fex-link-lifetime'], ['--fex-link-lifetime', folder, '--template-fex'],
                          ['--fex-link-lifetime', folder, '--standard-fex', folder],
                          ['--fex-link-lifetime', folder, '--source-fex', folder],
@@ -150,7 +155,10 @@ class BuildInputTests(unittest.TestCase):
             host.assert_not_called()
 
     def test_default_optimizes_without_a_checkout_and_template_is_a_build_time_rollback(self):
-        for flags, profile in (([], 'optimized'), (['--fex-lto'], 'optimized-lto'), (['--template-fex'], None)):
+        for flags, profile, recipe in (([], 'optimized-wow64-lto', device.translator.DefaultBuild),
+                                       (['--no-fex-lto'], 'optimized', device.translator.ProfiledBuild),
+                                       (['--fex-lto'], 'optimized-lto', device.translator.LTOBuild),
+                                       (['--template-fex'], None, None)):
             with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
                 stack.enter_context(patch.object(sys, 'argv', ['device.py', '--offline', '--windows-kit',
                                                                '--out', str(Path(tmp) / 'build'), *flags]))
@@ -163,9 +171,8 @@ class BuildInputTests(unittest.TestCase):
                 device.main()
                 plan = assembly.call_args.kwargs['source_fex']
                 if profile:
-                    self.assertIsInstance(plan, device.translator.DefaultBuild)
+                    self.assertIs(type(plan), recipe)
                     self.assertEqual(plan.profile, profile)
-                    self.assertEqual(isinstance(plan, device.translator.LTOBuild), profile == 'optimized-lto')
                 else:
                     self.assertIsNone(plan)
                 self.assertTrue(assembly.call_args.args[6])

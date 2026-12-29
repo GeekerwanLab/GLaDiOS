@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -205,7 +205,7 @@ class ReleaseTests(unittest.TestCase):
             runtime.fingerprint(self.path, runtime.DXMT)
 
     def test_default_is_paired_explicit_selections_are_preserved(self):
-        for flags, paired in (([], True), (['--fex-lto'], False),
+        for flags, paired in (([], True), (['--no-fex-lto'], True), (['--fex-lto'], False),
                               (['--template-fex'], False), (['--source-fex', 'sample'], False),
                               (['--standard-fex', 'sample'], False), (['--fex-link-lifetime', 'sample'], False)):
             with self.subTest(flags=flags), contextlib.ExitStack() as stack:
@@ -218,7 +218,7 @@ class ReleaseTests(unittest.TestCase):
                 stack.enter_context(patch.object(runtime, 'locked', return_value=self.pins))
                 get = stack.enter_context(patch.object(runtime, 'resolve'))
                 kit = stack.enter_context(patch.object(fex, 'resolve'))
-                if flags and flags != ['--fex-lto']:
+                if flags and flags[0] not in ('--fex-lto', '--no-fex-lto'):
                     stack.enter_context(patch.object(device.translator, 'SourceKit'))
                     stack.enter_context(patch.object(device.translator, 'LinkLifetimeKit'))
                 host = stack.enter_context(patch.object(device, 'compile_host'))
@@ -270,6 +270,38 @@ class ReleaseTests(unittest.TestCase):
                     inspect.return_value = ({'GLaDiOSRDR2Runtime': stamp}, None, None)
                     with self.subTest(repo=name, key=key), self.assertRaisesRegex(ValueError, 'runtime'):
                         verify_rdr2.verify(archive, self.path, True)
+
+    def test_paired_package_verifier_requires_the_requested_primary_build(self):
+        path = self.path / 'test.ipa'
+        (self.path / runtime.SUMS).write_text('b' * 64 + '  test.ipa\n')
+        normal = device.translator.DefaultBuild()
+        base = device.translator.ProfiledBuild()
+        with patch.object(runtime, 'locked', return_value=self.pins), patch.object(runtime, 'resolve'), \
+                patch.object(runtime, 'provenance', return_value={'runtime': 'test'}), \
+                patch.object(fex, 'resolve') as secondary, patch.object(runtime, 'check_package'), \
+                patch.object(fex, 'check_package') as check_pair, \
+                patch.object(verify_rdr2.universal, 'inspect_universal') as inspect:
+            kit = secondary.return_value
+            for build, rollback in ((normal, False), (base, True)):
+                info = {'IDeckBuild': 'test', 'GLaDiOSRDR2Runtime': {'runtime': 'test'},
+                        'GLaDiOSRDR2FEXProfile': kit.profile, 'GLaDiOSRDR2FEXSeries': kit.series_sha256,
+                        'GLaDiOSFEXProfile': build.profile, 'GLaDiOSFEXSeries': build.series_sha256}
+                inspect.return_value = info, None, None
+                with self.assertRaisesRegex(ValueError, 'GLaDiOSFEX'):
+                    verify_rdr2.verify(path, self.path, True, no_fex_lto=not rollback)
+                for other in (normal, base):
+                    check_pair.reset_mock()
+                    with zipfile.ZipFile(path, 'w') as archive:
+                        for kind, names in device.translator.MODULES.items():
+                            for name in names:
+                                archive.writestr('Payload/Madeira.app/' + name, other.targets[kind]['module'])
+                    with patch.object(runtime, 'digest', side_effect=lambda data: data.decode()):
+                        if build is other:
+                            verify_rdr2.verify(path, self.path, True, no_fex_lto=rollback)
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'xtajit.dll'):
+                                verify_rdr2.verify(path, self.path, True, no_fex_lto=rollback)
+                    check_pair.assert_called_once_with(ANY, True)
 
     def test_missing_changed_or_extra_translator(self):
         prefix = 'Payload/Madeira.app/RDR2FEX/'

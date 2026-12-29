@@ -193,8 +193,8 @@ def interface(tool, dll, kind):
     return imports
 
 
-class DefaultBuild:
-    """Rebuild the two original 1023 Windows targets with fixed compiler options."""
+class ProfiledBuild:
+    """Rebuild the original 1023 Windows targets with scheduling and feedback only."""
 
     profile = 'optimized'
     series_sha256 = '1759470bd87987f48e385a82399250a6f7d5f3a76a7aad0afb5140b5ea0d5e0f'
@@ -259,7 +259,7 @@ class DefaultBuild:
             raise ValueError(f'Unexpected optimized translator for {kind}. Use --template-fex for the original build.')
 
 
-class LTOBuild(DefaultBuild):
+class LTOBuild(ProfiledBuild):
     """Use full LTO only for the verified subset of each 1023 Windows target."""
 
     profile = 'optimized-lto'
@@ -317,6 +317,30 @@ class LTOBuild(DefaultBuild):
             raise ValueError(f'Unexpected LTO translator for {kind}')
 
 
+class DefaultBuild:
+    """Keep ARM64EC on the profiled recipe and link-optimize only WoW64."""
+
+    profile = 'optimized-wow64-lto'
+    series_sha256 = '2f945cfbe5271b3c6a70da67695781251b69e1be9fe47538b5510de4c73c9c12'
+
+    def __init__(self):
+        path = Path(__file__).with_name('FEX') / 'default.json'
+        pinned = json.loads(SourceKit._read(path, self.series_sha256))
+        self.recipes = {'arm64ec': ProfiledBuild(), 'wow64': LTOBuild()}
+        if pinned != {kind: recipe.series_sha256 for kind, recipe in self.recipes.items()}:
+            raise ValueError('Unexpected default FEX target recipes')
+        # The paired package verifier needs the selected DLLs. LTOBuild.targets
+        # describes only the base profile from which its link recipe is derived.
+        self.targets = {'arm64ec': self.recipes['arm64ec'].targets['arm64ec'],
+                        'wow64': self.recipes['wow64'].link_targets['wow64']}
+
+    def prepare(self, build, kind, mingw, env):
+        self.recipes[kind].prepare(build, kind, mingw, env)
+
+    def check(self, build, kind, data):
+        self.recipes[kind].check(build, kind, data)
+
+
 class LinkLifetimeKit(SourceKit):
     """Separate teardown experiment on the optimized build. No runtime switches."""
 
@@ -329,7 +353,7 @@ class LinkLifetimeKit(SourceKit):
 
     def __init__(self, checkout):
         self._load(checkout.resolve() / 'GLaDiOS/1023/research' / self.profile, (self.manifest,))
-        self.recipe = DefaultBuild()
+        self.recipe = ProfiledBuild()
 
     def prepare(self, build, kind, mingw, env):
         self.recipe.prepare(build, kind, mingw, env)
@@ -383,15 +407,15 @@ def stage(work, app, cache, kit, *, secondary=False):
                JOBS=str(min(8, os.cpu_count() or 1)), PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
                GIT_CEILING_DIRECTORIES=str(folder), SOURCE_DATE_EPOCH='0')
     products = {}
-    feedback = isinstance(kit, (DefaultBuild, LinkLifetimeKit))
+    stock = isinstance(kit, (DefaultBuild, ProfiledBuild))
+    feedback = stock or isinstance(kit, LinkLifetimeKit)
     apple_tune = kit.profile == APPLE_TUNE_PROFILE
     for kind, paths in MODULES.items():
         print('从源码编译 Windows 转译器', kind, flush=True)
         root = folder / kind
         source_tree(work / 'native', work / 'bcd-0.1.1023', root, kind)
         build = root / 'out'
-        # Only the ordinary build uses unmodified 1023 sources.
-        if not isinstance(kit, DefaultBuild):
+        if not stock:
             kit.apply(root, kind)
         if feedback:
             kit.prepare(build, kind, mingw, env)
