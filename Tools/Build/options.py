@@ -189,6 +189,8 @@ def integrate(read,files,replace,section,pairs):
     edit('        let shown = backend.entries.filter { matches($0) }','''        let term = DeckOptionGuide.searchKey(query.trimmingCharacters(in:.whitespacesAndNewlines))
         let shown = guide.entries(backend.entries, matching: term,
                                   overrides: overridesOnly ? backend.values : nil)''')
+    edit('BCDSettingsText.matches(query, key: key, title: "", note: "", category: "")',
+         'DeckOptionGuide.matchesCustomKey(key, query: query)')
     edit('            if !model.allQuery.isEmpty { query = model.allQuery }','''            acceptsInput = true
             if !model.allQuery.isEmpty { query = model.allQuery }
             #if IDECK_PREVIEW

@@ -159,6 +159,21 @@ private extension DeckOptionGuide {
         }
         let xinput = DeckOptionGuide.searchKey("env.xinput")
         precondition(page.entries(all, matching: xinput, overrides: overrides).map(\.key) == ["env.MADEIRA_XINPUT"])
+        let wide = "ｅｎｖ．ｘｉｎｐｕｔ"
+        for (text, ascii) in [(wide, "env.xinput"), ("ｅｎｖ．ＭＡＤＥＩＲＡ＿ＸＩＮＰＵＴ", "env.MADEIRA_XINPUT"),
+                              ("Env．ＭＡＤＥＩＲＡ_xinput", "env.MADEIRA_XINPUT")] {
+            let term = DeckOptionGuide.searchKey(text)
+            precondition(page.entries(all, matching: term) == page.entries(all, matching: DeckOptionGuide.searchKey(ascii)))
+            precondition(page.entries(all, matching: term, overrides: overrides).map(\.key) == ["env.MADEIRA_XINPUT"])
+        }
+        precondition(page.matches(probe, term: "ａｓｙｎｃ－ｓｕｂｍｉｔ"))
+        precondition(page.matches(probe, term: "Ｄｉｒｅｃｔ３Ｄ １２"))
+        precondition(DeckOptionGuide.searchKey("（手柄，１）") == DeckOptionGuide.searchKey("（手柄，1）"))
+        precondition(DeckOptionGuide.searchKey("（手柄，１）") != DeckOptionGuide.searchKey("(手柄,1)"))
+        precondition(DeckOptionGuide.searchKey("①") != DeckOptionGuide.searchKey("1"))
+        precondition(DeckOptionGuide.matchesCustomKey("user.鍵1", query: "ｕｓｅｒ．鍵１"))
+        precondition(DeckOptionGuide.matchesCustomKey("ｕｓｅｒ．鍵１", query: "user.鍵1"))
+        precondition(BCDSettingsText.realKey(wide, known: keys) == wide)
         precondition(page.entries(all, matching: DeckOptionGuide.searchKey("user.custom"), overrides: overrides).isEmpty)
         precondition(overrides == saved)
         overrides.removeValue(forKey: "env.MADEIRA_XINPUT")
@@ -180,7 +195,7 @@ private extension DeckOptionGuide {
         var menu = arbitrary
         menu.kind = .choice
         menu.choices = [.init(value: "private-payload", label: "XInput rumble only"), .init(value: "", label: "Off")]
-        for text in ["仅 XInput 振动", "XINPUT RUMBLE ONLY"] {
+        for text in ["仅 XInput 振动", "XINPUT RUMBLE ONLY", "仅 Ｘｉｎｐｕｔ 振动", "ＸＩＮＰＵＴ RUMBLE ONLY"] {
             let term = DeckOptionGuide.searchKey(text)
             precondition(page.entries([menu], matching: term, overrides: [menu.key: "private-payload"]) == [menu])
             for values in [[menu.key: ""], [menu.key: "unknown"], [:]] {
