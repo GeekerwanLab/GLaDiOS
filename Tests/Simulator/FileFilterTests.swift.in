@@ -185,6 +185,29 @@ import XCTest
         XCTAssertLessThanOrEqual(target.frame.maxY, keyboard.exists ? keyboard.frame.minY : app.frame.maxY)
     }
 
+    func testUpInFileOptions() {
+        openFilter()
+        field.typeText("mod1452")
+        let target = app.buttons["Mod1452-模组"]
+        tapAfterTyping(target)
+        expect(app.staticTexts[text("此文件夹为空", "This folder is empty")])
+
+        // Scope the action to the menu, not the identically named first row.
+        let options = app.buttons[text("游戏文件选项", "Game File Options")]
+        let menu = app.collectionViews.containing(.button, identifier: text("从链接下载文件", "Download from Link")).firstMatch
+        let up = menu.buttons[text("上一级", "Up One Level")]
+        options.tap()
+        XCTAssertTrue(up.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        up.tap()
+        expectCount(text("4,097 项", "4,097 items"))
+        XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(clear.exists)
+        options.tap()
+        expect(menu)
+        XCTAssertFalse(up.exists)
+        expect(menu.buttons[text("返回游戏安装目录", "Return to Game Folder")])
+    }
+
     func testUpAfterReenteringLongFolder() {
         openLargeFilter(.accessibilityExtraExtraExtraLarge)
         field.tap()

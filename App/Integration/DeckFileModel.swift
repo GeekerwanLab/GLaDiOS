@@ -27,6 +27,7 @@ import Combine
     private var completion: (() -> Void)?
     private var cancelWorker: (() -> Void)?
     private var stageID: UUID?
+    private var menuID = UUID()
     // One identity per visited level, never a retained listing or a row number.
     private var folders: [DeckFileItem] = []
     @Published private var returning: DeckFilePath?
@@ -44,6 +45,15 @@ import Combine
     func enter(_ folder: DeckFileItem) {
         guard folder.folder, folder.path.parent == path else { return }
         read(folder.path, entering: folder)
+    }
+
+    // A menu can outlive its folder or a cancelled read of the same path.
+    var menuUp: (() -> Void)? {
+        guard !path.isRoot, !busy, pending == nil, problem == nil else { return nil }
+        return { [weak self, menuID] in
+            guard let self, self.menuID == menuID, self.problem == nil else { return }
+            self.up()
+        }
     }
 
     func up() {
@@ -70,6 +80,7 @@ import Combine
                                    then: @escaping (T) -> Void) {
         guard !busy else { return }
         let worker = Task.detached(priority: .userInitiated) { try operation() }
+        menuID = UUID()
         busy = true
         if kind != .writeRefresh { cancelWorker = { worker.cancel() } }
         progress = label
