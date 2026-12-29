@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 GeekerwanLab
 # Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
-"""Run the restored controller publisher against an iOS virtual gamepad."""
+"""Check the restored picture host and controller publisher on an iOS simulator."""
 import argparse
 from pathlib import Path
 import plistlib
@@ -15,6 +15,35 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "Tools/MacLab"))
 import controls
+
+
+def picture_source(app, work):
+    # Use the actual window selection and reparenting code without starting
+    # Wine. Only the compositor's drawing and layout are omitted.
+    native = (app / "Winios/Winios.m").read_text()
+
+    def function(signature):
+        start = native.index(signature)
+        return native[start:native.index("\n}", start) + 2]
+
+    for name in ("ContentView", "BCDTVOutputLive"):
+        if "DeckPictureHost.place(" not in (app / (name + ".swift")).read_text():
+            raise ValueError("Missing picture binding in " + name)
+    source = work / "Picture.m"
+    source.write_text("\n".join([
+        '#import <UIKit/UIKit.h>',
+        'static UIView *g_compositor_view;',
+        'static __weak UIWindow *g_picture_window;',
+        'static void winios_layout_compositor(void) {}',
+        function("static UIWindow *winios_host_window(void) {"),
+        function("void winios_set_picture_window(void *window) {"),
+        'void test_compositor(UIView *view) {',
+        '    [g_compositor_view removeFromSuperview];',
+        '    g_compositor_view = view;',
+        '    if (view) [winios_host_window() addSubview:view];',
+        '}',
+    ]) + "\n")
+    return source
 
 
 def build(app, work, bundle):
@@ -61,16 +90,20 @@ def build(app, work, bundle):
     sources.append(work / "Settings.swift")
     sources[-1].write_text("\n".join(settings))
     sources.append(Path(__file__).with_name("Gamepads.swift"))
+    sources.append(ROOT / "App/Integration/DeckPictureHost.swift")
 
     header = work / "Bridge.h"
-    header.write_text('#import "DeckInput.h"\n#import "PadOutput.h"\n#import "Winios/WiniosGamepad.h"\n')
+    header.write_text('#import <UIKit/UIKit.h>\n#import "DeckInput.h"\n#import "PadOutput.h"\n'
+                      '#import "Winios/Winios.h"\nvoid test_compositor(UIView *view);\n')
     sim = ["xcrun", "--sdk", "iphonesimulator"]
     target = ["-target", "arm64-apple-ios18.0-simulator"]
     sdk = subprocess.check_output(sim + ["--show-sdk-path"], text=True).strip()
     objects = []
-    for name in ("Winios/WiniosGamepad.c", "PadOutput.m", "BCDPhoneRumble.m"):
-        obj = work / (Path(name).stem + ".o")
-        subprocess.run([*sim, "clang", *target, "-isysroot", sdk, "-fobjc-arc", "-c", app / name, "-o", obj], check=True)
+    native = [app / name for name in ("Winios/WiniosGamepad.c", "PadOutput.m", "BCDPhoneRumble.m")]
+    native.append(picture_source(app, work))
+    for source in native:
+        obj = work / (source.stem + ".o")
+        subprocess.run([*sim, "clang", *target, "-isysroot", sdk, "-fobjc-arc", "-c", source, "-o", obj], check=True)
         objects.append(obj)
     out = work / "Gamepads.app"
     out.mkdir()
