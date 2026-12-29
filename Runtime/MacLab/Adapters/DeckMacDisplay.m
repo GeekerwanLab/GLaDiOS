@@ -53,19 +53,7 @@ CGError CGSetDisplayTransferByFormula(uint32_t display, float r0, float r1, floa
     return kCGErrorNotImplemented;
 }
 
-CFArrayRef CGWindowListCopyWindowInfo(uint32_t option, uint32_t relative) {
-    NSMutableArray *result = [NSMutableArray new];
-    const char *path = AKGuestBundlePath();
-    if (path && NSThread.isMainThread) {
-        NSString *name = @(path).lastPathComponent.stringByDeletingPathExtension;
-        for (NSWindow *window in NSApp.windows.reverseObjectEnumerator) {
-            if (!window.visible || ((option & 8) && window.windowNumber != relative)) continue;
-            [result addObject:@{kCGWindowOwnerName:name, @"kCGWindowNumber":@(window.windowNumber),
-                                @"kCGWindowIsOnscreen":@YES}];
-        }
-    }
-    return CFBridgingRetain([result copy]);
-}
+#import "DeckDesktopImports.inc"
 
 CGError CGDisplayMoveCursorToPoint(uint32_t display, CGPoint location) {
     if (display != 1) return kCGErrorIllegalArgument;

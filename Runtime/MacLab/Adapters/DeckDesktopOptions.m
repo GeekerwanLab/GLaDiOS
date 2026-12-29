@@ -153,11 +153,7 @@ int32_t FFEffectStop(void *effect) { return DeckFFNotImplemented; }
 @implementation NSGridView @end
 @interface NSPopUpButton : NSView @end
 @implementation NSPopUpButton @end
-@interface NSTextInputContext : NSObject @end
-@implementation NSTextInputContext
-+ (id)currentInputContext { return nil; }
-+ (NSArray *)keyboardInputSources { return @[]; }
-@end
+#import "DeckTextInput.inc"
 @interface NSSpeechSynthesizer : NSObject @end
 @implementation NSSpeechSynthesizer
 + (NSArray *)availableVoices { return @[]; }
