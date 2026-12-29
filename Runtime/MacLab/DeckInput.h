@@ -10,6 +10,8 @@ NS_SWIFT_UI_ACTOR
 - (BOOL)deckCanRequestQuit NS_SWIFT_NAME(canRequestQuit());
 - (void)deckRequestQuit NS_SWIFT_NAME(requestQuit());
 - (void)deckControllerActive:(BOOL)active NS_SWIFT_NAME(setControllerActive(_:));
+- (BOOL)deckCanPoint NS_SWIFT_NAME(canPoint());
+- (void)touchPointAt:(CGPoint)point NS_SWIFT_NAME(point(at:));
 - (void)touchKey:(unsigned short)code characters:(NSString *)characters pressed:(BOOL)down;
 - (void)touchModifier:(unsigned)usage pressed:(BOOL)down;
 - (void)touchButton:(unsigned)button pressed:(BOOL)down;

@@ -22,6 +22,10 @@
 
 ---
 
+## Touch controls
+
+Open [Touch Profiles](Docs/触控方案.md#touch-profiles) to set up box selection in strategy games, camera controls in CRPGs or page turns in visual novels. The guide covers custom keys and switching back to your controller.
+
 ## Multi-Repository Architecture & Optional Dependency Sync
 
 GLaDiOS uses a **main repository + dedicated upstream fork** architecture across the [`GeekerwanLab`](https://github.com/GeekerwanLab) GitHub organization. All external runtime modifications are tracked cleanly in their respective forks and pinned in [`deps.lock.json`](deps.lock.json). After cloning the main repository, pull only the dependency repositories you need:

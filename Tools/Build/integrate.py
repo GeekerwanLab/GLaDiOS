@@ -28,7 +28,15 @@ def emit():
         target=out/(name+'.swift')
         target.parent.mkdir(exist_ok=True,parents=True)
         stamp='// Modified 2026-12-22 for GLaDiOS. Retain the original license and additional notices below.\n'
-        updated=stamp+s
+        # The shared input sources keep their SPDX, BCD and contributor
+        # notices at byte zero, as checked by the upstream turbo suite.
+        if name.startswith(('BCDTurbo', 'BCDInput')):
+            header, gap, body = s.partition('\n\n')
+            if not gap or not header.startswith('// SPDX-License-Identifier:') or '// BCD Material:' not in header:
+                raise ValueError(f'Unexpected input source header in {name}')
+            updated = header + '\n' + stamp.replace('below.', 'above.') + '\n' + body
+        else:
+            updated = stamp + s
         if target.exists() and target.read_text()==updated: continue
         target.write_text(updated)
         print('GLaDiOS',name)

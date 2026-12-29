@@ -63,6 +63,18 @@ import SwiftUI
                 try? JSONEncoder().encode(log).write(to:file,options:.atomic)
             }
             try? await Task.sleep(for:.milliseconds(1250))
+            // A compact phone starts in the directory. Open the selected page
+            // before focusing a detail such as the touch profile disclosure.
+            if let seed, let page = settings.string(forKey: "DeckSection"),
+               seed.hasPrefix("settings." + page + "."), focus.testFrames[seed] == nil,
+               focus.testFrames["settings.list." + page] != nil {
+                focus.preview(focused: "settings.list." + page)
+                focus.move(.right)
+                for _ in 0..<16 {
+                    if focus.testActions.contains(seed) { break }
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
+            }
             if let seed {focus.preview(focused:seed=="current" ? focus.focused : seed)}
             try? await Task.sleep(for:.milliseconds(260))
             log.initial=focus.testFrames.mapValues(rect)

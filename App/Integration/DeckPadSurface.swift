@@ -272,3 +272,59 @@ enum DeckPadAreas {
         return result
     }
 }
+
+/// Both overlays use the geometry of the controls as drawn. A custom or
+/// swipe zone replaces the stick's home circle, even when it is offset.
+/// Rebuild only after editing the layout or changing its presentation.
+struct DeckPadHitMap {
+    private struct Layout: Equatable {
+        let size: CGSize
+        let scale: Double
+        let swipe, floating, editing: Bool
+    }
+
+    private enum Hit {
+        case zone(CGRect)
+        case control(CGPoint, BCDTouchShape, Double)
+
+        func contains(_ point: CGPoint) -> Bool {
+            switch self {
+            case let .zone(rect): return rect.contains(point)
+            case let .control(center, shape, diameter):
+                let delta = CGPoint(x: point.x - center.x, y: point.y - center.y)
+                return BCDTouchGeometry.inside(delta, shape, diameter: diameter)
+            }
+        }
+    }
+
+    private var layout: Layout?
+    private var hits = [Hit]()
+
+    mutating func invalidate() { layout = nil }
+
+    mutating func contains(_ point: CGPoint, in size: CGSize, scale: Double, swipe: Bool,
+                           floating: Bool = false, editing: Bool = false,
+                           items: @autoclosure () -> [BCDTouchItem]) -> Bool {
+        let next = Layout(size: size, scale: scale, swipe: swipe, floating: floating, editing: editing)
+        if layout != next {
+            let controls = DeckPadAreas.presented(items(), size: size, swipe: !editing && swipe)
+            hits = controls.map { item in
+                let center = CGPoint(x: item.x * size.width, y: item.y * size.height)
+                if !editing, let z = item.ownZone {
+                    return .zone(BCDFloatingStick.customZone(center: center, w: z.w, h: z.h,
+                                                            ox: z.ox, oy: z.oy, screen: size))
+                }
+                let d = BCDTouchGeometry.diameter(scale: item.scale, layoutScale: scale)
+                if !editing, floating, item.action.isControllerStick {
+                    let s = BCDTouchGeometry.size(item.shape, diameter: d)
+                    let frame = CGRect(x: center.x - s.width / 2, y: center.y - s.height / 2,
+                                       width: s.width, height: s.height)
+                    return .zone(BCDFloatingStick.zone(of: frame))
+                }
+                return .control(center, item.shape, d)
+            }
+            layout = next
+        }
+        return hits.contains { $0.contains(point) }
+    }
+}

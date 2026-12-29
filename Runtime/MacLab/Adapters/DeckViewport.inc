@@ -12,8 +12,8 @@
 - (void)deckPressNow {
     if (!_deckPressTimer) return;
     [self deckClearPendingPress];
-    if (!_deckFinger || _deckControllerActive || _pressedLeft || _pressedRight ||
-        !self.window.isKeyWindow || !self.nsWindow || AKMouseIsCaptured() ||
+    // Pointer lock or a modal can take over during the hover interval.
+    if (!_deckFinger || _pressedLeft || _pressedRight || ![self deckCanPoint] ||
         !CGPointEqualToPoint(_last, _deckPressAt)) {
         _deckFinger = nil;
         return;
@@ -21,10 +21,14 @@
     [self postMouse:NSEventTypeLeftMouseDown at:_deckPressAt button:0];
 }
 
+- (BOOL)deckCanPoint {
+    return !_deckControllerActive && self.window.isKeyWindow && self.nsWindow &&
+        !AKMouseIsCaptured() && ![self usesRelativeMouse] && !DeckModalTouch(self.nsWindow);
+}
+
 - (BOOL)deckSchedulePress:(UITouch *)touch {
     if (touch.type != UITouchTypeDirect || _deckFinger != touch || _deckControllerActive ||
-        _pressedLeft || _pressedRight || AKMouseIsCaptured() || [self usesRelativeMouse] ||
-        !self.window.isKeyWindow || !self.nsWindow || DeckModalTouch(self.nsWindow)) return NO;
+        _pressedLeft || _pressedRight || ![self deckCanPoint]) return NO;
     Class<DeckSessionBridge> session = (Class)NSClassFromString(@"DeckMacSession");
     if (![session respondsToSelector:@selector(separatesTouchHover)] || ![session separatesTouchHover]) return NO;
     [self deckClearPendingPress];

@@ -25,10 +25,12 @@ def extract(app, out):
     # mouse routes, and the real controls window's geometric hit test.
     gate = part("@MainActor enum TouchMouseGate {", "/// iPhone Duo's tabletop pose")
     hit = part("    @MainActor func hitsInteractive(", "\n}\n")
+    window = part("    override func hitTest(_ point: CGPoint, with event: UIEvent?)", "\n}\n")
     pointer = part("    private var tmDownPoints:", "\n}\n")
     source = (Path(__file__).with_name("Probe.swift")).read_text()
     (out / "Probe.swift").write_text(source.replace("// TOUCH_GATE", gate)
-                                    .replace("// WINDOW_HIT", hit).replace("// POINTER_METHODS", pointer))
+                                    .replace("// WINDOW_HIT", hit).replace("// WINDOW_ROUTE", window)
+                                    .replace("// POINTER_METHODS", pointer))
 
 
 def project(folder, app, *, mac_session=False):
@@ -119,4 +121,4 @@ if __name__ == "__main__":
         subprocess.run(["xcodebuild", "-quiet", "-project", path, "-scheme", "ControlProbe",
                         "-destination", "platform=iOS Simulator,id=" + args.device, "-derivedDataPath", directory / "Build",
                         "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never", "test"],
-                       check=True, timeout=540 if args.mac_preview else 360)
+                       check=True, timeout=900 if args.mac_preview else 540)

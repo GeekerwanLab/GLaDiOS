@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-app = Path(sys.argv[1]) / "app/Madeira"
+app = Path(sys.argv[1]).resolve() / "app/Madeira"
 view, presets, library = ((app / f"{name}.swift").read_text()
                           for name in ("ContentView", "TouchControlPresets", "Library"))
 
@@ -26,9 +26,11 @@ def method(src, name):
 # Keep the editor's didSet, the custom layout store and its actual atomic writer.
 swift = """import Foundation
 import CoreGraphics
-enum ControlAction: Codable, Equatable { case mouseLeft }
+struct DeckPadHitMap { mutating func invalidate() {} }
 """
-swift += span(view, "struct TouchControl: Codable", "    static func diameter(") + "    func save() {}\n}\n"
+swift += span(view, "enum ControlAction: Codable", "    var isPadStick:") + "}\n"
+swift += span((app / "TouchGamepad.swift").read_text(), "struct GamepadSample:", "struct TouchGamepadState {")
+swift += span(view, "struct TouchControl: Codable", "    static func diameter(") + "    func save(afterSwitch: Bool = false) {}\n}\n"
 swift = swift.replace(": ObservableObject {", " {").replace("@Published ", "")
 layouts = (app / "BCDTouchLayouts.swift").read_text()
 preview = app.parent / "BCDPreview/BCDTouchPreview.swift"
@@ -108,11 +110,16 @@ struct Entry { var controls: [TouchControl]?, controlLayout: String? }
 """ + span(library, "        controls.editing = false; controls.selected = nil", "        quitRequestedAt = nil;") + """
     }
     @MainActor static func main() throws {
+        precondition(DeckLanguage.current.rawValue == CommandLine.arguments[1])
+        print("Layout editor", DeckLanguage.current.rawValue)
 """ + preview_check + """        let screen = TouchControlsModel.shared, presets = ControlPresetsModel.shared
         let file = ControlPresetsModel.url, folder = file.deletingLastPathComponent()
         let fm = FileManager.default, backup = URL(fileURLWithPath: "backup")
         let a = TouchControl(nx: 0.25), b = TouchControl(nx: 0.75), c = TouchControl(nx: 0.625)
+        screen.controls = [TouchControl(action: .pad("A"))]
+        precondition(screen.deckHasPad)
         screen.controls = [a]
+        precondition(!screen.deckHasPad)
         precondition(presets.keepCurrent())
         func disk() throws -> [TouchControl] {
             try ControlPresetStore.decoded(Data(contentsOf: file)).user[0].controls
@@ -245,5 +252,8 @@ with tempfile.TemporaryDirectory(prefix="layout-edit-") as tmp:
     src, exe = Path(tmp) / "Layout.swift", Path(tmp) / "layout"
     src.write_text(swift)
     subprocess.run(["xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-j1", "-num-threads", "1",
-                    "-whole-module-optimization", src, "-o", exe], check=True)
-    sys.exit(subprocess.run([exe], cwd=tmp, timeout=15).returncode)
+                    "-whole-module-optimization", app.parent / "GLaDiOS/Core/DeckLanguage.swift", src, "-o", exe], check=True)
+    for language in ("en", "zh-Hans"):
+        folder = Path(tmp) / language
+        folder.mkdir()
+        subprocess.run([exe, language, "-AppleLanguages", f"({language})"], cwd=folder, timeout=15, check=True)

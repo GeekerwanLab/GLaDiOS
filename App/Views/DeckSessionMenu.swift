@@ -521,6 +521,20 @@ private extension BCDInGameMenu {
             focus.focused = "menu.touch.layout"
             return
         }
+        if let key = focus.focused, key.hasPrefix("menu.touch.pointer.") {
+            // Back out of an action picker before leaving the profile or menu.
+            for gesture in DeckPointerGesture.allCases {
+                let row = "menu.touch.pointer." + gesture.rawValue
+                if !focus.visibleControls(row + ".").isEmpty {
+                    focus.activate(row)
+                    focus.focused = row
+                    return
+                }
+            }
+            focus.activate("menu.touch.pointer")
+            focus.focused = "menu.touch.pointer"
+            return
+        }
         if !focus.visibleControls("menu.touch.layout.").isEmpty {
             focus.activate("menu.touch.layout")
             focus.focused = "menu.touch.layout"
@@ -678,7 +692,8 @@ private extension BCDInGameMenu {
                 if tabsShown { hint(compact ? "LB  RB" : "↕", compact ? deckText("切换", "Switch") : deckText("导航", "Navigate")) }
                 Spacer(minLength: 0)
                 hint("A", deckText("选择", "Select"))
-                hint("B", asking != nil ? deckText("取消", "Cancel") : pages.isEmpty ? deckText("返回游戏", "Resume Game") : deckText("返回", "Back"))
+                let nested = !pages.isEmpty || focus.focused?.hasPrefix("menu.touch.pointer.") == true
+                hint("B", asking != nil ? deckText("取消", "Cancel") : nested ? deckText("返回", "Back") : deckText("返回游戏", "Resume Game"))
             }
         }
         .font(.system(size: 13, weight: .medium))
