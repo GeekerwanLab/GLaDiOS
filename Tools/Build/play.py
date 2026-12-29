@@ -336,6 +336,23 @@ def integrate(read, files, replace, section):
                 bars: BCDHUDPlacement.bars(picture: feed.picture(), viewport: viewport), avoiding: feed.avoid(viewport))
             return CGPoint(x: adjusted.x + box.width / 2, y: adjusted.y + box.height / 2)""")
 
+    # Pulse sends a complete String to accessibilityLabel, outside the
+    # translated view constructors. Keep the spoken count in sync with %.0f.
+    replace('BCDHUDCore', '''        guard d.fps > 0 else { return "No frames yet" }
+        let made = d.madeFps.rounded()
+        return made >= 1 ? String(format: "%.0f frames a second, and %.0f more made by frame generation", d.fps, made)
+            : String(format: "%.0f frames a second", d.fps)''',
+            '''        guard d.fps > 0 else { return deckText("还没有画面", "No frames yet") }
+        let made = d.madeFps.rounded()
+        let one = d.fps.rounded(.toNearestOrEven) == 1
+        if made >= 1 {
+            let format = deckText("游戏每秒渲染 %.0f 帧，另外生成 %.0f 帧",
+                                  one ? "%.0f frame a second, and %.0f more made by frame generation"
+                                      : "%.0f frames a second, and %.0f more made by frame generation")
+            return String(format: format, d.fps, made)
+        }
+        return String(format: deckText("每秒 %.0f 帧", one ? "%.0f frame a second" : "%.0f frames a second"), d.fps)''')
+
     # Sample the mixer's last completed pass at the report HUD's existing cadence.
     replace('BCDHUDCore', '    var playSeconds = 0',
             '    var deckAudio: String?\n    var playSeconds = 0')

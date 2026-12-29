@@ -20,6 +20,9 @@ int main(void) {
         [clock record:NAN];
         [clock record:INFINITY];
         assert(clock.drain.count == 0);
+        __block NSInteger batches = 0;
+        [clock drainTimes:^(double *times, NSInteger count) { ++batches; }];
+        assert(batches == 0);
         for (NSInteger frame = 0; frame < 60; ++frame) [clock record:1 + (double)frame / 60.0];
         NSArray<NSNumber *> *readings = clock.drain;
         assert(readings.count == 60 && readings.firstObject.doubleValue == 1);
@@ -28,6 +31,18 @@ int main(void) {
         dispatch_apply(1024, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t n) {
             [clock record:1 + (double)n];
         });
+        [clock drainTimes:^(double *times, NSInteger count) {
+            ++batches;
+            assert(count == 256);
+            for (NSInteger i = 0; i < count; ++i) assert(times[i] >= 1 && times[i] <= 1024);
+            // Re-enter recording during the callback. It must neither deadlock
+            // nor alias the batch the consumer is allowed to reorder.
+            [clock record:1100];
+            times[0] = -1;
+        }];
+        assert(batches == 1);
+        assert([clock.drain isEqualToArray:@[@1100]]);
+        for (NSInteger i = 0; i < 300; ++i) [clock record:i + 1];
         assert(clock.drain.count == 256);
         [clock stop];
         DeckMacFrameClock *next = [DeckMacFrameClock sourceForLayer:layer];

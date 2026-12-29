@@ -83,15 +83,23 @@ static id<CAMetalDrawable> timedDrawable(CAMetalLayer *layer, SEL selector) {
     os_unfair_lock_unlock(&_lock);
 }
 
-- (NSArray<NSNumber *> *)drain {
+- (void)drainTimes:(void (NS_NOESCAPE ^)(double *times, NSInteger count))consume {
     double times[256];
     os_unfair_lock_lock(&_lock);
     NSUInteger count = _size;
     memcpy(times, _times, count * sizeof(double));
     _size = 0;
     os_unfair_lock_unlock(&_lock);
-    NSMutableArray *result = [NSMutableArray arrayWithCapacity:count];
-    for (NSUInteger i = 0; i < count; ++i) [result addObject:@(times[i])];
-    return result;
+    // Sorting and any later recording must be able to proceed independently.
+    if (count) consume(times, (NSInteger)count);
+}
+
+- (NSArray<NSNumber *> *)drain {
+    __block NSMutableArray<NSNumber *> *result = nil;
+    [self drainTimes:^(double *times, NSInteger count) {
+        result = [NSMutableArray arrayWithCapacity:count];
+        for (NSInteger i = 0; i < count; ++i) [result addObject:@(times[i])];
+    }];
+    return result ?: @[];
 }
 @end
