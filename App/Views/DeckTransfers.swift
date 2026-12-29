@@ -88,7 +88,7 @@ struct DeckDownloadShortcut: View {
     @EnvironmentObject private var store: BCDStore
     @Environment(DeckNavigation.self) private var nav
     var body: some View {
-        if let first = DeckBandwidth.shortcut(in: store.downloads, rate: \.activeRate) {
+        if let (first, totalRate) = DeckBandwidth.shortcut(in: store.downloads, rate: \.activeRate) {
             Button { nav.tab = .downloads } label: {
                 HStack(spacing:14) {
                     Image(systemName:"arrow.down.circle").font(.title2).foregroundStyle(DeckInk.active)
@@ -96,7 +96,7 @@ struct DeckDownloadShortcut: View {
                         Text(verbatim:first.title).lineLimit(1)
                         ProgressView(value:first.fraction).tint(DeckInk.active)
                     }
-                    Text(verbatim:DeckBandwidth.format(store.downloads.rate)).font(.caption.monospacedDigit())
+                    Text(verbatim:DeckBandwidth.format(totalRate)).font(.caption.monospacedDigit())
                     Image(systemName:"chevron.right")
                 }.padding(17).background(DeckInk.inset,in:RoundedRectangle(cornerRadius:14))
             }.buttonStyle(DeckPress()).bcdFocusable("home.downloads") { nav.tab = .downloads }.id("home.downloads")
