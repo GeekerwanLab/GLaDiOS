@@ -178,9 +178,12 @@ def integrate(read,files,replace,section,pairs):
     replace("BCDSettings", "Self.allSettings(model.backends.allSettings)", "allSettings(model.backends.allSettings)")
     replace("BCDSettings", "    private static func allSettings(_ backend: some BCDAllSettingsBackend) -> AnyView { AnyView(BCDAllSettings(backend: backend)) }",
             '''    private func allSettings(_ backend: some BCDAllSettingsBackend) -> AnyView {
+        // Reopening this section from a split sidebar replaces the filter.
+        // Rebind controller actions even when their value tokens are unchanged.
         @Bindable var filter = model.optionFilter
         return AnyView(BCDAllSettings(backend: backend, query: $filter.query,
-                                      overridesOnly: $filter.overridesOnly, technicalNotes: $filter.technicalNotes))
+                                      overridesOnly: $filter.overridesOnly, technicalNotes: $filter.technicalNotes)
+            .id(ObjectIdentifier(filter)))
     }''')
     unit="BCDSettingsAll"
     def edit(a,b):replace(unit,a,b)

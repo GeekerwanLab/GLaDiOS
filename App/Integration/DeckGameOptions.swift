@@ -164,7 +164,7 @@ struct DeckGameOptions {
                 }
                 let focus = target.choiceID == nil ? "game.panel.row." + setting.id : nil
                 result(setting.id, setting.title, group.symbol, submenu?.title ?? label, target,
-                       focus: focus, extra: setting.heading ?? "")
+                       focus: focus, extra: [setting.heading, setting.deckSearchAlias].compactMap { $0 }.joined(separator: " "))
                 if group.id == "display", setting.id == "resolution" {
                     let title = deckText("画幅修复", "Aspect Ratio Fix")
                     if rank("aspect-fix", title) != nil, Self.offersAspectFix(for: game) {

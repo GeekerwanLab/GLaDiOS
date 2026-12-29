@@ -6,6 +6,14 @@
 import SwiftUI
 import UIKit
 
+/// Touch layouts and touch profiles can be expanded independently.
+struct DeckTouchLayoutExpanded: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
 /// Both the library and desktop supply their actual session model. The menu
 /// never pauses, ends or mutates a game just because a panel was presented.
 struct BCDInGameMenu: View {
@@ -20,6 +28,7 @@ struct BCDInGameMenu: View {
     @State private var anchors: [String] = []
     @State private var returnAnchor: String?
     @State private var touchProfileExpanded = false
+    @State private var touchLayoutExpanded = false
     @State private var asking: BCDMenuRow?
     @State private var share: Export?
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -111,7 +120,16 @@ struct BCDInGameMenu: View {
         .onChange(of: focus.focused) { _, key in
             if key != focus.deckAdjusting { focus.deckAdjusting = nil }
         }
-        .onPreferenceChange(DeckTouchProfileExpanded.self) { touchProfileExpanded = $0 }
+        .onPreferenceChange(DeckTouchProfileExpanded.self) { expanded in
+            touchProfileExpanded = expanded
+            // A tap opens the disclosure without moving the controller ring.
+            // Keep its next Back local without switching away from touch.
+            if expanded && !focus.controllerActive { focus.focused = "menu.touch.pointer" }
+        }
+        .onPreferenceChange(DeckTouchLayoutExpanded.self) { expanded in
+            touchLayoutExpanded = expanded
+            if expanded && !focus.controllerActive { focus.focused = "menu.touch.layout" }
+        }
         .onReceive(model.commands, perform: command)
         .onDisappear {
             focus.steer = nil
@@ -515,7 +533,7 @@ private extension BCDInGameMenu {
         case .pick:
             guard let id = pages.last else { return }
             run { source.choose(id, row.id) }
-            back()
+            finishPage()
         case .page(let id, _):
             anchors.append("menu.row." + row.id)
             pages.append(id)
@@ -544,15 +562,16 @@ private extension BCDInGameMenu {
         }
         asking = nil
         run { source.answer(row.id, answer) }
-        if case .pick = row.kind { back() } else { restore() }
+        if case .pick = row.kind { finishPage() } else { restore() }
     }
 
-    // When a controller opens the disclosure the ring can stay on the
-    // heading. Back must still close the profile before leaving the menu.
+    // A touch or a rebuild can leave focus outside the open disclosure.
+    // Back still belongs to its picker and then to the disclosure itself.
     private var inTouchProfile: Bool {
-        guard let id = focus.focused else { return false }
-        return id.hasPrefix("menu.touch.pointer.") ||
-            (id == "menu.touch.pointer" && touchProfileExpanded)
+        if touchProfileExpanded { return true }
+        // A removed row can briefly retain focus during a menu rebuild.
+        guard let id = focus.focused, id.hasPrefix("menu.touch.pointer.") else { return false }
+        return focus.hasControl(id)
     }
 
     func back() {
@@ -561,6 +580,17 @@ private extension BCDInGameMenu {
         if focus.hasControl("menu.touch.confirm.cancel") {
             focus.activate("menu.touch.confirm.cancel")
             focus.focused = "menu.touch.layout"
+            return
+        }
+        // The layout list and the profile can both be open. Keep Back
+        // local to the focused list, including after cancelling a change.
+        let layout = "menu.touch.layout"
+        let children = focus.visibleControls(layout + ".")
+        let layoutOpen = !children.isEmpty || (touchLayoutExpanded && focus.hasControl(layout))
+        let layoutFocus = focus.focused == layout || children.contains(focus.focused ?? "")
+        if layoutOpen && (layoutFocus || !inTouchProfile) {
+            focus.activate(layout)
+            focus.focused = layout
             return
         }
         if inTouchProfile {
@@ -577,18 +607,20 @@ private extension BCDInGameMenu {
             focus.focused = "menu.touch.pointer"
             return
         }
-        if !focus.visibleControls("menu.touch.layout.").isEmpty {
-            focus.activate("menu.touch.layout")
-            focus.focused = "menu.touch.layout"
-            return
-        }
         if let question = asking {
             asking = nil
             restore("menu.row." + question.id)
         } else if !pages.isEmpty {
-            pages.removeLast()
-            restore(anchors.popLast())
+            finishPage()
         } else { source.close() }
+    }
+
+    // Completing a choice leaves its page even if a disclosure on the
+    // same page is still expanded (for example, Mac touch profiles).
+    func finishPage() {
+        guard !pages.isEmpty else { return }
+        pages.removeLast()
+        restore(anchors.popLast())
     }
 
     func select(_ next: BCDSessionTab) {
@@ -746,8 +778,9 @@ private extension BCDInGameMenu {
                 }
                 Spacer(minLength: 0)
                 hint("A", deckText("选择", "Select"))
-                let nested = !pages.isEmpty || inTouchProfile
-                hint("B", asking != nil ? deckText("取消", "Cancel") : nested ? deckText("返回", "Back") : deckText("返回游戏", "Resume Game"))
+                let confirming = asking != nil || focus.hasControl("menu.touch.confirm.cancel")
+                let nested = !pages.isEmpty || inTouchProfile || touchLayoutExpanded
+                hint("B", confirming ? deckText("取消", "Cancel") : nested ? deckText("返回", "Back") : deckText("返回游戏", "Resume Game"))
             }
         }
         .font(.system(size: 13, weight: .medium))

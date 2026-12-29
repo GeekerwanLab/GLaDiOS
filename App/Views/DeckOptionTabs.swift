@@ -72,6 +72,24 @@ struct DeckOptionTabs<Tab: DeckOptionTab>: View {
     }
 }
 
+/// The registered controller target survives same-ID refreshes. Bind its
+/// action to this mounted row so a disappearing owner cannot replace a newer
+/// one. A callback can change even when the label and enabled state do not.
+struct DeckGameRowFocus: ViewModifier {
+    let row: BCDGameRow
+    let cornerRadius: CGFloat
+    private let revision = UUID()
+    @State private var controllerAction: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        content
+            .bcdFocusable(row.focusID, cornerRadius: cornerRadius) { controllerAction?() }
+            .onChange(of: revision, initial: true) {
+                controllerAction = row.enabled && !row.still ? row.run : nil
+            }
+    }
+}
+
 /// Compact summaries on the three tabs. Existing engine editors still own
 /// the choices, longer notes and confirmations after opening a row.
 struct DeckGameDirectory: View {
@@ -144,7 +162,7 @@ struct DeckGameDirectory: View {
         }
         .buttonStyle(DeckPress())
         .disabled(!row.enabled).opacity(row.enabled ? 1 : 0.65)
-        .bcdFocusable(row.focusID, cornerRadius: 12) { if row.enabled { row.run() } }
+        .modifier(DeckGameRowFocus(row: row, cornerRadius: 12))
         .id(row.focusID).accessibilityIdentifier(row.focusID)
     }
 

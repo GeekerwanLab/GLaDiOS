@@ -150,7 +150,46 @@ def session_help(read, replace):
             '"Use Quick › Keyboard to type. Quick › Key bar adds Esc, Alt+Tab, Alt+Enter, Win, F1 to F12 and latching Ctrl, Alt and Shift keys.")')
 
 
+def game_search(read, replace):
+    """Look up a download by its actual target in either UI language."""
+    import json
+    import re
+    from pathlib import Path
+
+    # Use the same source of Steam codes and translated names as the language
+    # picker. The requested download can differ from both the saved choice and
+    # the installed language. Never infer the target from either of those.
+    info = "SwiftSteam/Library/SteamAppInfo"
+    source = read(info)
+    start = source.index("    static let all: [(code: String, name: String)] = [", source.index("enum SteamLanguage {"))
+    end = source.index("\n    ]", start) + len("\n    ]")
+    table = source[start:end]
+    labels = json.loads((Path(__file__).resolve().parents[1] / "Localization/English.json").read_text())
+
+    def name(match):
+        zh = match[1]
+        return f', deckText("{zh}", {json.dumps(labels[zh])}, in: language))'
+
+    entries = re.sub(r', "([^"]+)"\)', name, table.split(" = ", 1)[1])
+    replace(info, table, '''    static var all: [(code: String, name: String)] { names(in: .current) }
+
+    private static func names(in language: DeckLanguage) -> [(code: String, name: String)] { ''' + entries + r''' }
+
+    static func downloadTitle(_ code: String, in language: DeckLanguage) -> String {
+        let name = names(in: language).first { $0.code == code }?.name ?? code.capitalized
+        return deckText("下载并使用\(name)", "Download & Use \(name)", in: language)
+    }''')
+    replace("BCDGamePage", '    var kind: Kind\n    var value: String = ""',
+            '    var kind: Kind\n    private(set) var deckSearchAlias: String? = nil\n    var value: String = ""')
+    replace("BCDGamePageLive", r'BCDGameSetting(id: "langdownload", title: "下载并使用\(SteamLanguage.name(wanted))", kind: .action,',
+            '''BCDGameSetting(id: "langdownload", title: SteamLanguage.downloadTitle(wanted, in: .current), kind: .action,
+                                               deckSearchAlias: SteamLanguage.downloadTitle(wanted, in: DeckLanguage.isChinese ? .english : .chinese),''')
+
+
 def integrate(read, files, replace, section):
+    game_search(read, replace)
+    layout_focus = '            .bcdTouchFocus(focusPrefix, "layout", radius: 12) { open.toggle() }'
+    replace("BCDTouchLayouts", layout_focus, layout_focus + '\n            .preference(key: DeckTouchLayoutExpanded.self, value: open)')
     # Upload signs out of Steam and closes the app on success. As with Quit,
     # dispatch only after an explicit answer, with Cancel focused first.
     replace("BCDSessionLive", 'symbol: "icloud.and.arrow.up", kind: .action(), enabled: !working), at: 0)',
@@ -417,17 +456,9 @@ def integrate(read, files, replace, section):
                                         backFromSetting(id)
                                     }''')
 
-    # The focus handler lives as long as the row ID. Keep its action current
-    # when the switch changes or a temporarily disabled row becomes available.
-    patch('    let row: BCDGameRow\n',
-          '''    let row: BCDGameRow
-    @State private var controllerAction: (() -> Void)?
-''')
+    # Detail and directory rows can both change action without changing ID.
     patch('                .bcdFocusable(row.focusID, cornerRadius: 14) { if row.enabled { row.run() } }',
-          '''                .bcdFocusable(row.focusID, cornerRadius: 14) { controllerAction?() }
-                .onChange(of: [row.toggle, row.enabled], initial: true) {
-                    controllerAction = row.enabled ? row.run : nil
-                }''')
+          '                .modifier(DeckGameRowFocus(row: row, cornerRadius: 14))')
 
     patch('    @Published var messages: [String: String] = [:]',
           '''    @Published var messages: [String: String] = [:]

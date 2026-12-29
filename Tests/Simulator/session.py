@@ -178,17 +178,62 @@ def main():
     verify(layout[6]["id"] == "menu.touch.confirm.cancel" and layout[-1]["id"] == "menu.touch.layout"
            and "menu.touch.layout.u1" not in layout[-1]["targets"], "cancel and close layout picker")
     pointer = "focus=menu.touch.pointer a wait "
+    # Both panels can be left open. A focused layout, even after cancelling
+    # an unsaved layout change, must collapse before the touch profile.
+    layouts = "focus=menu.touch.layout a wait "
+    for name, action in (("title", ""), ("new", "focus=menu.touch.layout.new wait "),
+                         ("cancel", "focus=menu.touch.layout.u1 a wait b wait ")):
+        path = walk("layout-profile-" + name, pointer + layouts + action + "b wait b wait", unsaved=True)
+        steps = [e for e in path if e["key"] == "wait"]
+        both, one, none = steps[-3:]
+        if name == "cancel":
+            verify(steps[-4]["id"] == "menu.touch.confirm.cancel", "unsaved layout defaults to Cancel")
+        verify(both["id"] == ("menu.touch.layout.new" if name == "new" else "menu.touch.layout") and
+               "menu.touch.layout.u1" in both["targets"] and "menu.touch.pointer.standard" in both["targets"] and
+               one["id"] == "menu.touch.layout" and "menu.touch.layout.u1" not in one["targets"] and
+               "menu.touch.pointer.standard" in one["targets"] and none["id"] == "menu.touch.pointer" and
+               "menu.touch.pointer.standard" not in none["targets"], ("Back follows the layout focus", name))
+    for last, first in (("layout", "pointer"), ("pointer", "layout")):
+        path = walk("touch-last-" + last, f"touch=menu.touch.{first} wait touch=menu.touch.{last} wait "
+                    "b wait b wait", portrait=True)
+        _, both, one, none = [e for e in path if e["key"] == "wait"]
+        child = {"pointer": "menu.touch.pointer.standard", "layout": "menu.touch.layout.u1"}
+        verify(not both["active"] and both["id"] == one["id"] == "menu.touch." + last and
+               all(key in both["targets"] for key in child.values()) and
+               child[last] not in one["targets"] and child[first] in one["targets"] and
+               none["id"] == "menu.touch." + first and child[first] not in none["targets"],
+               ("Back follows the last panel opened by touch", last))
     heading = walk("pointer-heading", pointer + "b wait")
     opened, closed = [e for e in heading if e["key"] == "wait"]
     verify("menu.touch.pointer.standard" in opened["targets"] and
            "menu.touch.pointer.standard" not in closed["targets"] and
            opened["id"] == closed["id"] == heading[-1]["id"] == "menu.touch.pointer",
            "Back collapses a freshly opened touch profile")
+    handoff = walk("pointer-handoff", "touch=menu.touch.pointer wait b wait", portrait=True)
+    touched, returned = [e for e in handoff if e["key"] == "wait"]
+    verify(not touched["active"] and "menu.touch.pointer.standard" in touched["targets"] and
+           "menu.touch.pointer.standard" not in returned["targets"] and
+           returned["id"] == handoff[-1]["id"] == "menu.touch.pointer",
+           "Touch opens a profile and controller Back collapses it without leaving the menu")
     strategy = walk("pointer-rts", pointer + "focus=menu.touch.pointer.rts a wait", portrait=True)
     verify(strategy[-1]["pointerStyle"] == "rts" and strategy[-1]["pointerKeep"], "RTS preset and hot switch")
     reading = walk("pointer-novel", pointer + "focus=menu.touch.pointer.novel a wait", portrait=True)
     verify("menu.touch.pointer.up" in reading[-1]["targets"] and reading[-1]["pointerStyle"] == "novel",
            "visual novel exposes individual directions")
+    # Rebuilding the menu can clear the ring or leave it on the toolbar row.
+    for name, seed in (("outside", "menu.row.deckBar"), ("lost", "")):
+        path = walk("pointer-" + name, pointer + "touch=menu.touch.pointer.tap wait "
+                    f"focus={seed} b wait focus={seed} b wait")
+        before = [e for e in path if e["key"].startswith("focus=")][1:]
+        _, picker_open, picker_closed, profile_closed = [e for e in path if e["key"] == "wait"]
+        verify([e["id"] for e in before] == [seed, seed] and
+               "menu.touch.pointer.tap.enter" in picker_open["targets"] and
+               "menu.touch.pointer.tap.enter" not in picker_closed["targets"] and
+               picker_closed["id"] == "menu.touch.pointer.tap" and
+               "menu.touch.pointer.standard" in picker_closed["targets"] and
+               "menu.touch.pointer.standard" not in profile_closed["targets"] and
+               profile_closed["id"] == path[-1]["id"] == "menu.touch.pointer",
+               f"Back closes the gesture and then the touch profile with {name} focus")
     picker = walk("pointer-picker", pointer + "focus=menu.touch.pointer.tap a wait focus=menu.touch.pointer.tap.enter wait")
     verify(picker[-1]["id"] == "menu.touch.pointer.tap.enter", "open and focus a tap binding")
     rebound = walk("pointer-rebind", pointer + "focus=menu.touch.pointer.tap a wait focus=menu.touch.pointer.tap.enter a wait "
