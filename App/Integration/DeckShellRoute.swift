@@ -8,6 +8,29 @@ extension DeckQuery {
     }
 }
 
+/// Backend IDs must not double as another row's Stop control or as page controls.
+/// Keep existing focus IDs for normal jobs. The escaped namespace always ends
+/// in .main and escapes its own prefix, so it is independent of queue order.
+enum DeckTransferFocus {
+    static let shortcut = "downloads.attention"
+    static let library = "downloads.library"
+    static let storage = "downloads.storage"
+    static let cancel = ".cancel"
+
+    static func row(_ id: String) -> String {
+        let key = "downloads." + id
+        if id.hasSuffix(cancel) || id.hasPrefix("row.") || id.hasPrefix("duplicate.") ||
+            key == shortcut || key == library || key == storage {
+            return "downloads.row." + id + ".main"
+        }
+        return key
+    }
+
+    static func primary(_ control: String) -> String {
+        control.hasSuffix(cancel) ? String(control.dropLast(cancel.count)) : control
+    }
+}
+
 /// Explicit boundaries join the toolbar, tabs and lazy content. Horizontal
 /// movement inside a rail and movement within a grid belong to those views.
 @MainActor enum DeckShellRoute {
@@ -44,7 +67,7 @@ extension DeckQuery {
             case .library:
                 return first("library.search") ?? scope(focus,hub.query) ?? games() ?? first("library.tools")
             case .store:return first("store.category.") ?? first("store.search")
-            case .downloads:return "downloads.storage"
+            case .downloads:return DeckTransferFocus.storage
             }
         }
         guard let id else {return go(primary() ?? here)}
@@ -110,20 +133,33 @@ extension DeckQuery {
                 if direction == .down {return bottom()}
             }
         case .downloads:
-            let jobs=store.downloads.map { "downloads."+$0.id }
-            if id == "downloads.storage" {
-                if direction == .up {return header("settings")}
-                if direction == .down {return go(jobs.first ?? "downloads.library")}
+            let jobs = store.downloads.map { DeckTransferFocus.row($0.id) }.filter(focus.hasControl)
+            let canJump = focus.hasControl(DeckTransferFocus.shortcut)
+            if id == DeckTransferFocus.shortcut {
+                if direction == .up { return header() }
+                if direction == .right || !canJump { return go(DeckTransferFocus.storage) }
+                if direction == .down { return go(jobs.first) }
+                return true
             }
-            if id == "downloads.library" {
-                if direction == .up {return go("downloads.storage")}
+            if id == DeckTransferFocus.storage {
+                if direction == .left && canJump { return go(DeckTransferFocus.shortcut) }
+                if direction == .up {return header("settings")}
+                if direction == .down {
+                    if store.downloads.isEmpty { return go(DeckTransferFocus.library) }
+                    return go(jobs.first) || bottom()
+                }
+            }
+            if id == DeckTransferFocus.library {
+                if direction == .up {return go(DeckTransferFocus.storage)}
                 if direction == .down {return bottom()}
             }
-            if let index=jobs.firstIndex(where: { id==$0 || id==$0+".cancel" }) {
+            if let index = jobs.firstIndex(of: DeckTransferFocus.primary(id)) {
                 switch direction {
-                case .left:return go(jobs[index])
-                case .right:return go(jobs[index]+".cancel")
-                case .up:return go(index>0 ? jobs[index-1] : "downloads.storage")
+                case .left:
+                    if id == jobs[index] && canJump { return go(DeckTransferFocus.shortcut) }
+                    return go(jobs[index])
+                case .right:return go(jobs[index] + DeckTransferFocus.cancel)
+                case .up:return go(index>0 ? jobs[index-1] : DeckTransferFocus.storage)
                 case .down:return index+1<jobs.count ? go(jobs[index+1]) : bottom()
                 }
             }

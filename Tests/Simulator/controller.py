@@ -123,6 +123,9 @@ def menus(add):
     add("shop-return","store.search","b wait","store","-DeckShopSynthetic YES -DeckShopTerm test","store.search")
     add("shop-categories","store.category.top_sellers","right right right wait","store","-DeckShopSynthetic YES",
         "store.category.coming_soon",portrait=True)
+    for portrait, suffix in ((False,"wide"),(True,"portrait")):
+        add("download-jump-"+suffix,"downloads.storage","left a wait left a wait","downloads",
+            "-DeckInterruptedDownloads YES","downloads.steam.8",portrait=portrait,gap=350)
     add("download-cancel","downloads.storage","down right a wait b wait","downloads")
     add("directory","settings.list.memory","rb rb rb rb lb",section="memory",end="settings.list.logs")
     add("directory-vpn","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery ｖｐｎ",end="settings.list.jit")
@@ -287,6 +290,13 @@ def check_menu(name,report,ids):
         verify("library.empty" in ids,ids)
     elif name=="shop-return":
         verify("store.clear" in report["initial"] and not actions & {"store.clear","store.library","store.refresh"},actions)
+    elif name.startswith("download-jump-"):
+        path = report["steps"]
+        verify([s["id"] for s in path if s["key"]=="left"] == ["downloads.attention"]*2,ids)
+        stops = [s for s in path if s["key"]=="wait"]
+        verify([s["id"] for s in stops] == ["downloads.steam.57","downloads.steam.8"],ids)
+        for step in stops:
+            visible(report,step=step)
     elif name=="download-cancel":
         verify(ids[2].endswith(".cancel") and ids[3]=="menu.ask.no" and ids[-1]==ids[2],ids)
     elif name=="directory":

@@ -77,6 +77,16 @@ import Foundation
     }
 
     static func prepare(_ sample: BCDStore) {
+        if UserDefaults.standard.bool(forKey: "DeckInterruptedDownloads") {
+            sample.downloads = (1...60).map { n in
+                let title = deckText("测试游戏 \(n)", "Sample Game \(n)")
+                let failure = n == 57 ? deckText("下载中断", "Interrupted") : nil
+                return BCDDownload(id: "steam.\(n)", title: title, store: .steam,
+                                   doneBytes: 10_000_000, totalBytes: 100_000_000, bytesPerSecond: 0,
+                                   paused: n == 8, failed: failure)
+            }
+            sample.finishedToday = []
+        }
         if UserDefaults.standard.string(forKey: "DeckMemoryProfile") != nil {
             let access = DeckMemoryAccess.current()
             sample.system.increasedMemoryLimit = access.granted
