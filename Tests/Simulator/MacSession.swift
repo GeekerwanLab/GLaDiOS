@@ -119,6 +119,7 @@ import GameController
             precondition(curtain === scene.keyWindow && cover.active)
             let target = DeckMacSampleView()
             target.canQuit = scenario != "noquit"
+            target.declineQuit = scenario == "declineQuit"
             let controller = UIViewController()
             controller.view = UIView(frame: scene.coordinateSpace.bounds)
             target.frame = controller.view.bounds
@@ -176,6 +177,7 @@ private final class DeckMacSampleView: UIView, DeckInputTarget {
     private let trace = UILabel()
     private var escape = 0, taps = 0, quits = 0
     var canQuit = true
+    var declineQuit = false
 
     func update() {
         if trace.superview == nil {
@@ -194,7 +196,13 @@ private final class DeckMacSampleView: UIView, DeckInputTarget {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { taps += 1; update() }
     func canRequestQuit() -> Bool { canQuit && window?.isKeyWindow == true }
-    func requestQuit() { quits += 1; update() }
+    func requestQuit() {
+        quits += 1
+        update()
+        // A reply for some other view must never reach this overlay.
+        let sender = declineQuit ? self : UIView()
+        NotificationCenter.default.post(name: Notification.Name("GLaDiOSMacQuitDeclined"), object: sender)
+    }
     func setControllerActive(_ active: Bool) {}
     func touchKey(_ code: UInt16, characters: String, pressed: Bool) {
         if pressed && code == 53 { escape += 1; update() }

@@ -81,14 +81,44 @@
 }
 
 - (void)deckRequestQuit {
-    if (![self deckCanRequestQuit]) return;
+    if (!NSThread.isMainThread || objc_getAssociatedObject(self, @selector(deckSendQuit)) ||
+        ![self deckCanRequestQuit]) return;
+    // Keep neither the old windows nor the game's delegate alive while
+    // waiting for delivery or for a deferred answer in a nested run loop.
+    __weak id app = NSApp, delegate = NSApp.delegate;
+    __weak id window = self.window, guest = self.nsWindow;
+    BOOL (^current)(typeof(self)) = ^BOOL(typeof(self) view) {
+        return NSApp && app == NSApp && delegate && delegate == NSApp.delegate &&
+            window && window == view.window && guest && guest == view.nsWindow;
+    };
+    objc_setAssociatedObject(self, @selector(deckSendQuit), current, OBJC_ASSOCIATION_COPY_NONATOMIC);
     // Leave the SwiftUI button callback before the guest processes events.
     [self performSelector:@selector(deckSendQuit) withObject:nil afterDelay:0
                   inModes:@[NSRunLoopCommonModes]];
 }
 
 - (void)deckSendQuit {
-    if ([self deckCanRequestQuit]) [NSApp terminate:nil];
+    if (!NSThread.isMainThread) return;
+    BOOL (^current)(typeof(self)) = objc_getAssociatedObject(self, _cmd);
+    if (!current) return;
+    typeof(NSApp) app = NSApp;
+    SEL key = sel_registerName("gladios_macQuitDeclined");
+    __block BOOL declined = NO;
+    @try {
+        if (!current(self) || ![self deckCanRequestQuit] || objc_getAssociatedObject(app, key)) return;
+        // Preserve terminate:nil and any game override. Only the actual
+        // AppKit refusal branch may answer this one call.
+        objc_setAssociatedObject(app, key, ^{ declined = YES; }, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        @try {
+            [app terminate:nil];
+        } @finally {
+            objc_setAssociatedObject(app, key, nil, OBJC_ASSOCIATION_ASSIGN);
+        }
+    } @finally {
+        objc_setAssociatedObject(self, _cmd, nil, OBJC_ASSOCIATION_ASSIGN);
+    }
+    if (declined && current(self) && self.window.isKeyWindow && !DeckModalTouch(self.nsWindow))
+        [NSNotificationCenter.defaultCenter postNotificationName:@"GLaDiOSMacQuitDeclined" object:self];
 }
 
 - (void)layoutTouchControlsIn:(UIView *)parent {
