@@ -60,6 +60,28 @@ extension MadeiraConfig {
             settings.isEmpty ? nil : settings.map { $0.key + " = " + $0.value }.joined(separator: "\n")
         }
 
+        var finalValues: [String: String] {
+            var values = [String: String]()
+            for item in settings { values[item.key] = item.value }
+            return values
+        }
+
+        // Use the same repair before measuring a tuning layer and when a
+        // saved profile wins over that layer. An empty value is not absence.
+        func repairing(_ text: String) -> String? {
+            guard !settings.isEmpty else { return nil }
+            let keys = Set(settings.map { "env." + $0.key.dropFirst(4).uppercased() })
+            let values = FEXOverrides(Data(text.utf8), keys: keys).finalValues
+            var seen = Set<String>()
+            let missing = settings.reversed().compactMap { item -> String? in
+                guard seen.insert(item.key).inserted, values[item.key] != item.value else { return nil }
+                return item.key + " = " + item.value
+            }
+            guard !missing.isEmpty else { return nil }
+            let prefix = text.isEmpty || text.utf8.last == 10 ? text : text + "\n"
+            return prefix + missing.reversed().joined(separator: "\n") + "\n"
+        }
+
         func removing(_ keys: Set<String>, from data: Data) throws -> Data {
             let edits = settings.filter { keys.contains($0.key) }.map(\.bytes)
             // Both lists are in file order. Visit each edit once even when
@@ -118,12 +140,13 @@ extension MadeiraConfig {
         let entry = launchText(text, fexKeys: fexKeys)
         // Preserve the saved game settings even if an earlier tuning layer
         // omitted the line or still contains an old value. Never edit that file.
-        if !fexKeys.isEmpty, let profile = skippedProfile(),
-           let lines = FEXOverrides(Data(profile.utf8), keys: fexKeys).launch {
+        if !fexKeys.isEmpty, let profile = skippedProfile() {
+            let saved = FEXOverrides(Data(profile.utf8), keys: fexKeys)
+            guard !saved.settings.isEmpty else { return try applyGame(entry, onFailure: onFailure) }
             if getenv("MADEIRA_CFG_GAME") != nil {
-                return try applyGame(entry ?? "", profileTail: lines, onFailure: onFailure)
+                return try applyGame(entry ?? "", savedFEX: saved, onFailure: onFailure)
             }
-            return try applyGame([entry, lines].compactMap { $0 }.joined(separator: "\n"), onFailure: onFailure)
+            return try applyGame([entry, saved.launch].compactMap { $0 }.joined(separator: "\n"), onFailure: onFailure)
         }
         return try applyGame(entry, onFailure: onFailure)
     }

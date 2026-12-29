@@ -417,5 +417,5 @@ class TranslationTests(unittest.TestCase):
 
     def test_research_defaults_are_bound_to_reviewed_inputs(self):
         source = Path(__file__).resolve().parents[2] / 'App/Integration/DeckFEXOptions.swift'
-        for name in ('scalar', 'scalar-rip', 'vector'):
+        for name in ('scalar', 'scalar-rip', 'vector', 'wow64-absolute', 'scalar-mask', 'integer'):
             self.assertIn(f'"research-{name}": ("{fex.RESEARCH_SHA256[name]}",', source.read_text())

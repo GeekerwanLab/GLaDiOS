@@ -56,8 +56,11 @@ def controls(kit):
     rows = profiles[kit.profile][1] if kit else {}
     def mask(kind):
         return sum(1 << bit for bit, key in enumerate(NAMES) if rows.get(key) in ('both', kind))
-    requests = {'research-scalar': 1, 'research-scalar-rip': 1, 'research-vector': 385}
+    requests = {'research-scalar': 1, 'research-scalar-rip': 1, 'research-vector': 385,
+                'research-wow64-absolute': 1, 'research-scalar-mask': 1, 'research-integer': 1}
+    separate = kit is not None and kit.profile in ('research-wow64-absolute', 'research-scalar-mask', 'research-integer')
     lines = ['static constexpr const char *names[] = {', *(f'    "{name}",' for name in NAMES), '};',
+             f'static constexpr bool manualWithSIMD = {"true" if separate else "false"};',
              f'static constexpr unsigned requests = {requests.get(kit.profile, 0) if kit else 0};',
              'static constexpr unsigned inputs[] = {' + ','.join(map(str, input_masks(profiles))) + '};',
              f'static constexpr unsigned supportedEC = {mask("arm64ec")};',

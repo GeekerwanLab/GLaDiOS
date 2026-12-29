@@ -17,7 +17,8 @@ extension SessionTrial {
             (note.object as? NSMutableDictionary)?["default"] = true
         }
         defer { NotificationCenter.default.removeObserver(observer) }
-        let cases: [(String?, String, String, Bool, Int?)] = [
+        typealias Launch = (String?, String, String, Bool, Int?)
+        let cases: [Launch] = [
             (nil, "", "\n", false, nil),
             ("# 仅注释\r\n", "\u{FEFF}", "\r\n", true, nil),
             ("vram-mb = 3072", "", "", true, nil),
@@ -27,7 +28,14 @@ extension SessionTrial {
             (nil, "", "\n", false, 447040),
             ("vram-mb = 3072", "", "\n", true, 1262560)
         ]
-        for (launch, bom, ending, stack, app) in cases {
+        // The standalone test binary has no bundled FEX profile. Exercise
+        // the saved-file reader with explicit keys as a research build would.
+        let overrides: [(Launch, String)] = [
+            ((nil, "", "\n", false, nil), "env.GLADIOS_FEX_SIMD = 1\n"),
+            (("# note", "", "\n", false, nil), "# note\renv.GLADIOS_FEX_SIMD = 0\renv.GLADIOS_FEX_SCALAR = 1\n"),
+            (("vram-mb = 3072", "", "\n", true, 447040), "env.GLADIOS_FEX_SCALAR = 0\n")
+        ]
+        for ((launch, bom, ending, stack, app), fex) in cases.map({ ($0, "") }) + overrides {
             var record = entry
             record.gameConfigText = launch
             record.steamAppID = app
@@ -35,7 +43,7 @@ extension SessionTrial {
             for excess in [-1, 0, 1] {
                 AutoTune.reset(path)
                 let recommended = stack ? "swap-mb = 3072\r\n" : ""
-                let text = bom + recommended + "sched-hints = 0\r\n# 中文配置" + String(repeating: "x", count: padding)
+                let text = bom + recommended + fex + "sched-hints = 0\r\n# 中文配置" + String(repeating: "x", count: padding)
                     + "\r\nrt-compress-ext = 0" + ending
                 try Data(text.utf8).write(to: config)
                 if stack { AutoTune.save(AutoTuneState(kept: ["swap-mb = 6144"]), path) }
@@ -54,7 +62,10 @@ extension SessionTrial {
                 AutoTune.sessionBegan(record, remember: true, dockWithoutEntry: false)
                 let selected = URL(fileURLWithPath: String(cString: getenv("MADEIRA_CFG_GAME")))
                 let applied = DeckPoolLayout.settings(launch, steamID: app, active: selected, global: nil, dockGame: app)
-                let pairs = try MadeiraConfig.applyGame(applied)
+                let keys: Set<String> = fex.isEmpty ? [] : ["env.GLADIOS_FEX_SCALAR", "env.GLADIOS_FEX_SIMD"]
+                let pairs = try MadeiraConfig.applyGame(applied, fexKeys: keys, onFailure: { preconditionFailure() }) {
+                    selected.path == config.path ? nil : text
+                }
                 if let app {
                     _ = try DeckPartnerPlan.prepareSession(app: app, ea: ea, launcher: BCDLauncherSpec.eaApp.launcherOnlyConfig,
                                                            tuned: [], installing: false)
@@ -89,6 +100,91 @@ extension SessionTrial {
         }
         AutoTune.reset(path)
         print("PASS: native config at the byte limit and one over, standalone, merged, Steam pools and partner settings")
+    }
+
+    static func researchRestart(_ mode: String) throws {
+        precondition(DeckFEXOptions.tuningKeys.contains("env.GLADIOS_FEX_SIMD"))
+        if mode == "seed" {
+            try Data(own.utf8).write(to: GameProfile(windowsPath: path).url!)
+            let baseline = try session(40, expects: [])
+            _ = try file.change(.toggle, expecting: baseline.revision)
+            let trial = try session(47, expects: [.submission])
+            precondition(trial.confirmation?.option == .submission)
+            return
+        }
+        let previous = try file.load()
+        precondition(previous.confirmation?.option == .submission)
+        let run = DeckTuneLive.prepare(entry, state: AutoTune.state(path), blockedKeys: AutoTune.userKeys(entry))!.run
+        precondition((run.profile.fingerprint == previous.profile?.fingerprint) == (mode == "same"))
+        precondition((run.trial == .submission) == (mode == "same"))
+        precondition((try? file.load()) == previous)
+    }
+
+    static func changedResearchInputs() throws {
+        let game = GameProfile(windowsPath: path).url!
+        let global = MadeiraConfig.url!
+        // A noncanonical environment spelling can suppress an automatic
+        // request between two sessions even when no menu row shows it.
+        let aliases = ["gladios_fex_simd", "GlAdIoS_Fex_Simd", "gladios_fex_scalar"]
+        let options = aliases + ["GLADIOS_FEX_SIMD", "GLADIOS_FEX_NARROW_COMPARE"]
+        for separator in ["\n", "\r\n", "\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}"] {
+            AutoTune.reset(path)
+            let empty = Data("# note\n".utf8)
+            try empty.write(to: global)
+            let base = try session(40, expects: [])
+            _ = try file.change(.toggle, expecting: base.revision)
+            let previous = try session(47, expects: [.submission])
+            precondition(previous.confirmation?.option == .submission)
+            for name in options {
+                for value in ["1", "0", ""] {
+                    let data = Data(("# note" + separator + "env." + name + " = " + value + "\n").utf8)
+                    try data.write(to: global)
+                    let prepared = DeckTuneLive.prepare(entry, state: AutoTune.state(path),
+                                                        blockedKeys: AutoTune.userKeys(entry))
+                    precondition(prepared != nil && prepared?.run.trial == nil)
+                    precondition(prepared?.run.profile.fingerprint != previous.profile?.fingerprint)
+                    precondition((try? Data(contentsOf: global)) == data)
+                }
+            }
+            try empty.write(to: global)
+            let confirmed = try session(52, expects: [.submission])
+            precondition(confirmed.kept == [.submission])
+            try FileManager.default.removeItem(at: global)
+        }
+        AutoTune.reset(path)
+        print("PASS: research aliases and optional folds invalidate stale confirmation measurements")
+        let change = Data("# late\renv.GLADIOS_FEX_SIMD = 1\n".utf8)
+        let baseline = try session(40, expects: [])
+        _ = try file.change(.toggle, expecting: baseline.revision)
+        let pending = try session(46, expects: [.submission])
+        precondition(pending.confirmation?.option == .submission)
+        for read in [ResearchRead.missing, .globalEdit, .gameEdit, .changedThenRestored] {
+            let state = try session(52, expects: [.submission], read: read)
+            precondition(state.inFlight == nil && state.history == pending.history)
+            precondition(state.confirmation == pending.confirmation && state.kept.isEmpty)
+        }
+        print("PASS: failed reads and transient Wine settings invalidate successful measurements")
+        for url in [game, global] {
+            let original = try? Data(contentsOf: url)
+            let edited = (original ?? Data()) + change
+            let state = try session(50, expects: [.submission]) {
+                try edited.write(to: url)
+            }
+            precondition(state.inFlight == nil && state.history == pending.history)
+            precondition(state.confirmation == pending.confirmation && state.kept.isEmpty)
+            precondition((try? Data(contentsOf: url)) == edited)
+            if let original { try original.write(to: url) }
+            else { try FileManager.default.removeItem(at: url) }
+        }
+        let accepted = try session(50, expects: [.submission])
+        precondition(accepted.kept == [.submission])
+        let rejected = try session(54, expects: [.submission, .quiet], rejected: true) {
+            try (Data(own.utf8) + change).write(to: game)
+        }
+        precondition(rejected.kept == [.submission] && rejected.latest?.result == .rejected)
+        try Data(own.utf8).write(to: game)
+        AutoTune.reset(path)
+        print("PASS: late edits block stale research scores without masking a player veto")
     }
 
     static func preflight() throws {
@@ -127,6 +223,19 @@ extension SessionTrial {
             precondition(madeira_cfg_int("sched-hints", 1) == 0)
             AutoTune.sessionEnded(AutoTuneSessionEnd(quitRequested: true, presents: 2400, seconds: 90))
             waitForAnalysis()
+        }
+        if DeckFEXOptions.configurationKeys.contains("env.GLADIOS_FEX_SIMD") {
+            let original = try Data(contentsOf: config)
+            for line in ["env.GLADIOS_FEX_SIMD = 1", "env.GLADIOS_FEX_SCALAR = ",
+                         "env.gladios_fex_simd = 1", "env.GLADIOS_FEX_NARROW_COMPARE = 1"] {
+                _ = prepare()
+                try (original + Data(("\n# note\r" + line + "\n").utf8)).write(to: config)
+                finishWithoutTrial()
+                try original.write(to: config)
+                let preserved = try file.load()
+                precondition(preserved == approved)
+            }
+            print("PASS: late research profile changes cancel the pending performance overlay")
         }
         let install = prepare()
         DeckTuneLive.checkSteamLaunch(install, dockGame: 1262560, installing: true)
