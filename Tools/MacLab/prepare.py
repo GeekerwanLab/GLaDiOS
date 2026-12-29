@@ -159,6 +159,24 @@ def adapt(runtime: Path, *, distribution=False) -> None:
                 s.filesize && s.filesize <= s.vmsize && s.vmsize <= UINT64_MAX - (GM_PAGE_SIZE - 1))
                 s.vmsize = (s.vmsize + GM_PAGE_SIZE - 1) & ~(uint64_t)(GM_PAGE_SIZE - 1);
             if (!within(s.fileoff, s.filesize, slice_size) || s.filesize > s.vmsize ||""")
+    # Preserve segment ordinals for binding, including an unmapped
+    # __DWARF slot. Leave the source file and guest Mach header untouched.
+    image = runtime / "GuestImage.c"
+    shutil.copy(LAB / "DeckDebugRecords.inc", runtime)
+    change(image, "void gi_destroy(GuestImage *image) {",
+           '#include "DeckDebugRecords.inc"\nvoid gi_destroy(GuestImage *image) {')
+    change(image, "    uint64_t header_address = 0;", """    struct segment_command_64 debugData = {0};
+    uint64_t header_address = 0;""")
+    anchor = '            if (image->segment_count == GI_MAX_SEGMENTS) BAD("too many segments");'
+    change(image, anchor, anchor + """
+            if (file_type == MH_EXECUTE && !s.vmsize && s.filesize && !strncmp(s.segname, "__DWARF", 16)) {
+                if (debugData.filesize ||
+                    !DeckDebugRecords(f, slice, slice_size, cursor, commands_end, &s)) BAD("invalid debug records");
+                debugData = s;
+                s.fileoff = s.filesize = s.nsects = s.maxprot = 0;
+            }""")
+    change(image, '    if (image->export_size) {', """    if (!DeckSeparateDebugData(image, &debugData)) BAD("overlapping debug records");
+    if (image->export_size) {""")
     # macOS dyld accepts a pointer-aligned classic stream whose final action
     # uses the last byte. Keep segment, arithmetic, type and count checks.
     change(runtime / "GuestFixups.c",
