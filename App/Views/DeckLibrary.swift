@@ -165,7 +165,13 @@ struct DeckLibrary: View {
     private func setGrid(_ grid:DeckLibraryGrid) {
         restoreGridFocus(grid)
         let cols = columns
-        focus.setNavigator("library.game.",owner:gridOwner) { [weak focus,weak hub,weak nav,weak grid] direction in
+        focus.setNavigator("library.game.", owner: gridOwner, recycle: { [weak focus, weak hub, weak grid] id in
+            guard focus?.ownsRoot("library.") == true, let hub, !hub.paused,
+                  let grid, let i = grid.offsets[id] else { return nil }
+            // The filter can publish before SwiftUI installs the replacement grid.
+            if hub.isLibraryResult(grid.tiles[i].item, key: id) { return id }
+            return hub.results.first.map { "library.game." + $0.id } ?? "library.empty"
+        }) { [weak focus,weak hub,weak nav,weak grid] direction in
             guard let focus, let id=focus.focused, let grid, let i=grid.offsets[id] else { return false }
             let last=grid.tiles.count-1
             let target: Int

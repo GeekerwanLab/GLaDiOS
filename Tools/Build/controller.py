@@ -21,8 +21,24 @@ def integrate(read,files,replace,section):
             if pendingBounds[owner]?.id==id { pendingBounds[owner]=nil }
             if let latest=owners[id],latest != owner {return}
         }''')
-    patch('        if focused == id { focused = nil }','''        // Recycling a lazy row removes its action and frame, not its place in the list.
-        if focused == id, !controllerActive || retainsRow?(id) != true { focused = nil }''')
+    # Only a navigator that knows its live rows can preserve a recycled target.
+    patch('    private var navigators: [String: (UUID, (BCDMove) -> Bool)] = [:]', '''    private typealias Navigator = (owner: UUID, move: (BCDMove) -> Bool, recycle: ((String) -> String?)?)
+    private var navigators: [String: Navigator] = [:]
+    private func navigator(for id: String) -> Navigator? {
+        navigators.filter { id.hasPrefix($0.key) }.max { $0.key.count < $1.key.count }?.value
+    }''')
+    patch('    func setNavigator(_ prefix: String, owner: UUID, move: @escaping (BCDMove) -> Bool) {',
+          '''    func setNavigator(_ prefix: String, owner: UUID, recycle: ((String) -> String?)? = nil,
+                      move: @escaping (BCDMove) -> Bool) {''')
+    patch('        navigators[prefix] = (owner, move)', '        navigators[prefix] = (owner, move, recycle)')
+    patch('        if navigators[prefix]?.0 == owner { navigators[prefix] = nil }', '''        guard let current = navigators[prefix], current.owner == owner else { return }
+        if current.recycle != nil, let id = focused, id.hasPrefix(prefix), actions[id] == nil { focused = nil }
+        navigators[prefix] = nil''')
+    patch('        if focused == id { focused = nil }','''        guard focused == id else { return }
+        if controllerActive, retainsRow?(id) == true { return }
+        // The old action and frame are already gone. Keep only the logical selection.
+        let next = controllerActive && enabled ? navigator(for: id)?.recycle?(id) : nil
+        if next != id { focused = next }''')
     patch('    @Published var focused: String?', '''    @Published var focused: String?
     @Published var deckAdjusting: String?
     var retainsRow: ((String) -> Bool)?
@@ -40,10 +56,11 @@ def integrate(read,files,replace,section):
         guard controllerActive else { return }
         deckAdjusting=nil
         controllerActive=false
-        if let id = focused, actions[id] == nil, retainsRow?(id) == true { focused = nil }
+        if let id = focused, actions[id] == nil,
+           retainsRow?(id) == true || navigator(for: id)?.recycle != nil { focused = nil }
     }''')
-    patch('let route = navigators.first(where: { id.hasPrefix($0.key) })',
-          'let route = navigators.filter({ id.hasPrefix($0.key) }).max(by:{ $0.key.count < $1.key.count })')
+    patch('let route = navigators.first(where: { id.hasPrefix($0.key) }), route.value.1(direction)',
+          'let route = navigator(for: id), route.move(direction)')
     section(unit,'private struct BCDFocusFrameKey: PreferenceKey {','private struct BCDFocusable: ViewModifier {','''private struct DeckFocusPlacement: Equatable {
     let id: String
     let frame: CGRect
