@@ -33,7 +33,7 @@ run() {
 
 if [[ $group != views ]]; then
     for name in settings_save session_feel menu_save game_profile_read \
-                game_program_choice dock_profile steam_entry_size library_batch transfer_resume; do
+                game_program_choice dock_profile steam_entry_size library_batch transfer_resume install_space; do
         run "$name.py" "$native"
     done
     run game_config_draft.py "$native" "$tests/../../Core/DeckLanguage.swift"
