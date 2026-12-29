@@ -130,8 +130,13 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                        cwd=source, check=True)
         execute("shaders")
         icon_source = (source / "translation/AppKit/DeckCocoa.m").read_text()
-        icon = icon_source.index("+ (instancetype)imageNamed:(NSString *)name {")
-        (source / "NamedIcon.inc").write_text(icon_source[icon:icon_source.index("\n}", icon) + 2] + "\n")
+        # Exercise the resource path only, independent of named system images
+        # and the return type of the enclosing AppKit class method.
+        category = icon_source.index("@implementation NSImage (DeckImages)")
+        selector = icon_source.index(")imageNamed:(NSString *)name {", category, icon_source.index("@end", category))
+        end = icon_source.index("\n}", selector)
+        start = icon_source.index("    const char *path = AKGuestBundlePath();", selector, end)
+        (source / "IconResource.inc").write_text(icon_source[start:end] + "\n")
         link("-fobjc-arc", "-I.", "-Itranslation/AppKit", "-framework", "AppKit", "-framework", "ImageIO",
              "-lz", ROOT / "Tests/MacLab/IconFamilies.m", "-o", "icons")
         execute("icons")

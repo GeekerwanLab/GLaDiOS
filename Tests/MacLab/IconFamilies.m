@@ -20,7 +20,9 @@ static const char *AKGuestBundlePath(void) { return bundle.fileSystemRepresentat
 @end
 @interface IconFixture : NSImage @end
 @implementation IconFixture
-#include "NamedIcon.inc"
++ (NSImage *)imageNamed:(NSString *)name {
+#include "IconResource.inc"
+}
 @end
 
 static void word(NSMutableData *data, size_t index, uint32_t value) {
