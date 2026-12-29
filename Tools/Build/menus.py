@@ -375,6 +375,11 @@ def game_config_draft(patch, replace):
             }
             draft = model.configDraft ?? saved''')
 
+    patch('            if !buttonsOnTop { buttons }', '''            if !buttonsOnTop { buttons }
+            if savedConfig != nil && model.configSource != .unreadable {
+                DeckConfigCheck(draft: $draft)
+            }''')
+
     # The standalone editor uses Chinese. The bilingual app provides the
     # concrete deckText overload, which observes the current app language.
     anchor = "/// Small words the page uses in several places."
