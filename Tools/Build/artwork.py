@@ -191,6 +191,7 @@ def adapt(read,files,replace,section):
     }
     private var recent: [Recent] = []
     private let memory = NSCache<NSString, Box>()
+    private var warningObserver: NSObjectProtocol?
     private var running: [String: Flight] = [:]
     private var missing = DeckArtRetry()
     // Only arm a retry after the decoder and the on-disk header both failed.
@@ -212,6 +213,14 @@ def adapt(read,files,replace,section):
         if let owner { stopIfUnused(owner) }
     }
 """)
+    change("        memory.totalCostLimit = Self.budget", """        memory.totalCostLimit = Self.budget
+        // Before Wine starts, the pool does not forward UIKit warnings.
+        // Drop cached pixels without cancelling cards that are still loading.
+        warningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.memory.removeAllObjects() }
+        }""")
     section(art, "    func load(_ urls: [URL]", "        if glow, box.glow == nil", """    func load(_ urls: [URL], pixels: CGSize, fit: Fit, glow: Bool, shape: CGFloat? = nil,
               prior: [URL] = [], preview: (@MainActor (UIImage) -> Void)? = nil) async -> Loaded? {
         guard !Task.isCancelled else { return nil }

@@ -10,6 +10,10 @@ import os
 import Synchronization
 
 // check.sh appends the restored loader and decoder to this file.
+enum UIApplication {
+    static let didReceiveMemoryWarningNotification = Notification.Name("UIApplicationDidReceiveMemoryWarningNotification")
+}
+
 final class UIImage: Sendable {
     let cgImage: CGImage?
     init(cgImage: CGImage) { self.cgImage = cgImage }
@@ -128,6 +132,24 @@ extension BCDArt {
             }
             precondition((cached([cover], glow: true) == nil) == memory.evict)
             check(1, [side])
+        }
+
+        // The library can receive a warning before the first game starts.
+        // Only the cache should let go. Visible and in-flight cards still work.
+        do {
+            purge()
+            let first = load(48)
+            await IO.reply(cover)
+            let visible = await first.value!
+            precondition(cached([cover], glow: false)?.image === visible.image)
+            let next = load(64, [header])
+            await subscribed(1)
+            NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+            precondition(cached([cover], glow: false) == nil && visible.image.size.height == 48)
+            await IO.reply(header)
+            let shown = await next.value
+            precondition(shown?.image.size.height == 64)
+            check(2, [48,64])
         }
 
         // A delayed preferred source permits one shared provisional image.
