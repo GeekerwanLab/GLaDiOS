@@ -101,6 +101,12 @@ class BuildInputTests(unittest.TestCase):
                          ['--fex-lto', '--standard-fex', folder], ['--fex-lto', '--source-fex', folder],
                          ['--fex-lto', '--research-fex', folder, '--variant', 'scalar'],
                          ['--fex-lto', '--variant', 'vector'],
+                         ['--fex-wide-lto', '--fex-lto'], ['--fex-wide-lto', '--no-fex-lto'],
+                         ['--fex-wide-lto', '--template-fex'], ['--fex-wide-lto', '--fex-apple-tune'],
+                         ['--fex-wide-lto', '--fex-link-lifetime', folder],
+                         ['--fex-wide-lto', '--standard-fex', folder], ['--fex-wide-lto', '--source-fex', folder],
+                         ['--fex-wide-lto', '--research-fex', folder, '--variant', 'scalar'],
+                         ['--fex-wide-lto', '--variant', 'vector'],
                          ['--no-fex-lto', '--fex-lto'], ['--no-fex-lto', '--template-fex'],
                          ['--no-fex-lto', '--fex-apple-tune'], ['--no-fex-lto', '--variant', 'vector'],
                          ['--no-fex-lto', '--fex-link-lifetime', folder],
@@ -158,6 +164,7 @@ class BuildInputTests(unittest.TestCase):
         for flags, profile, recipe in (([], 'optimized-wow64-lto', device.translator.DefaultBuild),
                                        (['--no-fex-lto'], 'optimized', device.translator.ProfiledBuild),
                                        (['--fex-lto'], 'optimized-lto', device.translator.LTOBuild),
+                                       (['--fex-wide-lto'], 'optimized-wide-lto', device.translator.WideLTOBuild),
                                        (['--template-fex'], None, None)):
             with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
                 stack.enter_context(patch.object(sys, 'argv', ['device.py', '--offline', '--windows-kit',

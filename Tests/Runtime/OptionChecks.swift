@@ -34,7 +34,7 @@ private extension DeckOptionGuide {
         precondition(Set(DeckFEXOptions.automatic.keys) == ["research-scalar", "research-scalar-rip", "research-vector"])
         precondition(DeckOptionGuide.translationEntries(profile:nil).isEmpty)
         for profile in ["unsupported", "template", "optimized", "optimized-wow64-lto", "optimized-lto",
-                        "block-links-lifetime", "research", "vector",
+                        "optimized-wide-lto", "block-links-lifetime", "research", "vector",
                         "research-vector-rip", "research-scalar-mask-integer"] {
             precondition(DeckOptionGuide.translationEntries(profile:profile).isEmpty)
             for rule in DeckFEXOptions.automatic.values {

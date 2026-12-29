@@ -317,6 +317,23 @@ class LTOBuild(ProfiledBuild):
             raise ValueError(f'Unexpected LTO translator for {kind}')
 
 
+class WideLTOBuild(LTOBuild):
+    """Extend the ARM64EC subset while keeping WoW64 on the same 57 sources."""
+
+    profile = 'optimized-wide-lto'
+    extension_sha256 = '2da2e8c0525deaf7d79f16822e91335d6e2c5555c8de5b31b9b446bbafa0db3c'
+
+    def __init__(self):
+        super().__init__()
+        directory = Path(__file__).with_name('FEX')
+        plan = json.loads(SourceKit._read(directory / 'wide.json', self.extension_sha256))
+        if plan['base'] != self.series_sha256:
+            raise ValueError('Extended ARM64EC LTO requires the verified LTO configuration')
+        self.script += b'\n' + SourceKit._read(directory / 'wide.cmake', plan['cmake'])
+        self.link_targets['arm64ec'] = plan['arm64ec']
+        self.series_sha256 = self.extension_sha256
+
+
 class DefaultBuild:
     """Keep ARM64EC on the profiled recipe and link-optimize only WoW64."""
 
