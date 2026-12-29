@@ -213,6 +213,41 @@ struct BCDGame {
               model.feedback == nil, "stop after publication leaves completed navigation intact")
     }
 
+    static func replacedFolder(_ base: URL) async throws {
+        let model = try await fixture(base, name: "replaced")
+        let volume = try model.game.root.url.resourceValues(forKeys: [.volumeSupportsPersistentIDsKey])
+        guard volume.volumeSupportsPersistentIDs == true else { return }
+        let folder = model.game.root.url.appendingPathComponent("Mods")
+        let moved = base.appendingPathComponent("old")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        model.load()
+        try await idle(model)
+        let stale = model.filter.rows[0]
+        try fm.moveItem(at: folder, to: moved)
+        try fm.createDirectory(at: folder.appendingPathComponent("Mods"), withIntermediateDirectories: true)
+        model.enter(stale)
+        try await wait { !model.busy }
+        check(model.path.isRoot && model.problem == DeckFileError.changed.localizedDescription && !model.writable,
+              "an old row cannot open the replacement folder")
+        model.load()
+        try await idle(model)
+        model.enter(model.filter.rows[0])
+        try await idle(model)
+        model.enter(model.filter.rows[0])
+        try await idle(model)
+        let child = model.path
+        try fm.moveItem(at: folder, to: base.appendingPathComponent("replacement"))
+        try fm.moveItem(at: moved, to: folder)
+        model.menuUp!()
+        try await wait { !model.busy }
+        check(model.path == child && model.problem == DeckFileError.changed.localizedDescription &&
+              !model.writable && model.returnTarget == nil, "Up cannot switch to a replacement parent")
+        model.load()
+        try await idle(model)
+        check(model.path.isRoot && model.writable && model.filter.rows.first?.stamp == stale.stamp,
+              "reopen recovers at the current game folder")
+    }
+
     static func finishHistory(_ base: URL, undo: Bool) async throws {
         let name = undo ? "undo" : "remove-backup"
         let model = try await fixture(base, name: name)
@@ -266,6 +301,7 @@ struct BCDGame {
         try await confirm(base)
         try await refresh(base)
         try await cancelNavigation(base)
+        try await replacedFolder(base)
         try await finishHistory(base, undo: true)
         try await finishHistory(base, undo: false)
         try await missingFolder(base)

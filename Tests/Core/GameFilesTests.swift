@@ -86,6 +86,32 @@ final class GameFilesTests: XCTestCase {
         XCTAssertFalse(guarded.matches(root))
     }
 
+    func testFolderIdentityForBrowsingOnDifferentVolumes() async throws {
+        func folder(_ inode: UInt64, device: Int32 = 7) throws -> DeckFileStamp {
+            var status = stat()
+            status.st_mode = mode_t(S_IFDIR)
+            status.st_dev = device
+            status.st_ino = inode
+            return try DeckFileStamp(status)
+        }
+        let old = try folder(12), replacement = try folder(13), missing = try folder(0)
+        func unexpected() -> Bool? { XCTFail("Unnecessary volume lookup"); return nil }
+        XCTAssertTrue(old.matchesFolder(old, persistentIDs: unexpected()))
+        XCTAssertFalse(replacement.matchesFolder(old, persistentIDs: true))
+        XCTAssertFalse(replacement.matchesFolder(old, persistentIDs: nil))
+        XCTAssertTrue(replacement.matchesFolder(old, persistentIDs: false))
+        XCTAssertTrue(missing.matchesFolder(old, persistentIDs: unexpected()))
+        XCTAssertTrue(old.matchesFolder(missing, persistentIDs: unexpected()))
+        XCTAssertFalse(try folder(12, device: 8).matchesFolder(old, persistentIDs: unexpected()))
+
+        let location = try XCTUnwrap(root)
+        let cancelled = await Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return Result { try location.list(.root, forDisplay: true, expecting: replacement) }
+        }.value
+        XCTAssertThrowsError(try cancelled.get()) { XCTAssertTrue($0 is CancellationError) }
+    }
+
     func testListingKeepsNaturalOrderAndCountsOnlyNestedVaults() throws {
         try fixture("file10", "")
         try fixture("file2", "")
