@@ -307,27 +307,36 @@ struct DeckCatalog: Sendable {
         }
     }
 
-    private func before(_ i: Int, _ j: Int, by key: DeckOrder) -> Bool {
-        let a = records[i], b = records[j]
-        switch key {
-        case .recent:
-            if a.played != b.played { return (a.played ?? .distantPast) > (b.played ?? .distantPast) }
-            if a.availability.installed != b.availability.installed { return a.availability.installed }
-        case .size:
-            if a.bytes != b.bytes { return (a.bytes ?? -1) > (b.bytes ?? -1) }
-        case .hours:
-            if a.minutes != b.minutes { return a.minutes > b.minutes }
-        case .added:
-            if a.added != b.added { return (a.added ?? Int.min) > (b.added ?? Int.min) }
-        case .title: break
+    // Both full orders and search hits use this hot loop. Capture the two
+    // buffers once and read only the sort keys, not whole rows with aliases.
+    private func sort(_ indices: inout [Int], by key: DeckOrder) {
+        indices.sort { [records, titleRank] i, j in
+            switch key {
+            case .recent:
+                let a = records[i].played, b = records[j].played
+                if a != b { return (a ?? .distantPast) > (b ?? .distantPast) }
+                let lhs = records[i].availability.installed, rhs = records[j].availability.installed
+                if lhs != rhs { return lhs }
+            case .size:
+                let a = records[i].bytes, b = records[j].bytes
+                if a != b { return (a ?? -1) > (b ?? -1) }
+            case .hours:
+                let a = records[i].minutes, b = records[j].minutes
+                if a != b { return a > b }
+            case .added:
+                let a = records[i].added, b = records[j].added
+                if a != b { return (a ?? Int.min) > (b ?? Int.min) }
+            case .title: break
+            }
+            return titleRank[i] < titleRank[j]
         }
-        return titleRank[i] < titleRank[j]
     }
 
     private mutating func sortedIndices(by key: DeckOrder) -> [Int] {
         if let ready = sorted[key] { return ready.indices }
-        let indices = records.indices.sorted { before($0, $1, by: key) }
-        // When a real value equals the fallback for nil, before() can skip
+        var indices = Array(records.indices)
+        sort(&indices, by: key)
+        // When a real value equals the fallback for nil, the comparison can skip
         // the title tie-break. Sorting a subset then differs from filtering.
         let canFilter = switch key {
         case .recent: !records.contains { $0.played == .distantPast || $0.played?.timeIntervalSinceReferenceDate.isNaN == true }
@@ -406,7 +415,7 @@ struct DeckCatalog: Sendable {
             hits.append(i)
             if !needsSort && hits.count == maxCount { break }
         }
-        if needsSort { hits.sort { before($0, $1, by: query.order) } }
+        if needsSort { sort(&hits, by: query.order) }
         return hits.prefix(maxCount).map { records[$0].id }
     }
 }
