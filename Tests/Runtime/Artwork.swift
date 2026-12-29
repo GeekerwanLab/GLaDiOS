@@ -3,8 +3,10 @@
 // Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 
 import Accelerate
+import CryptoKit
 import Foundation
 import ImageIO
+import os
 import Synchronization
 
 // check.sh appends the restored loader and decoder to this file.
@@ -55,8 +57,23 @@ enum BCDArtFiles {
     }
 
     static let widths = Mutex<[Int]>([])
+    static let probes = Mutex<[[URL]]>([])
+    static let wide: Data = {
+        let canvas = CGContext(data: nil, width: 2048, height: 512, bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let data = NSMutableData()
+        let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, canvas.makeImage()!, nil)
+        precondition(CGImageDestinationFinalize(dest))
+        return data as Data
+    }()
+    static func previewData(_ urls: [URL]) -> Data? {
+        precondition(!Thread.isMainThread)
+        probes.withLock { $0.append(urls) }
+        return urls.first?.lastPathComponent == "wide" ? wide : png
+    }
     static let gate = Mutex<DispatchSemaphore?>(nil)
-    static func decode(_ data: Data, pixels: CGSize, fit: BCDArt.Fit, shape: CGFloat?) -> (image: CGImage, full: Bool)? {
+    static func decode(_ data: Data, pixels: CGSize, fit: BCDArt.Fit, shape: CGFloat?, preview: Bool = false) -> (image: CGImage, full: Bool)? {
         precondition(!Thread.isMainThread)
         widths.withLock { $0.append(Int(pixels.width)) }
         let pause = gate.withLock { current in
@@ -64,7 +81,7 @@ enum BCDArtFiles {
             return current
         }
         if let pause { precondition(pause.wait(timeout: .now() + 10) == .success) }
-        return ArtworkDecoder.decode(data, pixels: pixels, fit: fit, shape: shape)
+        return ArtworkDecoder.decode(data, pixels: pixels, fit: fit, shape: shape, preview: preview)
     }
 }
 
@@ -105,6 +122,262 @@ extension BCDArt {
             precondition((cached([cover], glow: true) == nil) == memory.evict)
             check(1, [side])
         }
+
+        // A delayed preferred source permits one shared provisional image.
+        // It cannot populate the final cache, alter retry state or reach a cancelled waiter.
+        purge()
+        let remote = URL(string: "https://example.invalid/preferred")!
+        let sources = [remote, remote, header]
+        var previews = [UIImage]()
+        func tile() -> Task<Loaded?, Never> {
+            Task {
+                await self.load(sources, pixels: CGSize(width: 96, height: 144), fit: .fill, glow: false, shape: 2.0 / 3) {
+                    previews.append($0)
+                }
+            }
+        }
+        let a = tile(), b = tile()
+        await subscribed(2)
+        let reader = running.values.first!.previewTask!
+        await reader.value
+        precondition(previews.count == 2 && previews[0] === previews[1] && previews[0].size.width == 96)
+        precondition(cached(sources, glow: false) == nil && missing.candidates(sources) == [remote, header])
+        let lateTile = tile()
+        await subscribed(3)
+        precondition(previews.count == 3 && previews[2] === previews[0])
+        await IO.reply(remote)
+        let preferredTile = await a.value!, secondTile = await b.value!, lateResult = await lateTile.value!
+        precondition(preferredTile.image !== previews[0] && preferredTile.image === secondTile.image && lateResult.image === preferredTile.image)
+        check(1, [96, 96])
+
+        for clear in [false, true] {
+            purge()
+            let pause = DispatchSemaphore(value: 0)
+            IO.gate.withLock { $0 = pause }
+            let stale = tile()
+            await subscribed(1)
+            let flight = running.values.first!
+            while IO.widths.withLock({ $0.isEmpty }) { await Task.yield() }
+            if clear { purge() } else { stale.cancel() }
+            let value = await stale.value
+            precondition(value == nil && flight.previewTask!.isCancelled)
+            let fresh = tile()
+            while IO.pending.count < 2 { await Task.yield() }
+            await IO.reply(remote, nil, absent: true)
+            await IO.reply(remote)
+            pause.signal()
+            await flight.previewTask!.value
+            await flight.task!.value
+            let result = await fresh.value
+            precondition(result != nil && previews.count == 3 && missing.candidates(sources) == [remote, header])
+            check(2, [96, 96])
+        }
+        IO.probes.withLock { precondition($0 == Array(repeating: [remote, header], count: 3)) }
+
+        // A tall viewport asks the wide picture to fill its height. Limit
+        // only the preview, including when the same bytes eventually win.
+        purge()
+        let wide = URL(string: "https://example.invalid/wide")!
+        let hero = Task {
+            await self.load([wide, header], pixels: CGSize(width: 960, height: 512), fit: .fill, glow: false, shape: 1920.0 / 620) {
+                previews.append($0)
+            }
+        }
+        await subscribed(1)
+        await running.values.first!.previewTask!.value
+        precondition(previews.count == 4 && previews.last?.size == CGSize(width: 1920, height: 480))
+        await IO.reply(wide, IO.wide)
+        let finalHero = await hero.value
+        precondition(finalHero?.image.size == CGSize(width: 2048, height: 512))
+        check(1, [960, 960])
+
+        precondition(retained([wide, header], for: [remote, wide]) == nil)
+
+        // Catalog metadata prepends a new URL to a tile already on screen.
+        // A new cache key must not make us decode the old picture as a preview.
+        let legacy = URL(string: "https://example.invalid/legacy")!
+        let prior = [legacy, header], enriched = [remote, legacy, header]
+        for fail in [false, true] {
+            purge()
+            let initial = load(96, prior)
+            await IO.reply(legacy)
+            let shown = await initial.value!.image
+            precondition(retained(prior, for: enriched) === shown)
+            precondition(retained(prior, for: [cover, legacy]) == nil)
+            precondition(retained(prior, for: [remote, wide, legacy]) == nil)
+            precondition(retained(prior, for: [remote, wide]) == nil)
+            missing.failed([legacy])
+            precondition(retained(prior, for: enriched) == nil)
+            missing.reset()
+            var received = [UIImage]()
+            func enrich() -> Task<Loaded?, Never> {
+                Task {
+                    await self.load(enriched, pixels: CGSize(width: 96, height: 96), fit: .fill, glow: true, prior: prior) {
+                        received.append($0)
+                    }
+                }
+            }
+            // A non-visual subscriber may already be waiting for the final image.
+            let earlier = fail ? load(96, enriched) : nil
+            if earlier != nil { await subscribed(1) }
+            let lead = enrich()
+            await subscribed(fail ? 2 : 1)
+            let follow = enrich()
+            await subscribed(fail ? 3 : 2)
+            precondition(running.values.first!.previewTask == nil && cached(enriched, glow: false) == nil)
+            precondition(received.count == 2 && received.allSatisfy { $0 === shown })
+            lead.cancel()
+            let cancelled = await lead.value
+            precondition(cancelled == nil)
+            if fail {
+                await IO.reply(remote, nil, absent: true)
+                await IO.reply(legacy, IO.wide)
+            } else {
+                await IO.reply(remote, IO.wide)
+            }
+            let final = await follow.value!
+            if let earlier {
+                let same = await earlier.value
+                precondition(same?.image === final.image)
+            }
+            precondition(final.image !== shown && final.image.size.width == 384 && final.glow != nil)
+            precondition(cached(enriched, glow: false)?.image === final.image)
+            check(fail ? 3 : 2, [96, 96])
+            purge()
+            precondition(retained(prior, for: enriched) == nil)
+        }
+
+        // Joining with a known fallback can deliver a preview in the same
+        // main-actor turn as cancellation. Do not yield between the two.
+        for cancelFirst in [false, true] {
+            purge()
+            let warm = load(96, prior)
+            await IO.reply(legacy)
+            let existing = await warm.value!.image
+            var firstPreviews = 0, joinedPreviews = 0
+            let size = CGSize(width: 96, height: 96)
+            let first = Task {
+                await self.load(enriched, pixels: size, fit: .fill, glow: false) { image in
+                    precondition(image === existing)
+                    firstPreviews += 1
+                }
+            }
+            await subscribed(1)
+            precondition(firstPreviews == 0)
+            if cancelFirst { first.cancel() }
+            let reply = Task { await IO.reply(remote, IO.wide) }
+            let joined = await self.load(enriched, pixels: size, fit: .fill, glow: false, prior: prior) { image in
+                precondition(image === existing)
+                joinedPreviews += 1
+            }
+            await reply.value
+            let previous = await first.value
+            precondition(firstPreviews == (cancelFirst ? 0 : 1) && joinedPreviews == 1)
+            precondition(joined != nil && joined?.image !== existing)
+            precondition(cancelFirst ? previous == nil : previous?.image === joined?.image)
+            check(2, [96, 96])
+        }
+
+        // A remounted card has no prior list. Its second choice is still cached.
+        // Use it only as a preview; a replacement on disk must still win on failure.
+        purge()
+        let oldTile = load(96, prior)
+        await IO.reply(legacy)
+        let seen = await oldTile.value!.image
+        var remounted = [UIImage]()
+        let next = Task {
+            await self.load(enriched, pixels: CGSize(width: 96, height: 96), fit: .fill, glow: false) {
+                remounted.append($0)
+            }
+        }
+        await subscribed(1)
+        await running.values.first!.previewTask!.value
+        precondition(remounted.count == 1 && remounted.first === seen && cached(enriched, glow: false) == nil)
+        await IO.reply(remote, nil)
+        await IO.reply(legacy, IO.wide)
+        let fresh = await next.value!
+        precondition(fresh.image !== seen && fresh.image.size.width == 384)
+        check(3, [96, 96])
+
+        // A live hero can survive immediate eviction. Re-read the selected file
+        // before reuse, and never promote an old image over different bytes.
+        purge()
+        memory.evict = true
+        let heroRatio: CGFloat = 1920.0 / 620
+        let opening = load(128, [remote], shape: heroRatio)
+        await IO.reply(remote)
+        let originalHero = await opening.value!.image
+        let resize = load(127, [remote], shape: heroRatio)
+        await IO.reply(remote)
+        let resized = await resize.value!
+        precondition(resized.image === originalHero && cached([remote], glow: false) == nil)
+        let changed = load(127, [remote], shape: heroRatio)
+        await IO.reply(remote, IO.wide)
+        let replacement = await changed.value!.image
+        precondition(replacement !== originalHero && replacement.size.width == 512)
+        check(3, [128, 127])
+        purge()
+        memory.evict = false
+        let reopen = load(127, [remote], shape: heroRatio)
+        await IO.reply(remote, IO.wide)
+        let reopened = await reopen.value!
+        precondition(reopened.image !== replacement)
+        check(1, [127])
+
+        // A fast 404 hands the file to the regular worker. Holding that
+        // decode beyond the preview delay must not start a second copy.
+        purge()
+        let holdFallback = DispatchSemaphore(value: 0)
+        IO.gate.withLock { $0 = holdFallback }
+        let direct = tile()
+        await subscribed(1)
+        let directFlight = running.values.first!
+        await IO.reply(remote, nil, absent: true)
+        await IO.reply(header)
+        while IO.widths.withLock({ $0.isEmpty }) { await Task.yield() }
+        await directFlight.previewTask!.value
+        precondition(directFlight.previewTask!.isCancelled && previews.count == 4)
+        holdFallback.signal()
+        let fallbackTile = await direct.value
+        precondition(fallbackTile != nil)
+        check(2, [96])
+
+        // Upgrade after the small preview was delivered. The late subscriber
+        // shares it until the single sharp final image is ready.
+        purge()
+        let firstTile = tile()
+        await subscribed(1)
+        await running.values.first!.previewTask!.value
+        let bigger = Task {
+            await self.load(sources, pixels: CGSize(width: 384, height: 576), fit: .fill, glow: true, shape: 2.0 / 3) {
+                previews.append($0)
+            }
+        }
+        await subscribed(2)
+        precondition(previews.count == 6 && previews[4] === previews[5])
+        firstTile.cancel()
+        let gone = await firstTile.value
+        precondition(gone == nil)
+        await IO.reply(remote)
+        let upgraded = await bigger.value!
+        precondition(upgraded.image.size.width == 384 && upgraded.glow != nil)
+        precondition(cached(sources, glow: false)?.image === upgraded.image)
+        check(1, [96, 384])
+
+        // ImageIO may finish a cancelled preview after the preferred image.
+        purge()
+        let holdPreview = DispatchSemaphore(value: 0)
+        IO.gate.withLock { $0 = holdPreview }
+        let winning = tile()
+        await subscribed(1)
+        let previewWorker = running.values.first!.previewTask!
+        while IO.widths.withLock({ $0.isEmpty }) { await Task.yield() }
+        await IO.reply(remote)
+        let winner = await winning.value!
+        holdPreview.signal()
+        await previewWorker.value
+        precondition(previews.count == 6 && cached(sources, glow: false)?.image === winner.image)
+        check(1, [96, 96])
 
         // Once decoding starts, choose the most demanding crop using the actual aspect.
         purge()
