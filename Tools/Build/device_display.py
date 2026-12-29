@@ -27,9 +27,10 @@ def integrate_orientation(replace, section):
     }
 
     func end(restoring previous: BCDOrientationChoice = .free) {
+        let returnToMenu = playing && previous == .free
         playing = false
         gameScenes = nil
-        apply(previous)
+        apply(previous, returnToMenu: returnToMenu)
     }
 
     // The delegate keeps both sides available throughout a game.
@@ -53,14 +54,18 @@ def integrate_orientation(replace, section):
         return mask
     }
 
-    func apply(_ requested: BCDOrientationChoice) {
+    func apply(_ requested: BCDOrientationChoice, returnToMenu: Bool = false) {
         let new = BCDOrientationRules.sessionChoice(requested, playing: playing)
 ''')
     section(orientation, '            if let mask = new.mask ??',
             '                scene.requestGeometryUpdate(', '''            if new.locked && scene.activationState != .foregroundActive { continue }
             if let desired = target ?? (old.locked ? device.orientation.interfaceMask : nil) {
                 let fits = new.locked && BCDOrientationRules.allows(mask: desired.rawValue, interfaceRaw: scene.interfaceOrientation.rawValue)
-                guard let mask = requestMask(desired, for: scene, fits: fits) else { continue }
+                // A single orientation can keep iPad menus on that side on the next turn.
+                // Ask for the full menu mask once the game has actually entered landscape.
+                let releasePad = returnToMenu && device.userInterfaceIdiom == .pad
+                    && scene.activationState == .foregroundActive && scene.interfaceOrientation.isLandscape
+                guard let mask = requestMask(releasePad ? bcdDeclaredOrientations : desired, for: scene, fits: fits) else { continue }
 ''')
     replace(orientation, '    private var activeObserver: NSObjectProtocol?', '''    private var activeObserver: NSObjectProtocol?
     private var turnObserver: NSObjectProtocol?''')

@@ -138,7 +138,11 @@ struct DeckPlayLive: View {
                     let choice = BCDOrientationRules.effective(global: nil, game: word)
                     BCDOrientationLock.shared.begin(choice, playing: true)
                 }
-                else if action == "end-game" { BCDOrientationLock.shared.end() }
+                else if action == "end-game" {
+                    BCDOrientationLock.shared.end()
+                    // Let the simulator test wait for release without forcing another rotation.
+                    UIApplication.shared.bcdAppScenes.first?.keyWindow?.accessibilityIdentifier = "session.released"
+                }
                 else if action.hasPrefix("request-") {
                     let mask: UIInterfaceOrientationMask = switch action {
                     case "request-left": .landscapeLeft

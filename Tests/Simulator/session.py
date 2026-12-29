@@ -4,10 +4,36 @@
 import argparse
 import json
 import plistlib
+import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 
 from controller import APP_ID, sim, verify
+
+
+def device_turns(device, output, language):
+    """Use the simulated device sensor, without a second requestGeometryUpdate from the test."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Controls"))
+    from run import ui_project
+
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = Path(temporary).resolve()
+        host = folder / "Host.swift"
+        host.write_text("import SwiftUI\n@main struct Host: App { var body: some Scene { WindowGroup { Color.clear } } }\n")
+        suite = folder / "SessionTurns.swift"
+        source = Path(__file__).with_name(suite.name + ".in").read_text()
+        suite.write_text(source.replace("@LANGUAGE@", language))
+        project = ui_project(folder, [host], suite, "SessionTurns")
+        result = output.resolve() / "SessionTurns.xcresult"
+        subprocess.run(["xcodebuild", "-quiet", "-project", project, "-scheme", "SessionTurnsProbe",
+                        "-destination", "platform=iOS Simulator,id=" + device, "-derivedDataPath", folder / "Build",
+                        "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never",
+                        "-resultBundlePath", result, "test"], check=True, timeout=360)
+        summary = json.loads(subprocess.check_output(["xcrun", "xcresulttool", "get", "test-results",
+                                                      "summary", "--path", result]))
+        verify(summary["passedTests"] == 3 and summary["failedTests"] == 0, "Check first turn after exit")
 
 
 def main():
@@ -17,6 +43,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--screens", action="store_true")
     parser.add_argument("--orientation-only", action="store_true")
+    parser.add_argument("--device-turns", action="store_true",
+                        help="Test the first turn after leaving a game with XCUITest")
     parser.add_argument("--system-language", choices=("zh-Hans","en"), default="zh-Hans")
     args = parser.parse_args()
     device = args.device
@@ -75,6 +103,8 @@ def main():
     verify(saved_left["orientation"] == rejected["orientation"] == playing["orientation"] and
            saved_right["orientation"] == either["orientation"] == right["orientation"],
            "a saved side must not flip a stationary landscape window")
+    if args.device_turns:
+        device_turns(device, args.out, args.system_language)
     if args.orientation_only:
         return
 

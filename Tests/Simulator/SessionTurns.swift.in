@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+import UIKit
+import XCTest
+
+/// Exercise the installed offline preview without asking UIKit to turn after exit.
+@MainActor final class SessionTurns: XCTestCase {
+    private let app = XCUIApplication(bundleIdentifier: "local.ideck.preview")
+    private let device = XCUIDevice.shared
+
+    private func follows(_ landscape: Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(6)
+        repeat {
+            let frame = app.frame
+            if landscape ? frame.width > frame.height : frame.height > frame.width { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while Date() < deadline
+        return false
+    }
+
+    private func checkExit(holding side: UIDeviceOrientation) throws {
+        let language = "@LANGUAGE@"
+        let steps = ["orientation=landscape-camera-right"] + Array(repeating: "wait", count: 10) + ["end-game"]
+        device.orientation = .portrait
+        defer { app.terminate(); device.orientation = .portrait }
+        app.launchArguments = ["-BCDTab", "ingame-menu-display", "-BCDOrientation", "portrait",
+                               "-AppleLanguages", "(\(language))", "-AppleLocale", language == "en" ? "en_US" : "zh_CN",
+                               "-DeckSessionPad", "YES", "-DeckSessionWalk", steps.joined(separator: ",")]
+        app.launch()
+        let released = app.windows["session.released"]
+        XCTAssertTrue(follows(true), "The game should enter landscape from portrait")
+        device.orientation = side
+        XCTAssertFalse(released.exists, "The device should turn before the session ends")
+        XCTAssertTrue(released.waitForExistence(timeout: 12), "The session did not end")
+        XCTAssertTrue(follows(side.isLandscape), "The menu should match the device on exit")
+        device.orientation = side.isLandscape ? .portrait : .landscapeLeft
+        XCTAssertTrue(follows(!side.isLandscape), "The first turn after exit was ignored")
+    }
+
+    func testPortraitExit() throws { try checkExit(holding: .portrait) }
+    func testLandscapeLeftExit() throws { try checkExit(holding: .landscapeLeft) }
+    func testLandscapeRightExit() throws { try checkExit(holding: .landscapeRight) }
+}
