@@ -171,6 +171,18 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                        str(ROOT / "Tests/MacLab/MetalStartup.m"), "-o", "akMetal.dylib"], cwd=source, check=True)
         viewport = (prepare.LAB / "Adapters/DeckViewport.inc").read_text()
         (source / "DirectTouch.inc").write_text(viewport[:viewport.index("- (void)layoutTouchControlsIn:")])
+        # Run the actual application and view paths together, substituting
+        # a counter for the final process exit.
+        kit = (source / "translation/AppKit/AppKit.m").read_text()
+        start = kit.index("- (void)terminate:(id)sender {")
+        (source / "FeedbackTermination.inc").write_text(kit[start:kit.index("- (void)postEvent:", start)])
+        start = kit.index("- (BOOL)deckCanRequestQuit {")
+        (source / "FeedbackView.inc").write_text(kit[start:kit.index("- (void)layoutTouchControlsIn:", start)])
+        start = views.index("BOOL DeckModalTouch(")
+        (source / "FeedbackModal.inc").write_text(views[start:views.index("BOOL DeckHandlePointer(", start)])
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/QuitFeedback.m",
+             "-o", "quit-feedback")
+        execute("quit-feedback")
         for test in ("DirectTouch", "PlayerStartup", "PowerPort", "ManagedEntry", "ManagedNative", "SteamStatus", "MonoImports", "ModLog", "MonoLibraries", "ManagedHost", "MetalStartup", "Readback", "DesktopSession", "DesktopDevices", "CppOperators", "AudioFrames", "ImageList"):
             subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation",
                            str(ROOT / f"Tests/MacLab/{test}.m"), "-o", test], cwd=source, check=True)

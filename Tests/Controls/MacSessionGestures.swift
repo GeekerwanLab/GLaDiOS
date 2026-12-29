@@ -340,7 +340,31 @@ import XCTest
         tap("menu.row.quit")
         tap("menu.confirm.quit")
         guest("Esc 0 · Tap 0 · Quit 1")
+        XCTAssertFalse(app.staticTexts["mac.quit.declined"].exists)
     }
+
+    private func checkDeclinedQuit(system: String) {
+        start("declineQuit", system: system)
+        guest()
+        tap("session.bar.menu")
+        tap("menu.row.quit")
+        tap("menu.confirm.quit")
+        let note = app.staticTexts["mac.quit.declined"]
+        XCTAssertTrue(note.waitForExistence(timeout: 3))
+        let expected = system == "en" ? "The game declined to quit" : "游戏取消了退出请求"
+        XCTAssertTrue(note.label.contains(expected), note.label)
+        snapshot("declined-" + system)
+        let frame = note.frame
+        XCTAssertTrue(app.frame.contains(frame))
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY)).tap()
+        guest("Esc 0 · Tap 1 · Quit 1")
+        XCTAssertTrue(note.waitForNonExistence(timeout: 7))
+        guest("Esc 0 · Tap 1 · Quit 1")
+    }
+
+    func testDeclinedQuitChinese() { checkDeclinedQuit(system: "zh-Hans") }
+    func testDeclinedQuitEnglish() { checkDeclinedQuit(system: "en") }
 
     func testControllerCanRestoreHiddenBar() {
         start("controller", portrait: true)

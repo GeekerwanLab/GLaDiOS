@@ -121,6 +121,17 @@ __attribute__((constructor)) static void deckMonitor(void) {
     a = code.index("- (void)installTouchControls {")
     b = code.index("- (UIView *)hitTest:", a)
     change(main, code[a:b], (LAB / "Adapters/DeckViewport.inc").read_text() + "\n")
+    # Consume the originating view's callback before entering guest code.
+    # A second terminate: while waiting for a reply must not claim it too.
+    change(main, "    _terminating=YES;", """    _terminating=YES;
+    SEL key = sel_registerName("gladios_macQuitDeclined");
+    dispatch_block_t refused = sender ? nil : objc_getAssociatedObject(self, key);
+    if (refused) objc_setAssociatedObject(self, key, nil, OBJC_ASSOCIATION_ASSIGN);""")
+    change(main, "    if(reply!=1) { _terminating=NO;return; }", """    if(reply!=1) {
+        _terminating=NO;
+        if (refused) refused();
+        return;
+    }""")
     a = code.index("    if (AKTouchControls.enabled) {")
     b = code.index("    @synchronized (AKHostView.class)", a)
     change(main, code[a:b], """    double w, h;

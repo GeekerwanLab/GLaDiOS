@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #import <CoreGraphics/CoreGraphics.h>
 #include <assert.h>
 enum { UITouchTypeDirect, UITouchTypePencil, Indirect };
