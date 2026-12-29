@@ -39,6 +39,9 @@ import os
     // resolving its current installation. The window belongs to that action,
     // and is offered only inside its synchronous start callback.
     private static var handoff: DeckMacLaunch?
+    // Keep controller commands out of the library while the details sheet
+    // dismisses. The sheet transition owns this cover until handOver.
+    private static weak var dismissalCover: DeckMacLaunch?
 
     static func coverForDismissal(_ game: BCDGame) -> DeckMacLaunch? {
         guard case .steam(let id)? = BCDLiveID.parse(game.id),
@@ -48,7 +51,9 @@ import os
               let scene = UIApplication.shared.bcdAppScenes.first(where: {
                   $0.activationState == .foregroundActive && $0.keyWindow?.rootViewController?.presentedViewController != nil
               }) else { return nil }
-        return DeckMacLaunch(game: game, scene: scene, connecting: !installed.deckMacReady, passive: true)
+        let cover = DeckMacLaunch(game: game, scene: scene, connecting: !installed.deckMacReady, passive: true)
+        dismissalCover = cover
+        return cover
     }
 
     static func handOver(_ cover: DeckMacLaunch?, start: () -> Void) {
@@ -56,6 +61,7 @@ import os
         handoff = cover
         defer {
             handoff = nil
+            if dismissalCover === cover { dismissalCover = nil }
             if pending !== cover { cover.finish() }
         }
         start()
@@ -85,8 +91,11 @@ import os
     }
 
     static func routeCommand(_ name: String) -> Bool {
-        pending?.command(name)
-        return busy
+        // Closing a failure screen clears pending synchronously. The same
+        // button must not also activate the newly exposed library selection.
+        guard let pending else { return running || dismissalCover?.active == true }
+        pending.command(name)
+        return true
     }
 
     private static func failed(_ message: String, on cover: DeckMacLaunch) {
@@ -105,6 +114,10 @@ import os
         let library = LibraryModel.shared
         guard !busy, free, library.startingJIT == nil else {
             if !busy && library.startingJIT == nil { library.restartNotice = LibraryModel.restartMessage }
+            return
+        }
+        guard !DeckJITNetwork.shared.busy else {
+            library.error = DeckVPNError.busy.localizedDescription
             return
         }
         guard DeckMacEngine.available else {
@@ -139,12 +152,17 @@ import os
                 guard pending === state else { return }
                 guard libraryEntryPending(install) else { jitCanceled(); return }
                 library.startingJIT = nil
-                if error is CancellationError || state.canceled { jitCanceled(); return }
+                // Steam may cancel an individual lookup or invalidate an on-demand
+                // plan. Only the user canceling this launch should dismiss it silently.
+                if state.canceled { jitCanceled(); return }
                 if let reason = error as? DeckMacTrial.Failure {
                     LogStore.shared.log("[mac] preparation failed app=\(install.match.appID) reason=\(reason.rawValue)")
                 }
                 let message: String
-                if error is DeckMacTrial.Failure || error is DeckMacEngine.Failure || error is SteamFileError {
+                if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    message = deckText("启动准备已中断。请检查网络连接、Steam 登录状态和下载进度后重试。",
+                                       "Launch preparation was interrupted. Check your connection, Steam sign-in and downloads, then try again.")
+                } else if error is DeckMacTrial.Failure || error is DeckMacEngine.Failure || error is SteamFileError {
                     message = error.localizedDescription
                 } else if (error as? POSIXError)?.code == .ENOSPC {
                     message = deckText("可用空间不足。按需下载要为系统预留 4 GiB。请释放空间后重试。", "Not enough space. On-demand downloads require 4 GiB of free space for the system. Free up space and try again.")
@@ -158,6 +176,13 @@ import os
             }
             guard pending === state else { return }
             guard libraryEntryPending(install) else { jitCanceled(); return }
+            // The connection may have changed while Steam verified the files.
+            // Do not leave this launch marked as waiting if JIT cannot take it.
+            guard !DeckJITNetwork.shared.busy else {
+                library.startingJIT = nil
+                failed(DeckVPNError.busy.localizedDescription, on: state)
+                return
+            }
             state.advance(.preparing, deckText("请保持应用在前台，系统可能会打开连接工具。", "Keep GLaDiOS in the foreground. The system may open the connection tool."))
             ready(session)
         }

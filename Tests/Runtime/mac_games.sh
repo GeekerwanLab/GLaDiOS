@@ -67,10 +67,31 @@ xcrun clang -fobjc-arc -DIDECK_RELEASE=1 -IRuntime/MacLab -framework Foundation 
 xcrun clang -fobjc-arc -IRuntime/MacLab -framework Foundation -framework Security \
     Runtime/MacLab/DeckPacks.m Tests/Runtime/MacPackRollback.m -o "$out/pack-rollback"
 "$out/pack-rollback"
+{
+    cat Tests/Runtime/MacLaunchFailure.swift
+    echo 'extension MacLaunchFailure.DeckMacLaunch {'
+    sed -n '/^    private func act(/,/^    }/p
+            /^    func command(/,/^    }/p' App/Integration/DeckMacLaunch.swift
+    echo '}'
+    echo 'extension MacLaunchFailure {'
+    sed -n '/^    private static var handoff:/p
+            /^    private static weak var dismissalCover:/p
+            /^    static func coverForDismissal(/,/^    }/p
+            /^    static func handOver(/,/^    }/p
+            /^    private static var pending:/p
+            /^    private(set) static var running =/p
+            /^    static var busy:/p
+            /^    static func routeCommand(/,/^    }/p
+            /^    static func jitCanceled(/,/^    }/p
+            /^    private static func failed(/,/^    }/p
+            /^    static func check(/,/^    }/p
+            /^    private static func libraryEntryPending(/,/^    }/p' App/Integration/DeckMacPlayer.swift
+    echo '}'
+} >"$out/MacLaunchFailure.swift"
 xcrun swiftc Core/DeckLanguage.swift -O -whole-module-optimization -parse-as-library Core/DeckMac{Game,Bundle,JIT,Packs}.swift Core/DeckSteamRecovery.swift App/Integration/DeckMac{Catalog,Port,Files,Sparse,Storage,Stream,Trial,Probe}.swift \
     "$app"/SwiftSteam/{Library/SteamAppInfo,Install/AppManifestWriter}.swift "$app/SteamKeyValues.swift" \
     "$app"/SwiftSteam/{Core/SteamError,Content/DepotManifest}.swift \
-    "$out/SteamFiles.swift" "$out/packs.o" Tests/Runtime/SteamMac{,Files,Library,JIT,Packs,Sparse,Trial,Probe}.swift \
+    "$out/MacLaunchFailure.swift" "$out/SteamFiles.swift" "$out/packs.o" Tests/Runtime/SteamMac{,Files,Library,JIT,Packs,Sparse,Trial,Probe}.swift \
     -Xlinker -export_dynamic -o "$out/check"
 # A real universal Mac executable, an iOS arm64 control and a Mac library.
 # Only inspect these fixtures. Running an x86_64 target would require Rosetta.
