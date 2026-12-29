@@ -45,6 +45,10 @@ struct LibraryController { static let shared = Self(); func configure(enabled: B
 @MainActor final class TouchControlsModel {
     static let shared = TouchControlsModel()
     var controls = [TouchControl](), layoutID: String?, visible = true, sizeScale = 1.0
+    // Supply a window change, but use the shipping persistence decisions.
+    var deckUsesPreset = false, editing = false, editBaseline = [TouchControl]()
+    var deckFit: (stored: [TouchControl], drawn: [TouchControl])?
+""" + span(view, "    var deckStoredControls:", "    func deckFitController(") + """
 }
 @MainActor final class BCDHUDState {
     static let shared = BCDHUDState()
@@ -131,6 +135,27 @@ swift += r"""
         check("read only", 0, 0, error != nil, calls: 0)
         readOnly = false; BCDDuoFeatures.active = true; close()
         check("Duo refresh", 1, 1, try disk().title.utf8.elementsEqual(nfd.utf8))
+        BCDDuoFeatures.active = false
+        let original = [TouchControl(nx: 0.8, ny: 0.6, action: .pad("A"))]
+        controls.deckUsesPreset = true
+        controls.layoutID = "builtin.xbox"
+        controls.controls = original
+        controls.controls[0].ny = 0.75
+        controls.deckFit = (original, controls.controls)
+        close()
+        var fitted = try disk()
+        check("preset keeps stored position", 1, 1, fitted.controls == original && fitted.controlLayout == controls.layoutID)
+        fitted.controls = nil; fitted.controlLayout = nil
+        save(fitted)
+        check("back to shared controls", 1, 1, try disk().controls == nil)
+        savedControls = original; savedLayout = controls.layoutID
+        close()
+        check("resize creates no per-game override", 0, 0, try disk().controls == nil)
+        controls.editing = true; controls.editBaseline = controls.controls
+        controls.controls[0].nx = 0.55
+        close()
+        let manual = try disk()
+        check("manual position detaches preset", 1, 1, manual.controls == controls.controls && manual.controlLayout == nil)
         if errors > 0 { exit(1) }
     }
 }

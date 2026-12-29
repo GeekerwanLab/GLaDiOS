@@ -181,6 +181,67 @@ import GameController
         precondition(!other.items.contains { $0.action == .key(0x56) })
         precondition(defaults.object(forKey: "iDeck.pad.visible") as? Bool == false)
         print("PASS per-game arrow controls, editing, legacy fallbacks and separate layouts")
+
+        let full = load(333)
+        full.choose(.xbox)
+        let ids = full.items.map(\.id)
+        let small = CGSize(width: 667, height: 375)
+        let portrait = CGSize(width: 393, height: 852)
+        let safe = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+        func verify(_ size: CGSize, _ edges: UIEdgeInsets) {
+            let buttons = DeckPadLayout(width: size.width, height: size.height, left: edges.left,
+                                        right: edges.right, top: edges.top, bottom: edges.bottom).buttons()
+            precondition(full.items.count == 18 && full.items.map(\.id) == ids)
+            let occupied = DeckPlayLayout.controls(full.items, scale: full.scale, area: CGRect(origin: .zero, size: size))
+            for (i, item) in full.items.enumerated() {
+                let button = buttons[i]
+                let d = BCDTouchGeometry.diameter(scale: item.scale, layoutScale: full.scale)
+                precondition(item.action.padName == button.name && item.x == button.x && item.y == button.y)
+                precondition(abs(d - button.diameter) < 0.001)
+                let frame = BCDTouchGeometry.size(item.shape, diameter: d)
+                precondition(occupied[i].size == frame)
+                let minimum = ["View", "Menu"].contains(button.name) ? 28.0 : 44.0
+                precondition(min(frame.width, frame.height) >= minimum - 0.001)
+            }
+        }
+        // A layout change must release a held trigger even when its ID
+        // survives. A delayed lift must not cancel the next finger.
+        let target = InputProbe()
+        full.touch.target = target
+        let trigger = full.items.first { $0.action.padName == "RT" }!.id
+        let previous = UUID(), next = UUID()
+        full.touch.touch(owner: previous, control: trigger, value: TouchPadAction.sample("RT"))
+        target.expect(["mouse 0 true"])
+        full.resize(small, .zero)
+        verify(small, .zero)
+        target.expect(["mouse 0 false"])
+        full.touch.touch(owner: next, control: trigger, value: TouchPadAction.sample("RT"))
+        full.touch.touch(owner: previous, control: trigger, value: nil)
+        target.expect(["mouse 0 true"])
+        full.touch.touch(owner: next, control: trigger, value: nil)
+        target.expect(["mouse 0 false"])
+        full.edit()
+        full.resize(portrait, safe)
+        verify(portrait, safe)
+        precondition(!full.changed)
+        full.move(ids[0], x: 0.4, y: 0.6)
+        let draft = full.items
+        full.resize(small, .zero)
+        precondition(full.changed && full.items == draft)
+        full.revert()
+        verify(small, .zero)
+        full.finish()
+        let key = "GLaDiOS.mac.pad.v1.333.controller"
+        precondition(defaults.data(forKey: key) == nil)
+        full.edit()
+        full.move(full.items[0].id, x: 0.41, y: 0.62)
+        let edited = full.items
+        full.finish()
+        let disk = defaults.data(forKey: key)
+        full.resize(portrait, safe)
+        precondition(disk != nil && defaults.data(forKey: key) == disk)
+        precondition(full.items == edited && load(333).items == edited)
+        print("PASS full controller sizes, rotation, editor undo and saved positions")
     }
 
     @MainActor static func main() {

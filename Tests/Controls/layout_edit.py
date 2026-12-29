@@ -24,11 +24,12 @@ def method(src, name):
 
 
 # Keep the editor's didSet, the custom layout store and its actual atomic writer.
-swift = """import Foundation
-import CoreGraphics
-enum ControlAction: Codable, Equatable { case mouseLeft }
+swift = "import Foundation\nimport CoreGraphics\n"
+swift += span(view, "enum ControlAction: Codable,", "    static func diameter(") + """
+    var loading = false, writes = 0
+    func save() { if !loading { writes += 1 } }
+}
 """
-swift += span(view, "struct TouchControl: Codable", "    static func diameter(") + "    func save() {}\n}\n"
 swift = swift.replace(": ObservableObject {", " {").replace("@Published ", "")
 layouts = (app / "BCDTouchLayouts.swift").read_text()
 preview = app.parent / "BCDPreview/BCDTouchPreview.swift"
@@ -60,11 +61,8 @@ if preview.is_file():
         precondition(preview.items.isEmpty && preview.baseline.isEmpty)
 """
 
-swift += span(presets, "struct ControlPreset: Codable", "/// The screen a built-in") + """
-struct ControlPresetStore: Equatable {
-    static let builtIns: [ControlPreset] = []
-""" + span(presets, "    static let maxNameLength", "    /// What loading a layout puts") + """
-}
+swift += span(presets, "struct ControlPreset: Codable", "enum TouchLayoutKind:")
+swift += span(presets, "struct ControlPresetStore: Equatable", "// MARK: - Persistence and overlay actions") + """
 final class ControlPresetsModel {
     static let shared = ControlPresetsModel(), enabled = true
     static var accesses = 0
@@ -102,12 +100,67 @@ struct Entry { var controls: [TouchControl]?, controlLayout: String? }
     static func play(_ edit: TouchControl? = nil) {
         let controls = TouchControlsModel.shared, entry = Entry()
         var savedControls: [TouchControl], savedLayout: String?, savedVisible: Bool, savedSize: Double
-""" + span(library, "        savedControls = controls.controls;", "        controls.visible = entry.touchControls") + """
+""" + span(library, "        savedControls = controls.deckStoredControls;", "        controls.visible = entry.touchControls") + """
         controls.editing = true
         if let edit { controls.controls = [edit] }
 """ + span(library, "        controls.editing = false; controls.selected = nil", "        quitRequestedAt = nil;") + """
     }
+    static func checkControllerFit() {
+        let m = TouchControlsModel.shared
+        let stored = ControlPresetLayout.xbox(for: .referencePhone)
+        let portrait = DeckPadLayout(width: 393, height: 852, top: 59, bottom: 34)
+        let tablet = DeckPadLayout(width: 1376, height: 1032, top: 24, bottom: 20)
+        let full = ControlPresetLayout.xboxID, left = ControlPresetLayout.Arrangement.leftHanded.id
+        m.controls = stored
+        m.layoutID = full
+        let writes = m.writes
+        m.deckFitController(portrait)
+        let upright = m.controls
+        precondition(upright != stored && m.deckStoredControls == stored)
+        precondition(zip(stored, upright).allSatisfy { $0.id == $1.id && $0.action == $1.action })
+        m.editing = true
+        m.deckFitController(tablet)
+        precondition(m.controls != upright && m.controls == m.editBaseline && m.deckStoredControls == stored)
+        m.editing = false
+        precondition(m.layoutID == full && m.writes == writes)
+        let wide = m.controls
+        m.editing = true
+        m.controls[0].nx = 0.25
+        let edit = m.controls
+        m.deckFitController(portrait)
+        precondition(m.controls == edit && m.deckStoredLayout == nil && m.deckStoredControls == edit)
+        m.controls = m.editBaseline
+        m.deckFitController(portrait)
+        precondition(m.controls == upright && m.deckStoredLayout == full)
+        m.editing = false
+        shared.current = nil
+        shared.entries = [Entry(controls: stored, controlLayout: full)]
+        m.editing = true
+        m.controls[0].nx = 0.25
+        let custom = m.controls
+        m.editing = false
+        precondition(m.layoutID == nil && shared.entries[0].controls == nil)
+        m.deckFitController(tablet)
+        precondition(m.controls == custom)
+        shared.current = 1
+        shared.entries = []
+        m.layoutID = "user-layout"
+        m.deckFitController(tablet)
+        precondition(m.controls == custom)
+        m.controls = stored
+        m.layoutID = left
+        m.deckFitController(tablet)
+        precondition(zip(wide, m.controls).allSatisfy { abs($0.nx + $1.nx - 1) < 1e-6 && $0.ny == $1.ny })
+        m.controls[0].locked = true
+        let locked = m.controls
+        m.deckFitController(portrait)
+        precondition(m.controls == locked)
+        m.layoutID = nil
+        m.controls = []
+        print("PASS controller reflow, stored coordinates, mirrored preset, edits and revert")
+    }
     @MainActor static func main() throws {
+        checkControllerFit()
 """ + preview_check + """        let screen = TouchControlsModel.shared, presets = ControlPresetsModel.shared
         let file = ControlPresetsModel.url, folder = file.deletingLastPathComponent()
         let fm = FileManager.default, backup = URL(fileURLWithPath: "backup")
@@ -244,6 +297,8 @@ struct Entry { var controls: [TouchControl]?, controlLayout: String? }
 with tempfile.TemporaryDirectory(prefix="layout-edit-") as tmp:
     src, exe = Path(tmp) / "Layout.swift", Path(tmp) / "layout"
     src.write_text(swift)
+    core = Path(__file__).resolve().parents[2] / "Core"
     subprocess.run(["xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-j1", "-num-threads", "1",
-                    "-whole-module-optimization", src, "-o", exe], check=True)
+                    "-whole-module-optimization", src, core / "DeckPadLayout.swift", core / "DeckLanguage.swift",
+                    "-o", exe], check=True)
     sys.exit(subprocess.run([exe], cwd=tmp, timeout=15).returncode)

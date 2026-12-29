@@ -5,6 +5,82 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def controller_preset(code):
+    """Install the same geometry in the app and the standalone Mac host."""
+    start = "    /// The built-in controller layout, using the editor's controller mappings:"
+    end = "    /// The built-in keyboard-and-mouse layout,"
+    if code.count(start) != 1 or code.count(end) != 1 or code.index(start) >= code.index(end):
+        raise ValueError("Unexpected controller preset boundaries")
+    return code[:code.index(start)] + """    static func xbox(for s: ControlPresetScreen, mirrored: Bool = false) -> [TouchControl] {
+        let layout = DeckPadLayout(width: s.width, height: s.height, left: s.left, right: s.right,
+                                   top: s.top, bottom: s.bottom)
+        return layout.buttons(mirrored: mirrored).map {
+            TouchControl(nx: $0.x, ny: $0.y, scale: $0.diameter / baseDiameter, action: .pad($0.name))
+        }
+    }
+
+""" + code[code.index(end):]
+
+
+def fit_controller(replace, section):
+    content = "ContentView"
+    live = "BCDTouchLive"
+    fit = (ROOT / "Runtime/Input/DeckPadFit.swift.inc").read_text()
+    replace(content, "    private var editBaseline: [TouchControl] = []",
+            "    private(set) var editBaseline: [TouchControl] = []\n\n" + fit)
+    # The editor and its Revert button must agree on the same baseline if
+    # the window changes size before the first edit.
+    section(live, "    /// The controls as they were when the editor opened", "    /// Initial normalized centres",
+            "    private var baseline: [TouchControl] { model.editBaseline }\n")
+    section(live, "    private var watch: AnyCancellable?", "    private var library: LibraryModel",
+            "    private init() {}\n\n")
+    replace("Library", "savedControls = controls.controls;", "savedControls = controls.deckStoredControls;")
+    replace("Library", "controls.controls != savedControls", "controls.deckStoredControls != savedControls")
+    replace("Library", "entry.controls = controls.controls", "entry.controls = controls.deckStoredControls")
+    replace("Library", "entry.controlLayout = controls.layoutID", "entry.controlLayout = controls.deckStoredLayout")
+    replace("TouchControlPresets", "syncSharedLayoutToGames(from: baseline, layoutID: id, to: m.controls, newLayoutID: nil)",
+            "syncSharedLayoutToGames(from: m.deckSavedBaseline(baseline), layoutID: id, to: m.controls, newLayoutID: nil)")
+
+    # The window ignores SwiftUI safe areas. Read the same insets as the
+    # session bar and intersect them with the actual tabletop control region.
+    anchor = "            let landscape = geo.size.width > geo.size.height || session"
+    replace(content, anchor, anchor + """
+            let edges = BCDSessionInsets.of(geo)
+            let bounds = CGRect(origin: .zero, size: geo.size)
+            let area = m.editing ? bounds : (fold.bottom ?? bounds)
+            let pad = DeckPadLayout(width: area.width, height: area.height,
+                                    left: max(0, edges.leading - area.minX),
+                                    right: max(0, edges.trailing + area.maxX - bounds.maxX),
+                                    top: max(0, edges.top - area.minY),
+                                    bottom: max(0, edges.bottom + area.maxY - bounds.maxY))""")
+    replace(content, "            .onChange(of: m.controls) { _, _ in configureGamepad(landscape: landscape) }",
+            """            .onChange(of: pad, initial: true) { _, next in m.deckFitController(next) }
+            .onChange(of: m.layoutID) { _, _ in m.deckFitController(pad) }
+            .onChange(of: m.controls) { _, _ in
+                m.deckFitController(pad)
+                configureGamepad(landscape: landscape)
+            }""")
+    replace(content, "            .onChange(of: m.editing) { _, _ in configureGamepad(landscape: landscape) }",
+            """            .onChange(of: m.editing) { _, _ in
+                m.deckFitController(pad)
+                configureGamepad(landscape: landscape)
+            }""")
+
+    # A rotation or a switch to the mirrored preset can move all 18 buttons
+    # without changing their count. Keep the performance overlay in sync.
+    replace("BCDHUDLive", "controls.visible ? controls.controls.count : -1",
+            "controls.visible ? controls.deckPadRevision : -1")
+    replace("BCDHUDLive", "        if controls.visible, viewport.width > viewport.height {",
+            """        if controls.visible {
+            let area = FoldTabletop.shared.bottom ?? CGRect(origin: .zero, size: viewport)""")
+    replace("BCDHUDLive", "let x = CGFloat(control.nx) * viewport.width, y = CGFloat(control.ny) * viewport.height",
+            "let x = area.minX + CGFloat(control.nx) * area.width, y = area.minY + CGFloat(control.ny) * area.height")
+    replace(content, "    @Published var controls: [TouchControl] = [] { didSet { save() } }",
+            "    @Published var controls: [TouchControl] = [] { didSet { deckPadRevision &+= 1; save() } }")
+    replace(content, "Saved(controls: controls, visible: visible, opacity: opacity, layout: layoutID)",
+            "Saved(controls: deckStoredControls, visible: visible, opacity: opacity, layout: deckStoredLayout)")
+
+
 def pad_state(code):
     # Keep the pinned XInput samples, arbitration and notices. The Windows
     # and Mac builds both compile DeckPadSurface.swift as their UIKit layer.
@@ -63,6 +139,14 @@ def paint(code):
 
 
 def integrate(read, files, replace, section):
+    presets = "TouchControlPresets"
+    files[presets] = controller_preset(read(presets))
+    section(presets, "        if a == .leftHanded {", "        var scale = 1.0",
+            "        if a == .leftHanded { return xbox(for: screen, mirrored: true) }\n")
+    replace(presets, "    /// The landscape screen the overlay is laid out on.",
+            "    /// Use the current window. Landscape-only presets rotate it themselves.")
+    replace(presets, "        return s.landscape", "        return s")
+    fit_controller(replace, section)
     files["TouchGamepad"] = pad_state(read("TouchGamepad"))
     files["BCDTouchControls"] = layer(read("BCDTouchControls"))
     files["BCDTouchLookViews"] = paint(read("BCDTouchLookViews"))

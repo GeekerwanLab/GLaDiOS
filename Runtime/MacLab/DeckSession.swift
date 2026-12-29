@@ -367,16 +367,36 @@ enum DeckLayoutKind: String, CaseIterable {
         area = size
         insets = edges
         scale = min(1, min(size.width / 720, size.height / 360))
-        if !editing { load() }
+        if !editing || kind == .xbox { load(resizing: true) }
     }
 
-    private func load() {
+    private func load(resizing: Bool = false) {
         let screen = ControlPresetScreen(width: area.width, height: area.height, left: insets.leading,
                                          right: insets.trailing, top: insets.top, bottom: insets.bottom)
         let data = preferences.data(forKey: key) ?? preferences.data(forKey: "iDeck.pad." + kind.storage)
-        let source = data.flatMap { try? JSONDecoder().decode([TouchControl].self, from: $0) }
-            ?? kind.controls(for: screen)
-        items = source.map(BCDTouchItem.init(stored:))
+        let saved = data.flatMap { try? JSONDecoder().decode([TouchControl].self, from: $0) }
+        var source = saved ?? kind.controls(for: screen)
+        // The full preset already fits this window. Compensate for the legacy
+        // canvas scale only when creating it, keeping saved editor units intact.
+        if saved == nil, kind == .xbox {
+            let prior = editing ? baseline : items
+            for i in source.indices {
+                if scale < 1 { source[i].scale = BCDTouchGeometry.clampScale(source[i].scale / scale) }
+                if resizing, prior.indices.contains(i), prior[i].action.padName == source[i].action.padName {
+                    source[i].id = prior[i].id
+                }
+            }
+        }
+        let next = source.map(BCDTouchItem.init(stored:))
+        if resizing && editing {
+            // A dirty draft stays under the player's fingers. Revert should
+            // still return to the right preset for the new window.
+            guard saved == nil else { return }
+            let pristine = !changed
+            baseline = next
+            guard pristine else { return }
+        }
+        items = next
         touch.configure(visible ? items : [])
     }
 
