@@ -574,6 +574,9 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     private var beforeClientFailure: Startup.Issue?
     private var generation: UInt64 = 0
     private var refreshPending = false
+    // Control 21225456 opens a black window and can exit before the
+    // first menu. Do not infer play from this build's window lifetime.
+    private var needsInput: Bool { attempt?.id == 870780 && attempt?.build == 21225456 }
     private var firstPress = false
     private var marked = false
     private var menuTest = false
@@ -586,7 +589,7 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard let openedAt, !blocked, !missingClient, !marked, !menuTest,
-              firstPress || ((steamResult ?? 0) == 0 && time - openedAt >= Self.recentDelay)
+              firstPress || (!needsInput && (steamResult ?? 0) == 0 && time - openedAt >= Self.recentDelay)
         else { return false }
         marked = true
         return true
