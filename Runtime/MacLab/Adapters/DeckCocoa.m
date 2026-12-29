@@ -325,6 +325,8 @@ static DeckModal *modal;
 - (BOOL)isVoiceOverEnabled { return UIAccessibilityIsVoiceOverRunning(); }
 - (BOOL)openURL:(NSURL *)url { return NO; }
 - (BOOL)openFile:(NSString *)path { return NO; }
+// Keep host applications invisible to both legacy and modern lookups.
+- (NSString *)fullPathForApplication:(NSString *)name { return nil; }
 - (NSURL *)URLForApplicationToOpenURL:(NSURL *)url { return nil; }
 - (NSURL *)URLForApplicationWithBundleIdentifier:(NSString *)name { return nil; }
 - (void)openApplicationAtURL:(NSURL *)url configuration:(NSWorkspaceOpenConfiguration *)config

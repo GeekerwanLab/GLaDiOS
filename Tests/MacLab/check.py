@@ -160,6 +160,11 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
         cocoa = (source / "translation/AppKit/DeckCocoa.m").read_text()
         (source / "PlayerMenu.inc").write_text(cocoa[cocoa.index("static BOOL playerMenu("):
                                                      cocoa.index("int DeckApplicationMain(")])
+        (source / "Workspace.inc").write_text(cocoa[cocoa.index("@interface NSWorkspaceOpenConfiguration "):
+                                                    cocoa.index("@interface NSPasteboard ")])
+        subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation",
+                       str(ROOT / "Tests/MacLab/Workspace.m"), "-o", "workspace"], cwd=source, check=True)
+        execute("workspace")
         entry = (prepare.LAB / "DeckRuntime.m").read_text()
         (source / "LaunchIssue.inc").write_text(entry[entry.index("static char missingImport["):
                                                       entry.index("static BOOL hades;")])
