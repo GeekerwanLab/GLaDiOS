@@ -381,6 +381,56 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(catalog.titleBuilds, 1)
     }
 
+    func testRecentOrderReusesTitleTiesAcrossInstallAndDateChanges() {
+        let date = Date(timeIntervalSince1970: 0)
+        var rows = [
+            DeckRecord(id: "z", title: "Echo 2", availability: .queued),
+            DeckRecord(id: "b", title: "Echo 2", availability: .update),
+            DeckRecord(id: "a", title: "Echo 2", availability: .damaged),
+            DeckRecord(id: "d", title: "Echo 10", availability: .ready, played: date),
+            DeckRecord(id: "e", title: "Echo 1", played: date),
+            DeckRecord(id: "c", title: "Echo 10")
+        ]
+        var catalog = DeckCatalog()
+        func check(_ expected: [String], line: UInt = #line) {
+            XCTAssertTrue(catalog.update(rows), line: line)
+            XCTAssertEqual(catalog.results(.init(), limit: 3), Array(expected.prefix(3)), line: line)
+            XCTAssertEqual(catalog.results(.init()), expected, line: line)
+            XCTAssertEqual(catalog.results(.init(text: "echo")), expected, line: line)
+        }
+        check(["d", "e", "a", "b", "z", "c"])
+        rows[0].availability = .ready
+        rows[1].availability = .cloud
+        check(["d", "e", "a", "z", "b", "c"])
+        rows[3].played = nil
+        rows[4].played = nil
+        check(["a", "z", "d", "e", "b", "c"])
+        // Move in both directions across the half-dated threshold.
+        for i in [1, 2, 5] { rows[i].played = date }
+        check(["a", "b", "c", "z", "d", "e"])
+        rows[4].played = date
+        check(["a", "e", "b", "c", "z", "d"])
+        rows[4].played = nil
+        check(["a", "b", "c", "z", "d", "e"])
+        for i in rows.indices { rows[i].played = date }
+        rows[5].played = date.addingTimeInterval(1)
+        check(["c", "a", "z", "d", "e", "b"])
+        XCTAssertEqual(catalog.titleBuilds, 1)
+    }
+
+    func testRecentOrderKeepsDatesEarlierThanTheFallbackBehindUndatedRows() {
+        var catalog = DeckCatalog()
+        catalog.update([
+            DeckRecord(id: "old", title: "Echo 1", availability: .ready,
+                       played: Date.distantPast.addingTimeInterval(-1)),
+            DeckRecord(id: "new", title: "Echo 2", played: Date(timeIntervalSince1970: -1)),
+            DeckRecord(id: "cloud", title: "Echo 3"),
+            DeckRecord(id: "ready", title: "Echo 4", availability: .ready)
+        ])
+        XCTAssertEqual(catalog.results(.init()), ["new", "ready", "cloud", "old"])
+        XCTAssertEqual(catalog.results(.init(text: "echo"), limit: 2), ["new", "ready"])
+    }
+
     func testBroadSearchKeepsTieBreakWhenMissingValuesAndSentinelsCoexist() {
         var catalog = DeckCatalog()
         catalog.update([
