@@ -11,8 +11,10 @@ struct DeckPlayLayout {
 
     init(viewport: CGSize, safe: CGRect, anchor: CGPoint, shift: CGSize = .zero,
          collapsed: Bool, layouts: Bool, help: Bool = false,
-         highlightHelp: Bool = false, escape: Bool = false, noticeOnly: Bool = false, avoiding: [CGRect] = []) {
+         highlightHelp: Bool = false, quickSwitch: Bool = false, escape: Bool = false,
+         noticeOnly: Bool = false, avoiding: [CGRect] = []) {
         var keys: [Tool] = [.fold]
+        if collapsed && quickSwitch { keys.append(.pad) }
         if !collapsed {
             keys += [.keyboard, .pad]
             if layouts { keys.append(.layouts) }

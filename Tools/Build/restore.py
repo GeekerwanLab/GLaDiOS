@@ -339,6 +339,26 @@ sources = [refs[objects[k]['fileRef']] for k in phase['files']]
 need(sources.count('PadOutput.m') == 1, 'PadOutput.m must be compiled once in the app target')
 need('PadOutput.h' in refs.values(), 'PadOutput.h file reference missing')"""))
 
+def restore_touch_input_test(native):
+    # Like PadOutput, these files lose their OpenStep project comments.
+    # Keep the original licence and behaviour checks and verify the real
+    # target, including all three shared touch profile files.
+    test = native / 'tests/host/check-bcd-turbo.py'
+    text = test.read_text()
+    old = """for name in PLAIN + VIEWS + LIVE:
+    check(project.count(f"/* {name} in Sources */") == 2 and project.count(f"path = {name};") == 1, f"{name} is built by the Xcode project")"""
+    require(text.count(old) == 1, 'Unexpected turbo input project check')
+    test.write_text(text.replace(old, """# GLaDiOS stores its app target in an XML plist.
+import plistlib
+objects = plistlib.loads(project.encode())['objects']
+target, = [v for v in objects.values() if v['isa'] == 'PBXNativeTarget' and v['name'] == 'Madeira']
+phase, = [objects[k] for k in target['buildPhases'] if objects[k]['isa'] == 'PBXSourcesBuildPhase']
+refs = {k: v.get('path') for k, v in objects.items() if v['isa'] == 'PBXFileReference'}
+sources = [refs[objects[k]['fileRef']] for k in phase['files']]
+shared = ['Core/DeckPointer.swift', 'App/Integration/DeckPointerInput.swift', 'App/Views/DeckPointerSettings.swift']
+for name in PLAIN + VIEWS + LIVE + ['BCDInputActions.swift'] + shared:
+    check(list(refs.values()).count(name) == 1 and sources.count(name) == 1, f'{name} is compiled once in the app target')"""))
+
 def restore_hot_page_test(native):
     # The bundled host fixture extracts the tracker but omits the page mask
     # used by this version of IsHotSMCPage. Include its non-iOS implementation.
@@ -394,6 +414,7 @@ def main():
         kosmickrisp.install_series(native)
         restore_ea_pool_test(native)
         restore_pad_output_test(native)
+        restore_touch_input_test(native)
         restore_hot_page_test(native)
         app = native/'app/Madeira'
         adapted = tmp/'ui'

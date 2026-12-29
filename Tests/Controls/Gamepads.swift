@@ -60,6 +60,8 @@ private final class MacView: UIView, DeckInputTarget {
     func canRequestQuit() -> Bool { false }
     func requestQuit() {}
     func setControllerActive(_ active: Bool) {}
+    func canPoint() -> Bool { true }
+    func point(at point: CGPoint) {}
     func touchKey(_ code: UInt16, characters: String, pressed: Bool) { events.append("\(code) \(pressed)") }
     func touchModifier(_ usage: UInt32, pressed: Bool) {}
     func touchButton(_ button: UInt32, pressed: Bool) {}
@@ -294,6 +296,30 @@ private final class MacView: UIView, DeckInputTarget {
         launch("xinput")
         try check(xinput().connected == 0)
         log("PASS disconnect, reservation round trip, keyboard mode and opt-out")
+
+        // No reservation and no physical device. Exercise the real publisher
+        // with one Windows controller exposed through both APIs.
+        launch("xbox360")
+        input.configureTouch(controls: [], keepConnected: true)
+        input.reserveSessionSlot(touchControls: false)
+        try check(xinput().connected == 0 && hid().connected == 0)
+        input.configureTouch(controls: [control])
+        input.touch(owner: owner, control: control, value: TouchPadAction.sample("B"))
+        try await wait { xinput().buttons == 0x2000 && hid().buttons != 0 }
+        input.configureTouch(controls: [], keepConnected: true)
+        // A late event from the previous owner must not revive the press.
+        input.touch(owner: owner, control: control, value: TouchPadAction.sample("A"))
+        input.reserveSessionSlot(touchControls: false)
+        try check(xinput().connected == 1 && hid().connected == 1)
+        try check(xinput().buttons == 0 && hid().buttons == 0)
+        input.configureTouch(controls: [control], acceptingInput: false)
+        input.configureTouch(controls: [control])
+        input.touch(owner: owner, control: control, value: TouchPadAction.sample("A"))
+        try await wait { xinput().buttons == 0x1000 && hid().buttons != 0 }
+        input.configureTouch(controls: [])
+        try await wait { xinput().connected == 0 && hid().connected == 0 }
+        launch("xinput")
+        log("PASS controller handoff, no new slot, neutral XInput and HID, late input rejected")
 
         for _ in 0..<3 {
             try await virtual.connect()

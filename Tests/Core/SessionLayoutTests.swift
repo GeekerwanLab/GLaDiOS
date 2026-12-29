@@ -36,6 +36,21 @@ final class SessionLayoutTests: XCTestCase {
                     let folded = DeckPlayLayout(viewport: screen, safe: safe, anchor: anchor,
                                                 collapsed: true, layouts: layouts)
                     XCTAssertEqual(folded.tools, [.fold, .menu])
+                    let quick = DeckPlayLayout(viewport: screen, safe: safe, anchor: anchor,
+                                               collapsed: true, layouts: layouts, quickSwitch: true)
+                    XCTAssertEqual(quick.tools, [.fold, .pad, .menu])
+                    XCTAssertEqual(quick.frame.size, CGSize(width: 132, height: 44))
+                    XCTAssertTrue(safe.contains(quick.frame))
+                    let mac = DeckPlayLayout(viewport: screen, safe: safe, anchor: anchor, collapsed: true,
+                                             layouts: true, help: true, highlightHelp: true, quickSwitch: true, escape: true)
+                    XCTAssertEqual(mac.tools, [.fold, .pad, .help, .menu])
+                    XCTAssertTrue(safe.contains(mac.frame))
+                    let hidden = DeckPlayLayout(viewport: screen, safe: safe, anchor: anchor, collapsed: true,
+                                                layouts: true, help: true, quickSwitch: true, escape: true, noticeOnly: true)
+                    XCTAssertEqual(hidden.tools, [.help])
+                    let full = DeckPlayLayout(viewport: screen, safe: safe, anchor: anchor,
+                                              collapsed: false, layouts: layouts, quickSwitch: true)
+                    XCTAssertEqual(full.tools, open.tools)
                     let expandedMac = DeckPlayLayout(viewport: screen, safe: safe, anchor: anchor,
                                                      collapsed: false, layouts: true, help: true)
                     let closedMac = DeckPlayLayout(viewport: screen, safe: safe, anchor: anchor,

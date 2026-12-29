@@ -5,12 +5,17 @@ import XCTest
     let app = XCUIApplication()
     private func launch(mode: String = "touch", hidden: Bool = false, swipe: Bool = false,
                         takeover: Double = 0, lifetime: Bool = false, mac: Bool = false,
-                        clientPrompt: Bool = false, fullPad: Bool = false) {
+                        clientPrompt: Bool = false, profile: String = "standard", never: Bool = false,
+                        language: String = "zh-Hans", resume: Bool = false,
+                        letterbox: Bool = false, chord: Bool = false, fullPad: Bool = false) {
         continueAfterFailure = false
         app.launchArguments = ["-pointer", mode, "-hidden", hidden ? "YES" : "NO", "-swipe", swipe ? "YES" : "NO"]
         app.launchArguments += ["-takeover", String(takeover), "-lifetime", lifetime ? "YES" : "NO"]
         app.launchArguments += ["-mac", mac ? "YES" : "NO", "-clientPrompt", clientPrompt ? "YES" : "NO"]
         if fullPad { app.launchArguments += ["-fullPad", "YES"] }
+        app.launchArguments += ["-profile", profile, "-never", never ? "YES" : "NO", "-AppleLanguages", "(\(language))",
+                                "-resumeProfile", resume ? "YES" : "NO"]
+        app.launchArguments += ["-letterbox", letterbox ? "YES" : "NO", "-chord", chord ? "YES" : "NO"]
         app.launchEnvironment["MADEIRA_DESKTOP"] = mode == "desktop" ? "1" : "0"
         app.launch()
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -54,6 +59,173 @@ import XCTest
         XCTAssertEqual(state["up"], 1)
     }
 
+    func testPointAndClickProfilesAndLegacyExclusion() {
+        launch(mode: "relative", hidden: true, profile: "rts")
+        let target = point(0.35, 0.45)
+        target.tap()
+        target.press(forDuration: 0.08, thenDragTo: point(0.64, 0.64))
+        target.press(forDuration: 0.55)
+        app.otherElements["game"].twoFingerTap()
+        let events = trace()
+        XCTAssertEqual(events["down"], 2)
+        XCTAssertEqual(events["up"], 2)
+        XCTAssertGreaterThan(events["move"] ?? 0, 0)
+        XCTAssertEqual(events["rightDown"], 2)
+        XCTAssertEqual(events["rightUp"], 2)
+        XCTAssertNil(events["extras"])
+        app.otherElements["game"].pinch(withScale: 0.55, velocity: -1.1)
+        let zoom = trace()
+        XCTAssertLessThan(zoom["wheel"] ?? 0, 0)
+        XCTAssertNil(zoom["keyDown"])
+        XCTAssertEqual(zoom["rightDown"], 2)
+        XCTAssertEqual(zoom["down"], 2)
+        app.terminate()
+
+        launch(mode: "direct", hidden: true, profile: "crpg")
+        point(0.25, 0.45).press(forDuration: 0.08, thenDragTo: point(0.68, 0.4))
+        XCTAssertGreaterThan(trace()["move"] ?? 0, 0)
+        XCTAssertNil(trace()["down"])
+        app.terminate()
+
+        launch(mode: "desktop", hidden: true, profile: "novel")
+        point(0.45, 0.75).press(forDuration: 0.08, thenDragTo: point(0.44, 0.25))
+        XCTAssertEqual(trace()["wheel"], 1)
+        app.otherElements["game"].pinch(withScale: 0.55, velocity: -1.1)
+        XCTAssertEqual(trace()["wheel"], 1)
+        XCTAssertNil(trace()["keyDown"])
+        XCTAssertNil(trace()["down"])
+        app.otherElements["game"].twoFingerTap()
+        XCTAssertEqual(trace()["keyDown"], 1)
+        XCTAssertEqual(trace()["keyUp"], 1)
+        point(0.4, 0.6).tap()
+        XCTAssertEqual(trace()["down"], 1)
+        XCTAssertEqual(trace()["up"], 1)
+        XCTAssertNil(trace()["extras"])
+    }
+
+    func testProfileRespectsPadNeverAndInFlightTakeover() {
+        for hidden in [false, true] {
+            launch(hidden: hidden, profile: "novel", never: hidden)
+            point(0.34, 0.45).tap()
+            point(0.34, 0.45).press(forDuration: 0.6)
+            app.otherElements["game"].twoFingerTap()
+            let events = trace()
+            for event in ["pointer", "keyDown", "keyUp", "down", "move", "up"] {
+                XCTAssertNil(events[event], "\(event) \(events)")
+            }
+            app.terminate()
+        }
+        for delay in [0.15, 0.6] {
+            launch(hidden: true, takeover: delay, profile: "rts")
+            point(0.32, 0.45).press(forDuration: 0.9, thenDragTo: point(0.5, 0.65))
+            let events = trace()
+            XCTAssertEqual(events["unlocked"], 1)
+            XCTAssertEqual(events["rightDown"] ?? 0, delay < 0.35 ? 0 : 1)
+            XCTAssertEqual(events["rightUp"] ?? 0, delay < 0.35 ? 0 : 1)
+            XCTAssertNil(events["down"])
+            XCTAssertNil(events["move"])
+            point(0.32, 0.45).tap()
+            XCTAssertEqual(trace()["up"], 1)
+            app.terminate()
+        }
+    }
+
+    func testTapPulseLetterboxAndKeyboardShortcut() {
+        launch(hidden: true, profile: "novel", letterbox: true, chord: true)
+        point(0.1, 0.42).tap()
+        XCTAssertNil(trace()["down"])
+        point(0.55, 0.54).doubleTap()
+        let taps = trace()
+        XCTAssertEqual(taps["down"], 2)
+        XCTAssertEqual(taps["up"], 2)
+        XCTAssertNil(taps["overlap"])
+        XCTAssertGreaterThanOrEqual(taps["pulseMS"] ?? 0, 25)
+        point(0.66, 0.57).press(forDuration: 0.08, thenDragTo: point(0.25, 0.55))
+        let action = trace()
+        XCTAssertEqual(action["chord"], 1)
+        XCTAssertEqual(action["down"], 2)
+        XCTAssertNil(action["wheel"])
+        XCTAssertNil(action["extras"])
+    }
+
+    func testMacBoxSelectionAndHover() {
+        launch(mac: true, language: "zh-Hans")
+        func select(_ style: String) {
+            app.buttons["session.bar.layouts"].tap()
+            app.buttons["触控方案"].tap()
+            app.buttons["session.pointer." + style].tap()
+            app.buttons["session.tuning.done"].tap()
+            XCTAssertEqual(trace()["macPad"], 0)
+        }
+        select("rts")
+        let start = point(0.32, 0.4), end = point(0.61, 0.65)
+        start.press(forDuration: 0.06, thenDragTo: end)
+        let box = trace()
+        XCTAssertGreaterThan(box["macPoint"] ?? 0, 1)
+        XCTAssertEqual(box["macDown"], 1)
+        XCTAssertEqual(box["macButton"], 0)
+        XCTAssertEqual(box["macUp"], 1)
+        select("crpg")
+        end.press(forDuration: 0.06, thenDragTo: start)
+        let hover = trace()
+        XCTAssertGreaterThan(hover["macPoint"] ?? 0, box["macPoint"] ?? 0)
+        XCTAssertEqual(hover["macDown"], 1)
+        app.pinch(withScale: 0.55, velocity: -1.1)
+        let zoom = trace()
+        XCTAssertLessThan(zoom["macScroll"] ?? 0, 0)
+        XCTAssertNil(zoom["macKeyDown"])
+        XCTAssertEqual(zoom["macDown"], 1)
+        start.press(forDuration: 0.60)
+        let menu = trace()
+        XCTAssertEqual(menu["macButton"], 1)
+        XCTAssertEqual(menu["macDown"], 2)
+        XCTAssertEqual(menu["macUp"], 2)
+        XCTAssertNil(menu["down"])
+        XCTAssertNil(menu["pointer"])
+    }
+
+    func testMacProfileSwitchPracticeAndRelaunch() {
+        launch(mac: true, language: "en")
+        app.buttons["session.bar.layouts"].tap()
+        app.buttons["Touch Profiles"].tap()
+        app.buttons["session.pointer.novel"].tap()
+        let trial = app.descendants(matching: .any)["session.pointer.trial"].firstMatch
+        XCTAssertTrue(trial.waitForExistence(timeout: 4))
+        if !trial.isHittable { app.swipeUp() }
+        let from = trial.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.75))
+        let y = trial.frame.minY
+        from.press(forDuration: 0.08, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -50)))
+        XCTAssertEqual(trial.frame.minY, y, accuracy: 3)
+        XCTAssertEqual(trial.value as? String, "Wheel Up")
+        XCTAssertNil(trace()["macScroll"])
+        XCTAssertNil(trace()["macDown"])
+        app.buttons["session.tuning.done"].tap()
+        XCTAssertEqual(trace()["macPad"], 0)
+        app.buttons["session.bar.help"].tap()
+        let current = app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Swipe Up · Wheel Up"))
+        XCTAssertTrue(current.firstMatch.waitForExistence(timeout: 4))
+        app.alerts.buttons["Got It"].tap()
+        point(0.36, 0.6).tap()
+        XCTAssertEqual(trace()["macPoint"], 1)
+        XCTAssertEqual(trace()["macDown"], 1)
+        XCTAssertEqual(trace()["macUp"], 1)
+        XCTAssertNil(trace()["down"])
+        app.buttons["session.bar.fold"].tap()
+        app.buttons["session.bar.pad"].tap()
+        XCTAssertEqual(trace()["macPad"], 1)
+        point(0.36, 0.52).tap()
+        XCTAssertEqual(trace()["macDown"], 1)
+        XCTAssertNil(trace()["down"])
+        app.terminate()
+
+        launch(mac: true, resume: true)
+        app.buttons["session.bar.pad"].tap()
+        point(0.41, 0.72).press(forDuration: 0.08, thenDragTo: point(0.4, 0.3))
+        XCTAssertEqual(trace()["macScroll"], 1)
+        XCTAssertNil(trace()["macDown"])
+        XCTAssertNil(trace()["down"])
+    }
+
     func testTakeoverWhilePressing() {
         for (mode, delay, expected) in [("touch", 0.09, 0), ("touch", 0.36, 1),
                                        ("absolute", 0.65, 1), ("direct", 0.10, 1)] {
@@ -71,16 +243,37 @@ import XCTest
         }
     }
 
+    func testExternalDisplayHandoff() {
+        app.launchEnvironment["DECK_TEST_OUTPUT"] = "1"
+        launch(hidden: true, profile: "rts")
+        let completed = NSPredicate(format: "value CONTAINS %@", "outputDone=1")
+        let done = expectation(for: completed, evaluatedWith: app.staticTexts["trace"])
+        wait(for: [done], timeout: 12)
+        let record = trace()
+        for step in ["lateHold", "lateTrackpad", "holdRevoked", "tvTap", "tvHoldRevoked", "quickReturn",
+                     "tapDown", "flushTap", "dropNow", "tvDrag", "tvDropNow", "sameLocal", "localDrop",
+                     "focusDrop", "padDrop", "padLift", "holdShortcut", "releaseShortcut", "releaseLayout",
+                     "lateLegacy", "legacyHold", "legacyDropNow", "legacyTap", "trackpadDown",
+                     "layoutStillHeld", "layoutLift", "legacyDown", "legacyStillHeld", "legacyLift",
+                     "twoTap", "dragOwner", "extraLift"] {
+            XCTAssertEqual(record[step], 1, "\(step) \(record)")
+        }
+    }
+
     func testOwnershipAndCancellation() {
         launch(lifetime: true)
+        XCTAssertEqual(trace()["geometry"], 1)
         XCTAssertEqual(trace()["lifetime"], 1)
+        XCTAssertEqual(trace()["passive"], 1000)
+        XCTAssertEqual(trace()["traversals"], 0)
     }
 
     func testMacOverlayAndLiveTuning() {
-        launch(mac: true)
+        launch(lifetime: true, mac: true)
         let pad = app.buttons["session.bar.pad"]
         XCTAssertTrue(pad.waitForExistence(timeout: 5))
         XCTAssertEqual(trace()["macPad"], 1)
+        XCTAssertEqual(trace()["passive"], 1000)
         point(0.32, 0.42).tap()
         XCTAssertNil(trace()["down"])
         pad.tap()

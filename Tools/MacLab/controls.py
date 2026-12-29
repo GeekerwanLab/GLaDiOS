@@ -17,6 +17,7 @@ import touch_controls
 SHARED = ("Core/DeckLanguage.swift", "Core/DeckPalette.swift", "App/Views/DeckKit.swift",
           "App/Views/DeckPlayBar.swift", "Core/DeckSessionLayout.swift", "Core/DeckPadLayout.swift",
           "Core/DeckDisplayPolicy.swift", "Core/DeckMacInput.swift", "Core/DeckStick.swift",
+          "Core/DeckPointer.swift", "App/Integration/DeckPointerInput.swift", "App/Views/DeckPointerSettings.swift",
           "Core/DeckPadRoster.swift", "App/Integration/DeckPhysicalPad.swift",
           "App/Integration/DeckPadSurface.swift", "App/Views/DeckStickSettings.swift")
 

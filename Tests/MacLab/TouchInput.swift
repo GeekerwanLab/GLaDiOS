@@ -8,15 +8,30 @@ import GameController
     override var isKeyWindow: Bool { receivesInput }
 }
 
+private final class InputFinger: UITouch {
+    var point = CGPoint(x: 20, y: 60)
+    var time = ProcessInfo.processInfo.systemUptime
+    override var timestamp: TimeInterval { time }
+    override var type: UITouch.TouchType { .direct }
+    override func location(in view: UIView?) -> CGPoint { point }
+}
+
 @MainActor private final class InputProbe: UIView, DeckInputTarget {
     let testWindow = TestWindow(frame: .zero)
     override var window: UIWindow? { testWindow }
     var events = [String]()
     var onKeyDown: (() -> Void)?
+    var onPoint: (() -> Void)?
     private(set) var controllerActive = false
     func canRequestQuit() -> Bool { false }
     func requestQuit() { preconditionFailure("unexpected quit") }
     func setControllerActive(_ active: Bool) { controllerActive = active }
+    var allowsPointer = true
+    func canPoint() -> Bool { allowsPointer && !controllerActive && testWindow.receivesInput }
+    func point(at p: CGPoint) {
+        events.append("point \(Int(p.x)) \(Int(p.y))")
+        onPoint?()
+    }
     func touchKey(_ code: UInt16, characters: String, pressed: Bool) {
         events.append("key \(code) \(pressed)")
         if pressed { onKeyDown?() }
@@ -76,16 +91,31 @@ import GameController
         probe.expect([])
         pad.rightTrigger.setValue(1)
         input.follow(pad)
+        // Replacing a gesture with the virtual controller must not
+        // release an identical button held by the physical trigger.
+        input.sendPointer(.button(0, down: true, at: .zero), from: probe)
+        input.configure([])
+        probe.expect(["mouse 0 true", "point 0 0"])
+        input.follow(nil)
+        probe.expect(["mouse 0 false"])
+        input.follow(pad)
         input.send(.mouse(BCDTouchEvent.leftDown))
         input.follow(nil)
         probe.expect(["mouse 0 true"])
         input.send(.mouse(BCDTouchEvent.leftUp))
         probe.expect(["mouse 0 false"])
+        let finger = InputFinger()
+        input.direct([finger], phase: .began, in: probe, map: .preset(.rts))
         input.mappingPaused = true
+        precondition(!input.pointer.active)
+        input.direct([finger], phase: .began, in: probe, map: .preset(.rts))
+        precondition(!input.pointer.active)
         input.follow(pad)
         input.follow(nil)
         probe.expect([])
         input.mappingPaused = false
+        input.direct([finger], phase: .ended, in: probe, map: .preset(.rts))
+        probe.expect([])
         input.follow(pad)
         input.discardButtons()
         input.releaseButtons()
@@ -116,6 +146,60 @@ import GameController
         print("PASS Mac adapter selection, external pad, stick and trigger, shared holds, pause and teardown")
     }
 
+    @MainActor private static func pointerTakeover() {
+        let probe = InputProbe(), finger = InputFinger(), input = DeckTouch()
+        input.target = probe
+        var map = DeckPointerMap.preset(.rts)
+        func send(_ phase: UITouch.Phase) {
+            input.direct([finger], phase: phase, in: probe, map: map)
+        }
+        send(.began)
+        probe.allowsPointer = false
+        send(.ended)
+        precondition(!input.pointer.active)
+        probe.expect([])
+
+        // Make the timer due on the next run-loop turn. A modal can take
+        // over without UIKit sending a move or ending the original touch.
+        probe.allowsPointer = true
+        finger.time = ProcessInfo.processInfo.systemUptime - 1
+        send(.began)
+        precondition(input.pointer.active)
+        probe.allowsPointer = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        precondition(!input.pointer.active)
+        probe.allowsPointer = true
+        send(.ended)
+        probe.expect([])
+
+        // An already started drag still needs its mouse-up and Shift-up.
+        map[.drag] = .shiftLeft
+        finger.time = ProcessInfo.processInfo.systemUptime
+        send(.began)
+        finger.point.x += 40
+        send(.moved)
+        probe.allowsPointer = false
+        send(.moved)
+        send(.ended)
+        probe.expect(["mod 225 true", "point 20 60", "mouse 0 true", "point 60 60",
+                      "mouse 0 false", "mod 225 false"])
+
+        // A switch interrupts the tap pulse before the scheduled key-up.
+        probe.allowsPointer = true
+        map.bind(.tap, to: .init(key: 0x31, modifier: .control))
+        send(.began)
+        send(.ended)
+        input.configure([])
+        probe.expect(["mod 224 true", "key 18 true", "key 18 false", "mod 224 false"])
+
+        // Teardown during the initial hover cancels the rest of the event.
+        probe.onPoint = { input.discardButtons() }
+        input.sendPointer(.button(0, down: true, at: .zero), from: probe)
+        input.sendPointer(.wheel(1, at: .zero), from: probe)
+        input.releaseButtons()
+        probe.expect(["point 0 0", "point 0 0"])
+    }
+
     @MainActor private static func preferences() {
         let name = "org.gladios.probe." + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
@@ -137,6 +221,58 @@ import GameController
         restored.select("win.100")
         precondition(restored.value == DeckStickTuning())
         print("PASS per-game stick settings, separate Mac and Windows profiles, default reset")
+
+        let touch = DeckPointerPreferences(defaults: defaults)
+        touch.select("win.100")
+        touch.update {
+            $0.style = .rts
+            $0.map[.twoTap] = .shiftRight
+            $0.keepPad = false
+        }
+        touch.update { $0.style = .novel; $0.map[.left] = .pageUp }
+        for key in ["mac.100", "win.200"] {
+            touch.select(key)
+            precondition(touch.profile == DeckPointerProfile())
+        }
+        let reload = DeckPointerPreferences(defaults: defaults)
+        reload.select("win.100")
+        precondition(reload.profile.style == .novel && reload.profile.map[.left] == .pageUp)
+        reload.update { $0.reset() }
+        precondition(reload.profile.map == .preset(.novel))
+        reload.update { $0.style = .rts }
+        precondition(!reload.profile.keepPad && reload.profile.map[.twoTap] == .shiftRight)
+        reload.select(nil)
+        precondition(reload.profile == DeckPointerProfile())
+        print("PASS isolated touch profiles, restart, per-profile reset and manual connection policy")
+    }
+
+    private static func switchController() {
+        let id = UUID(), owner = UUID()
+        var state = TouchGamepadState()
+        let a = TouchPadAction.sample("A", x: 0, y: 0)
+        state.configure([], keepConnected: true)
+        precondition(!state.connected)
+        state.configure([id], acceptingInput: false, keepConnected: true)
+        precondition(!state.connected)
+        state.configure([id])
+        for _ in 0..<1000 {
+            state.update(owner: owner, control: id, value: a)
+            precondition(state.sample.buttons != 0)
+            state.configure([], keepConnected: true)
+            state.update(owner: owner, control: id, value: a)
+            precondition(state.sample.buttons == 0 && !state.hasActiveTouches)
+            precondition(!state.connected(to: 0, touchSlot: 2) && state.connected(to: 2, touchSlot: 2))
+            state.configure([id], acceptingInput: false)
+            precondition(state.connected(to: 2, touchSlot: 2) && !state.acceptingInput)
+            state.configure([id])
+            precondition(state.connected && !state.hasActiveTouches)
+        }
+        state.configure([])
+        precondition(!state.connected)
+        state.reserved = true
+        state.configure([], keepConnected: true)
+        precondition(state.connected(to: 0, touchSlot: 2) && !state.connected(to: 2, touchSlot: 2))
+        print("PASS 1000 switches, neutral samples, no extra slot or premature connection")
     }
 
     @MainActor private static func layouts() {
@@ -253,6 +389,8 @@ import GameController
         externalPad()
         layouts()
         preferences()
+        switchController()
+        pointerTakeover()
         for (width, height) in [(874.0, 402.0), (1133.0, 744.0)] {
             let screen = ControlPresetScreen(width: width, height: height, left: 40, right: 40, top: 0, bottom: 20)
             let controls = ControlPresetLayout.xbox(for: screen).map(BCDTouchItem.init(stored:))
@@ -275,6 +413,44 @@ import GameController
             var edited = controls
             edited[1].zone = .defaultZone
             precondition(DeckPadAreas.presented(edited, size: size, swipe: true)[0].ownZone == .defaultZone)
+            let hitTest = DeckMacLayout(game: 42)
+            hitTest.items = [controls[1]]
+            DeckStickPreferences.shared.select("test.hit." + UUID().uuidString)
+            let blank = CGPoint(x: 0.58 * width, y: 0.47 * height)
+            precondition(hitTest.hitsControl(center, in: size) && !hitTest.hitsControl(blank, in: size))
+            DeckStickPreferences.shared.update(DeckStickTuning(mode: .swipe))
+            precondition(hitTest.hitsControl(blank, in: size))
+            precondition(!hitTest.hitsControl(CGPoint(x: blank.x, y: 20), in: size))
+            // Offset zones replace the previous home and the automatic
+            // swipe area. The editor still selects the visible home circle.
+            var moved = controls[1]
+            moved.x = 0.7
+            moved.y = 0.5
+            moved.zone = .init(w: 0.16, h: 0.2, ox: -0.3, oy: 0)
+            let old = CGPoint(x: width * 0.7, y: height * 0.5)
+            let relocated = CGPoint(x: width * 0.4, y: height * 0.5)
+            hitTest.items = [moved]
+            precondition(!hitTest.hitsControl(old, in: size) && hitTest.hitsControl(relocated, in: size))
+            var map = DeckPadHitMap()
+            var builds = 0
+            func items() -> [BCDTouchItem] { builds += 1; return [moved] }
+            func accepts(_ p: CGPoint, editing: Bool = false) -> Bool {
+                map.contains(p, in: size, scale: 1, swipe: true,
+                             floating: true, editing: editing, items: items())
+            }
+            precondition(!accepts(old) && accepts(relocated) && builds == 1)
+            precondition(accepts(old, editing: true) && !accepts(relocated, editing: true) && builds == 2)
+            map.invalidate()
+            precondition(!accepts(old) && builds == 3)
+            hitTest.items = [controls.first { $0.action.padName == "RT" }!]
+            let trigger = hitTest.items[0]
+            let corner = CGPoint(x: trigger.x * width + trigger.scale * 45, y: trigger.y * height)
+            precondition(hitTest.hitsControl(corner, in: size))
+            hitTest.scale = 0.5
+            precondition(!hitTest.hitsControl(corner, in: size))
+            hitTest.items = []
+            precondition(!hitTest.hitsControl(center, in: size) && !hitTest.hitsControl(blank, in: size))
+            DeckStickPreferences.shared.update(DeckStickTuning())
             let probe = InputProbe()
             let input = DeckTouch()
             input.target = probe
@@ -364,6 +540,20 @@ import GameController
             send("LT", false)
             send("B", true)
             probe.expect(["mouse 1 true", "mouse 1 false"])
+            let p = CGPoint(x: 72, y: 54)
+            input.send(.mouse(BCDTouchEvent.leftDown))
+            input.sendPointer(.button(0, down: true, at: p), from: probe)
+            input.sendPointer(.point(.zero), from: probe)
+            input.sendPointer(.button(0, down: false, at: p), from: probe)
+            probe.expect(["mouse 0 true", "point 72 54", "point 0 0"])
+            input.send(.mouse(BCDTouchEvent.leftUp))
+            input.sendPointer(.wheel(-2, at: p), from: probe)
+            input.sendPointer(.key(0x21, down: true), from: probe)
+            input.sendPointer(.key(0x21, down: false), from: probe)
+            input.sendPointer(.key(0x22, down: true), from: probe)
+            input.configure(pc)
+            probe.expect(["mouse 0 false", "point 72 54", "scroll -2", "key 116 true", "key 116 false",
+                          "key 121 true", "key 121 false"])
             input.send(.key(0x20, down: true))
             input.send(.wheel(-120))
             probe.testWindow.receivesInput = false

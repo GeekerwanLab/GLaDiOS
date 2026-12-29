@@ -166,6 +166,14 @@ xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" "$tests/StackWatch.c" \
 xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" "$tests/PadNotifications.c" \
     "$app/Winios/WiniosGamepad.c" -pthread -o "$tmp/pad-changes"
 "$tmp/pad-changes"
+sed -e '/^import UIKit$/d' -e '/^import SwiftUI$/d' "$app/TouchGamepad.swift" > "$tmp/TouchGamepad.swift"
+printf '#include "WiniosGamepad.h"\n#include "DeckPadChange.h"\n' > "$tmp/TouchSwitch.h"
+xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" -c "$app/Winios/WiniosGamepad.c" -o "$tmp/TouchSwitch.o"
+xcrun swiftc -O -parse-as-library -I "$app/Winios" -import-objc-header "$tmp/TouchSwitch.h" \
+    "$tmp/TouchGamepad.swift" "$tests/TouchSwitch.swift" "$tmp/TouchSwitch.o" -o "$tmp/touch-switch"
+"$tmp/touch-switch"
+python3 -B "$native/tests/host/check-bcd-turbo.py" --require-swift --skip-preview
+bash "$tests/touch_turbo.sh" "$app"
 xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" "$tests/NFSWindow.c" \
     -pthread -o "$tmp/nfs-window"
 "$tmp/nfs-window"

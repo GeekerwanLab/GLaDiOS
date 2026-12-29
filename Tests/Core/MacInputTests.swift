@@ -129,7 +129,10 @@ final class MacInputTests: XCTestCase {
 
     func testVirtualKeysHaveNoCollisions() {
         let codes = (0...255).compactMap(DeckMacInput.virtualKey)
-        XCTAssertEqual(codes.count, 45)
+        XCTAssertEqual(codes.count, 59)
+        XCTAssertEqual(DeckMacButton.layout(0x70), .key(122, "\u{f704}"))
+        XCTAssertEqual(DeckMacButton.layout(0x7B), .key(111, "\u{f70f}"))
+        XCTAssertTrue(DeckPointerShortcut.supported.allSatisfy { DeckMacButton.layout($0) != nil })
         XCTAssertEqual(Set(codes).count, codes.count)
         XCTAssertEqual([4, 22, 7, 26].compactMap(DeckMacInput.virtualKey), [0, 1, 2, 13])
         XCTAssertEqual([80, 79, 81, 82].compactMap(DeckMacInput.virtualKey), [123, 124, 125, 126])

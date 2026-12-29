@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-app = Path(sys.argv[1]) / "app/Madeira"
+app = Path(sys.argv[1]).resolve() / "app/Madeira"
 view, presets, library = ((app / f"{name}.swift").read_text()
                           for name in ("ContentView", "TouchControlPresets", "Library"))
 
@@ -24,10 +24,14 @@ def method(src, name):
 
 
 # Keep the editor's didSet, the custom layout store and its actual atomic writer.
-swift = "import Foundation\nimport CoreGraphics\n"
+swift = """import Foundation
+import CoreGraphics
+struct DeckPadHitMap { mutating func invalidate() {} }
+"""
+swift += span((app / "TouchGamepad.swift").read_text(), "struct GamepadSample:", "struct TouchGamepadState {")
 swift += span(view, "enum ControlAction: Codable,", "    static func diameter(") + """
     var loading = false, writes = 0
-    func save() { if !loading { writes += 1 } }
+    func save(afterSwitch: Bool = false) { if !loading { writes += 1 } }
 }
 """
 swift = swift.replace(": ObservableObject {", " {").replace("@Published ", "")
@@ -160,12 +164,17 @@ struct Entry { var controls: [TouchControl]?, controlLayout: String? }
         print("PASS controller reflow, stored coordinates, mirrored preset, edits and revert")
     }
     @MainActor static func main() throws {
+        precondition(DeckLanguage.current.rawValue == CommandLine.arguments[1])
+        print("Layout editor", DeckLanguage.current.rawValue)
         checkControllerFit()
 """ + preview_check + """        let screen = TouchControlsModel.shared, presets = ControlPresetsModel.shared
         let file = ControlPresetsModel.url, folder = file.deletingLastPathComponent()
         let fm = FileManager.default, backup = URL(fileURLWithPath: "backup")
         let a = TouchControl(nx: 0.25), b = TouchControl(nx: 0.75), c = TouchControl(nx: 0.625)
+        screen.controls = [TouchControl(action: .pad("A"))]
+        precondition(screen.deckHasPad)
         screen.controls = [a]
+        precondition(!screen.deckHasPad)
         precondition(presets.keepCurrent())
         func disk() throws -> [TouchControl] {
             try ControlPresetStore.decoded(Data(contentsOf: file)).user[0].controls
@@ -301,4 +310,7 @@ with tempfile.TemporaryDirectory(prefix="layout-edit-") as tmp:
     subprocess.run(["xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-j1", "-num-threads", "1",
                     "-whole-module-optimization", src, core / "DeckPadLayout.swift", core / "DeckLanguage.swift",
                     "-o", exe], check=True)
-    sys.exit(subprocess.run([exe], cwd=tmp, timeout=15).returncode)
+    for language in ("en", "zh-Hans"):
+        folder = Path(tmp) / language
+        folder.mkdir()
+        subprocess.run([exe, language, "-AppleLanguages", f"({language})"], cwd=folder, timeout=15, check=True)

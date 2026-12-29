@@ -130,6 +130,7 @@ struct DeckMacInput {
         0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6
     ]
     private static let digits: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29] // 1...9, 0
+    private static let functions: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
 
     static func virtualKey(_ hid: Int) -> UInt16? {
         switch hid {
@@ -140,6 +141,9 @@ struct DeckMacInput {
         case 42: return 51   // Delete
         case 43: return 48   // Tab
         case 44: return 49   // Space
+        case 58...69: return functions[hid - 58]
+        case 75: return 116  // Page Up
+        case 78: return 121  // Page Down
         case 79: return 124  // Right
         case 80: return 123  // Left
         case 81: return 125  // Down
@@ -174,10 +178,15 @@ enum DeckMacButton: Hashable {
         case 0x12: return .modifier(0xE2)
         case 0x1B: (hid, text) = (41, "\u{1b}")
         case 0x20: (hid, text) = (44, " ")
+        case 0x21: (hid, text) = (75, "\u{f72c}")
+        case 0x22: (hid, text) = (78, "\u{f72d}")
         case 0x25: (hid, text) = (80, "\u{f702}")
         case 0x26: (hid, text) = (82, "\u{f700}")
         case 0x27: (hid, text) = (79, "\u{f703}")
         case 0x28: (hid, text) = (81, "\u{f701}")
+        case 0x70...0x7B:
+            hid = 58 + Int(vk - 0x70)
+            text = String(UnicodeScalar(0xF704 + Int(vk - 0x70))!)
         default: return nil
         }
         guard let code = DeckMacInput.virtualKey(hid) else { return nil }

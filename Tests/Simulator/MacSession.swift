@@ -127,6 +127,7 @@ import GameController
             controller.view.addSubview(target)
             let id: UInt32 = 42
             let key = "GLaDiOS.mac.pad.v1.\(id)."
+            defaults.removeObject(forKey: "GLaDiOS.pointer.v1.mac.\(id)")
             defaults.set(!defaults.bool(forKey: "DeckNoPad"), forKey: key + "visible")
             defaults.set("controller", forKey: key + "style")
             defaults.removeObject(forKey: "GLaDiOS.mac.hud.v1.\(id)")
@@ -175,7 +176,7 @@ import GameController
 
 private final class DeckMacSampleView: UIView, DeckInputTarget {
     private let trace = UILabel()
-    private var escape = 0, taps = 0, quits = 0
+    private var escape = 0, taps = 0, quits = 0, wheel = 0
     var canQuit = true
     var declineQuit = false
 
@@ -190,6 +191,7 @@ private final class DeckMacSampleView: UIView, DeckInputTarget {
             addSubview(trace)
         }
         trace.text = deckText("离线操作测试", "Offline input test") + "\nEsc \(escape) · Tap \(taps) · Quit \(quits)"
+        if wheel != 0 { trace.text?.append(" · Wheel \(wheel)") }
         trace.frame = bounds
         trace.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     }
@@ -204,12 +206,18 @@ private final class DeckMacSampleView: UIView, DeckInputTarget {
         NotificationCenter.default.post(name: Notification.Name("GLaDiOSMacQuitDeclined"), object: sender)
     }
     func setControllerActive(_ active: Bool) {}
+    // Leave this receiver open so the trace catches any clicks leaking
+    // through the controller overlay. TouchInput also tests the guest gate.
+    func canPoint() -> Bool { window?.isKeyWindow == true }
+    func point(at p: CGPoint) {}
     func touchKey(_ code: UInt16, characters: String, pressed: Bool) {
         if pressed && code == 53 { escape += 1; update() }
     }
     func touchModifier(_ usage: UInt32, pressed: Bool) {}
-    func touchButton(_ button: UInt32, pressed: Bool) {}
-    func scroll(_ delta: CGPoint) {}
+    func touchButton(_ button: UInt32, pressed: Bool) {
+        if button == 0 && pressed { taps += 1; update() }
+    }
+    func scroll(_ delta: CGPoint) { wheel += Int(delta.y); update() }
     func move(_ delta: CGPoint) {}
     func touchInsertText(_ text: String) {}
 }

@@ -10,7 +10,7 @@ import XCTest
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
                                "-BCDOrientation", portrait ? "portrait" : "landscape",
-                               "-DeckMacSample", scenario, "-DeckNoPad", scenario == "hud" ? "NO" : "YES"]
+                               "-DeckMacSample", scenario, "-DeckNoPad", ["hud", "profiles"].contains(scenario) ? "NO" : "YES"]
         // A guest does not inherit the presentation of the library window.
         app.launchArguments += ["-bcd.interface.arcade.dark", "NO"]
         if rotate {
@@ -492,6 +492,54 @@ import XCTest
         XCTAssertTrue(app.buttons["menu.row.resume"].waitForNonExistence(timeout: 3))
         guest()
     }
+
+    private func checkTouchProfiles(system: String, fromGrid: Bool) {
+        let english = system == "en"
+        start("profiles", portrait: !fromGrid, system: system)
+        guest()
+        if fromGrid {
+            tap("session.bar.fold")
+            tap("session.bar.layouts")
+        } else {
+            tap("session.bar.menu")
+            tap("menu.tab.controls")
+        }
+        let disclosure = button("session.pointer.settings", english ? "Touch Profiles" : "触控方案")
+        disclosure.tap()
+        tap("session.pointer.novel")
+        XCTAssertFalse(app.switches["session.pointer.keep"].exists)
+        let trial = app.descendants(matching: .any)["session.pointer.trial"].firstMatch
+        XCTAssertTrue(trial.waitForExistence(timeout: 5))
+        if !trial.isHittable { app.swipeUp() }
+        let startPoint = trial.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.76))
+        startPoint.press(forDuration: 0.07, thenDragTo: startPoint.withOffset(CGVector(dx: 0, dy: -48)))
+        XCTAssertEqual(trial.value as? String, english ? "Wheel Up" : "滚轮向上")
+        snapshot(english ? "touchPracticeEN" : "touchPracticeZH")
+        tap("menu.close")
+        guest()
+        if fromGrid { tap("session.bar.fold") }
+        let pad = button("session.bar.pad", english ? "Switch to Controller" : "切回虚拟手柄")
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+        center.tap()
+        guest("Esc 0 · Tap 1 · Quit 0")
+        center.press(forDuration: 0.07, thenDragTo: center.withOffset(CGVector(dx: 0, dy: -64)))
+        guest("Esc 0 · Tap 1 · Quit 0 · Wheel 1")
+        pad.tap()
+        button("session.bar.pad", english ? "Switch to Touch" : "切到触控")
+        center.tap()
+        guest("Esc 0 · Tap 1 · Quit 0 · Wheel 1")
+        tap("session.bar.menu")
+        tap("menu.tab.tools")
+        tap("menu.row.help")
+        let binding = english ? "Swipe Up · Wheel Up" : "上划 · 滚轮向上"
+        XCTAssertTrue(app.staticTexts[binding].firstMatch.waitForExistence(timeout: 5))
+        snapshot(english ? "touchHelpEN" : "touchHelpZH")
+        tap("menu.close")
+        guest("Esc 0 · Tap 1 · Quit 0 · Wheel 1")
+    }
+
+    func testTouchProfilesFromControls() { checkTouchProfiles(system: "zh-Hans", fromGrid: false) }
+    func testTouchProfilesFromGrid() { checkTouchProfiles(system: "en", fromGrid: true) }
 
     func testNoQuitSupport() {
         start("noquit")

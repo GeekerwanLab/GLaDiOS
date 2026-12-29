@@ -85,15 +85,18 @@ int main(void) {
         QuitProbe *v = [QuitProbe new];
         v.isKeyWindow = YES;
         NSApp = [TestApp new];
+        assert([v deckCanPoint]);
         assert(![v deckCanRequestQuit]);
         NSApp.delegate = NSApp;
         assert([v deckCanRequestQuit]);
         modal = YES;
+        assert(![v deckCanPoint]);
         assert(![v deckCanRequestQuit]);
         modal = NO;
         [v deckRequestQuit];
         assert(NSApp.requests == 0);
         v.isKeyWindow = NO;
+        assert(![v deckCanPoint]);
         waitForQuitCheck(v, 1);
         assert(NSApp.requests == 0);
         v.isKeyWindow = YES;
@@ -107,11 +110,14 @@ int main(void) {
         assert(![v deckSchedulePress:finger]);
         delayed = YES;
         captured = YES;
+        assert(![v deckCanPoint]);
         assert(![v deckSchedulePress:finger]);
         captured = NO;
         relativeMode = YES;
+        assert(![v deckCanPoint]);
         assert(![v deckSchedulePress:finger]);
         relativeMode = NO;
+        assert([v deckCanPoint]);
         assert([v deckSchedulePress:finger]);
         assert(!v->downs);
         UITouch *other = [UITouch new];
@@ -121,6 +127,18 @@ int main(void) {
         [v deckControllerActive:YES];
         assert(!v->_deckFinger && v->ups == 1);
         [v deckControllerActive:NO];
+        // The timer must recheck eligibility after the initial hover.
+        BOOL *interruptions[] = { &relativeMode, &modal, &captured };
+        for (unsigned i = 0; i < sizeof(interruptions) / sizeof(*interruptions); ++i) {
+            assert(![v deckConsumesContact:t] && [v deckSchedulePress:finger]);
+            *interruptions[i] = YES;
+            [v->_deckPressTimer fire];
+            *interruptions[i] = NO;
+            assert(!v->_deckFinger && !v->_deckPressTimer && v->downs == 1 && v->ups == 1);
+            finger.phase = UITouchPhaseEnded;
+            assert([v deckConsumesContact:t]);
+            finger.phase = UITouchPhaseBegan;
+        }
         for (int phase = UITouchPhaseMoved; phase <= UITouchPhaseCancelled; ++phase) {
             finger.phase = UITouchPhaseBegan;
             unsigned before = v->downs;

@@ -88,7 +88,22 @@ def pad_state(code):
     if (code.count(end) != 1 or code.count("struct TouchGamepadState {") != 1
             or code.count("struct TouchPadSurface: UIViewRepresentable {") != 1):
         raise ValueError("Unexpected touch gamepad input boundary")
-    return code[:code.index(end)] + """
+    code = code[:code.index(end)]
+    # Keep the *existing* touch slot at rest when temporarily switching to
+    # the pointer. This is independent of the launch-time player 1 reservation.
+    for old, new in [
+        ("!allowed.isEmpty && (acceptingInput || suspendedConnection)",
+         "suspendedConnection || (!allowed.isEmpty && acceptingInput)"),
+        ("configure(_ controls: Set<UUID>, acceptingInput: Bool = true)",
+         "configure(_ controls: Set<UUID>, acceptingInput: Bool = true, keepConnected: Bool = false)"),
+        ("Hiding/removing all controls disconnects.", "Hiding can optionally preserve the same slot."),
+        ("controlsConnected && !controls.isEmpty && !acceptingInput",
+         "controlsConnected && (controls.isEmpty ? keepConnected : !acceptingInput)"),
+    ]:
+        if code.count(old) != 1:
+            raise ValueError("Unexpected touch controller connection policy: " + old)
+        code = code.replace(old, new)
+    return code + """
 // A finger may still own a centered stick or a stationary swipe.
 extension TouchGamepadState {
     var hasActiveTouches: Bool { !holds.isEmpty }
@@ -138,6 +153,54 @@ def paint(code):
             return onLight || look.accent == .amber ? DeckInk.base : DeckInk.shell''')
 
 
+def keyboard_and_turbo(read, files, replace):
+    # Repeat owners share one clock and one held key. The final lift can
+    # fall in the up half of a cycle with no release left to deliver.
+    replace("BCDTurbo", """    /// A control with this target went down; the original press goes on.
+    mutating func press(_ target: Target, now: UInt64) {""",
+            """    /// Forward only the first press for each repeating target.
+    @discardableResult mutating func press(_ target: Target, now: UInt64) -> Bool {""")
+    replace("BCDTurbo", """            h.refs += 1
+            held[target] = h
+        } else {
+            held[target] = Held(since: now, refs: 1, down: true)
+        }""", """            h.refs += 1
+            held[target] = h
+            return false
+        }
+        held[target] = Held(since: now, refs: 1, down: true)
+        return true""")
+    turbo = "BCDTurboLive"
+    replace(turbo, """            keyTurbo.press(target, now: Self.now())
+            startTouchTimer()
+            return true""", """            let first = keyTurbo.press(target, now: Self.now())
+            startTouchTimer()
+            return first""")
+    replace(turbo, "        self.title = title",
+            """        if self.title != title || touchSettings != turbo { releaseKeys() }
+        self.title = title""")
+    replace(turbo, "    private func post(_ op: BCDKeyTurbo.Op)", "    @MainActor private func post(_ op: BCDKeyTurbo.Op)")
+    replace(turbo, "winios_post_key(vk, op.down ? 1 : 0)", "DeckPointerWindows.key(vk, op.down, layout: true)")
+    for side in ("left", "right"):
+        flags = f"op.down ? BCDTouchEvent.{side}Down : BCDTouchEvent.{side}Up"
+        replace(turbo, f"winios_pointer(0, 0, {flags}, 0)", f"DeckPointerWindows.button({flags}, layout: true)")
+
+    # Keep Ctrl/Shift/Alt latched on the on-screen keyboard across gestures
+    # that borrow the same modifier. Leave hardware and quit commands alone.
+    for down, flag in [("true", 1), ("false", 0)]:
+        for unit in ("Library", "BCDSessionLive"):
+            replace(unit, f"winios_post_key(vk, {flag})", f"DeckPointerWindows.key(vk, {down})")
+        replace("Library", f"if temporary {{ winios_post_key(0x10, {flag}) }}",
+                f"if temporary {{ DeckPointerWindows.key(0x10, {down}) }}")
+    replace("Library", "for key in held { winios_post_key(key, 0) }",
+            "for key in held { DeckPointerWindows.key(key, false) }")
+    extras = "BCDExtraKeysLive"
+    step = "winios_post_key(step.vk, step.down ? 1 : 0)"
+    if read(extras).count(step) != 2:
+        raise ValueError("Unexpected extra key delivery")
+    files[extras] = read(extras).replace(step, "DeckPointerWindows.key(step.vk, step.down)")
+
+
 def integrate(read, files, replace, section):
     presets = "TouchControlPresets"
     files[presets] = controller_preset(read(presets))
@@ -152,17 +215,43 @@ def integrate(read, files, replace, section):
     files["BCDTouchLookViews"] = paint(read("BCDTouchLookViews"))
     replace("BCDSessionFeelLive", "        self.entry = entry\n        orientationAtStart =",
             '''        self.entry = entry
-        DeckStickPreferences.shared.select("win." + (entry.steamAppID.map(String.init) ?? entry.id.uuidString))
+        let game = "win." + (entry.steamAppID.map(String.init) ?? entry.id.uuidString)
+        DeckStickPreferences.shared.select(game)
+        DeckPointerPreferences.shared.select(game)
         orientationAtStart =''')
+    replace("BCDSessionFeelLive", "        TouchMouseGate.override = nil", """        MetalBackedView.keyboardTarget?.deckUpdatePadLock(true)
+        DeckPointerPreferences.shared.select(nil)
+        TouchMouseGate.override = nil""")
+    replace("BCDSessionFeelLive", "                    if menu { bcd_phone_rumble_stop() }",
+            """                    if menu {
+                        MetalBackedView.keyboardTarget?.deckUpdatePadLock(true)
+                        bcd_phone_rumble_stop()
+                    }""")
     replace("BCDTouchLayouts", "    var visible = true\n    var layouts = BCDTouchLayouts()",
-            "    var visible = true\n    var rightStickDiameter: CGFloat? = 96\n    var layouts = BCDTouchLayouts()")
+            """    var visible = true
+    var controllerLayout = true
+    var pointerAllowed = true
+    var rightStickDiameter: CGFloat? = 96
+    var layouts = BCDTouchLayouts()""")
     replace("BCDTouchLive", "BCDTouchMenuState(visible: model.visible, layouts: layouts,",
             '''BCDTouchMenuState(visible: model.visible,
+                          controllerLayout: model.deckHasPad,
+                          pointerAllowed: (TouchMouseGate.override ?? TouchMouseGate.mode) != .off,
                           rightStickDiameter: model.controls.first { $0.action.padName == "RS" }.map(TouchControlsModel.diameter),
                           layouts: layouts,''')
+    toggle = "            DeckPadToggle(visible: state.visible, prefix: focusPrefix) { actions.setVisible(!actions.menuState.visible) }"
+    replace("BCDTouchLayouts", toggle, toggle + """
+            DeckPointerDisclosure(prefix: focusPrefix, controller: state.visible && state.controllerLayout,
+                                  allowed: state.pointerAllowed) {
+                let current = actions.menuState
+                if current.visible && current.controllerLayout && current.pointerAllowed { actions.setVisible(false) }
+            }""")
     replace("BCDTouchLayouts", '                BCDTouchSliderRow(title: "Opacity", value: state.opacity,',
             '''                if let d = state.rightStickDiameter { DeckStickDisclosure(prefix: focusPrefix, diameter: d) }
                 BCDTouchSliderRow(title: "Opacity", value: state.opacity,''')
+    group = '            BCDSettingsGroup(title: "Pointer", footer: pointerNote) {'
+    replace("BCDSettingsSections", group, group + '''
+                BCDSettingsNotice(text: DeckPointerStyle.settingsHint, symbol: "hand.tap", color: DeckInk.muted)''')
     # A failed save leaves the in-memory presets newer than the file.
     replace("TouchControlPresets", "    private(set) var readOnly = false", """    private(set) var readOnly = false
     private var pendingWrite = false
@@ -294,7 +383,7 @@ def integrate(read, files, replace, section):
         let library = LibraryModel.shared
         guard library.current != nil, !library.desktopHome else { return false }
         let model = TouchControlsModel.shared
-        return model.visible && model.controls.contains { $0.action.padName.map(TouchPadAction.supported) ?? false }
+        return library.blocksGameplayTouch || model.editing || model.sessionPanel || (model.visible && model.deckHasPad)
     }
 
     static var override: Mode?
@@ -302,13 +391,95 @@ def integrate(read, files, replace, section):
 }
 
 ''')
+    # Hit testing happens multiple times per tap. Inspect the controls once
+    # per layout change, and only walk the hosting tree for actual presentations.
+    controls = "    @Published var controls: [TouchControl] = [] { didSet { "
+    replace(content, controls, controls + "updatePadLayout(); ")
+    replace(content, "        needsDefaultLayout = !FileManager.default.fileExists(atPath: Self.url.path)",
+            "        updatePadLayout()\n        needsDefaultLayout = !FileManager.default.fileExists(atPath: Self.url.path)")
+    # A toolbar switch needs to release the old owner immediately. Move
+    # its atomic file write off the UI thread, ordering later editor saves
+    # on the same queue so an old snapshot can never replace a newer one.
+    replace(content, "    @Published var visible = true               { didSet { save() } }",
+            """    private(set) var deckHasPad = false
+    private var deckHitMap = DeckPadHitMap()
+    private func updatePadLayout() {
+        deckHitMap.invalidate()
+        deckHasPad = controls.contains { $0.action.padName.map(TouchPadAction.supported) ?? false }
+    }
+    @Published var visible = true { didSet { if oldValue != visible { save(afterSwitch: true) } } }""")
+    # Keep the model's own snapshot expression, including any stored geometry.
+    save = """    private func save() {
+        guard !loading else { return }
+        guard let d = try? JSONEncoder().encode(Saved(controls:"""
+    queue = '    private static let deckSaves = DispatchQueue(label: "GLaDiOS.touch.saves", qos: .utility)\n'
+    replace(content, save, queue + save.replace("save()", "save(afterSwitch: Bool = false)"))
+    replace(content, """        else { return }
+        try? d.write(to: Self.url, options: .atomic)
+    }""", """        else { return }
+        let url = Self.url
+        let write: @Sendable () -> Void = { try? d.write(to: url, options: .atomic) }
+        if afterSwitch { Self.deckSaves.async(execute: write) }
+        else { Self.deckSaves.sync(execute: write) }
+    }""")
+    replace(content, "        if ControlPresetsModel.enabled, let root = rootViewController?.view,",
+            "        if ControlPresetsModel.enabled, rootViewController?.presentedViewController != nil, let root = rootViewController?.view,")
+    replace("GamepadInput", "    @MainActor func configureTouch(controls: Set<UUID>, acceptingInput: Bool = true) {",
+            "    @MainActor func configureTouch(controls: Set<UUID>, acceptingInput: Bool = true, keepConnected: Bool = false) {")
+    replace("GamepadInput", "touchState.configure(allowed, acceptingInput: acceptingInput)",
+            "touchState.configure(allowed, acceptingInput: acceptingInput, keepConnected: keepConnected)")
+    replace(content, "        GamepadInput.shared.configureTouch(controls: Set(ids), acceptingInput: accepting)",
+            """        let keep = library.current != nil && !library.desktopHome && library.controllerMode != "keys"
+            && GamepadInput.touchEnabled && DeckPointerPreferences.shared.profile.keepPad
+        GamepadInput.shared.configureTouch(controls: Set(ids), acceptingInput: accepting, keepConnected: keep)""")
+    replace(content, "    @State private var pinchBase: Double?",
+            "    @ObservedObject private var deckPointerProfile = DeckPointerPreferences.shared\n    @State private var pinchBase: Double?")
+    replace(content, "            .onChange(of: m.visible) { _, _ in configureGamepad(landscape: landscape) }",
+            """            .onChange(of: m.visible) { _, _ in configureGamepad(landscape: landscape) }
+            .onChange(of: deckPointerProfile.profile.keepPad) { _, _ in configureGamepad(landscape: landscape) }
+            .onChange(of: library.controllerMode) { _, _ in configureGamepad(landscape: landscape) }
+            .onChange(of: library.current) { _, _ in configureGamepad(landscape: landscape) }
+            .onChange(of: m.sessionPanel) { _, _ in TouchMouseGate.refresh() }""")
     replace(content, "        TouchMouseGate.padOverlay = accepting && !ids.isEmpty", "        TouchMouseGate.refresh()")
     replace(content, "GamepadInput.shared.configureTouch(controls: []); TouchMouseGate.padOverlay = false",
             "GamepadInput.shared.configureTouch(controls: []); MetalBackedView.keyboardTarget?.deckUpdatePadLock(true)")
     replace(content, "        guard let w = window else { return }   // detach: leave the host be",
-            """        guard let w = window else { deckUpdatePadLock(true); return }
+            """        let notifications = NotificationCenter.default
+        notifications.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
+        notifications.removeObserver(self, name: UIWindow.didResignKeyNotification, object: nil)
+        guard let w = window else { deckUpdatePadLock(true); return }
+        notifications.addObserver(self, selector: #selector(deckInterrupted), name: UIApplication.willResignActiveNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(deckInterrupted), name: UIWindow.didResignKeyNotification, object: w)
         deckUpdatePadLock(TouchMouseGate.padOverlay)""")
+    replace(content, """    static func tvChanged() {
+        guard let v = keyboardTarget else { return }
+        v.updateTVNote()""", """    static func tvChanged() {
+        guard let v = keyboardTarget else { return }
+        v.deckSyncOutput()
+        v.updateTVNote()""")
+    replace(content, '            applyDisplayMode(reason: "layout")', '''            if deckViewportSize != bounds.size {
+                deckViewportSize = bounds.size
+                if !deckContacts.accepted.isEmpty { deckInterrupted() }
+            }
+            applyDisplayMode(reason: "layout")''')
+    keyboard_and_turbo(read, files, replace)
+    replace("BCDTouchLive", "case .key(let vk, let down): winios_post_key(vk, down ? 1 : 0)",
+            "case .key(let vk, let down): DeckPointerWindows.key(vk, down, layout: true)")
+    replace("BCDTouchLive", "case .mouse(let flags): winios_pointer(0, 0, flags, 0)",
+            "case .mouse(let flags): DeckPointerWindows.button(flags, layout: true)")
     replace("BCDTouchLive", 'reason: "touch-on")\n        }', 'reason: "touch-on")\n        }\n        TouchMouseGate.refresh()')
+    # A title can use mouse-look for the original mode and still select a
+    # direct gesture profile. The physical mouse keeps its own cursor policy.
+    replace("HardwareInput", """    func noteTouchCursor(x: Int32, y: Int32) {
+        guard directCursorLive, !InputSettings.shared.relative else { return }""",
+            """    func noteTouchCursor(x: Int32, y: Int32, directProfile: Bool = false) {
+        guard directCursorLive, directProfile || !InputSettings.shared.relative else { return }""")
+    replace("HardwareInput", """    private func renderCursor() {
+        guard directCursorLive else { return }
+        let rel = InputSettings.shared.relative""",
+            """    private func renderCursor() {
+        guard directCursorLive else { return }
+        let rel = InputSettings.shared.relative && (!touchCursorActive || mouseInUse)""")
     # Preserve the explicit "Never" outside the virtual pad, including custom
     # gestures which intentionally precede the original pointer-only filter.
     replace(content, "guard TouchMouseGate.suppressing(touchpad: touchPointerMode, desktop: desktopMode) else { return touches }",
@@ -318,11 +489,25 @@ def integrate(read, files, replace, section):
             """        let all = event?.touches(for: self) ?? []
         return all.filter {
             $0.phase != .ended && $0.phase != .cancelled &&
-                deckContacts.accepted.contains(ObjectIdentifier($0)) && !tmgSwallowed.contains(ObjectIdentifier($0))
+                deckContacts.accepted.contains(ObjectIdentifier($0)) && !deckPointerIDs.contains(ObjectIdentifier($0)) &&
+                !tmgSwallowed.contains(ObjectIdentifier($0))
         }""")
     for stage in ("began", "moved", "ended", "cancelled"):
         marker = f"        guard let touches = BCDTouchExtras.filter(self, touches, .{stage})"
-        replace(content, marker, f"        guard let touches = deckFilter(touches, .{stage}) else {{ return }}\n" + marker)
+        replace(content, marker, f"        guard let touches = deckFilter(touches, .{stage}, event) else {{ return }}\n" + marker)
+    # Legacy clicks and delayed Pencil/radial releases can overlap a
+    # layout press or a new drag after a display handoff.
+    for unit, calls in (
+        (content, ["flags, UInt32(bitPattern: data)", "down | F_ABS, 0", "up | F_ABS, 0"]),
+        ("BCDTouchExtrasLive", [f"{edge} | Self.absolute, 0" for edge in ("down", "up", "Self.leftDown", "Self.leftUp")]),
+    ):
+        for args in calls:
+            replace(unit, f"winios_pointer(x, y, {args})", f"DeckPointerWindows.post(x, y, {args})")
+    radial = "BCDRadialLive"
+    step = "winios_pointer(0, 0, step.flags, UInt32(bitPattern: step.data))"
+    if read(radial).count(step) != 2:
+        raise ValueError("Unexpected radial mouse delivery")
+    files[radial] = read(radial).replace(step, step.replace("winios_pointer", "DeckPointerWindows.post"))
     # Capture the last actual contact position so the transition can release
     # a direct Windows drag without inventing a move or a new click.
     code = read(content)
@@ -332,29 +517,21 @@ def integrate(read, files, replace, section):
             raise ValueError("Missing direct input hook: " + stage)
         code = code.replace(original, "deckTouch" + stage.title() + "(x, y)")
     files[content] = code
+    output = (ROOT / "Runtime/Input/DeckPointerWindows.swift.inc").read_text()
+    replace(content, "/// iPhone Duo's tabletop pose", output + "\n/// iPhone Duo's tabletop pose")
     anchor = "    // Direct touches that began while TouchMouseGate"
     replace(content, anchor, (ROOT / "Runtime/Input/DeckTouchGate.swift.inc").read_text() + "\n" + anchor)
     for timer in ("self.tmGeneration == gen", "self.touchGeneration == gen"):
-        replace(content, timer, timer + ", !TouchMouseGate.padOverlay")
-    # Match the effective swipe area to the control layer, including a custom
-    # offset and a separate controls region on folding screens.
+        replace(content, timer, timer + ", self.deckOutputOnTV == self.onTV, !TouchMouseGate.padOverlay")
+    # Use the same shapes as the Mac surface, including offset stick zones.
+    # Keep the window origin separate for tabletop mode on a folding screen.
     replace(content, "    func hitsInteractive(_ p: CGPoint,", "    @MainActor func hitsInteractive(_ p: CGPoint,")
-    # Triggers and shoulders are wider than their base diameter; the
-    # window must not drop touches on the visible ends of those buttons.
-    replace(content, "            if hypot(p.x - cx, p.y - cy) <= r { return true }",
-            """            if let name = c.action.padName {
-                if BCDTouchGeometry.inside(CGPoint(x: p.x - cx, y: p.y - cy), BCDTouchAction.pad(name).shape,
-                                           diameter: Double(r * 2)) { return true }
-            } else if hypot(p.x - cx, p.y - cy) <= r { return true }""")
     anchor = "        let area = editing ? bounds : (controlsArea ?? bounds)\n"
-    replace(content, anchor, anchor + '''        if !editing, DeckStickPreferences.shared.value.mode == .swipe,
-           let stick = controls.first(where: { $0.action.padName == "RS" }), stick.zone == nil {
-            let zone = DeckPadAreas.swipeZone(x: stick.nx, y: stick.ny, in: area.size)
-            if DeckPadAreas.contains(CGPoint(x: p.x - area.minX, y: p.y - area.minY),
-                                     center: CGPoint(x: stick.nx * area.width, y: stick.ny * area.height),
-                                     zone: zone, size: area.size) { return true }
-        }
-''')
+    section(content, anchor, "\n    }\n}\n\n/// Click-through EXCEPT", anchor + '''        let local = CGPoint(x: p.x - area.minX, y: p.y - area.minY)
+        return deckHitMap.contains(local, in: area.size, scale: sizeScale,
+                                   swipe: DeckStickPreferences.shared.value.mode == .swipe,
+                                   floating: BCDTouchFeel.floatingSticks, editing: editing,
+                                   items: controls.map(BCDTouchItem.init(stored:)))''')
     extras = "BCDTouchExtrasLive"
     replace(extras, "    static let aim = BCDAimLive()", """    static func cancelForPad() {
         guard active else { return }
@@ -375,5 +552,32 @@ def integrate(read, files, replace, section):
     replace(extras, "    private func tapped(at location: CGPoint?) {",
             "    private func tapped(at location: CGPoint?) {\n        guard !TouchMouseGate.padOverlay else { return }")
     replace("BCDMenuMore", 'title: "A touch that misses the controls",', 'title: "隐藏手柄后触摸模拟鼠标",')
+    # Preserve the menu/chord and keyboard chapters. The first two chapters
+    # must describe the current gestures and controller ownership instead
+    # of teaching an inactive trackpad or the obsolete tap-through policy.
+    replace("BCDGestureHelp", "chord: BCDMenuChord) -> [BCDGestureHelpSection]",
+            "chord: BCDMenuChord, custom: BCDGestureHelpSection? = nil, controller: Bool = false) -> [BCDGestureHelpSection]")
+    replace("BCDGestureHelp", "[finger(pointer: pointer, desktop: desktop)]",
+            "[custom ?? finger(pointer: pointer, desktop: desktop)]")
+    replace("BCDGestureHelp", '''                "A touch that misses every control is the mouse as described above, unless the on-screen controller is shown: then it does nothing (Touches that miss the controls, in this tab, changes that).",
+            ]))''', '''            ] + (controller ? [deckText("显示手柄时，触摸空白区域不会操作鼠标。",
+                                       "Touching empty space leaves the mouse alone while the controller is visible.")] : [])))''')
+    replace("BCDMenuMore", """        let sections = BCDGestureHelp.sections(pointer: pointer, desktop: desktop, touchControls: TouchControlsModel.shared.visible,
+                                               chord: BCDFeelLive.chord)""",
+            """        let controls = TouchControlsModel.shared
+        let profile = DeckPointerPreferences.shared.profile
+        let allowed = (TouchMouseGate.override ?? TouchMouseGate.mode) != .off
+        var custom: BCDGestureHelpSection?
+        if !allowed {
+            custom = BCDGestureHelpSection(title: profile.style.title, lines: [DeckPointerStyle.disabledHint])
+        } else if profile.style != .standard {
+            var lines = profile.gestureHelp
+            if controls.visible && controls.deckHasPad {
+                lines.insert(deckText("点手指图标切到触控，点手柄图标切回。", "Tap the hand to switch to touch or the controller to switch back."), at: 0)
+            }
+            custom = BCDGestureHelpSection(title: profile.style.title, lines: lines)
+        }
+        let sections = BCDGestureHelp.sections(pointer: pointer, desktop: desktop, touchControls: controls.visible,
+                                               chord: BCDFeelLive.chord, custom: custom, controller: controls.deckHasPad)""")
     replace("BCDMenuMore", '"Automatic: it moves the mouse, except while the on-screen controller is shown. Never keeps the fingers for the controls alone."',
             '"显示虚拟手柄时，点按、拖动和多指触摸都不会操作鼠标。隐藏手柄或使用键鼠布局后，此设置生效。"')

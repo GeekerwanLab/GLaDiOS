@@ -107,7 +107,12 @@ struct DeckPlayLive: View {
                     if row.id == "deckBar", case .toggle(let on) = row.kind { return on }
                     return nil
                 }.first
+                let pointer = DeckPointerPreferences.shared.profile
                 var event: [String: Any] = [
+                    "pointerStyle": pointer.style.rawValue, "pointerTap": pointer.map[.tap].rawValue,
+                    "pointerHold": pointer.map.holdMS, "pointerKeep": pointer.keepPad,
+                    "pointerLeft": pointer.map.shortcut(.left)?.codes ?? [],
+                    "pointerHelp": pointer.gestureHelp,
                     "stickMode": DeckStickPreferences.shared.value.mode.rawValue,
                     "stickSpeed": DeckStickPreferences.shared.value.sensitivity,
                     "playBar": playBar.map { $0 ? 1 : 0 } ?? -1,

@@ -53,7 +53,7 @@ phrases=(
 # Only the deliberate query typed by the tester can remain in Chinese.
 # Other user-supplied text (such as game artwork) needs a manual review.
 queries = {"library-mac-search": "星际探险", "directory-bar": "悬浮栏", "directory-zh": "内存与性能",
-           "tune-search": "自动优化"}
+           "directory-novel": "视觉小说", "tune-search": "自动优化"}
 english_terms = {
     "options-confirm": ("Uninstall", "Cancel"),
     "options-paper": ("Cloud", "Not checked"),
