@@ -58,6 +58,38 @@ final class PoolLayoutTests: XCTestCase {
         XCTAssertFalse(choose(below: false))
     }
 
+    func testPhantomHitEffectsUseExactViewsUnlessOverridden() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let active = folder.appendingPathComponent("game.cfg")
+        let global = folder.appendingPathComponent("bcd.cfg")
+        func launch(_ text: String = "", id: Int? = Plan.phantomID, dock: Int? = Plan.phantomID) -> String {
+            Plan.settings(text, steamID: id, active: active, global: global, dockGame: dock) ?? ""
+        }
+        let option = "typed-view-exact = 1"
+        let first = launch("bcd-fx-mode = off")
+        XCTAssertTrue(first.split(separator: "\n").contains(Substring(option)))
+        XCTAssertFalse(first.contains("view-census"))
+        XCTAssertEqual(launch(first), first)
+        XCTAssertTrue(launch("# typed-view-exact = 0").contains(option))
+        XCTAssertFalse(launch(dock: nil).contains(option))
+        XCTAssertFalse(launch(id: 42, dock: 42).contains(option))
+        for key in ["typed-view-exact", "typed-view-align", "typed-view-shadow", "typed-view-unlocked"] {
+            for value in ["0", "1", "16", ""] {
+                let explicit = key + "=" + value
+                XCTAssertFalse(launch(explicit).contains(option))
+                for file in [active, global] {
+                    let data = Data(("\u{feff}" + explicit).utf8)
+                    try data.write(to: file)
+                    XCTAssertFalse(launch().contains(option))
+                    XCTAssertEqual(try Data(contentsOf: file), data)
+                    try Data().write(to: file)
+                }
+            }
+        }
+    }
+
     func testPhantomXeSSBindingsRequireAnActiveXeSSPlan() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -74,7 +106,16 @@ final class PoolLayoutTests: XCTestCase {
         XCTAssertEqual(launch(applied), applied)
         XCTAssertEqual(launch(xess, dock: nil), xess)
         XCTAssertEqual(launch(xess, id: 42, dock: 42), xess)
-        for backend in ["ngx", "native", "dual", "off", ""] {
+        let dual = plan + "bcd-fx-backend = dual"
+        let automatic = launch(dual)
+        XCTAssertTrue(automatic.contains("xess-psv = 1"))
+        XCTAssertTrue(automatic.contains("bcd-fx-backend = dual"))
+        XCTAssertEqual(launch(automatic), automatic)
+        XCTAssertEqual(launch(dual, dock: nil), dual)
+        XCTAssertEqual(launch(dual, id: 42, dock: 42), dual)
+        XCTAssertFalse(launch(dual + "\nbcd-fx-plan = invalid").contains("xess-psv"))
+        XCTAssertFalse(launch(dual + "\nxess-psv = 0").contains("xess-psv = 1"))
+        for backend in ["ngx", "native", "off", ""] {
             XCTAssertFalse(launch(xess + "\nbcd-fx-backend = " + backend).contains("xess-psv"))
         }
         XCTAssertFalse(launch("bcd-fx-source = xess").contains("xess-psv"))
@@ -86,6 +127,7 @@ final class PoolLayoutTests: XCTestCase {
             for value in ["0", "1", ""] {
                 try Data(("\u{feff}xess-psv = " + value).utf8).write(to: file)
                 XCTAssertFalse(launch(xess).contains("xess-psv"))
+                XCTAssertFalse(launch(dual).contains("xess-psv"))
             }
             try Data().write(to: file)
         }
@@ -93,6 +135,7 @@ final class PoolLayoutTests: XCTestCase {
         for override in ["bcd-fx-mode = off", "bcd-fx-backend = ngx", "bcd-fx-plan = disabled"] {
             try Data(override.utf8).write(to: active)
             XCTAssertFalse(launch(xess).contains("xess-psv"))
+            XCTAssertFalse(launch(dual).contains("xess-psv"))
         }
     }
 
@@ -158,17 +201,20 @@ final class PoolLayoutTests: XCTestCase {
         try Data(("\u{feff}" + tail).utf8).write(to: file)
         let decodedTail = try String(contentsOf: file, encoding: .utf8)
         let available = 65_535 - (complete + "\n" + header + decodedTail + "\n").utf8.count
-        // PFV takes 17 bytes including its LF. PSV takes 13.
-        for (extra, pfv, psv) in [(0, true, true), (1, true, false), (13, true, false),
-                                  (14, false, true), (17, false, true), (18, false, false)] {
+        // PFV, PSV and exact views take 17, 13 and 21 bytes including their LFs.
+        for (extra, pfv, psv, exact) in [(0, true, true, true), (1, true, true, false),
+                                         (21, true, true, false), (22, true, false, false),
+                                         (34, true, false, false), (35, false, true, false),
+                                         (38, false, true, false), (39, false, false, false)] {
             let profile = String(repeating: "#", count: available + extra) + tail
             try Data(("\u{feff}" + profile).utf8).write(to: file)
             let text = try settings()
             XCTAssertEqual(text.contains("d3d12-pfv-1a = 0"), pfv)
             XCTAssertEqual(text.contains("xess-psv = 1"), psv)
+            XCTAssertEqual(text.contains("typed-view-exact = 1"), exact)
             let decoded = try String(contentsOf: file, encoding: .utf8)
             let bytes = (text + "\n" + header + decoded + "\n").utf8.count
-            XCTAssertEqual(bytes, 65_535 + extra - (pfv ? 0 : 17) - (psv ? 0 : 13))
+            XCTAssertEqual(bytes, 65_535 + extra - (pfv ? 0 : 17) - (psv ? 0 : 13) - (exact ? 0 : 21))
             XCTAssertLessThanOrEqual(bytes, 65_535)
         }
     }
