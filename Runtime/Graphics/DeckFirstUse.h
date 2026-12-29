@@ -29,6 +29,7 @@ static _Atomic DWORD deck_last_stall;
 static volatile LONG deck_replaced;
 static struct deck_selection {
     DWORD epoch, burst, demand, attempt;
+    unsigned consecutive, extended;
     unsigned created, reserved, queued, ready, late, unused, pressure, busy;
 } deck_select;
 
@@ -48,13 +49,25 @@ static int deck_select_reserve(struct deck_selection *s, DWORD now) {
         s->epoch = now;
         s->created = 0;
     }
-    if (++s->created > 12) s->burst = now;
+    if (++s->created > 12) {
+        s->burst = now;
+        s->consecutive = 0;
+    }
     DWORD stall = deck_last_stall;
-    if (!stall || (DWORD)(now - stall) > 5000 ||
-        (DWORD)(now - s->burst) < 1500 || !s->demand ||
-        (DWORD)(now - s->demand) > 3000 || (DWORD)(now - s->attempt) < 50 ||
-        s->reserved >= 4 || s->queued >= 128)
+    if (!stall || !s->demand || (DWORD)(now - s->burst) < 1500 ||
+        (DWORD)(now - s->attempt) < 50 || s->reserved >= 4 || s->queued >= 128)
         return 0;
+    DWORD gap = now - s->demand;
+    if ((DWORD)(now - stall) > 5000 || gap > 3000) {
+        /* An early build can hide the stall that enabled it. If four
+         * predicted PSOs in a row were bound with time to spare,
+         * extend both windows to 15 s, one PSO at a time. A miss or a
+         * rejected request ends the extension. */
+        if (s->consecutive < 4 || s->reserved || gap > 15000 ||
+            (DWORD)(now - stall) > 15000)
+            return 0;
+        ++s->extended;
+    }
     s->attempt = now;
     ++s->reserved;
     ++s->queued;
@@ -84,6 +97,7 @@ static void deck_first_use_created(struct mad_pso *p) {
             AcquireSRWLockExclusive(&deck_select_lock);
             --deck_select.reserved;
             --deck_select.queued;
+            deck_select.consecutive = 0;
             if (a.ret != 1) ++deck_select.pressure;
             else ++deck_select.busy;
             ReleaseSRWLockExclusive(&deck_select_lock);
@@ -102,12 +116,18 @@ static void deck_first_use_end(struct mad_pso *p, int bound) {
     if (!reserved && !bound) return;
     int ready = bound && p->rps;
     AcquireSRWLockExclusive(&deck_select_lock);
+    int useful = 0;
     if (bound) {
         DWORD now = mad_tick_ms();
         DWORD age = (now - (ticket >> 2)) & (UINT32_MAX >> 2);
         if (age < 2) deck_select.demand = 0;
-        else if (age <= 3000) deck_select.demand = now;
+        else if (age <= 3000) {
+            deck_select.demand = now;
+            useful = reserved && deck_select.reserved == 1;
+        }
     }
+    if (!useful) deck_select.consecutive = 0;
+    else if (deck_select.consecutive < 4) ++deck_select.consecutive;
     if (reserved) {
         --deck_select.reserved;
         if (!bound) ++deck_select.unused;
@@ -125,8 +145,8 @@ static void deck_first_use_report(void) {
     struct deck_selection s = deck_select;
     ReleaseSRWLockExclusive(&deck_select_lock);
     d3d12_log("[madeira-d3d12] pso-selective queued=%u ready-at-bind=%u late=%u "
-              "unbound-released=%u pending=%u pressure=%u busy=%u replaced=%ld\n",
-              s.queued, s.ready, s.late, s.unused, s.reserved, s.pressure, s.busy,
+              "unbound-released=%u pending=%u pressure=%u busy=%u extended-attempts=%u replaced=%ld\n",
+              s.queued, s.ready, s.late, s.unused, s.reserved, s.pressure, s.busy, s.extended,
               (long)__atomic_load_n(&deck_replaced, __ATOMIC_RELAXED));
 }
 

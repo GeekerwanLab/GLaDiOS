@@ -66,6 +66,86 @@ static void dispose(struct mad_pso *p) {
     assert(!pthread_mutex_destroy(&p->rlock));
 }
 
+/* Four observed binds can bridge a quiet interval. Hold off until the
+ * previous prediction is used, even if the worker has already finished. */
+static void after_gap(void) {
+    struct mad_pso p;
+    struct mad_list l={0};
+    struct mad_pso other;
+    tick+=16000;
+    deck_last_stall=tick;
+    deck_select.demand=tick;
+    for (int i=0;i<4;i++) {
+        tick+=100;
+        create(&p);
+        drained(&p);
+        assert(p.rps && (p.deck_ticket&3)==DECK_RESERVED);
+        tick+=16;
+        list_SetPipelineState(&l,&p);
+        dispose(&p);
+        assert(deck_select.consecutive==(unsigned)i+1);
+        if (i==2) {
+            struct deck_selection partial=deck_select;
+            assert(!deck_select_reserve(&partial,tick+6000));
+        }
+    }
+    struct deck_selection prior=deck_select, s=prior;
+    assert(!deck_select_reserve(&s,deck_last_stall+15001));
+    s=prior;
+    s.demand=tick-10000;
+    assert(!deck_select_reserve(&s,tick+5001));
+    s=prior;
+    assert(deck_select_reserve(&s,deck_last_stall+15000));
+    s=prior;
+    s.reserved=1;
+    assert(!deck_select_reserve(&s,tick+6000));
+    s=prior;
+    s.epoch=tick+6000;
+    s.created=12;
+    assert(!deck_select_reserve(&s,tick+6000) && !s.consecutive);
+    tick+=6000;
+    create(&p);
+    drained(&p);
+    assert(p.rps && (p.deck_ticket&3)==DECK_RESERVED);
+    assert(deck_select.extended==prior.extended+1);
+    tick+=100;
+    create(&other);
+    assert(!other.async_q);
+    dispose(&other);
+    list_SetPipelineState(&l,&p);
+    dispose(&p);
+    tick+=100;
+    create(&p);
+    drained(&p);
+    assert(p.rps && deck_select.extended==prior.extended+2);
+    dispose(&p);
+    assert(!deck_select.consecutive && !deck_select.reserved);
+    tick+=100;
+    create(&p);
+    assert(!p.async_q);
+    dispose(&p);
+
+    deck_select=prior;
+    create(&p);
+    drained(&p);
+    assert(p.rps);
+    list_SetPipelineState(&l,&p);  /* Immediate bind ends the extension. */
+    dispose(&p);
+    assert(!deck_select.consecutive && !deck_select.demand);
+
+    deck_select=prior;
+    permit=0;
+    create(&p);
+    assert(!p.async_q && !deck_select.consecutive);
+    assert(deck_select.extended==prior.extended+1);
+    dispose(&p);
+    permit=1;
+    tick+=100;
+    create(&p);
+    assert(!p.async_q);
+    dispose(&p);
+}
+
 /* Hold every worker inside a real build, then exercise replacement with
  * no race over which PSOs have already started. */
 static void overwritten(void) {
@@ -277,6 +357,7 @@ int main(int argc, char **argv) {
     create(&p);
     assert(!p.async_q && !deck_select.demand);
     dispose(&p);
+    after_gap();
     overwritten();
     demand();
     for(int i=0;i<5000 && read_atomic(&held);i++) usleep(500);
