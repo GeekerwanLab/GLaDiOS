@@ -27,6 +27,29 @@ import Combine
     private var completion: (() -> Void)?
     private var cancelWorker: (() -> Void)?
     private var stageID: UUID?
+    // One identity per visited level, never a retained listing or a row number.
+    private var folders: [DeckFileItem] = []
+    @Published private var returning: DeckFilePath?
+
+    var returnTarget: DeckFilePath? {
+        guard writable, filter.requestID == nil, filter.query.isEmpty,
+              let returning, returning.parent == path else { return nil }
+        return returning
+    }
+
+    func cancelReturn() {
+        if returning != nil { returning = nil }
+    }
+
+    func enter(_ folder: DeckFileItem) {
+        guard folder.folder, folder.path.parent == path else { return }
+        read(folder.path, entering: folder)
+    }
+
+    func up() {
+        guard !path.isRoot else { return }
+        read(path.parent, leaving: folders.last)
+    }
 
     init(_ game: BCDGame) { self.game = game }
 
@@ -64,6 +87,7 @@ import Combine
             switch result {
             case .success(let value): then(value)
             case .failure(let error):
+                self.cancelReturn()
                 self.stageID = nil
                 self.completion = nil
                 if self.root == nil || kind == .writeRefresh {
@@ -82,7 +106,13 @@ import Combine
     }
 
     func load(_ to: DeckFilePath = .root, note: String? = nil, afterCommit: Bool = false) {
+        read(to, note: note, afterCommit: afterCommit)
+    }
+
+    private func read(_ to: DeckFilePath, entering: DeckFileItem? = nil, leaving: DeckFileItem? = nil,
+                      note: String? = nil, afterCommit: Bool = false) {
         guard !busy, pending == nil else { return }
+        cancelReturn()
         if afterCommit { history = nil }
         let location: DeckFileRoot
         do {
@@ -92,6 +122,7 @@ import Combine
             problem = DeckFileError.text(error)
             return
         }
+        if leaving?.path == path { returning = leaving?.path }
         // Once a write succeeds, finish publishing its listing and receipt together.
         work(deckText("正在读取文件", "Reading files…"), kind: afterCommit ? .writeRefresh : .listing, {
             let listing = try location.list(to)
@@ -99,9 +130,23 @@ import Combine
             let receipt = Result { try DeckFilePlan.latest(location) }
             try Task.checkCancellation()
             let snapshot = DeckFileFilter.Snapshot(listing.items, at: to)
-            return (listing, snapshot, receipt)
-        }) { [self] listing, snapshot, receipt in
-            if let root, !root.matches(location) { clipboard = nil }
+            let found = leaving.map { folder in
+                listing.items.contains { $0.stamp == folder.stamp && $0.path == folder.path }
+            } ?? false
+            return (listing, snapshot, receipt, found)
+        }) { [self] listing, snapshot, receipt, found in
+            if let root, !root.matches(location) {
+                clipboard = nil
+                folders.removeAll()
+                cancelReturn()
+            } else if let entering {
+                folders.append(entering)
+            } else if leaving?.path == path {
+                folders.removeLast()
+            } else if to != path {
+                folders.removeAll()
+            }
+            if !found { cancelReturn() }
             root = location
             problem = nil
             filter.replace(snapshot)

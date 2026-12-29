@@ -167,6 +167,24 @@ import XCTest
         XCTAssertFalse(row("NestedOnly.dat").exists)
     }
 
+    func testReturnToFilteredFolder() {
+        openFilter()
+        field.typeText("mod1451")
+        let target = app.buttons["Mod1451-模组"]
+        expectCount(text("共 4,097 项，匹配 1 项", "1 of 4,097 matched"))
+        tapAfterTyping(target)
+        let up = app.buttons[text("上一级", "Up One Level")]
+        expect(up)
+        up.tap()
+        expectCount(text("4,097 项", "4,097 items"))
+        XCTAssertFalse(clear.exists)
+        // Check before any tap or swipe that could scroll the row into view.
+        XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertGreaterThanOrEqual(target.frame.minY, field.frame.maxY)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertLessThanOrEqual(target.frame.maxY, keyboard.exists ? keyboard.frame.minY : app.frame.maxY)
+    }
+
     func testScrollDismissesKeyboard() {
         openFilter()
         expect(app.keyboards.firstMatch)
