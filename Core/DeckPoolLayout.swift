@@ -157,14 +157,23 @@ enum DeckPoolLayout {
             if !specified.contains("d3d12-pfv-1a"), !specified.contains("env.MADEIRA_D3D12_PFV_1A") {
                 appendIfRoom("d3d12-pfv-1a = 0")
             }
-            // Only a resolved XeSS session may opt in. The active game profile
-            // can override either field, and stale plans may survive turning FX off.
+            // Dual sessions offer XeSS as well as NGX. The game chooses later,
+            // after compute pipelines have captured their declared bindings.
+            // A saved preference or an overridden plan cannot establish the route.
             let mode = profile.values["bcd-fx-mode"] ?? launch["bcd-fx-mode"] ?? general.values["bcd-fx-mode"]
             if !specified.contains("xess-psv"), mode?.trimmingCharacters(in: .whitespaces) != "off",
                profile.values["bcd-fx-backend"] == nil, profile.values["bcd-fx-plan"] == nil,
-               launch["bcd-fx-backend"]?.trimmingCharacters(in: .whitespaces) == "xess",
+               let backend = launch["bcd-fx-backend"]?.trimmingCharacters(in: .whitespaces),
+               backend == "xess" || backend == "dual",
                validXeSSPlan(launch["bcd-fx-plan"]) {
                 appendIfRoom("xess-psv = 1")
+            }
+            // PBZ hit effects repeat across the screen when a shader reads
+            // from the aligned buffer base instead of the view's first element.
+            // Let the runtime probe the GPU and keep explicit view policies.
+            if specified.isDisjoint(with: ["typed-view-exact", "typed-view-align",
+                                            "typed-view-shadow", "typed-view-unlocked"]) {
+                appendIfRoom("typed-view-exact = 1")
             }
             guard !lines.isEmpty else { return text }
             return (text.map { $0 + "\n" } ?? "") + lines.joined(separator: "\n")
