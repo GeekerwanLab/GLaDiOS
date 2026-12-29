@@ -66,6 +66,7 @@ private struct Question {
     let job: BCDDownload
     let store: Store
     let menu: Menu?
+    var visible: (BCDDownload) -> Bool = { _ in true }
 
     private static func sample(_ source: BCDStoreFront, _ id: String = "1", failed: String? = nil) -> BCDDownload {
         BCDDownload(id: source.rawValue + "." + id, title: "Game", store: source,
@@ -110,7 +111,15 @@ private struct Question {
         jobs[1].paused = false
         jobs[4].paused = false
         precondition(DeckTransferList(jobs).summary == nil)
-        print("PASS download queue summaries", english ? "en" : "zh-Hans")
+        for count in 0...2 {
+            let jobs = Array(repeating: failed, count: count) + [paused, queued]
+            let summary = DeckTransferList(jobs, filter: .failed).summary
+            precondition(summary == (english ? "Failed · " : "失败 · ") + String(count))
+        }
+        let titles = english ? ["All Downloads", "Failed", "Paused", "Active or Queued"]
+                             : ["全部下载", "失败", "已暂停", "进行中或排队中"]
+        precondition(DeckTransferFilter.allCases.map(\.title) == titles)
+        print("PASS download queue summaries and filter titles", english ? "en" : "zh-Hans")
     }
 
     private static func checkJumps() {
@@ -146,9 +155,9 @@ private struct Question {
             precondition(!DeckTransferList([error, copy]).canJump)
         }
         precondition(DeckTransferList([]).focusOrder == ["downloads.library"])
-        precondition(DeckTransferList([error, error]).focusOrder == ["downloads.storage"])
+        precondition(DeckTransferList([error, error]).focusOrder == ["downloads.storage", "downloads.filter"])
         precondition(list.focusOrder.last == "downloads.attention")
-        precondition(DeckTransferList([active, recovered]).focusOrder == ["downloads.ea.1", "downloads.gog.1"])
+        precondition(DeckTransferList([active, recovered]).focusOrder == ["downloads.ea.1", "downloads.gog.1", "downloads.filter"])
         print("PASS failure-first navigation, wrapping, reorder, disappearance, duplicate IDs")
     }
 
@@ -166,7 +175,8 @@ private struct Question {
         precondition(jobs.allSatisfy { BCDEpicRules.claimedApp($0.id, enabled: true) != nil })
         let keys = DeckTransferList(jobs).controls
         precondition(keys[0] == "downloads.epic.Sample" && keys[3] == "downloads.epic.Sample.attention")
-        let all = keys + keys.map { $0 + ".cancel" } + ["downloads.attention", "downloads.storage", "downloads.library"]
+        let page = ["downloads.attention", "downloads.storage", "downloads.library", "downloads.filter", "downloads.clear"]
+        let all = keys + keys.map { $0 + ".cancel" } + page + ["filter", "clear"].map(DeckTransferFocus.row)
         precondition(Set(all).count == all.count)
         precondition(DeckTransferFocus.row("row.epic.Sample.cancel.main") != keys[1])
         print("PASS Epic job IDs, row actions and page controls stay distinct")
@@ -207,7 +217,71 @@ private struct Question {
         print("PASS registered primary action uses current state at first press")
     }
 
+    private static func checkFilters() {
+        let paused = sample(.steam), failed = sample(.gog, failed: "offline")
+        var waiting = sample(.epic), finishing = sample(.ea), both = sample(.amazon, failed: "")
+        waiting.paused = false
+        waiting.totalBytes = 0
+        finishing.paused = false
+        finishing.doneBytes = finishing.totalBytes
+        both.paused = true
+        let jobs = [paused, waiting, failed, finishing, both]
+        for (filter, expected) in [(DeckTransferFilter.all, jobs), (.failed, [failed, both]),
+                                   (.paused, [paused]), (.active, [waiting, finishing])] {
+            let list = DeckTransferList(jobs, filter: filter)
+            precondition(list.rows.map(\.job) == expected && list.showsFilter)
+            precondition(list.canJump == (filter == .all))
+            if filter != .all { precondition(list.focusOrder.first == DeckTransferFocus.clear) }
+        }
+        let none = DeckTransferList([waiting], filter: .paused)
+        precondition(none.rows.isEmpty && none.showsFilter && none.focusOrder.first == DeckTransferFocus.clear)
+        let empty = DeckTransferList([], filter: .paused)
+        precondition(empty.filter == .all && !empty.showsFilter && empty.focusOrder == [DeckTransferFocus.library])
+        precondition(!DeckTransferList([paused]).showsFilter)
+        // The other copy is hidden, but a command would still reach it by ID.
+        let duplicate = DeckTransferList([paused, sample(.steam, failed: "offline")], filter: .paused)
+        precondition(duplicate.rows.count == 1 && duplicate.rows[0].ambiguous && duplicate.controls.isEmpty)
+        let large = (0..<1001).map { i in
+            var job = jobs[i % jobs.count]
+            job.id += ".\(i)"
+            return job
+        }
+        precondition(DeckTransferList(large, filter: .failed).rows.map(\.job) == large.filter { $0.failed != nil })
+        precondition(DeckTransferList(large.reversed(), filter: .paused).rows.count == 201)
+        precondition(DeckTransferList(large, filter: .active).rows.count == 400)
+        print("PASS filtered queue, ordered rows, empty recovery, duplicate IDs and 1001 jobs")
+
+        let store = Store(), menu = Menu(), actions = Actions()
+        store.actions = actions
+        store.downloads = [paused, failed]
+        publish(.steam, .paused)
+        var scope = DeckTransferFilter.paused
+        let row = Row(job: paused, store: store, menu: menu, visible: { scope.includes($0) })
+        for press in [row.toggle, row.ask] {
+            scope = .failed
+            press()
+            precondition(menu.accept == nil)
+            scope = .paused
+            press()
+            precondition(menu.accept != nil)
+            scope = .failed
+            menu.accept?()
+            menu.accept = nil
+            scope = .paused
+            press()
+            precondition(menu.accept != nil)
+            store.downloads[0].paused = false
+            menu.accept?()
+            menu.accept = nil
+            press()
+            precondition(menu.accept == nil && actions.events.isEmpty)
+            store.downloads[0] = paused
+        }
+        print("PASS hidden row, hidden confirmation and state changes")
+    }
+
     static func main() {
+        checkFilters()
         checkJumps()
         checkControlIDs()
         checkFirstPress()
