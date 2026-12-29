@@ -243,6 +243,20 @@ import XCTest
         }
     }
 
+    func testExternalDisplayHandoff() {
+        app.launchEnvironment["DECK_TEST_OUTPUT"] = "1"
+        launch(hidden: true, profile: "rts")
+        let completed = NSPredicate(format: "value CONTAINS %@", "outputDone=1")
+        let done = expectation(for: completed, evaluatedWith: app.staticTexts["trace"])
+        wait(for: [done], timeout: 12)
+        let record = trace()
+        for step in ["holdRevoked", "tvTap", "tvHoldRevoked", "quickReturn", "flushTap", "dropNow",
+                     "tvDrag", "tvDropNow", "sameLocal", "localDrop", "focusDrop", "padDrop",
+                     "releaseShortcut", "releaseLayout", "legacyHold", "legacyDropNow", "legacyTap"] {
+            XCTAssertEqual(record[step], 1, "\(step) \(record)")
+        }
+    }
+
     func testOwnershipAndCancellation() {
         launch(lifetime: true)
         XCTAssertEqual(trace()["geometry"], 1)

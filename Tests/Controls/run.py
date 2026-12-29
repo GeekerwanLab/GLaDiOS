@@ -27,9 +27,13 @@ def extract(app, out):
     hit = part("    @MainActor func hitsInteractive(", "\n}\n")
     window = part("    override func hitTest(_ point: CGPoint, with event: UIEvent?)", "\n}\n")
     pointer = part("    private var tmDownPoints:", "\n}\n")
+    tv = part("    static func tvChanged() {", "\n    }\n") + "\n    }\n"
+    observers = part("        let notifications = NotificationCenter.default", "        MetalBackedView.keyboardTarget = self")
     source = (Path(__file__).with_name("Probe.swift")).read_text()
     (out / "Probe.swift").write_text(source.replace("// TOUCH_GATE", gate)
                                     .replace("// WINDOW_HIT", hit).replace("// WINDOW_ROUTE", window)
+                                    .replace("    // TV_CALLBACK", tv)
+                                    .replace("        // WINDOW_OBSERVERS", observers)
                                     .replace("// POINTER_METHODS", pointer))
 
 

@@ -5,6 +5,16 @@
     private let deckPointer = DeckPointerInput()
     private var deckPointerIDs: Set<ObjectIdentifier> = []
     private var deckViewportSize = CGSize.zero
+    private var deckOutputOnTV: Bool?
+
+    // A TV handoff can leave the local view and key window untouched.
+    // A size notification for the same TV must keep a trackpad drag alive.
+    private func deckSyncOutput() {
+        let wasOnTV = deckOutputOnTV
+        let external = onTV
+        deckOutputOnTV = external
+        if let wasOnTV, wasOnTV != external { deckInterrupted() }
+    }
 
     private func deckTouchDown(_ x: Int32, _ y: Int32) {
         deckDownPoint = (x, y)
@@ -73,6 +83,7 @@
     /// Only direct fingers enter the selected profile. A Pencil, TV trackpad
     /// and the foldable's dedicated software trackpad keep their own routes.
     private func deckFilter(_ touches: Set<UITouch>, _ phase: UITouch.Phase, _ event: UIEvent?) -> Set<UITouch>? {
+        deckSyncOutput()
         deckUpdatePadLock(TouchMouseGate.padOverlay)
         if deckContacts.locked && touches.allSatisfy({ $0.type == .direct || $0.type == .pencil }) { return nil }
         var allowed = touches.filter { touch in
@@ -110,7 +121,10 @@
                 }
                 if onTV || profile.style == .standard { deckPointer.cancel() }
                 else {
-                    deckPointer.receive(mine, phase: phase, in: self, map: profile.map) { [weak self] in self?.deckSend($0) }
+                    deckPointer.receive(mine, phase: phase, in: self, map: profile.map,
+                                        canContinue: { [weak self] in self?.onTV == false && !TouchMouseGate.padOverlay }) {
+                        [weak self] in self?.deckSend($0)
+                    }
                 }
             }
         }

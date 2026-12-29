@@ -439,6 +439,12 @@ def integrate(read, files, replace, section):
         notifications.addObserver(self, selector: #selector(deckInterrupted), name: UIApplication.willResignActiveNotification, object: nil)
         notifications.addObserver(self, selector: #selector(deckInterrupted), name: UIWindow.didResignKeyNotification, object: w)
         deckUpdatePadLock(TouchMouseGate.padOverlay)""")
+    replace(content, """    static func tvChanged() {
+        guard let v = keyboardTarget else { return }
+        v.updateTVNote()""", """    static func tvChanged() {
+        guard let v = keyboardTarget else { return }
+        v.deckSyncOutput()
+        v.updateTVNote()""")
     replace(content, '            applyDisplayMode(reason: "layout")', '''            if deckViewportSize != bounds.size {
                 deckViewportSize = bounds.size
                 if !deckContacts.accepted.isEmpty { deckInterrupted() }
@@ -491,7 +497,7 @@ def integrate(read, files, replace, section):
     anchor = "    // Direct touches that began while TouchMouseGate"
     replace(content, anchor, (ROOT / "Runtime/Input/DeckTouchGate.swift.inc").read_text() + "\n" + anchor)
     for timer in ("self.tmGeneration == gen", "self.touchGeneration == gen"):
-        replace(content, timer, timer + ", !TouchMouseGate.padOverlay")
+        replace(content, timer, timer + ", self.deckOutputOnTV == self.onTV, !TouchMouseGate.padOverlay")
     # Use the same shapes as the Mac surface, including offset stick zones.
     # Keep the window origin separate for tabletop mode on a folding screen.
     replace(content, "    func hitsInteractive(_ p: CGPoint,", "    @MainActor func hitsInteractive(_ p: CGPoint,")

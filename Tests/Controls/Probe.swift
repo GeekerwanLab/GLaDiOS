@@ -8,7 +8,11 @@ import UIKit
     static weak var label: UILabel?
     static var buttonAt: TimeInterval?
     static var keys = [Int32]()
+    static var edges: [String]?
     static func hit(_ kind: String, value: Int? = nil) {
+        if edges != nil, ["down", "up", "rightDown", "rightUp", "move", "wheel"].contains(kind) {
+            edges?.append(kind)
+        }
         counts[kind] = value ?? counts[kind, default: 0] + 1
         label?.accessibilityValue = counts.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ")
     }
@@ -45,7 +49,7 @@ struct LogStore {
     static let shared = Self()
     func log(_ s: String) {}
 }
-enum BCDTVOutputLive { static let window: UIWindow? = nil }
+@MainActor enum BCDTVOutputLive { static var window: UIWindow? }
 enum BCDFoldable { static let active = false }
 struct FoldTabletop {
     static let shared = Self()
@@ -157,6 +161,13 @@ final class MetalBackedView: UIView, DeckInputTarget {
     }
     func mapTouch(_ t: UITouch) -> (Int32, Int32) { mapPoint(t.location(in: self)) }
     func mapPoint(_ p: CGPoint) -> (Int32, Int32) { (Int32(p.x), Int32(p.y)) }
+    static func refreshDisplayMode(reason: String) {}
+    func updateTVNote() {}
+    // TV_CALLBACK
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // WINDOW_OBSERVERS
+    }
     // POINTER_METHODS
 }
 
@@ -298,6 +309,9 @@ final class ProbeController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if ProcessInfo.processInfo.environment["DECK_TEST_OUTPUT"] == "1" {
+            Task { await checkOutputChanges(game) }
+        }
         if UserDefaults.standard.bool(forKey: "lifetime") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 self?.checkHitPath()
@@ -361,6 +375,122 @@ private final class Finger: UITouch {
     override var timestamp: TimeInterval { time }
     override var type: UITouch.TouchType { .direct }
     override func location(in view: UIView?) -> CGPoint { point }
+}
+
+/// Keep a real UIKit view and its key window in place. Only the external
+/// display's presence is simulated. Inspect edges before sending old lifts.
+@MainActor private func checkOutputChanges(_ view: MetalBackedView) async {
+    guard let window = view.window else { return }
+    let prefs = DeckPointerPreferences.shared
+    prefs.update { $0.map.holdMS = 200 }
+    let old = Finger(), fresh = Finger()
+    func start(_ finger: Finger) {
+        finger.time = ProcessInfo.processInfo.systemUptime
+        finger.point = CGPoint(x: 80, y: 80)
+        view.touchesBegan([finger], with: nil)
+    }
+    func drag(_ finger: Finger) {
+        finger.point.x += 50
+        view.touchesMoved([finger], with: nil)
+    }
+    func lift(_ finger: Finger) { view.touchesEnded([finger], with: nil) }
+    func display(_ tv: Bool) {
+        BCDTVOutputLive.window = tv ? window : nil
+        MetalBackedView.tvChanged()
+    }
+    func check(_ name: String, _ edges: [String] = [], keys: [Int32] = []) {
+        if Trace.edges == edges && Trace.keys == keys { Trace.hit(name) }
+        Trace.edges = []
+        Trace.keys = []
+    }
+    Trace.edges = []
+    start(old)
+    display(true)
+    try? await Task.sleep(for: .milliseconds(300))
+    lift(old)
+    check("holdRevoked")
+    start(fresh)
+    lift(fresh)
+    check("tvTap", ["down", "up"])
+    start(old)
+    display(false)
+    try? await Task.sleep(for: .milliseconds(600))
+    lift(old)
+    check("tvHoldRevoked")
+    start(old)
+    display(true)
+    display(false)
+    lift(old)
+    check("quickReturn")
+    // A completed tap can still have a pending 40 ms button release.
+    start(fresh)
+    lift(fresh)
+    display(true)
+    check("flushTap", ["down", "up"])
+    display(false)
+
+    start(old)
+    drag(old)
+    display(true)
+    check("dropNow", ["down", "move", "up"])
+    start(fresh)
+    display(true) // Size change on the same display.
+    try? await Task.sleep(for: .milliseconds(600))
+    lift(old)
+    check("tvDrag", ["down"])
+    display(false)
+    check("tvDropNow", ["up"])
+    start(old)
+    display(false)
+    try? await Task.sleep(for: .milliseconds(300))
+    lift(fresh)
+    check("sameLocal", ["rightDown"])
+    lift(old)
+    check("localDrop", ["rightUp"])
+
+    start(old)
+    drag(old)
+    NotificationCenter.default.post(name: UIWindow.didResignKeyNotification, object: window)
+    check("focusDrop", ["down", "move", "up"])
+    lift(old)
+    start(old)
+    drag(old)
+    TouchControlsModel.shared.visible = true
+    TouchMouseGate.refresh()
+    display(true)
+    TouchControlsModel.shared.visible = false
+    TouchMouseGate.refresh()
+    lift(old)
+    check("padDrop", ["down", "move", "up"])
+
+    display(false)
+    DeckPointerWindows.key(17, true, layout: true)
+    prefs.update { $0.map.bind(.hold, to: .init(key: 49, modifier: .control)) }
+    start(old)
+    try? await Task.sleep(for: .milliseconds(300))
+    display(true)
+    check("releaseShortcut", keys: [17, 49, -49])
+    lift(old)
+    DeckPointerWindows.key(17, false, layout: true)
+    check("releaseLayout", keys: [-17])
+    display(false)
+    prefs.update { $0.style = .standard }
+    start(old)
+    display(true)
+    try? await Task.sleep(for: .milliseconds(350))
+    lift(old)
+    check("legacyHold")
+    display(false)
+    start(old)
+    drag(old)
+    display(true)
+    check("legacyDropNow", ["down", "move", "up"])
+    display(false)
+    lift(old)
+    start(fresh)
+    lift(fresh)
+    check("legacyTap", ["down", "up"])
+    Trace.hit("outputDone")
 }
 
 @MainActor private func checkLifetime() {
