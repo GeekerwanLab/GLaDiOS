@@ -55,6 +55,33 @@ final class SteamOrderTests: XCTestCase {
         XCTAssertEqual(sorts, before + 1)
     }
 
+    func testMergedRenamePreservesInputTiesAndUsesOneTitlePass() {
+        var order = DeckSteamOrder()
+        var input = ["Game 10", "游戏 2", "Café", "Twin", "Game 2", "Twin"].enumerated().map {
+            Row(id: $0.offset % 2, name: $0.element, minutes: $0.offset)
+        }
+        func check(line: UInt = #line) {
+            var games = input
+            var reads = 0
+            order.sort(&games) { reads += 1; return $0.name }
+            let expected = input.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            XCTAssertEqual(games, expected, line: line)
+            XCTAssertEqual(reads, input.count, line: line)
+        }
+        check()
+        for (i, title) in [(0, "Twin"), (4, "Twin"), (5, "A"), (1, "游戏 20"), (2, "Cafe\u{301}")] {
+            input[i].name = title
+            check()
+        }
+        input[0].name = "Zulu"
+        input[5].name = "Alpha"
+        check()
+        input[5].minutes += 1
+        check()
+        input[5].name = "Twin"
+        check()
+    }
+
     func testMergedOrderKeepsTiesInCurrentInputOrder() {
         var order = DeckSteamOrder()
         func check(_ input: [Row]) {
