@@ -31,6 +31,13 @@ final class NSCache<Key: AnyObject, Value: AnyObject> {
 }
 
 enum BCDArtFiles {
+    static let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    static func name(for url: URL) -> String { url.lastPathComponent }
+    static func canCacheDownload(_ data: Data) -> Bool { ArtworkDecoder.canCacheDownload(data) }
+    static func download(for url: URL, refresh: Bool) async -> Response {
+        precondition(refresh)
+        return await fetch(for: url)
+    }
     static let png: Data = {
         let canvas = CGContext(data: nil, width: 1024, height: 512, bitsPerComponent: 8, bytesPerRow: 0,
                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -490,12 +497,149 @@ extension BCDArt {
         precondition(one == nil && two == nil && retry == nil)
         precondition(missing.candidates([cover], now: later) == [cover])
         check(1, [48])
+
+        // A bad legacy cache entry must not mask a later working response.
+        purge()
+        let bad = Data(IO.png.prefix(20))
+        let url = URL(string: "https://example.invalid/broken.png")!
+        let file = IO.folder.appendingPathComponent(IO.name(for: url))
+        try! FileManager.default.createDirectory(at: IO.folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: IO.folder) }
+        try! bad.write(to: file)
+        let firstRead = load(48, [url])
+        await IO.reply(url, bad)
+        let failed = await firstRead.value, held = await load(48, [url]).value
+        precondition(failed == nil && held == nil)
+        check(1, [48])
+        missing.reset()
+        let retryRead = load(48, [url])
+        await IO.reply(url, bad)
+        while IO.pending.isEmpty { await Task.yield() }
+        let (address, response) = IO.pending.removeFirst()
+        precondition(address == url)
+        // A different key with no fallback joins the repair. A list with
+        // a fallback can display it now and prefer the repair on remount.
+        let peer = load(64, [url, url])
+        while repairs[url]?.readers.count != 1 { await Task.yield() }
+        let backupRead = load(96, [url, header])
+        await IO.reply(header)
+        let interim = await backupRead.value
+        response.resume(returning: (IO.wide, false))
+        let restored = await retryRead.value, peerResult = await peer.value
+        precondition(restored != nil && (try? Data(contentsOf: file)) == bad)
+        precondition(peerResult?.image.size.height == 64 && repairs.isEmpty)
+        precondition(missing.candidates([url]) == [url])
+        let remount = load(96, [url, header])
+        await IO.reply(url, bad)
+        let latest = await remount.value
+        precondition(latest != nil && latest?.image.size != interim?.image.size)
+        check(4, [48,96,48,64,96,96])
+        purge()
+        let localRead = load(48, [url])
+        await IO.reply(url, bad)
+        let saved = await localRead.value
+        precondition(saved?.image.size == restored?.image.size)
+        check(1, [48,48])
+        purge()
+        let updated = load(48, [url])
+        try! IO.png.write(to: file, options: .atomic)
+        await IO.reply(url, IO.png)
+        let current = await updated.value
+        precondition(current != nil && current?.image.size != restored?.image.size)
+        check(1, [48])
+
+        // Leave one list with two subscribers. Even when publication is
+        // blocked, they should both see the single valid response.
+        for cancelAll in [false, true] {
+            purge()
+            let src = URL(string: "https://example.invalid/join-\(cancelAll).png")!
+            let disk = IO.folder.appendingPathComponent(IO.name(for: src))
+            try! bad.write(to: disk)
+            let seed = load(48, [src])
+            await IO.reply(src, bad)
+            let blank = await seed.value
+            precondition(blank == nil)
+            check(1, [48])
+            missing.reset()
+            let owner = load(48, [src])
+            await IO.reply(src, bad)
+            while IO.pending.isEmpty { await Task.yield() }
+            let (address, response) = IO.pending.removeFirst()
+            let producer = repairs[src]!.task!
+            let group = [src, src]
+            let first = load(64, group), second = load(64, group)
+            while repairs[src]?.readers.count != 1 || running[Self.key(group)]?.waiters.count != 2 {
+                await Task.yield()
+            }
+            owner.cancel()
+            let gone = await owner.value
+            precondition(address == src && gone == nil && !producer.isCancelled)
+            if cancelAll {
+                first.cancel()
+                second.cancel()
+                let one = await first.value, two = await second.value
+                precondition(one == nil && two == nil && producer.isCancelled)
+                precondition(repairs.isEmpty && running.isEmpty && missing.candidates([src]) == [src])
+                let rebound = load(48, [src])
+                await IO.reply(src, bad)
+                while IO.pending.isEmpty { await Task.yield() }
+                response.resume(returning: (IO.png, false))
+                await producer.value
+                await IO.reply(src, IO.wide)
+                let fresh = await rebound.value
+                precondition(fresh?.image.size == restored?.image.size)
+                check(4, [48,48,48])
+            } else {
+                let hash = SHA256.hash(data: Data(SHA256.hash(data: bad)) + Data(src.absoluteString.utf8))
+                let path = IO.folder.appendingPathComponent("recovered-" + hash.map { String(format: "%02x", $0) }.joined())
+                try! FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+                response.resume(returning: (IO.wide, false))
+                let one = await first.value, two = await second.value
+                precondition(one?.image.size.height == 64 && one?.image === two?.image)
+                precondition((try? Data(contentsOf: disk)) == bad && repairs.isEmpty)
+                check(2, [48,48,64])
+            }
+        }
+
+        // The file replacing the bad entry may itself change during decode.
+        for remove in [false, true] {
+            purge()
+            let other = url.deletingLastPathComponent().appendingPathComponent("other.png")
+            let path = IO.folder.appendingPathComponent(IO.name(for: other))
+            try! bad.write(to: path, options: .atomic)
+            let changed = load(48, [other])
+            await IO.reply(other, bad)
+            let start = await changed.value
+            precondition(start == nil)
+            check(1, [48])
+            missing.reset()
+            let retry = load(48, [other])
+            await IO.reply(other, bad)
+            while IO.pending.isEmpty { await Task.yield() }
+            let pause = DispatchSemaphore(value: 0)
+            IO.gate.withLock { $0 = pause }
+            try! IO.png.write(to: path, options: .atomic)
+            await IO.reply(other, IO.png)
+            while IO.widths.withLock({ $0.count < 2 }) { await Task.yield() }
+            if remove { try! FileManager.default.removeItem(at: path) }
+            else { try! IO.wide.write(to: path, options: .atomic) }
+            pause.signal()
+            let final = await retry.value
+            precondition(final?.image.size == (remove ? nil : restored?.image.size))
+            precondition(cached([other], glow: false)?.image.size == final?.image.size)
+            check(2, remove ? [48,48] : [48,48,48])
+        }
     }
 }
 
 @main enum ArtworkTest {
     static func main() async {
         alarm(25)
+        for (image, length) in [(BCDArtFiles.png, 20), (BCDArtFiles.wide, 33)] {
+            precondition(ArtworkDecoder.canCacheDownload(image))
+            // Neither the PNG header nor this JPEG prefix contains a complete size.
+            precondition(!ArtworkDecoder.canCacheDownload(Data(image.prefix(length))))
+        }
         await BCDArt.shared.exercise()
         print("Artwork coalescing, resize, eviction, cancellation, purge, retry and backdrop reuse OK")
     }
