@@ -357,7 +357,13 @@ struct DeckFilePanel: View {
     }
 
     private var options: some View {
-        Menu {
+        let up = files.menuUp
+        return Menu {
+            if let up {
+                Button(action: up) {
+                    Label(deckText("上一级", "Up One Level"), systemImage: "arrow.turn.up.left")
+                }
+            }
             Section {
                 Button { showDownload = true } label: { Label(deckText("从链接下载文件", "Download from Link"), systemImage: "arrow.down.circle") }
                 Button { pick(false) } label: { Label(deckText("导入文件", "Import Files"), systemImage: "square.and.arrow.down") }

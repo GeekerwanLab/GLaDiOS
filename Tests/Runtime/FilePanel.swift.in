@@ -144,23 +144,37 @@ struct Session:View {
         let probe = DeckFileModel(hostGame)
         probe.load()
         drain { !probe.busy }
+        precondition(probe.menuUp == nil)
         let outer = probe.filter.rows.first { $0.name == "child" }!
         probe.enter(outer)
         drain { !probe.busy }
+        let previous = probe.menuUp!
         let inner = probe.filter.rows.first { $0.name == "child" }!
         probe.enter(inner)
         drain { !probe.busy }
-        probe.up()
+        previous()
+        precondition(!probe.busy && probe.path == inner.path)
+        let cancelled = probe.menuUp!
+        cancelled()
+        precondition(probe.busy && probe.menuUp == nil)
         probe.stop()
         drain { !probe.busy }
-        precondition(probe.path == inner.path && probe.returnTarget == nil)
-        probe.up()
+        cancelled()
+        precondition(!probe.busy && probe.path == inner.path && probe.returnTarget == nil)
+        let up = probe.menuUp!
+        up()
+        up()
         drain { !probe.busy }
-        precondition(probe.returnTarget == inner.path)
+        // Neither a second tap nor a stale callback from the last visit can skip a level.
+        up()
+        previous()
+        precondition(!probe.busy && probe.path == outer.path && probe.returnTarget == inner.path)
         probe.cancelReturn()
+        let beforeRefresh = probe.menuUp!
         probe.load(probe.path)
         drain { !probe.busy }
-        precondition(probe.returnTarget == nil)
+        beforeRefresh()
+        precondition(!probe.busy && probe.path == outer.path && probe.returnTarget == nil)
         probe.up()
         drain { !probe.busy }
         precondition(probe.returnTarget == outer.path)
