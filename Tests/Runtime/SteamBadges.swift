@@ -13,6 +13,7 @@ private extension DispatchSemaphore {
 enum LibraryModel {
     static let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static let walks = DispatchSemaphore(value: 0)
+    static let matches = DispatchSemaphore(value: 0)
     static var drive: URL {
         precondition(!Thread.isMainThread)
         walks.signal()
@@ -86,6 +87,26 @@ final class Cards {
             DeckSteamBadges.Query(id: "steam.\(id)", appID: id, folder: "C:\\steamapps\\common\\Folder\(id)",
                                   profile: id == 4 ? AutoTune.profile : "disabled", installed: id <= 2)
         }
+        // Folder matches must have the same meaning as the restored matcher.
+        // An executable skips even a matching App ID. A repeated folder name
+        // must still be the Steam common folder, not just a matching suffix.
+        let paths = ["C:/other/game.exe", "C:/SteAmApps/Common/Folder11///",
+                     "D:\\other\\folder11", "D:\\steamapps\\common\\outer\\folder11",
+                     "C:/steamapps/common/folder11/bin", "", "C:/steamapps/common/folder11"]
+        let probes = (0..<70).map { i in
+            DeckSteamBadges.Query(id: "steam.\(10+i)", appID: 10+i, folder: paths[i % paths.count],
+                                  profile: "disabled", installed: false)
+        }
+        let check = DeckSteamBadges()
+        check.refresh(probes) { _ in }
+        try await wait { check.cached(probes[0]) != nil }
+        for row in probes {
+            let matched = GameRecommendations.active.match(windowsPath: row.folder, steamAppID: row.appID,
+                                                           fileExists: { _ in false }) != nil
+            precondition(check.cached(row)?.recommended == matched)
+        }
+        check.pause()
+
         let badges = DeckSteamBadges()
         let saved = rows[3]
         let alternate = DeckSteamBadges.Query(id: saved.id, appID: saved.appID, folder: saved.folder,
@@ -105,6 +126,7 @@ final class Cards {
         let store = LibraryStore()
         store.storage = rows.map { Game(store: .steam, id: $0.id) } + [Game(store: .local, id: "steam.1")]
         var updates = 0
+        _ = LibraryModel.matches.takeSignals()
         // Simulate a stale rebuild, an identical refresh, and a transfer tick.
         badges.refresh([rows[9]]) { _ in fatalError("stale callback") }
         badges.refresh(rows) { _ in fatalError("superseded callback") }
@@ -116,6 +138,8 @@ final class Cards {
         store.storage[0].progress = 73
         try await wait { badges.cached(rows[0]) != nil }
         precondition(AutoTune.reads.takeSignals() == 1)
+        // Only the two installed games still need the full matcher.
+        precondition(LibraryModel.matches.takeSignals() == 2)
         precondition(updates == 1 && store.storage[0].progress == 73)
         precondition(store.storage.filter(\.recommended).map(\.id) == ["steam.1", "steam.10", "steam.11"])
         precondition(store.storage.filter(\.autoTuned).map(\.id) == ["steam.4"])

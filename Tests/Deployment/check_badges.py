@@ -60,9 +60,15 @@ extension GameRecommendations {
     let deck = Cards()
 }
 """)
+    # Count entries into the original matcher, including its directory-only path.
+    matcher = Path(temp) / "GameRecommendations.swift"
+    text = (app / matcher.name).read_text()
+    start = "        let path = windowsPath.replacingOccurrences"
+    assert text.count(start) == 1
+    matcher.write_text(text.replace(start, "        LibraryModel.matches.signal()\n" + start))
     out = Path(temp) / "badges"
     subprocess.run(["xcrun", "swiftc", "-parse-as-library", root/"Core/DeckLanguage.swift", types,
-                    app / "GameRecommendations.swift",
+                    matcher,
                     root / "App/Integration/DeckSteamBadges.swift",
                     root / "Tests/Runtime/SteamBadges.swift", "-o", out], check=True)
     subprocess.run([out], check=True, timeout=15)
