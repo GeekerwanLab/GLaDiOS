@@ -15,7 +15,7 @@ import fetch_inputs
 import touch_controls
 
 SHARED = ("Core/DeckLanguage.swift", "Core/DeckPalette.swift", "App/Views/DeckKit.swift",
-          "App/Views/DeckPlayBar.swift", "Core/DeckSessionLayout.swift",
+          "App/Views/DeckPlayBar.swift", "Core/DeckSessionLayout.swift", "Core/DeckPadLayout.swift",
           "Core/DeckDisplayPolicy.swift", "Core/DeckMacInput.swift", "Core/DeckStick.swift",
           "Core/DeckPointer.swift", "App/Integration/DeckPointerInput.swift", "App/Views/DeckPointerSettings.swift",
           "Core/DeckPadRoster.swift", "App/Integration/DeckPhysicalPad.swift",
@@ -54,6 +54,8 @@ def extract(name: str, code: str) -> str:
         code = notices + "import SwiftUI\nimport UIKit\n\n" + code[code.index(begin):]
     if name == "TouchGamepad":
         code = touch_controls.pad_state(code)
+    if name == "TouchControlPresets":
+        code = touch_controls.controller_preset(code)
     if name == "BCDTouchControls":
         code = touch_controls.layer(code)
     if name == "BCDTouchLookViews":

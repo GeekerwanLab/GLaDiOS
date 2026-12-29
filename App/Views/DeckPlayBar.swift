@@ -58,8 +58,10 @@ extension DeckPlayLayout {
         items.map { item in
             let d = BCDTouchGeometry.diameter(scale: item.scale, layoutScale: scale)
             let shape = BCDTouchGeometry.size(item.shape, diameter: d)
-            // Default controls also take touches inside the enclosing button circle.
-            let width = max(shape.width, CGFloat(d)), height = max(shape.height, CGFloat(d))
+            // Pad surfaces follow the outline. A nominal circle would
+            // double the height of View/Menu and unnecessarily move the HUD.
+            let circle: CGFloat = item.action.isPad ? 0 : d
+            let width = max(shape.width, circle), height = max(shape.height, circle)
             return CGRect(x: area.minX + item.x * area.width - width / 2,
                           y: area.minY + item.y * area.height - height / 2,
                           width: width, height: height)

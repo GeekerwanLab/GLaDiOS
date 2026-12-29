@@ -61,7 +61,18 @@ struct DeckPlayLayout {
             candidate.origin.x = min(max(frame.minX, area.minX), area.maxX - frame.width)
             candidate.origin.y = min(max(frame.minY, area.minY), area.maxY - frame.height)
             let found = park(candidate, in: area, avoiding: controls, margin: 0)
-            if !controls.contains(where: { $0.intersects(found) }) { return found.origin }
+            guard !controls.contains(where: { $0.intersects(found) }) else { continue }
+            // With a portrait pad below and the toolbar above, the nearest
+            // free row to a blocked bottom slot can bisect the picture.
+            // After exhausting letterboxes, try the opposite edge as well.
+            if area == safe, safe.height > safe.width {
+                var opposite = candidate
+                opposite.origin.y = safe.minY + (safe.maxY - candidate.maxY)
+                let other = park(opposite, in: safe, avoiding: controls, margin: 0)
+                if abs(other.midY - safe.midY) > abs(found.midY - safe.midY),
+                   !controls.contains(where: { $0.intersects(other) }) { return other.origin }
+            }
+            return found.origin
         }
         return frame.origin
     }
