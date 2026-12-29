@@ -112,7 +112,7 @@ extension BCDLocalFXLive {
             guard let file = LibraryEntry.hostURL(ofWindowsPath:entry.launchWindowsPath) else { return nil }
             executable = file
         }
-        let pbz = entry.steamAppID == 4115450 || (entry.steamAppID == nil &&
+        let pbz = entry.steamAppID == DeckPoolLayout.phantomID || (entry.steamAppID == nil &&
             entry.launchWindowsPath.lowercased().hasSuffix("\\platform\\steam\\pbz.exe"))
         var dx12 = pbz
         if let executable {
@@ -134,12 +134,17 @@ extension BCDLocalFXLive {
               case .success(let plan?) = FX.plan([FX.key:"auto"], resolution:entry.resolution, screen:pixels),
               capability.spatial || plan.middle == plan.output else { return nil }
         let local = GameProfile.parse(entry.config ?? "").merging(values) { _,new in new }
-        let settings = DeckAutomaticFX.compatibleSettings(global:MadeiraConfig.all(),local:local)
+        var settings = DeckAutomaticFX.compatibleSettings(global:MadeiraConfig.all(),local:local)
         if values[FX.key] == nil, settings[FX.key] == "off" { return nil }
         guard let game = target(entry,option:option) else { return nil }
         let args = entry.programArguments+" "+(option?.arguments ?? "")
         let ngx = entry.reportNVIDIA != false &&
             DeckAutomaticFX.permits(api:entry.graphicsAPI,arguments:args,settings:settings)
+        // PBZ's per-game RTX 3060 selection still rules out automatic NGX.
+        // XeSS can keep that adapter. Only relax this one conflict for the
+        // probe, and require the installed x64 SR library (no standby).
+        let pinnedNVIDIA = entry.steamAppID == DeckPoolLayout.phantomID && local["gpu-card"] == "nvidia"
+        if pinnedNVIDIA { settings.removeValue(forKey:"gpu-card") }
         let xess = DeckAutomaticFX.permits(api:entry.graphicsAPI,arguments:args,settings:settings,
                                            xess:true,knownDX12:game.dx12)
         guard ngx || xess else { return nil }
@@ -149,7 +154,7 @@ extension BCDLocalFXLive {
                                                 source:ngx ? nil : "xess",allowXeSS:xess)
         // Some games resolve libxess.dll by name or unpack it after startup.
         // Keep it available for the first call, even without a static DLL hit.
-        guard xess else { return detected }
+        guard xess, !pinnedNVIDIA else { return detected }
         switch detected {
         case .unreal: return .unrealDual
         case .library: return .libraryDual
