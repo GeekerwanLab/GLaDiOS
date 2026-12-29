@@ -23,7 +23,7 @@ def span(text, start, end):
 # Keep the real layout branches and focused TextField. Replace unrelated guide and
 # reset controls and drop iOS-only styling for the hidden macOS host.
 header = span(page, "        let filtering =", "            if backend.changed")
-header = header.replace(span(header, "Button { technicalNotes.toggle()", "\n                }"), 'Text("Guide")')
+header = header.replace(span(header, "Button { toggleNotes()", "\n                }"), 'Text("Guide")')
 header = header.replace(span(header, ".font(BCDStyle.body(layout", ".fixedSize("), "")
 header = header.replace(span(header, "BCDSettingsGroup {", "            if let resetResult"), 'Text("Reset")\n')
 header = header.replace(span(header, "            if let resetResult", "\n"), "")
@@ -42,25 +42,31 @@ extension EnvironmentValues {
 }
 
 @MainActor final class Model: ObservableObject {
+    enum BCDSettingsSection { case all, graphics }
+    enum Mode { case stacked, split }
+    var mode = Mode.stacked, retainsDetail = false
+    $selection
+    init() { selected = .all }
+    func leaveDetail() {
+$leave    }
     $request
     var appeared = 0, left = 0, mounts = 0
     var input: Binding<String>!
-    var scope: Binding<Bool>!
-    var clear: (() -> Void)!
+    var scope: Binding<Bool>!, notes: Binding<Bool>!
+    var clear: (() -> Void)!, toggle: (() -> Void)!
     func refresh() { appeared += 1 }
 }
 
 struct Search: View {
     @EnvironmentObject private var model: Model
     private var backend: Model { model }
-    @State private var technicalNotes = false
     $state
     $focus
     $search
     var body: some View {
         let input: Binding<String> = $binding
         let clear = { $clear }
-        let _ = (model.input = input, model.clear = clear, model.scope = $scope)
+        let _ = (model.input = input, model.clear = clear, model.scope = $scope, model.notes = $notes, model.toggle = { toggleNotes() })
         let term = query, shown = [String](), unlisted = [String]()
 $header        }
         $events
@@ -75,12 +81,16 @@ $header        }
         for split in [false, true] {
             let model = Model()
             model.allQuery = "Direct3D"
+            var wide = split
             // Stacked pops the page. Split replaces the selected detail.
             func page(_ visible: Bool) -> some View {
-                Group {
-                    if split {
-                        Group { if visible { Search() } else { Text("Other") } }.id(visible)
-                    } else if visible { Search() }
+                model.mode = wide ? .split : .stacked
+                $bind
+                let detail = Search($arguments)
+                return Group {
+                    if wide {
+                        Group { if visible { detail } else { Text("Other") } }.id(visible)
+                    } else if visible { detail }
                     else { Text("Directory") }
                 }.environmentObject(model)
             }
@@ -111,8 +121,10 @@ $header        }
             }
             func reopen() {
                 let count = model.appeared
+                if wide { model.selected = .graphics } else { model.leaveDetail() }
                 host.rootView = page(false)
                 render { model.left == count }
+                if wide { model.selected = .all }
                 host.rootView = page(true)
                 render { model.appeared == count + 1 }
             }
@@ -175,6 +187,48 @@ $header        }
             model.scope.wrappedValue = true
             reopen()
             precondition(!model.scope.wrappedValue)
+            func turn(_ text: String, settingsOnly: Bool, technical: Bool) {
+                let count = model.appeared
+                wide.toggle()
+                host.rootView = page(true)
+                render { model.appeared == count + 1 && model.left == count }
+                expect("layout change", text)
+                precondition(model.scope.wrappedValue == settingsOnly && model.notes.wrappedValue == technical)
+            }
+            model.input.wrappedValue = "xinput"
+            expect("before turning", "xinput")
+            model.scope.wrappedValue = true
+            model.toggle()
+            let oldInput = model.input!, oldScope = model.scope!, oldToggle = model.toggle!
+            turn("xinput", settingsOnly: true, technical: true)
+            oldInput.wrappedValue = "late event"
+            oldScope.wrappedValue = false
+            oldToggle()
+            expect("discard detached controls", "xinput")
+            precondition(model.scope.wrappedValue && model.notes.wrappedValue)
+            turn("xinput", settingsOnly: true, technical: true)
+            model.clear()
+            turn("", settingsOnly: true, technical: true)
+            model.input.wrappedValue = "振动"
+            turn("振动", settingsOnly: true, technical: true)
+            if wide {
+                model.leaveDetail()
+                expect("split detail remains visible", "振动")
+            }
+            let previous = model.input!
+            reopen()
+            expect("new visit", "")
+            previous.wrappedValue = "late edit"
+            expect("ignore previous detail", "")
+            precondition(!model.scope.wrappedValue && !model.notes.wrappedValue)
+            model.allQuery = "Direct3D"
+            expect("shortcut before turning", "Direct3D")
+            turn("Direct3D", settingsOnly: false, technical: false)
+            model.input.wrappedValue = "D3D"
+            turn("D3D", settingsOnly: false, technical: false)
+            precondition(model.allQuery.isEmpty)
+            model.toggle = nil
+            model.notes = nil
             model.scope = nil
             model.input = nil
             model.clear = nil
@@ -187,8 +241,13 @@ $header        }
 }
 """).substitute(
     request=span(settings, "@Published var allQuery", "\n"),
-    state=span(page, "@State private var query", "    @State private var guide"),
-    scope="$overridesOnly",
+    selection=span(settings, "@Observable final class OptionFilter", "    /// Upright phone:"),
+    leave=span(settings, "        if !retainsDetail && mode == .stacked && selected == .all", "        if retainsDetail {"),
+    bind=span(settings, "@Bindable var filter = ", "\n"),
+    arguments=span(settings, "query: $filter.query", "))"),
+    state=span(page, "@Binding var query", "    @State private var guide"),
+    notes="$technicalNotes",
+    scope="Binding(get: { overridesOnly }, set: { setOverridesOnly($0) })",
     focus=span(page, "@FocusState private var typing:", "    /// A line of the list"),
     header=header,
     search=search,

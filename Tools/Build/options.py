@@ -156,21 +156,55 @@ def integrate(read,files,replace,section,pairs):
             out.append(0x0A)
         }''')
 
+    # Both layout branches rebuild the detail. Keep only the current visit's
+    # presentation choices across that change, never the editor drafts or guide.
+    replace("BCDSettings", "    @Published var selected: BCDSettingsSection", '''    @Observable final class OptionFilter {
+        var query = ""
+        var overridesOnly = false
+        var technicalNotes = false
+    }
+    private(set) var optionFilter = OptionFilter()
+    @Published var selected: BCDSettingsSection {
+        didSet { if oldValue == .all && selected != .all { optionFilter = OptionFilter() } }
+    }''')
+    replace("BCDSettings", "    private func leave(_ section: BCDSettingsSection) {",
+            '''    private func leave(_ section: BCDSettingsSection) {
+        if !retainsDetail && mode == .stacked && selected == .all { optionFilter = OptionFilter() }''')
+    replace("BCDSettings", "        allQuery = query", '''        optionFilter = OptionFilter()
+        allQuery = query''')
+    replace("BCDSettings", "Self.allSettings(model.backends.allSettings)", "allSettings(model.backends.allSettings)")
+    replace("BCDSettings", "    private static func allSettings(_ backend: some BCDAllSettingsBackend) -> AnyView { AnyView(BCDAllSettings(backend: backend)) }",
+            '''    private func allSettings(_ backend: some BCDAllSettingsBackend) -> AnyView {
+        @Bindable var filter = model.optionFilter
+        return AnyView(BCDAllSettings(backend: backend, query: $filter.query,
+                                      overridesOnly: $filter.overridesOnly, technicalNotes: $filter.technicalNotes))
+    }''')
     unit="BCDSettingsAll"
     def edit(a,b):replace(unit,a,b)
-    edit('    @State private var query = ""','''    @State private var query = ""
-    @State private var overridesOnly = false
-    @State private var guide = DeckOptionGuide()
-    @State private var technicalNotes = false''')
+    edit('    @State private var query = ""','''    @Binding var query: String
+    @Binding var overridesOnly: Bool
+    @Binding var technicalNotes: Bool
+    @State private var acceptsInput = false
+    @State private var guide = DeckOptionGuide()''')
     edit('        let shown = backend.entries.filter { matches($0) }','''        let term = DeckOptionGuide.searchKey(query.trimmingCharacters(in:.whitespacesAndNewlines))
         let shown = guide.entries(backend.entries, matching: term,
                                   overrides: overridesOnly ? backend.values : nil)''')
-    edit('            if !model.allQuery.isEmpty { query = model.allQuery }','''            if !model.allQuery.isEmpty { query = model.allQuery }
+    edit('            if !model.allQuery.isEmpty { query = model.allQuery }','''            acceptsInput = true
+            if !model.allQuery.isEmpty { query = model.allQuery }
             #if IDECK_PREVIEW
             if let sample = UserDefaults.standard.string(forKey:"DeckOptionQuery") { query = sample }
             #endif''')
     # A user edit can leave the page before SwiftUI delivers onChange.
-    edit('    private func searchField(count: Int)', '''    private func editQuery(_ text: String) {
+    edit('    private func searchField(count: Int)', '''    private func toggleNotes() {
+        if acceptsInput { technicalNotes.toggle() }
+    }
+
+    private func setOverridesOnly(_ value: Bool) {
+        if acceptsInput { overridesOnly = value }
+    }
+
+    private func editQuery(_ text: String) {
+        guard acceptsInput else { return }
         let previous = query
         guard text != previous else { return }
         query = text
@@ -191,7 +225,7 @@ def integrate(read,files,replace,section,pairs):
     edit('BCDEyebrow(text: title)','BCDEyebrow(text: guide.category(title))')
     # English technical notes range up to several thousand characters.
     # Offer full descriptions in the same control as the Chinese guide.
-    edit('        .onChange(of: model.allQuery)', '        .environment(\\.deckFullOptionNotes, DeckLanguage.isChinese || technicalNotes)\n        .onChange(of: model.allQuery)')
+    edit('        .onChange(of: model.allQuery)', '        .environment(\\.deckFullOptionNotes, DeckLanguage.isChinese || technicalNotes)\n        .onDisappear { acceptsInput = false }\n        .onChange(of: model.allQuery)')
     edit('struct BCDConfigRow: View {', 'struct BCDConfigRow: View {\n    @Environment(\\.deckFullOptionNotes) private var fullNotes')
     edit('BCDConfigRow(entry: entry,','BCDConfigRow(entry: guide.display(entry,technical:technicalNotes),')
     edit('if !entry.defaultValue.isEmpty { Text(',
@@ -282,7 +316,7 @@ def integrate(read,files,replace,section,pairs):
             HStack(spacing:10) {
                 searchField(count: shown.count + (filtering ? unlisted.count : 0))
                 if filtering {
-                    Button { technicalNotes.toggle() } label: {
+                    Button { toggleNotes() } label: {
                         Image(systemName:"character.bubble")
                             .font(.system(size:20,weight:.medium))
                             .frame(width:46,height:46)
@@ -292,20 +326,20 @@ def integrate(read,files,replace,section,pairs):
                     .buttonStyle(.plain)
                     .accessibilityLabel("选项说明")
                     .accessibilityValue(technicalNotes ? deckText("技术原文", "Full") : deckText("简体中文", "Compact"))
-                    .bcdSettingsControl(BCDSettingsID.control(.all, "guide"),cornerRadius:23) { technicalNotes.toggle() }
+                    .bcdSettingsControl(BCDSettingsID.control(.all, "guide"),cornerRadius:23) { toggleNotes() }
                 }
             }
             if !filtering {
                 BCDSettingsGroup {
                     BCDSettingsActionRow(id: BCDSettingsID.control(.all, "guide"),
                         title: "选项说明", detail: technicalNotes ? deckText("技术原文", "Full") : deckText("简体中文", "Compact"),
-                        symbol: "character.bubble") { technicalNotes.toggle() }
+                        symbol: "character.bubble") { toggleNotes() }
                 }
             }
             BCDSettingsGroup {
                 BCDSettingsToggleRow(id: BCDSettingsID.control(.all, "overrides"),
                                      title: DeckOptionGuide.overridesTitle,
-                                     isOn: overridesOnly) { overridesOnly = $0 }
+                                     isOn: overridesOnly) { setOverridesOnly($0) }
                     .accessibilityValue(Text(verbatim: DeckOptionGuide.overridesState(overridesOnly)))
             }
             if !filtering {''')
