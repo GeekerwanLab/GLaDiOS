@@ -94,26 +94,123 @@ private struct Question {
         finishing.doneBytes = finishing.totalBytes
         both.paused = true
         for jobs in [[], [paused], [failed], [queued, finishing]] {
-            precondition(jobs.queueSummary == nil)
+            precondition(DeckTransferList(jobs).summary == nil)
         }
-        precondition([paused, queued].queueSummary == (english ? "1 paused" : "1 项已暂停"))
-        precondition([queued, failed].queueSummary == (english ? "1 failed" : "1 项失败"))
-        precondition([both, failed].queueSummary == (english ? "2 failed" : "2 项失败"))
+        precondition(DeckTransferList([paused, queued]).summary == (english ? "1 paused" : "1 项已暂停"))
+        precondition(DeckTransferList([queued, failed]).summary == (english ? "1 failed" : "1 项失败"))
+        precondition(DeckTransferList([both, failed]).summary == (english ? "2 failed" : "2 项失败"))
 
         // Keep the IDs unchanged as jobs pause, fail and resume.
         var jobs = [queued, paused, failed, finishing, both]
-        precondition(jobs.queueSummary == (english ? "2 failed · 1 paused" : "2 项失败 · 1 项已暂停"))
+        precondition(DeckTransferList(jobs).summary == (english ? "2 failed · 1 paused" : "2 项失败 · 1 项已暂停"))
         jobs[4].failed = nil
-        precondition(jobs.queueSummary == (english ? "1 failed · 2 paused" : "1 项失败 · 2 项已暂停"))
+        precondition(DeckTransferList(jobs).summary == (english ? "1 failed · 2 paused" : "1 项失败 · 2 项已暂停"))
         jobs[2].failed = nil
-        precondition(jobs.queueSummary == (english ? "2 paused" : "2 项已暂停"))
+        precondition(DeckTransferList(jobs).summary == (english ? "2 paused" : "2 项已暂停"))
         jobs[1].paused = false
         jobs[4].paused = false
-        precondition(jobs.queueSummary == nil)
+        precondition(DeckTransferList(jobs).summary == nil)
         print("PASS download queue summaries", english ? "en" : "zh-Hans")
     }
 
+    private static func checkJumps() {
+        let pause = sample(.steam), error = sample(.gog, failed: "offline")
+        var active = sample(.ea), both = sample(.epic, failed: "")
+        active.paused = false
+        both.paused = true
+        var queued = sample(.ea, "2")
+        queued.paused = false
+        for jobs in [[], [pause], [error], [active, queued]] {
+            precondition(!DeckTransferList(jobs).canJump)
+        }
+        let list = DeckTransferList([pause, error, active, both])
+        precondition(list.next(after: nil) == "downloads.gog.1")
+        precondition(list.next(after: "downloads.gog.1") == "downloads.epic.1")
+        precondition(list.next(after: "downloads.epic.1") == "downloads.steam.1")
+        precondition(list.next(after: "downloads.steam.1") == "downloads.gog.1")
+        precondition(DeckTransferList([active, pause]).next(after: nil) == "downloads.steam.1")
+        // Look up the last jump by store-qualified ID in the current snapshot.
+        precondition(DeckTransferList([both, error, pause]).next(after: "downloads.gog.1") == "downloads.steam.1")
+        precondition(DeckTransferList([both, pause]).next(after: "downloads.gog.1") == "downloads.epic.1")
+        var recovered = error
+        recovered.failed = nil
+        precondition(DeckTransferList([active, recovered]).next(after: "downloads.gog.1") == nil)
+        // Duplicate IDs cannot be disambiguated by resumeDownload(id) or cancelDownload(id).
+        var other = error
+        other.store = .amazon
+        for copy in [error, other] {
+            let duplicates = DeckTransferList([error, copy, pause])
+            precondition(Set(duplicates.rows.map(\.id)).count == 3)
+            precondition(duplicates.controls == ["downloads.steam.1"])
+            precondition(duplicates.next(after: nil) == "downloads.steam.1")
+            precondition(!DeckTransferList([error, copy]).canJump)
+        }
+        precondition(DeckTransferList([]).focusOrder == ["downloads.library"])
+        precondition(DeckTransferList([error, error]).focusOrder == ["downloads.storage"])
+        precondition(list.focusOrder.last == "downloads.attention")
+        precondition(DeckTransferList([active, recovered]).focusOrder == ["downloads.ea.1", "downloads.gog.1"])
+        print("PASS failure-first navigation, wrapping, reorder, disappearance, duplicate IDs")
+    }
+
+    private static func checkControlIDs() {
+        let plain = sample(.epic, "Sample"), failed = sample(.epic, "Sample.cancel", failed: "offline")
+        for jobs in [[plain, failed], [failed, plain]] {
+            let list = DeckTransferList(jobs)
+            let target = list.next(after: nil)!
+            precondition(target != "downloads.epic.Sample.cancel")
+            precondition(list.rows.first { $0.id == target }?.job.id == failed.id)
+            precondition(DeckTransferFocus.primary(target + ".cancel") == target)
+        }
+        let names = ["Sample", "Sample.cancel", "Sample.cancel.cancel", "Sample.attention", "attention"]
+        let jobs = names.map { sample(.epic, $0) }
+        precondition(jobs.allSatisfy { BCDEpicRules.claimedApp($0.id, enabled: true) != nil })
+        let keys = DeckTransferList(jobs).controls
+        precondition(keys[0] == "downloads.epic.Sample" && keys[3] == "downloads.epic.Sample.attention")
+        let all = keys + keys.map { $0 + ".cancel" } + ["downloads.attention", "downloads.storage", "downloads.library"]
+        precondition(Set(all).count == all.count)
+        precondition(DeckTransferFocus.row("row.epic.Sample.cancel.main") != keys[1])
+        print("PASS Epic job IDs, row actions and page controls stay distinct")
+    }
+
+    // The controller registers an action on appearance. Invoke that original
+    // action after a refresh without recreating the row or changing its ID.
+    private static func checkFirstPress() {
+        let store = Store(), actions = Actions(), menu = Menu()
+        store.actions = actions
+        store.windowsRunning = false
+        var active = sample(.steam)
+        active.paused = false
+        let paused = sample(.steam), failed = sample(.steam, failed: "offline")
+        func press(_ original: BCDDownload, _ rows: [BCDDownload], _ state: Download.State?,
+                   _ expected: [String]) {
+            store.downloads = [original]
+            let activate = Row(job: original, store: store, menu: menu).toggle
+            store.downloads = rows
+            publish(.steam, state)
+            actions.events = []
+            activate()
+            precondition(menu.accept == nil && actions.events == expected)
+        }
+        let resume = ["resume-steam.1"], pause = ["pause-steam.1"]
+        press(active, [active], .active, pause)
+        press(active, [failed], .failed("offline"), resume)
+        press(paused, [failed], .failed("offline"), resume)
+        press(failed, [paused], .paused, resume)
+        press(failed, [active], .active, pause)
+        press(active, [sample(.gog), paused], .paused, resume)
+        press(active, [], nil, [])
+        press(active, [failed, failed], .failed("offline"), [])
+        press(active, [failed], .active, [])
+        var other = paused
+        other.store = .ea
+        press(active, [other], .paused, [])
+        print("PASS registered primary action uses current state at first press")
+    }
+
     static func main() {
+        checkJumps()
+        checkControlIDs()
+        checkFirstPress()
         let english = CommandLine.arguments[1] == "en"
         checkSummary(english: english)
         if CommandLine.arguments[2] == "switch" {
@@ -127,14 +224,15 @@ private struct Question {
         let paused = sample(.steam), failed = sample(.steam, failed: "first")
         let resumed = ["resume-steam.1", "stop"]
         var failures = 0, cases = 0
-        func check(_ name: String, _ job: BCDDownload, _ expected: [String] = [], change: (Store) -> Void) {
+        func check(_ name: String, _ job: BCDDownload, _ expected: [String] = [],
+                   registered: BCDDownload? = nil, change: (Store) -> Void) {
             cases += 1
             publish(job.store, job.failed.map(Download.State.failed) ?? .paused)
             let store = Store(), menu = Menu(), actions = Actions()
             store.downloads = [job]
             store.actions = actions
             store.stopWindows = { actions.events.append("stop") }
-            Row(job: job, store: store, menu: menu).toggle()
+            Row(job: registered ?? job, store: store, menu: menu).toggle()
             precondition(menu.accept != nil && actions.events.isEmpty, name)
             change(store)
             menu.accept?()
@@ -146,6 +244,13 @@ private struct Question {
         }
         check("reordered", paused, resumed) { $0.downloads.insert(sample(.steam, "2"), at: 0) }
         check("retry", failed, resumed) { _ in }
+        check("failed after registration", failed, resumed, registered: paused) { _ in }
+        check("back to registration state after prompt", failed, registered: paused) { store in
+            store.downloads = [paused]
+            publish(.steam, .paused)
+        }
+        check("duplicate after confirmation", paused) { $0.downloads.append(paused) }
+        check("changed source", paused) { $0.downloads[0].store = .gog }
         check("removed", paused) { $0.downloads = [] }
         check("replaced", paused) { $0.downloads = [sample(.steam, "2")] }
         check("active", paused) { $0.downloads[0].paused = false }
@@ -207,6 +312,7 @@ private struct Question {
             publish(.steam, .active)
         }
         stop("replaced row", active) { $0.downloads = [sample(.steam, "2")] }
+        stop("duplicate after confirmation", active) { $0.downloads.append(active) }
         stop("changed store", active) { $0.downloads[0].store = .ea }
         stop("progress and reordering", active, cancel: true) { store in
             store.downloads[0].doneBytes += 20

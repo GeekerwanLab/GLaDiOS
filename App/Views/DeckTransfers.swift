@@ -10,18 +10,71 @@ private extension BCDDownload {
 private extension Array where Element == BCDDownload {
     var rate: Double { reduce(0) { $0 + $1.activeRate } }
 
-    // Use the same snapshot and state precedence as the row buttons. Progress
-    // may include local verification, and zero speed does not imply a pause.
-    var queueSummary: String? {
-        guard count > 1 else { return nil }
+    // Commands go to the backend by ID alone. Never guess which duplicate
+    // to act on, including when an older confirmation comes back.
+    func current(_ job: BCDDownload) -> BCDDownload? {
+        let matches = lazy.filter { $0.id == job.id }
+        guard let live = matches.first, live.store == job.store, matches.dropFirst().isEmpty else { return nil }
+        return live
+    }
+}
+
+struct DeckTransferList {
+    struct Row: Identifiable {
+        let job: BCDDownload
+        let id: String
+        let ambiguous: Bool
+    }
+
+    let rows: [Row]
+    let controls: [String]
+    let targets: [String]
+    private let failed, paused: Int
+    var canJump: Bool { !targets.isEmpty }
+
+    // An empty list shows Library. A nonempty list of ambiguous jobs only
+    // has Storage, even though both lists have zero actionable rows.
+    var focusOrder: [String] {
+        if rows.isEmpty { return [DeckTransferFocus.library] }
+        if controls.isEmpty { return [DeckTransferFocus.storage] }
+        return canJump ? controls + [DeckTransferFocus.shortcut] : controls
+    }
+
+    init(_ jobs: [BCDDownload]) {
+        var seen = Set<String>(), duplicates = Set<String>()
+        for job in jobs {
+            if !seen.insert(job.id).inserted { duplicates.insert(job.id) }
+        }
+        var errors = [String](), holds = [String]()
         var failed = 0, paused = 0
-        for job in self {
+        rows = jobs.enumerated().map { index, job in
+            let ambiguous = duplicates.contains(job.id)
+            let key = ambiguous ? "downloads.duplicate.\(index)" : DeckTransferFocus.row(job.id)
             switch BCDDownloadButton(paused: job.paused, failed: job.failed != nil) {
-            case .tryAgain: failed += 1
-            case .resume: paused += 1
+            case .tryAgain:
+                failed += 1
+                if !ambiguous { errors.append(key) }
+            case .resume:
+                paused += 1
+                if !ambiguous { holds.append(key) }
             case .pause: break
             }
+            return Row(job: job, id: key, ambiguous: ambiguous)
         }
+        controls = rows.compactMap { $0.ambiguous ? nil : $0.id }
+        targets = jobs.count > 1 ? errors + holds : []
+        self.failed = failed
+        self.paused = paused
+    }
+
+    // Keep the cursor by store-qualified identity, never by list offset.
+    func next(after previous: String?) -> String? {
+        guard let previous, let i = targets.firstIndex(of: previous) else { return targets.first }
+        return targets[(i + 1) % targets.count]
+    }
+
+    var summary: String? {
+        guard rows.count > 1 else { return nil }
         switch (failed, paused) {
         case (0, 0): return nil
         case (0, _): return deckText("\(paused) 项已暂停", "\(paused) paused")
@@ -61,29 +114,40 @@ struct DeckTransfers: View {
     @Environment(\.timeZone) private var timeZone
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var meter = DeckBandwidth()
+    @State private var lastJump: String?
+    @State private var reveal: String?
+    @AccessibilityFocusState private var reading: String?
 
     var body: some View {
+        let list = DeckTransferList(store.downloads)
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment:.leading,spacing:m.compact ? 13 : 22) {
                     HStack(spacing:10) {
-                        heading
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(.isHeader)
+                        heading(list)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         DeckIcon(symbol:"internaldrive",label:deckText("存储空间", "Storage"),size:44,outlined:true) { nav.open(.storage) }
-                            .bcdFocusable("downloads.storage") { nav.open(.storage) }.id("downloads.storage")
+                            .bcdFocusable(DeckTransferFocus.storage) { nav.open(.storage) }.id(DeckTransferFocus.storage)
                     }
                     if !store.downloads.isEmpty {
                         graph
-                        ForEach(store.downloads) { job in
-                            DeckTransferRow(job:job).id("downloads."+job.id)
+                        ForEach(list.rows) { row in
+                            DeckTransferRow(job: row.job, key: row.id, ambiguous: row.ambiguous)
+                                .overlay {
+                                    if !focus.controllerActive, row.id == lastJump {
+                                        RoundedRectangle(cornerRadius: 14).strokeBorder(DeckInk.active, lineWidth: 2)
+                                            .allowsHitTesting(false)
+                                    }
+                                }
+                                .accessibilityElement(children: .contain)
+                                .accessibilityFocused($reading, equals: row.id)
+                                .id(row.id)
                         }
                     } else {
                         VStack(spacing:17) {
                             DeckBlank(title:deckText("下载队列为空", "No downloads queued"),note:deckText("从游戏库选择一款游戏就可以开始安装。", "Choose a game in your library to start installing."),symbol:"arrow.down.circle")
                             DeckAction(name:deckText("打开游戏库", "Open Library"),symbol:"books.vertical",tone:.subdued) { nav.library(hub) }
-                                .bcdFocusable("downloads.library") { nav.library(hub) }.id("downloads.library")
+                                .bcdFocusable(DeckTransferFocus.library) { nav.library(hub) }.id(DeckTransferFocus.library)
                         }.padding(.vertical,m.compact ? 6 : 23)
                     }
                     if !store.finishedToday.isEmpty {
@@ -103,37 +167,76 @@ struct DeckTransfers: View {
                 }
                 .padding(.horizontal,m.margin).padding(.top,m.compact ? 12 : 23).padding(.bottom,28)
             }
+            .onChange(of: reveal) { _, target in
+                guard let target else { return }
+                reveal = nil
+                guard list.targets.contains(target) else { return }
+                reading = target
+                withAnimation(reduce ? nil : DeckInk.quick) { reader.scrollTo(target, anchor: .center) }
+            }
             .onChange(of:focus.focused) { _,id in
                 guard focus.controllerActive,let id,id.hasPrefix("downloads.") else { return }
-                withAnimation(reduce ? nil : DeckInk.quick) { reader.scrollTo(id.hasSuffix(".cancel") ? String(id.dropLast(7)) : id,anchor:.center) }
+                withAnimation(reduce ? nil : DeckInk.quick) { reader.scrollTo(DeckTransferFocus.primary(id),anchor:.center) }
             }
         }
-        .onChange(of:store.downloads.map(\.id)) { _,jobs in
-            guard focus.ownsRoot("downloads."),let id=focus.focused,id.hasPrefix("downloads."),
-                  id != "downloads.storage",!jobs.contains(where:{id=="downloads."+$0 || id=="downloads."+$0+".cancel"}) else {return}
-            focus.focused=jobs.first.map { "downloads."+$0 } ?? "downloads.library"
+        .onChange(of: list.focusOrder) { _, order in
+            guard focus.ownsRoot("downloads."), let id = focus.focused, id.hasPrefix("downloads."),
+                  id != DeckTransferFocus.storage, !order.contains(DeckTransferFocus.primary(id)) else { return }
+            focus.focused = order.first
         }
         .onChange(of:store.downloads,initial:true) { _,jobs in
             meter.push(jobs.rate,at:Int(ProcessInfo.processInfo.systemUptime))
         }
+        .onChange(of: list.targets) { _, targets in
+            if let lastJump, !targets.contains(lastJump) { self.lastJump = nil }
+        }
     }
 
-    @ViewBuilder private var heading: some View {
+    @ViewBuilder private func heading(_ list: DeckTransferList) -> some View {
         let title = HStack(spacing: 10) {
-            Text(verbatim: deckText("下载", "Downloads")).font(.title.bold())
+            Text(verbatim: deckText("下载", "Downloads")).font(.title.bold()).lineLimit(1).minimumScaleFactor(0.72)
             if !store.downloads.isEmpty {
                 Text("\(store.downloads.count)").font(.headline.monospacedDigit()).foregroundStyle(DeckInk.muted)
             }
         }
-        if let summary = store.downloads.queueSummary {
-            let detail = Text(verbatim: summary).font(.subheadline.monospacedDigit()).foregroundStyle(DeckInk.muted)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 14) { title; detail }
-                VStack(alignment: .leading, spacing: 2) { title; detail }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        if let summary = list.summary {
+            let layout = m.upright || m.accessibility ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                                                    : AnyLayout(HStackLayout(spacing: 14))
+            layout {
+                title
+                if list.canJump {
+                    Button { jump() } label: {
+                        HStack(spacing: 6) {
+                            Text(verbatim: summary).fixedSize(horizontal: false, vertical: true)
+                            Image(systemName: "arrow.down").accessibilityHidden(true)
+                        }
+                        .font(.subheadline.weight(.medium).monospacedDigit()).foregroundStyle(DeckInk.active)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(DeckInk.active.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(DeckPress())
+                    .accessibilityHint(Text(verbatim: deckText("前往下一项失败或暂停的下载。", "Go to the next failed or paused download.")))
+                    .bcdFocusable(DeckTransferFocus.shortcut) { jump() }
+                    .id(DeckTransferFocus.shortcut)
+                } else {
+                    Text(verbatim: summary).font(.subheadline.monospacedDigit()).foregroundStyle(DeckInk.muted)
+                }
             }
         } else {
             title
         }
+    }
+
+    private func jump() {
+        // The controller can retain the action from an earlier render.
+        guard nav.tab == .downloads, !nav.coversShell, focus.ownsRoot("downloads."),
+              let target = DeckTransferList(store.downloads).next(after: lastJump) else { return }
+        lastJump = target
+        if focus.controllerActive { focus.focused = target }
+        else { reveal = target }
     }
 
     private var graph: some View {
@@ -212,7 +315,8 @@ private struct DeckTransferRow: View {
     @Environment(DeckHub.self) private var hub
     @Environment(\.bcdMenu) private var menu
     @Environment(\.deck) private var m
-    private var key: String { "downloads."+job.id }
+    let key: String
+    let ambiguous: Bool
     private var command: BCDDownloadButton { .init(paused:job.paused,failed:job.failed != nil) }
     private var actionTitle: String { job.failed != nil ? deckText("重试", "Try Again") : job.paused ? deckText("继续", "Resume") : deckText("暂停", "Pause") }
     private var eta: String? {
@@ -258,39 +362,39 @@ private struct DeckTransferRow: View {
                     .bcdFocusable(key,action:toggle)
                     .disabled(store.windowsRunning && (store.windowsClosing || store.windowsStarting))
                 DeckIcon(symbol:"xmark",label:deckText("停止下载", "Stop Download"),size:44,outlined:true,action:ask)
-                    .bcdFocusable(key+".cancel",action:ask)
-            }
+                    .bcdFocusable(key + DeckTransferFocus.cancel,action:ask)
+            }.disabled(ambiguous)
         }.padding(17).background(.white.opacity(0.055),in:RoundedRectangle(cornerRadius:14))
     }
     private func ask() {
         guard let menu,
-              let job = store.downloads.first(where: { $0.id == self.job.id && $0.store == self.job.store }),
+              let job = store.downloads.current(self.job),
               let request = DeckTransferQueue.StopRequest(job) else { return }
         menu.confirm(.init(title:deckText("停止下载「\(job.title)」？", "Stop downloading “\(job.title)”?"),
                             message:deckText("新装会清除已下载内容，更新会保留原版本。", "Stopping a new installation removes downloaded files. For updates, the previous version is kept."),
                             confirm:deckText("停止下载", "Stop Download"),destructive:true,defaultCancel:true)) { [weak store] in
             guard let store, request.isCurrent,
-                  store.downloads.contains(where: { $0.id == job.id && $0.store == job.store }) else { return }
+                  store.downloads.current(job) != nil else { return }
             store.actions?.cancelDownload(job.id)
         }
     }
-    private var jobIsCurrent: Bool {
-        guard let live = store.downloads.first(where: { $0.id == job.id }), live.store == job.store,
-              live.paused == job.paused, live.failed == job.failed else { return false }
-        return !command.resumes || DeckTransferQueue.canResume(job)
-    }
-    private var windowsTransitioning: Bool { store.windowsStarting || store.windowsClosing }
     private func toggle() {
-        guard jobIsCurrent else { return }
-        if !command.resumes { store.actions?.pauseDownload(job.id);return }
-        guard store.windowsRunning else { store.actions?.resumeDownload(job.id);return }
-        guard !windowsTransitioning else { return }
+        // A registered controller action outlives progress and state changes.
+        // Resolve the row at the press, then keep that snapshot for confirmation.
+        guard let job = store.downloads.current(self.job) else { return }
+        let button = BCDDownloadButton(paused: job.paused, failed: job.failed != nil)
+        guard button.resumes else { store.actions?.pauseDownload(job.id); return }
+        guard DeckTransferQueue.canResume(job) else { return }
+        guard store.windowsRunning else { store.actions?.resumeDownload(job.id); return }
+        guard !store.windowsStarting, !store.windowsClosing else { return }
         menu?.confirm(.init(title:deckText("停止 Windows 并继续下载？", "Stop Windows and resume downloads?"),message:deckText("所有 Windows 程序都将关闭，未保存的更改会丢失。", "All Windows programs will close. Unsaved changes will be lost."),
-                             confirm:deckText("停止 Windows", "Stop Windows"),destructive:true,defaultCancel:true)) {
-            guard jobIsCurrent, !windowsTransitioning, let actions = store.actions else { return }
+                             confirm:deckText("停止 Windows", "Stop Windows"),destructive:true,defaultCancel:true)) { [weak store] in
+            guard let store, let live = store.downloads.current(job),
+                  live.paused == job.paused, live.failed == job.failed, DeckTransferQueue.canResume(job),
+                  !store.windowsStarting, !store.windowsClosing, let actions = store.actions else { return }
             let wasRunning = store.windowsRunning
             actions.resumeDownload(job.id)
-            if wasRunning && store.windowsRunning && !windowsTransitioning { store.stopWindows?() }
+            if wasRunning && store.windowsRunning && !store.windowsStarting && !store.windowsClosing { store.stopWindows?() }
         }
     }
 }

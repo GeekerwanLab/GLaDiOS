@@ -36,15 +36,17 @@ model += "}\nenum BCDEpicRules {\n"
 model += block("BCDEpic/BCDEpicRules", "    static func claimedApp(", "\n    }")
 model += "}\n"
 
+route = (root / "App/Integration/DeckShellRoute.swift").read_text()
+start = route.index("enum DeckTransferFocus {")
+model += route[start:route.index("\n}", start) + 2] + "\n"
 view = (root / "App/Views/DeckTransfers.swift").read_text()
 model += view[view.index("private extension BCDDownload {"):view.index("struct DeckDownloadShortcut:")]
 row = view[view.index("private struct DeckTransferRow:"):]
-command = next(line for line in row.splitlines() if "private var command:" in line)
 handlers = row[row.index("    private func ask()"):]
 fixture = Path(__file__).with_name("TransferResume.swift").read_text()
 with tempfile.TemporaryDirectory(prefix="deck-resume-") as tmp:
     tests, exe = Path(tmp) / "Actions.swift", Path(tmp) / "resume"
-    tests.write_text(model + fixture + "\nextension Row {\n" + command + "\n" + handlers)
+    tests.write_text(model + fixture + "\nextension Row {\n" + handlers)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-j1", tests,
                     root / "Core/DeckBandwidth.swift", root / "App/Integration/DeckTransferQueue.swift",
                     root / "Core/DeckLanguage.swift", "-o", exe], check=True)
