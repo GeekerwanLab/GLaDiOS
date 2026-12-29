@@ -153,6 +153,31 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
         subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "CoreGraphics",
                        str(ROOT / "Tests/MacLab/WindowViews.m"), "-o", "views"], cwd=source, check=True)
         execute("views")
+        # Use the real generated event statements. A worker must observe each
+        # show/hide before any subsequent main-thread query can refresh it.
+        kit = (source / "translation/AppKit/AppKit.m").read_text().splitlines()
+
+        def statement(prefix):
+            line, = [line.strip() for line in kit if line.strip().startswith(prefix)]
+            return line
+
+        retire = kit.index("    NSMutableArray *windows=(NSMutableArray *)NSApp.windows;",
+                           kit.index("+ (void)ak_retireProcess:(size_t)slot {"))
+        hidden = kit.index("        " + statement("window->_uiWindow.hidden=YES;"), retire)
+        (source / "VisibilityWindow.inc").write_text("\n".join((
+            statement("- (NSUInteger)occlusionState {"),
+            "- (void)show { " + statement("[_uiWindow makeKeyAndVisible];") + " }",
+            "- (void)order { " + statement("_uiWindow.hidden=NO;") + " }",
+            "- (void)hide { " + statement("_uiWindow.hidden = YES;") + " }",
+            "+ (void)retire:(size_t)slot {", *kit[retire:hidden + 1], "    }", "}",
+        )))
+        (source / "VisibilityMain.inc").write_text(statement("- (NSWindow *)mainWindow {") + "\n" +
+            "- (instancetype)init { if ((self = [super init])) { _windows = [NSMutableArray new]; " +
+            statement("DeckObserveVisibility(self);") + " } return self; }\n")
+        subprocess.run(common + ["-fobjc-arc", "-I.", "-Itranslation/AppKit", "-framework", "Foundation",
+                       str(ROOT / "Tests/MacLab/WindowVisibility.m"), "-o", "window-visibility"],
+                       cwd=source, check=True)
+        execute("window-visibility")
         subprocess.run(common + ["-fobjc-arc", "-I.", "-Itranslation/AppKit", "-framework", "Foundation",
                        "-framework", "CoreGraphics", str(ROOT / "Tests/MacLab/DesktopImports.m"),
                        "-o", "desktop-imports"], cwd=source, check=True)
