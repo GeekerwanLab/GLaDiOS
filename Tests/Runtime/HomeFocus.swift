@@ -105,6 +105,47 @@ struct DeckWelcome: View {
 typealias BCDGame = Game
 
 @main @MainActor enum Probe {
+    private static func downloadRoute() {
+        typealias Key = DeckTransferFocus
+        let nav = DeckNavigation(), store = BCDStore(), focus = BCDFocus()
+        nav.tab = .downloads
+        focus.scope(to: "downloads.")
+        func attach(_ key: String) {
+            let owner = UUID()
+            focus.setAction(key, {}, owner: owner)
+            focus.register(key, frame: CGRect(x: 1, y: 1, width: 24, height: 24), owner: owner)
+        }
+        let ids = ["steam.1", "steam.2", "epic.sample.cancel", "steam.3", "steam.3", "gog.4"]
+        store.downloads = ids.map { .init(id: $0) }
+        // Only two rows are registered. Skip hidden and ambiguous jobs, in both directions.
+        let first = Key.row(ids[2]), last = Key.row(ids[5])
+        for key in [Key.storage, first, first + Key.cancel, last, last + Key.cancel] { attach(key) }
+        func step(_ direction: BCDMove, _ expected: String, changes: Int = 1) {
+            var count = 0
+            let observer = focus.$focused.dropFirst().sink { _ in count += 1 }
+            let handled = DeckShellRoute.move(direction, from: focus.focused, focus: focus, nav: nav, store: store)
+            observer.cancel()
+            precondition(handled && focus.focused == expected && count == changes, "Download route to " + expected)
+        }
+        focus.preview(focused: Key.storage)
+        step(.down, first)
+        step(.left, first, changes: 0)
+        step(.right, first + Key.cancel)
+        step(.right, first + Key.cancel, changes: 0)
+        step(.down, last)
+        step(.down, last, changes: 0)
+        step(.up, first)
+        step(.up, Key.storage)
+        store.downloads.reverse()
+        step(.down, last)
+        step(.down, first)
+        attach(Key.clear)
+        step(.left, Key.clear)
+        step(.down, last)
+        store.downloads.removeFirst()
+        precondition(!DeckShellRoute.move(.right, from: last, focus: focus, nav: nav, store: store))
+    }
+
     static func main() {
         _=NSApplication.shared.setActivationPolicy(.prohibited)
         let nav=DeckNavigation(),store=BCDStore(),f=BCDFocus(),events=Events()
@@ -140,6 +181,7 @@ typealias BCDGame = Game
 
         // An optional list of groups lets individual fixes be verified separately.
         let only = Set(CommandLine.arguments.dropFirst())
+        if only.isEmpty || only.contains("download-route") { downloadRoute() }
         var failures = 0
         func expect(_ group: String, _ result: Bool, _ reason: String) {
             guard (only.isEmpty || only.contains(group)) && !result else { return }
