@@ -17,6 +17,10 @@ public func testGameOverrides(_ load: @convention(c) () -> Void) {
     let keys = DeckFEXOptions.configurationKeys
     let profile = Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String
     let separate = ["research-wow64-absolute", "research-scalar-mask", "research-integer"].contains(profile ?? "")
+    let counts = ["research-scalar": 6, "research-scalar-rip": 7, "research-vector": 8,
+                  "research-wow64-absolute": 7, "research-scalar-mask": 7, "research-integer": 10]
+    precondition(DeckFEXOptions.tuningKeys.count == counts[profile ?? "", default: 0])
+    precondition(keys.isSubset(of: DeckFEXOptions.tuningKeys))
     if separate {
         precondition(DeckFEXOptions.defaultKeys == ["env.GLADIOS_FEX_SCALAR"])
         var expected: Set<String> = ["env.GLADIOS_FEX_SCALAR", "env.GLADIOS_FEX_SIMD"]

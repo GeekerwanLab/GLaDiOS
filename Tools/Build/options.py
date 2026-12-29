@@ -106,11 +106,11 @@ def integrate(read,files,replace,section,pairs):
             return MadeiraConfig.FEXOverrides(Data(line.utf8), keys: DeckFEXOptions.configurationKeys).launch
         }''')
     replace('MadeiraConfig', 'static func all() -> [String: String] {',
-            'static func all(fexKeys: Set<String> = []) -> [String: String] {')
+            'static func all(fexKeys: Set<String> = [], includeFEXAliases: Bool = false) -> [String: String] {')
     replace('MadeiraConfig', '        return parse(String(decoding: data, as: UTF8.self))',
             '''        var values = parse(String(decoding: data, as: UTF8.self))
         for key in fexKeys { values.removeValue(forKey: key) }
-        for line in FEXOverrides(data, keys: fexKeys).settings where fexKeys.contains(line.key) {
+        for line in FEXOverrides(data, keys: fexKeys).settings where includeFEXAliases || fexKeys.contains(line.key) {
             values[line.key] = line.value
         }
         return values''')

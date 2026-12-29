@@ -103,6 +103,15 @@ enum DeckFEXOptions {
         return keys
     }()
 
+    // An explicit setting can change the workload of an ordinary tuning
+    // run even when the app never requests that setting by default.
+    static let tuningKeys: Set<String> = {
+        guard !bundledDefaults.isEmpty, let profile = bundledProfile, let choice = profiles[profile] else { return [] }
+        return Set(rows.compactMap { row in
+            row.group == .common || row.group == choice.group ? "env." + row.key.name : nil
+        })
+    }()
+
     // Wine has already exported global and game settings, including empty
     // values and late repairs. Never turn an explicit value into a default.
     static func requestDefaults() {

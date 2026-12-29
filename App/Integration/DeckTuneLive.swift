@@ -46,11 +46,12 @@ enum DeckTuneLive {
 
     // Watch both sides of an asynchronous handoff, including sessions with
     // no overlay. Keep missing keys distinct from explicit empty values.
-    private static func researchFiles(_ path: String, savedFEX: MadeiraConfig.FEXOverrides? = nil) -> String? {
-        let keys = DeckFEXOptions.configurationKeys
+    private static func researchFiles(_ path: String, savedProfile: String? = nil) -> String? {
+        let keys = DeckFEXOptions.tuningKeys
         guard !keys.isEmpty else { return nil }
         let global = MadeiraConfig.url.flatMap { try? Data(contentsOf: $0) } ?? Data()
-        let game = savedFEX ?? MadeiraConfig.FEXOverrides(Data(GameProfile(windowsPath: path).text.utf8), keys: keys)
+        let text = savedProfile ?? GameProfile(windowsPath: path).text
+        let game = MadeiraConfig.FEXOverrides(Data(text.utf8), keys: keys)
         return digest([MadeiraConfig.FEXOverrides(global, keys: keys), game].map { source in
             let values = source.finalValues
             return digest(values.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] })
@@ -58,9 +59,9 @@ enum DeckTuneLive {
     }
 
     static func stage(_ plan: DeckTuneStore.Preparation?, for entry: LibraryEntry, text: String? = nil,
-                      savedFEX: MadeiraConfig.FEXOverrides? = nil) {
+                      savedProfile: String? = nil) {
         pending = plan.map { (entry, $0, $0.run.applied.isEmpty ? nil : text,
-                              researchFiles(entry.windowsPath, savedFEX: savedFEX)) }
+                              researchFiles(entry.windowsPath, savedProfile: savedProfile)) }
     }
 
     static func cancelPreparation(path: String, id: UUID?) {
@@ -267,7 +268,9 @@ enum DeckTuneLive {
         let path = entry.windowsPath
         guard eligible(entry), let file = store(path), !AutoTune.analysisPending(path) else { return nil }
         let process = ProcessInfo.processInfo
-        let global = MadeiraConfig.all(fexKeys: DeckFEXOptions.configurationKeys)
+        // An alias can suppress a default even if the PE only uses the
+        // canonical name. Keep both spellings in the performance identity.
+        let global = MadeiraConfig.all(fexKeys: DeckFEXOptions.tuningKeys, includeFEXAliases: true)
         let identity = fingerprint(entry, configuration: AutoTune.fingerprint(entry), kept: state.kept, global: global)
         // Include the recommended file even when a compatibility rule may
         // raise a listed value. Performance experiments never do so.

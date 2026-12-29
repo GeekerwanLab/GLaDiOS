@@ -121,7 +121,8 @@ def integrate(replace, section, read):
         var performance = measure ? DeckTuneLive.prepare(entry, state: s, blockedKeys: blocked) : nil
         var lines = compatibility + (performance?.run.lines ?? [])
         if lines.isEmpty { DeckTuneLive.stage(performance, for: entry) }""")
-    patch("        var own = profile.text", """        var own = MadeiraConfig.profileBody(profile.text)
+    patch("        var own = profile.text", """        let savedProfile = profile.text
+        var own = MadeiraConfig.profileBody(savedProfile)
         let keys = DeckFEXOptions.configurationKeys
         let savedFEX = keys.isEmpty ? nil : MadeiraConfig.FEXOverrides(Data(own.utf8), keys: keys)""")
     patch("        let raised = Set(lines.filter { line in", "        let raised = Set(compatibility.filter { line in")
@@ -151,7 +152,7 @@ def integrate(replace, section, read):
         do {
             try text.write(to: launch, atomically: true, encoding: .utf8)
             guard setenv("MADEIRA_CFG_GAME", launch.path, 1) == 0 else { return [:] }
-            DeckTuneLive.stage(performance, for: entry, text: text, savedFEX: savedFEX)
+            DeckTuneLive.stage(performance, for: entry, text: text, savedProfile: savedProfile)
 ''')
     patch("        guard enabled, eligible(entry), !dockWithoutEntry, isOn(entry.windowsPath), let url = markerURL else { return }",
           """        let url = enabled && eligible(entry) && !dockWithoutEntry && isOn(entry.windowsPath) ? markerURL : nil

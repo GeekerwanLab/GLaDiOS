@@ -105,6 +105,36 @@ extension SessionTrial {
     static func changedResearchInputs() throws {
         let game = GameProfile(windowsPath: path).url!
         let global = MadeiraConfig.url!
+        // A noncanonical environment spelling can suppress an automatic
+        // request between two sessions even when no menu row shows it.
+        let aliases = ["gladios_fex_simd", "GlAdIoS_Fex_Simd", "gladios_fex_scalar"]
+        let options = aliases + ["GLADIOS_FEX_SIMD", "GLADIOS_FEX_NARROW_COMPARE"]
+        for separator in ["\n", "\r\n", "\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}"] {
+            AutoTune.reset(path)
+            let empty = Data("# note\n".utf8)
+            try empty.write(to: global)
+            let base = try session(40, expects: [])
+            _ = try file.change(.toggle, expecting: base.revision)
+            let previous = try session(47, expects: [.submission])
+            precondition(previous.confirmation?.option == .submission)
+            for name in options {
+                for value in ["1", "0", ""] {
+                    let data = Data(("# note" + separator + "env." + name + " = " + value + "\n").utf8)
+                    try data.write(to: global)
+                    let prepared = DeckTuneLive.prepare(entry, state: AutoTune.state(path),
+                                                        blockedKeys: AutoTune.userKeys(entry))
+                    precondition(prepared != nil && prepared?.run.trial == nil)
+                    precondition(prepared?.run.profile.fingerprint != previous.profile?.fingerprint)
+                    precondition((try? Data(contentsOf: global)) == data)
+                }
+            }
+            try empty.write(to: global)
+            let confirmed = try session(52, expects: [.submission])
+            precondition(confirmed.kept == [.submission])
+            try FileManager.default.removeItem(at: global)
+        }
+        AutoTune.reset(path)
+        print("PASS: research aliases and optional folds invalidate stale confirmation measurements")
         let change = Data("# late\renv.GLADIOS_FEX_SIMD = 1\n".utf8)
         let baseline = try session(40, expects: [])
         _ = try file.change(.toggle, expecting: baseline.revision)
@@ -172,7 +202,8 @@ extension SessionTrial {
         }
         if DeckFEXOptions.configurationKeys.contains("env.GLADIOS_FEX_SIMD") {
             let original = try Data(contentsOf: config)
-            for line in ["env.GLADIOS_FEX_SIMD = 1", "env.GLADIOS_FEX_SCALAR = "] {
+            for line in ["env.GLADIOS_FEX_SIMD = 1", "env.GLADIOS_FEX_SCALAR = ",
+                         "env.gladios_fex_simd = 1", "env.GLADIOS_FEX_NARROW_COMPARE = 1"] {
                 _ = prepare()
                 try (original + Data(("\n# note\r" + line + "\n").utf8)).write(to: config)
                 finishWithoutTrial()
