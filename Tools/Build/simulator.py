@@ -1,5 +1,6 @@
 """Compile the same GLaDiOS views against local, offline BCD simulator adapters."""
 import argparse, json, os, plistlib, runpy, shutil, subprocess, sys, tempfile
+import app_version
 import brand_copy
 from pathlib import Path
 from options import compile_options, fex_profiles
@@ -50,6 +51,7 @@ for source_name,old,new in (
         return store.games.first { $0.id == "367520" }'''),
     # In a portrait phone preview there may be no rotation after launch.
     # Mount the session layer with the requested menu already populated.
+    ('BCDPreviewSession', 'd.build = "602"', 'd.build = DeckRelease.current.tag'),
     ('BCDPreviewSession','    @StateObject private var hud = BCDSessionHUDModel()',
      '''    @StateObject private var hud = BCDSessionHUDModel()
     @State private var stageReady = false'''),
@@ -197,11 +199,7 @@ if previewSettings in sources:
     readout='["Last: Cross (A)", "Left stick   x +0.00  y +0.00", "Right stick  x +0.31  y -0.12", "Triggers     L 0.00  R 0.84"]'
     assert data.count(readout)==1
     data=data.replace(readout,'BCDPadReading(rightX: 0.31, rightY: -0.12, rightTrigger: 0.84, last: BCDPadControl.a.title(.playStation)).deckTestLines')
-    # Align the offline preview with the current host. Exercise the up-to-date
-    # result using its own version on both sides of the mock update check.
-    for old,new in [('0.1.570','0.1.1023'),('"570"','"1023"'),('0.1.580','0.1.1023')]:
-        assert data.count(old)==2,old
-        data=data.replace(old,new)
+    data = app_version.preview(data)
     # These are sample records only. Never rewrite users’ feedback or legal notices.
     for en,zh in {
         'Xbox controller':'完整手柄',
@@ -212,7 +210,6 @@ if previewSettings in sources:
         'Copy made: 312 files, 14.2 MB, in Files › BCD › Prefix Copies › 2026-10-25 14.32.07.':'副本已保存，312 个文件，14.2 MB，位于「文件 › GLaDiOS › Prefix Copies › 2026-10-25 14.32.07」。',
         'A button to hide the touch controls for a while':'希望增加临时隐藏触控按键的按钮',
         'Hollow Knight shows a black screen after the logo':'空洞骑士在显示标志后出现黑屏',
-        'Built 18 Oct 2026, 18:20 (sample)':'构建于 2026 年 12 月 22 日（示例）',
         'Text("BCD").font(.body.weight(.semibold))':'Text(verbatim:"上游项目").font(.body.weight(.semibold))',
         'A fork of Madeira by Will Faust and its contributors, below.':'基于 Will Faust 和其他贡献者开发的 Madeira，详见下方。'
     }.items():
@@ -305,7 +302,7 @@ invoke('xcrun','--sdk','iphonesimulator','swiftc',*common,*[outputs[str(f)]['obj
        '-Xlinker','-headerpad','-Xlinker','0x800','-Xlinker','-rpath','-Xlinker','@executable_path/Frameworks','-o',binary)
 info={
  'CFBundleIdentifier':name, 'CFBundleName':'GLaDiOS Preview', 'CFBundleDisplayName':'GLaDiOS',
- 'CFBundleVersion':'1','CFBundleShortVersionString':'1.0','CFBundleExecutable':binary.name,
+ 'CFBundleVersion':'1',**app_version.metadata(),'CFBundleExecutable':binary.name,
  'CFBundlePackageType':'APPL','MinimumOSVersion':'18.0','UIDeviceFamily':[1,2],
  'CFBundleDevelopmentRegion':'en','CFBundleSupportedPlatforms':['iPhoneSimulator'],
  'UIApplicationSceneManifest':{'UIApplicationSupportsMultipleScenes':False},'UILaunchScreen':{}

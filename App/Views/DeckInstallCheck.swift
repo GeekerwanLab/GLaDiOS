@@ -48,7 +48,7 @@ struct DeckInstallCheck: View {
             let embedded = report["transport"] as? String == "embedded"
             let tunnel = report["packetTunnel"] as? Bool == true
             VStack(alignment: .leading, spacing: 10) {
-                row(deckText("构建版本", "Build"), report["build"] as? String ?? deckText("未知", "Unknown"))
+                row(deckText("构建号", "Build ID"), report["build"] as? String ?? deckText("未知", "Unknown"))
                 row(deckText("JIT 助手", "JIT Helper"), jit ? deckText("已安装", "Installed") : deckText("未检测到", "Not Detected"), warning: !jit)
                 row(deckText("内存助手", "Memory Helper"), memory ? deckText("已安装", "Installed") : deckText("未检测到", "Not Detected"), warning: !memory)
                 row(deckText("VPN 通道", "VPN Connection"), embedded != tunnel ? deckText("扩展配置不一致", "Extension Configuration Mismatch") : (embedded ? deckText("内置", "Built-In") : deckText("外置或手动", "External or Manual")),

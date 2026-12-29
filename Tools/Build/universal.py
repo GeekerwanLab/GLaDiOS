@@ -6,6 +6,7 @@ login, key export, network request or modification of the source build.
 """
 from pathlib import Path
 import argparse,json,os,plistlib,shutil,struct,subprocess,sys,tempfile,zipfile
+import app_version
 from compact import from_build
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -27,6 +28,9 @@ def windows_assistant(archive,checksum,out):
     data=dict(build=revision+'-local-'+info['IDeckBuild'],sha256=checksum,appOS=version,
               memoryRequested=info.get('IDeckSigningRequest')==PERSONAL_REQUEST,
               helpersOS='.'.join(map(str,minimum)).removesuffix('.0'))
+    tag=app_version.release_tag(info)
+    if tag:
+        data['version']=tag
     template=(SKILL/'Windows.html').read_text(encoding='utf-8')
     marker='const release = null;'
     require(template.count(marker)==1,'Windows assistant template changed')

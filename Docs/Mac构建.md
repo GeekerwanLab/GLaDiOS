@@ -20,6 +20,10 @@
 python3 -B Tools/Build/device.py --build dev01 --windows-kit
 ```
 
+“关于”、游戏内性能栏和 Windows 助手显示仓库 [VERSION](../VERSION) 对应的发布标签。iOS 主应用、两个助手及可选隧道扩展使用相同的数字短版本。预发布后缀保留在应用内。文件名中的 1023 是兼容层构建号，`--build` 标识本次打包。“上游版本”检查的是兼容层更新。
+
+About, the in-game performance overlay and the Windows assistant show the release tag from [VERSION](../VERSION). The app and its extensions share the numeric short version. The app also shows any prerelease suffix. The filename includes the engine build (1023) and the local `--build` ID. Upstream Updates checks the compatibility layer.
+
 产物在 `outputs/GLaDiOS-1023-dev01/`。要再构建一次可改用 `dev02` 或指定一个新的 `--out` 目录。构建号用 2 至 12 位小写字母或数字，首位为字母，`iv` 保留给资源基线。不需要 Windows ZIP 时可省略 `--windows-kit`。
 
 - `GLaDiOS-1023-dev01.ipa` 是当前源码的真机 Release 通用包，使用临时签名校验完整性，安装前要在本机按[部署指南](部署.md)签名。

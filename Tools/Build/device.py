@@ -13,6 +13,7 @@ import sys
 import tempfile
 import zipfile
 
+import app_version
 import branding
 import brand_windows
 import engine_cache
@@ -273,6 +274,7 @@ def assemble(work, host, resource, tag, output, kk_cache, windows=False, ea_font
     kit = stage / u.KIT
     provider = kit / 'Optional' / u.TUNNEL
     provider.parent.mkdir(parents=True)
+    app_version.stamp(info)
     compile_provider(work, info).rename(provider)
     u.trim_our_build(provider / tunnel.NAME, work)
     replace_host(work, host, app)
@@ -318,7 +320,8 @@ def assemble(work, host, resource, tag, output, kk_cache, windows=False, ea_font
     branding.stage_icons(app, info, work / 'private/icons')
     for plugin, title in branding.HELPERS.items():
         path = app / 'PlugIns' / (plugin + '.appex') / 'Info.plist'
-        u.save(path, {**u.read(path), 'CFBundleDisplayName': title, 'CFBundleName': title})
+        u.save(path, {**u.read(path), 'CFBundleDisplayName': title, 'CFBundleName': title,
+                      app_version.SHORT: info[app_version.SHORT]})
     info['IDeckBuild'] = tag
     game_files.documents(info)
     info['ChineseEdition'] = info['ChineseEdition'].replace('1023-local-iv ', f'1023-local-{tag} ')
@@ -336,6 +339,7 @@ def assemble(work, host, resource, tag, output, kk_cache, windows=False, ea_font
     dest = output / f'GLaDiOS-1023-{tag}.ipa'
     u.archive_stage(stage, app, provider, kit, dest, kit_zip=windows)
     with zipfile.ZipFile(dest) as ipa:
+        app_version.check_package(ipa, u.EXTENSIONS, u.KIT, u.TUNNEL)
         rdr2_fex.check_package(ipa, secondary is not None)
         if runtime:
             rdr2_runtime.check_package(ipa)

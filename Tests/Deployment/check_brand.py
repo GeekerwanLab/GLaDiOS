@@ -9,8 +9,28 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'Tools/Build'))
+import app_version
 import brand_copy
 import branding
+
+
+def check_release(app):
+    info = plistlib.loads((app / 'Info.plist').read_bytes())
+    assert app_version.release_tag(info) == 'v' + (ROOT / 'VERSION').read_text().strip()
+    for name, fragment in (
+        ('BCDSettingsAbout', 'Text(verbatim: DeckRelease.current.about)'),
+        ('BCDSettingsSections', 'Text(verbatim: DeckRelease.current.title)'),
+        ('BCDSettingsSections', 'The upstream component is up to date.'),
+        ('BCDRecommendedCatalogView', 'Text(verbatim: DeckRelease.current.title)'),
+        ('BCDHUDLive', 'd.build = DeckRelease.current.tag'),
+        ('BCDUpdates', 'GLaDiOSUpstreamVersion'),
+        ('BCDUpdateCheck', 'GLaDiOSUpstreamVersion'),
+        ('Library', 'GLaDiOSUpstreamVersion'),
+    ):
+        assert fragment in (app / (name + '.swift')).read_text(), name
+    preview = app.parent / 'BCDPreview' / 'BCDSettingsPreviewData.swift'
+    sample = app_version.preview(preview.read_text())
+    assert 'Built 18 Oct 2026' not in sample and 'var version: String { "0.1.570" }' not in sample
 
 
 def check_notifications(app):
@@ -60,6 +80,7 @@ def main(app):
     assert pairing.count('Your GLaDiOS pairing code:') == 3
     assert 'DeckLanguagePicker()' in wizard
     assert 'DeckInterfaceLocale()' in (app / 'MadeiraApp.swift').read_text()
+    check_release(app)
     check_notifications(app)
     assert 'appendingPathComponent("GLaDiOS-Loopback.conf")' in (app / 'JITNetwork.swift').read_text()
     assert 'Includes work from BCD by thebcd69 (https://github.com/thebcd69/bcd-games)' in (app / 'Library.swift').read_text()
