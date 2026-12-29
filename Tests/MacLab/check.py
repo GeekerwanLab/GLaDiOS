@@ -65,6 +65,34 @@ def main():
         execute("seal", "graph")
         print("PASS: supplemental Mach-O graph, transitive dependencies and out-of-bundle links")
 
+        # Compare explicit optional and required load commands for the
+        # same paths. The linker keeps the references even without calls.
+        optional = source / "Optional.app/Contents"
+        libraries = optional / "Frameworks"
+        executables = optional / "MacOS"
+        libraries.mkdir(parents=True)
+        executables.mkdir()
+        codec = libraries / "libCodec.dylib"
+        parent = libraries / "libParent.dylib"
+        outside = source / "libOutside.dylib"
+
+        def link(*args):
+            subprocess.run(common + list(args), cwd=source, check=True)
+
+        for output, name in ((codec, "@rpath/libCodec.dylib"), (outside, str(outside))):
+            link("-dynamiclib", "support.c", "-install_name", name, "-o", output)
+        link("-dynamiclib", "player.c", "-weak_library", codec,
+             "-install_name", "@rpath/libParent.dylib", "-o", parent)
+        for name, args in (("Weak", ["-weak_library", codec]), ("Strong", [codec]),
+                           ("Nested", [parent]), ("Mixed", [parent, codec]),
+                           ("Absolute", ["-weak_library", outside]), ("AbsoluteStrong", [outside])):
+            link("main.c", *args, "-Wl,-rpath,@executable_path/../Frameworks",
+                 "-o", executables / name)
+        link("-fobjc-arc", "-framework", "Foundation", "runtime/GuestMemory.c", "runtime/GuestImage.c",
+             "runtime/GuestLink.c", prepare.LAB / "DeckMacInspect.m", ROOT / "Tests/MacLab/OptionalImages.m",
+             "-o", "optional-images")
+        execute("optional-images")
+
         # Use the reference project's synthetic callers against our own
         # adapter. The reference tests also check the unrecognized cases.
         prepare.unpack(prepare.fetch(WORK / "archives", "macref.tar.gz"), source, ("tools/test_reservations.m",))
@@ -160,6 +188,14 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
         prepare.sources(WORK / "archives", product_src, distribution=True)
         product.configure(product_src)
         native_guest = (product_src / "runtime/NativeGuest.m").read_text()
+        # Preserve valid in-bundle links and ensure optional absence is
+        # handled before either the host path resolver or its symbol hooks.
+        opening = native_guest[native_guest.index("static void open_dependencies("):]
+        assert (opening.index("if (gl_carried(") < opening.index("DeckOptionalDylib(image, i)")
+                < opening.index("handles[i] = ABSENT_LIBRARY;") < opening.index("library_path(original,frameworks)"))
+        resolver = native_guest[native_guest.index("static bool resolve(const char *symbol"):]
+        assert (resolver.index("DeckAbsentDylib(") < resolver.index("*value = 0;")
+                < resolver.index("return weak;") < resolver.index("hook(name)"))
         assert "if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-guest.base), &cleared)) goto done;" in native_guest
         assert "if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-base+library_offset[k][i])," in native_guest
         assert "generic && !DeckZeroFill" not in native_guest

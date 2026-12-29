@@ -88,6 +88,23 @@ static void *hook(const char *name) {
         void *binding = DeckHadesImport(name);
         if (binding) return binding;
     }""")
+    # Missing optional private libraries must not be mapped to the system
+    # by their last component. Libraries present in the graph still use
+    # the normal loader and the verified-file checks above.
+    change(guest, '#include "GuestLink.h"', '#include "GuestLink.h"\n#include "DeckOptionalDylib.h"')
+    carried = "        if (gl_carried(set,image,image_path,image->dylibs[i])) continue;"
+    change(guest, carried, carried + """
+        if ([native_profile_identifier isEqualToString:@"steam-macos"] && DeckOptionalDylib(image, i)) {
+            handles[i] = ABSENT_LIBRARY;
+            continue;
+        }""")
+    binder = "    const GuestBinder *binder = context;"
+    change(guest, binder, binder + """
+    if (binder && DeckAbsentDylib(binder->image, binder->host, ABSENT_LIBRARY, ordinal) &&
+        [native_profile_identifier isEqualToString:@"steam-macos"]) {
+        *value = 0;
+        return weak;
+    }""")
     # Avoid sending an allocation made by a guest engine's weak override
     # to the host libc++ allocator. Only affect a generic launch and keep
     # the original lookup when the client has no linked system provider.
