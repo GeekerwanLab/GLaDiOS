@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="Docs/geekerwan.jpg" width="16" height="16" alt="" align="center">
-  <sub>极客湾 Geekerwan 制作 · 使用 GPT 和 Gemini</sub>
+  <sub>极客湾 制作 · 使用 GPT 和 Gemini</sub>
 </p>
 
 <p align="center">
