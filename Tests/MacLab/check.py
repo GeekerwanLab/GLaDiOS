@@ -129,6 +129,12 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                        str(ROOT / "Tests/MacLab/ShaderFiles.m"), "-Wl,-export_dynamic", "-o", "shaders"],
                        cwd=source, check=True)
         execute("shaders")
+        icon_source = (source / "translation/AppKit/DeckCocoa.m").read_text()
+        icon = icon_source.index("+ (instancetype)imageNamed:(NSString *)name {")
+        (source / "NamedIcon.inc").write_text(icon_source[icon:icon_source.index("\n}", icon) + 2] + "\n")
+        link("-fobjc-arc", "-I.", "-Itranslation/AppKit", "-framework", "AppKit", "-framework", "ImageIO",
+             "-lz", ROOT / "Tests/MacLab/IconFamilies.m", "-o", "icons")
+        execute("icons")
         subprocess.run(common + ["-fobjc-arc", "-framework", "Foundation", "-framework", "Metal",
                        str(ROOT / "Tests/MacLab/SharedBuffers.m"), "-o", "buffers"], cwd=source, check=True)
         execute("buffers")
