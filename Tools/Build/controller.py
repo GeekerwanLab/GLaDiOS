@@ -15,6 +15,12 @@ def integrate(read,files,replace,section):
     for method in ('press(_ button: BCDButton)', 'move(_ direction: BCDMove)'):
         start = '    func ' + method + ' {\n        guard enabled'
         patch(start + ' else { return }', start + ', layers.last?.closing != true else { return }')
+    # Every focusable row observes this model. A held direction at a boundary
+    # should still reach the route without invalidating the entire page.
+    patch('        controllerActive = true\n        if button == .a,',
+          '        if !controllerActive { controllerActive = true }\n        if button == .a,')
+    patch('        let wasActive = controllerActive\n        controllerActive = true',
+          '        let wasActive = controllerActive\n        if !wasActive { controllerActive = true }')
     # Views with matching ids can coexist briefly when switching portrait /
     # landscape. An outgoing view must never overwrite its successor's frame.
     patch('    static let space = "bcd.focus"','    nonisolated static let space = "bcd.focus"')
