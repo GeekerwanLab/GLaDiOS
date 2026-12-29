@@ -108,7 +108,11 @@ import XCTest
         start(scenario, portrait: true, system: system, rotate: true)
         let log = button("start.log", en ? "Live log" : "实时日志")
         let deadline = Date().addingTimeInterval(6)
-        while app.frame.width <= app.frame.height && Date() < deadline {
+        // The scene can report landscape while UIKit is still animating
+        // its controls. Wait for the log to accept taps in that orientation.
+        while Date() < deadline {
+            let frame = app.frame
+            if frame.width > frame.height && log.isHittable { break }
             Thread.sleep(forTimeInterval: 0.1)
         }
         let screen = app.frame
@@ -121,7 +125,8 @@ import XCTest
         let logFrame = log.frame
         let sideways = window.height > window.width && logFrame.height > logFrame.width
         let bounds = sideways ? window : screen
-        XCTAssertTrue(bounds.contains(log.frame) && log.isHittable, "Log button \(log.frame) outside \(bounds)")
+        XCTAssertTrue(bounds.contains(logFrame), "Log button \(logFrame) outside \(bounds)")
+        XCTAssertTrue(log.isHittable, "Log button still cannot receive a tap after rotation")
         XCTAssertTrue(stage.exists && bounds.contains(stage.frame))
         let back = failed ? button("start.library", en ? "Back to Library" : "返回游戏库") : nil
         if let back { XCTAssertTrue(bounds.contains(back.frame) && back.isHittable) }

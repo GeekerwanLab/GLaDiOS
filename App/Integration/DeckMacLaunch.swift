@@ -38,7 +38,8 @@ import UIKit
     private var canRequestQuit: Bool {
         #if !IDECK_PREVIEW || DECK_MAC_PREVIEW
         guard waitingLong, !ended, !presented, !canceled, active, !quitPending, !quitSent,
-              warning == nil, cover.isKeyWindow, cover.rootViewController?.presentedViewController == nil,
+              warning == nil, cover.isKeyWindow, let host = cover.rootViewController,
+              host.presentedViewController == nil,
               let owner = NSClassFromString("DeckWaitingGame") as? DeckWaitingApplication.Type else { return false }
         return owner.canAskToQuit()
         #else
@@ -184,31 +185,41 @@ import UIKit
     }
 
     private func submitWaitingQuit() {
-        guard !quitPending, let alert = quitAlert else { return }
+        guard !quitPending, !quitSent, let alert = quitAlert else { return }
         quitPending = true
-        // Leave the button callback first. The guest may open its own
-        // window or finish launching while the confirmation is closing.
         Task { @MainActor [weak self, weak alert] in
             for _ in 0..<30 {
                 guard alert?.presentingViewController != nil else { break }
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            guard let self else { return }
-            self.quitPending = false
+            guard let self, self.quitPending else { return }
             self.quitAlert = nil
-            guard self.canRequestQuit else { return }
-            #if !IDECK_PREVIEW || DECK_MAC_PREVIEW
-            guard let owner = NSClassFromString("DeckWaitingGame") as? DeckWaitingApplication.Type else { return }
-            // The delegate can defer termination or re-enter the run loop.
-            // Only send one request for this launch, even if it stays active.
-            self.quitSent = true
-            owner.askToQuit()
-            #endif
-            self.refresh()
+            guard alert?.presentingViewController == nil else {
+                self.quitPending = false
+                return
+            }
+            // Termination can run a nested event loop until the game answers
+            // on the main queue. Leave the current main-queue job first.
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                MainActor.assumeIsolated { self?.deliverWaitingQuit() }
+            }
         }
     }
 
+    private func deliverWaitingQuit() {
+        guard quitPending else { return }
+        quitPending = false
+        guard canRequestQuit else { return }
+        #if !IDECK_PREVIEW || DECK_MAC_PREVIEW
+        guard let owner = NSClassFromString("DeckWaitingGame") as? DeckWaitingApplication.Type else { return }
+        quitSent = true
+        owner.askToQuit()
+        #endif
+        refresh()
+    }
+
     private func dismissQuitAlert() {
+        quitPending = false
         quitAlert?.dismiss(animated: false)
         quitAlert = nil
     }
