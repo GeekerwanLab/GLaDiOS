@@ -122,7 +122,7 @@ def adapt(read,files,replace,section):
         }
     }
 
-    private typealias RepairInput = (damaged: Data, temporary: Data?)
+    private typealias SharedBytes = (data: Data, temporary: Data?)
 
     @MainActor private final class Flight {
         let key: String
@@ -143,18 +143,19 @@ def adapt(read,files,replace,section):
         }
 
         // Wait only for this URL, never for another list's own fallback.
-        // Recheck the files at the reader's size. Only an unpublished
-        // download needs to travel with the original damaged bytes.
+        // Each list decodes the bytes at its own size. During repair, only an
+        // unpublished download travels with the original damaged bytes.
+        var fetchingURL: URL?
         private(set) weak var supplier: Flight?
-        var readers: [ObjectIdentifier: CheckedContinuation<RepairInput?, Never>] = [:]
+        var readers: [ObjectIdentifier: CheckedContinuation<SharedBytes?, Never>] = [:]
 
-        func receive(from owner: Flight) async -> RepairInput? {
+        func receive(from owner: Flight) async -> SharedBytes? {
             supplier = owner
             defer { supplier = nil }
             return await withCheckedContinuation { owner.readers[ObjectIdentifier(self)] = $0 }
         }
 
-        func send(_ data: RepairInput?) {
+        func send(_ data: SharedBytes?) {
             for reader in readers.values { reader.resume(returning: data) }
             readers.removeAll()
         }
@@ -193,6 +194,8 @@ def adapt(read,files,replace,section):
     private let memory = NSCache<NSString, Box>()
     private var warningObserver: NSObjectProtocol?
     private var running: [String: Flight] = [:]
+    // Share only the in-flight read, never the decoded size or a repair request.
+    private var fetching: [URL: Flight] = [:]
     private var missing = DeckArtRetry()
     // Only arm a retry after the decoder and the on-disk header both failed.
     private var rejected: [URL: SHA256.Digest] = [:]
@@ -207,6 +210,7 @@ def adapt(read,files,replace,section):
         flight.preview = nil
         guard flight.readers.isEmpty else { return }
         running[flight.key] = nil
+        if let url = flight.fetchingURL, fetching[url] === flight { fetching[url] = nil }
         if !repairs.isEmpty { repairs = repairs.filter { $0.value !== flight } }
         let owner = flight.supplier
         flight.cancel()
@@ -248,13 +252,18 @@ def adapt(read,files,replace,section):
                     flight.previewTask?.cancel()
                     flight.show(image)
                 }
-                if flight.task == nil {
+                // The last view may have stopped its preview while another
+                // list kept the download alive. Restart only the preview.
+                let starting = flight.task == nil
+                if starting || (flight.waiters.isEmpty && flight.fetchingURL != nil) {
                     let candidates = missing.candidates(urls)
                     guard !candidates.isEmpty else { continuation.resume(returning: nil); return }
-                    running[key] = flight
-                    flight.task = Task(priority: .utility) {
-                        defer { flight.previewTask?.cancel() }
-                        await self.run(candidates, key: key)
+                    if starting {
+                        running[key] = flight
+                        flight.task = Task(priority: .utility) {
+                            defer { flight.previewTask?.cancel() }
+                            await self.run(candidates, key: key)
+                        }
                     }
                     if preview != nil, flight.preview == nil, candidates.count > 1, candidates[0].scheme == "https",
                        memory.object(forKey: key as NSString) == nil {
@@ -404,6 +413,8 @@ def adapt(read,files,replace,section):
         guard !Task.isCancelled, let flight = running[key] else { return }
         for url in candidates {
             guard !flight.waiters.isEmpty else { break }
+            // Another list may have just failed this fallback while we waited.
+            if url != candidates.first, url.scheme == "https", missing.candidates([url]).isEmpty { continue }
             // A second list can use its fallback, but must not put the
             // preferred URL back on cooldown while its owner is repairing it.
             var recheck = false
@@ -412,11 +423,27 @@ def adapt(read,files,replace,section):
             if !repairs.isEmpty, let owner = repairs[url] {
                 guard url == candidates.last else { continue }
                 let input = await flight.receive(from: owner)
-                bytes = (input?.damaged, false)
+                bytes = (input?.data, false)
                 temporary = input?.temporary
                 recheck = true
+            } else if let owner = fetching[url] {
+                let input = await flight.receive(from: owner)
+                guard !Task.isCancelled else { return }
+                // Only the producer records a failed request and its retry delay.
+                guard let input else { continue }
+                bytes = (input.data, false)
             } else {
+                if url.scheme == "https" {
+                    fetching[url] = flight
+                    flight.fetchingURL = url
+                }
                 bytes = await BCDArtFiles.fetch(for: url)
+                // Remove this transfer before decoding or trying another URL.
+                if fetching[url] === flight {
+                    fetching[url] = nil
+                    flight.fetchingURL = nil
+                    flight.send(bytes.data.map { ($0, nil) })
+                }
             }
             guard !Task.isCancelled else { return }
             guard var data = bytes.data else {
@@ -455,7 +482,7 @@ def adapt(read,files,replace,section):
                             let input = await flight.receive(from: owner)
                             guard !Task.isCancelled else { return }
                             guard let input else { break }
-                            data = input.damaged
+                            data = input.data
                             temporary = input.temporary
                             recheck = true
                         }
@@ -563,6 +590,7 @@ def adapt(read,files,replace,section):
         recent.removeAll()
         rejected.removeAll()
         repairs.removeAll()
+        fetching.removeAll()
         missing.reset()''')
     section(art, "    static func data(for url: URL) async -> Data? {","    /// A stable file name", """    static func data(for url: URL) async -> Data? {
         await fetch(for:url).data
