@@ -5,6 +5,7 @@ import Darwin
 
 extension SteamMacCheck {
     @MainActor static func testSourceRecovery() async throws {
+        await MacLaunchFailure.test()
         try await testClientEvents()
         typealias F = DeckMacTrial.Failure
         let cases: [(Error,F)] = [
