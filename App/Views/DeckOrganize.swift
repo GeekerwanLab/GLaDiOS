@@ -132,8 +132,11 @@ struct DeckFilterSheet: View {
         }
     }
     private var order: [String] {
-        let installed = hub.query.canFilterInstalled ? ["installed"] : []
-        return DeckOrder.allCases.map { "sort." + $0.rawValue } + installed + ["32bit","source.all"] +
+        let scoped: [String]
+        if hub.query.canFilterInstalled { scoped = ["installed"] }
+        else if hub.query.scope == .installed { scoped = ["history"] }
+        else { scoped = [] }
+        return DeckOrder.allCases.map { "sort." + $0.rawValue } + scoped + ["32bit","source.all"] +
             providers.map { "source." + $0.rawValue } + (hub.query.hasFilters ? ["clear"] : [])
     }
     var body: some View {
@@ -151,6 +154,14 @@ struct DeckFilterSheet: View {
                 if hub.query.canFilterInstalled {
                     Toggle(DeckLibrary.installedOnlyTitle,isOn:$hub.query.installedOnly)
                         .deckFocus(prefix+"installed") { hub.query.installedOnly.toggle() }
+                } else if hub.query.scope == .installed {
+                    Toggle(isOn:$hub.query.noPlayHistory) {
+                        Text(deckText("无游玩记录", "No Play History"))
+                            .fixedSize(horizontal:false, vertical:true)
+                    }
+                    .deckFocus(prefix+"history") { hub.query.noPlayHistory.toggle() }
+                    .accessibilityHint(deckText("仅显示游戏库中没有游玩日期和时长的游戏。",
+                                               "Show games with no recorded play date or play time in this library."))
                 }
                 Toggle(deckText("隐藏 32 位游戏", "Hide 32-bit Games"),isOn:$hub.query.hide32Bit)
                     .deckFocus(prefix+"32bit") { hub.query.hide32Bit.toggle() }

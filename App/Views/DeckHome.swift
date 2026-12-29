@@ -317,6 +317,7 @@ struct DeckPoster: View {
     let item: DeckItem
     var current = false
     var compact = false
+    var showSize = false
     let identifier: String
     let activate: () -> Void
     @Environment(\.bcdMenu) private var menu
@@ -327,6 +328,7 @@ struct DeckPoster: View {
     private var game: BCDGame { item.game }
     private var starred: Bool { hub.collections.favorites.contains(item.id) }
     var body: some View {
+        let status = game.libraryStatus(showSize:showSize)
         BCDGameButton(gameID:item.id,tap:activate) {
             VStack(alignment:.leading,spacing:8) {
                 Color.clear.aspectRatio(2/3,contentMode:.fit)
@@ -353,11 +355,11 @@ struct DeckPoster: View {
                         DeckLongTitle(text:game.title,active:focus.controllerActive && focus.focused == identifier)
                             .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                         ViewThatFits(in: .horizontal) {
-                            Text(verbatim: game.deckSource + " · " + game.deckState)
+                            Text(verbatim: game.deckSource + " · " + status)
                                 .fixedSize(horizontal: true, vertical: false)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(verbatim: game.deckSource)
-                                Text(verbatim: game.deckState)
+                                Text(verbatim: status)
                             }
                         }
                         .font(.caption)
@@ -372,7 +374,7 @@ struct DeckPoster: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default) { activate() }
         .accessibilityLabel(Text(verbatim:game.title))
-        .accessibilityValue(Text(verbatim: game.deckSource + ", " + game.deckState))
+        .accessibilityValue(Text(verbatim: game.deckSource + ", " + status))
         .accessibilityIdentifier(identifier)
         .accessibilityAction(named:Text(deckText("游戏菜单", "Game Menu"))) { menu?.showCard(item.id) }
         .accessibilityAction(named:Text(starred ? deckText("取消收藏", "Remove from Favorites") : deckText("加入收藏", "Add to Favorites"))) {

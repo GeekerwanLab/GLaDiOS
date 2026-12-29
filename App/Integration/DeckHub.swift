@@ -22,7 +22,8 @@ import Observation
         apply(next)
     }
     func apply(_ next: BCDGame) {
-        guard next != storedGame || !DeckCatalog.sameSpelling(next.title, storedGame.title) ||
+        guard next != storedGame || next.isWindowsDesktop != storedGame.isWindowsDesktop ||
+                !DeckCatalog.sameSpelling(next.title, storedGame.title) ||
                 !DeckCatalog.sameAliases(next.searchAliases, storedGame.searchAliases) else { return }
         needsRecord = true
         // Observation's default setter skips notifications for equal BCDGame values.
@@ -72,7 +73,7 @@ extension BCDGame {
         return DeckRecord(id: id, title: title, aliases: aliases, source: store.rawValue,
                           availability: catalogAvailability, played: lastPlayed, minutes: minutesPlayed,
                           added: added, bytes: size, is32Bit: thirtyTwoBit, hasMacVersion: hasMacVersion,
-                          conflict: conflict)
+                          conflict: conflict, isWindowsDesktop: isWindowsDesktop)
     }
 }
 

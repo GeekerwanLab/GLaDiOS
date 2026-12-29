@@ -122,15 +122,16 @@ struct DeckLibrary: View {
     }
     @ViewBuilder private func tiles(_ grid:DeckLibraryGrid) -> some View {
         let layout = Array(repeating:GridItem(.flexible(),spacing:m.gap,alignment:.top),count:columns)
+        let showSize = hub.query.noPlayHistory && hub.query.order == .size
         LazyVGrid(columns:layout,alignment:.leading,spacing:list ? 3 : 21) {
             ForEach(grid.tiles) { tile in
                 let item=tile.item
                 let activate=gameAction(item.id,tile:tile.id)
                 VStack(spacing:0) {
                     if list || largeRows {
-                        DeckListItem(item:item,identifier:tile.id,showImage:!largeRows || !list,activate:activate)
+                        DeckListItem(item:item,identifier:tile.id,showImage:!largeRows || !list,showSize:showSize,activate:activate)
                     } else {
-                        DeckPoster(item:item,identifier:tile.id,activate:activate)
+                        DeckPoster(item:item,showSize:showSize,identifier:tile.id,activate:activate)
                     }
                 }.id(tile.id)
             }
@@ -200,14 +201,20 @@ struct DeckLibrary: View {
             focus.focused=grid.tiles.first?.id ?? "library.empty"
         }
     }
-    private var bar: some View {
-        @Bindable var catalog=hub
-        return HStack(spacing:7) {
-            if nav.search {
-                if hub.query.canFilterInstalled { filterButton }
+    private var searchTools: some View {
+        @Bindable var catalog = hub
+        let showFilter = hub.query.canFilterInstalled || hub.query.scope == .installed
+        // The extra button must not push typed text under Clear or Cancel.
+        let stacked = m.stackActions
+        let layout = stacked ? AnyLayout(VStackLayout(spacing:0)) : AnyLayout(HStackLayout(spacing:7))
+        return layout {
+            HStack(spacing:7) {
+                if showFilter { filterButton }
                 HStack(spacing:9) {
-                    Image(systemName:"magnifyingglass").foregroundStyle(DeckInk.muted).accessibilityHidden(true)
-                    let prompt = m.accessibility || (m.upright && hub.query.canFilterInstalled)
+                    if !stacked {
+                        Image(systemName:"magnifyingglass").foregroundStyle(DeckInk.muted).accessibilityHidden(true)
+                    }
+                    let prompt = m.accessibility || (m.upright && showFilter)
                         ? deckText("搜索游戏", "Search games")
                         : deckText("搜索中文名、原名或 App ID", "Search by name or App ID")
                     TextField(prompt, text: $catalog.query.text, prompt: Text(verbatim: prompt).foregroundColor(DeckInk.muted))
@@ -218,7 +225,9 @@ struct DeckLibrary: View {
                         .accessibilityIdentifier("library.search")
                         .onSubmit { typing=false }
                     if !hub.query.text.isEmpty {
-                        Text("\(visible.count)").monospacedDigit().font(.footnote).foregroundStyle(DeckInk.muted)
+                        if !stacked {
+                            Text("\(visible.count)").monospacedDigit().font(.footnote).foregroundStyle(DeckInk.muted)
+                        }
                         DeckIcon(symbol:"xmark.circle.fill",label:deckText("清空搜索", "Clear Search"),size:44) { hub.query.text="" }
                             .bcdFocusable("library.clear",cornerRadius:16) { hub.query.text="";focus.focused="library.search" }
                     }
@@ -226,7 +235,21 @@ struct DeckLibrary: View {
                 .padding(.leading,13).padding(.trailing,5).frame(minHeight:44)
                 .background(.white.opacity(0.085),in:RoundedRectangle(cornerRadius:11))
                 .overlay(RoundedRectangle(cornerRadius:11).stroke(DeckInk.active.opacity(typing ? 0.7 : 0.22)))
+            }
+            HStack {
+                if stacked {
+                    Text(deckText("找到 \(visible.count) 款", "Found \(visible.count)"))
+                        .monospacedDigit().font(.footnote).foregroundStyle(DeckInk.muted)
+                    Spacer(minLength:4)
+                }
                 Button(deckText("取消", "Cancel")) { nav.find(hub) }.frame(minWidth:44,minHeight:44).bcdFocusable("library.cancel") { nav.find(hub) }
+            }
+        }
+    }
+    private var bar: some View {
+        HStack(spacing:7) {
+            if nav.search {
+                searchTools
             } else {
                 if !m.compact || !m.accessibility {
                     Text(verbatim:collection?.name ?? deckText("游戏库", "Library"))
@@ -271,9 +294,17 @@ struct DeckLibrary: View {
         .buttonStyle(DeckPress())
         .bcdFocusable("library.filter",cornerRadius:22,action:showFilters)
         .accessibilityLabel(deckText("筛选与排序", "Filter & Sort"))
-        .accessibilityValue(Text(verbatim:hub.query.installedOnly
-            ? deckText("仅看已安装，按\(hub.query.order.title)排序", "Installed only, sorted by \(hub.query.order.title)")
-            : (hub.query.hasFilters ? deckText("已筛选，", "Filtered, ") : "")+hub.query.order.title))
+        .accessibilityValue(Text(verbatim:filterDescription))
+    }
+    private var filterDescription: String {
+        let order = hub.query.order.title
+        if hub.query.noPlayHistory {
+            return deckText("无游玩记录，按\(order)排序", "No play history, sorted by \(order)")
+        }
+        if hub.query.installedOnly {
+            return deckText("仅看已安装，按\(order)排序", "Installed only, sorted by \(order)")
+        }
+        return (hub.query.hasFilters ? deckText("已筛选，", "Filtered, ") : "") + order
     }
     private struct Command:Identifiable {
         let id:String
@@ -430,9 +461,13 @@ struct DeckLibrary: View {
     }
     private var blank: some View {
         // On a short search viewport, keep the recovery button above the tab bar.
-        let compact = nav.search && m.height < 500
+        let compact = nav.search && (m.height < 500 || m.stackActions)
         return VStack(spacing:compact ? 10 : 18) {
-            if hub.query.installedOnly {
+            if hub.query.noPlayHistory {
+                DeckBlank(title:deckText("没有匹配的游戏", "No matches"),
+                          note:deckText("会保留搜索词和其他筛选条件。", "Your search and other filters will stay in place."),
+                          symbol:"line.3.horizontal.decrease",compact:compact)
+            } else if hub.query.installedOnly {
                 DeckBlank(title:deckText("没有匹配的已安装游戏", "No matching installed games"),
                           note:deckText("关闭后会保留搜索词和其他筛选条件。", "Your search and other filters will stay in place."),
                           symbol:"line.3.horizontal.decrease",compact:compact)
@@ -445,15 +480,22 @@ struct DeckLibrary: View {
                           symbol:"rectangle.stack",compact:compact)
             }
             if hub.query.isRestricted {
-                let installedOnly = hub.query.installedOnly
+                let label = if hub.query.noPlayHistory {
+                    deckText("包含玩过的游戏", "Include Played Games")
+                } else if hub.query.installedOnly {
+                    deckText("取消「仅看已安装」", "Turn Off Installed Only")
+                } else {
+                    deckText("查看全部游戏", "See All Games")
+                }
                 // The same control can stay mounted while the filter changes.
                 let clear = {
                     guard hub.results.isEmpty else { return }
-                    if hub.query.installedOnly { hub.query.installedOnly = false }
+                    if hub.query.noPlayHistory { hub.query.noPlayHistory = false }
+                    else if hub.query.installedOnly { hub.query.installedOnly = false }
                     else { nav.library(hub) }
                 }
-                DeckAction(name:installedOnly ? deckText("取消「仅看已安装」", "Turn Off Installed Only") : deckText("查看全部游戏", "See All Games"),
-                           symbol:installedOnly ? "xmark.circle" : "books.vertical",tone:.subdued,action:clear)
+                DeckAction(name:label,symbol:hub.query.installedOnly || hub.query.noPlayHistory ? "xmark.circle" : "books.vertical",
+                           tone:.subdued,action:clear)
                     .bcdFocusable("library.empty",action:clear)
             } else {
                 DeckAction(name:deckText("导入本地游戏", "Import Local Game"),symbol:"folder.badge.plus") { store.actions?.addGameFromFiles() }
@@ -483,10 +525,20 @@ private struct DeckLauncherSheet: View {
     }
 }
 
+extension BCDGame {
+    // The Installed chip already identifies ready titles. Keep update and repair notices.
+    func libraryStatus(showSize: Bool) -> String {
+        guard showSize, state.isInstalled, let size, size > 0, size < .max else { return deckState }
+        let amount = DeckInstallSpace.bytes(size)
+        return state == .ready ? amount : deckState + " · " + amount
+    }
+}
+
 private struct DeckListItem: View {
     let item:DeckItem
     let identifier:String
     let showImage:Bool
+    let showSize:Bool
     let activate:()->Void
     @EnvironmentObject private var focus:BCDFocus
     @Environment(\.deck) private var m
@@ -503,7 +555,7 @@ private struct DeckListItem: View {
                 }
                 VStack(alignment:.leading,spacing:5) {
                     DeckLongTitle(text:game.title,active:focus.controllerActive && focus.focused==identifier).font(.headline)
-                    Text(verbatim:game.deckSource+"  ·  "+game.deckState).font(.caption).foregroundStyle(DeckInk.muted)
+                    Text(verbatim:game.deckSource+"  ·  "+game.libraryStatus(showSize:showSize)).font(.caption).foregroundStyle(DeckInk.muted)
                 }
                 if !m.accessibility {
                     Spacer()

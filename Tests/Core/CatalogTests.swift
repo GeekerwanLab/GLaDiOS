@@ -36,6 +36,82 @@ final class CatalogTests: XCTestCase {
         XCTAssertTrue(c.results(DeckQuery(text:"not-found")).isEmpty)
     }
 
+    func testInstalledWithoutPlayHistory() {
+        let rows = [
+            DeckRecord(id:"local.1", title:"Twin", source:"local", availability:.ready, bytes:100),
+            DeckRecord(id:"steam.1", title:"Twin", availability:.ready, minutes:1, bytes:300),
+            DeckRecord(id:"date", title:"Twin", availability:.ready, played:Date(timeIntervalSince1970:1)),
+            DeckRecord(id:"update", title:"一", aliases:["Twin"], availability:.update, bytes:200),
+            DeckRecord(id:"repair", title:"Two", availability:.damaged, is32Bit:true),
+            DeckRecord(id:"desktop", title:"Desktop", source:"local", availability:.ready, isWindowsDesktop:true),
+            DeckRecord(id:"queued", title:"Twin", availability:.queued, bytes:500),
+            DeckRecord(id:"cloud", title:"Twin", bytes:600)
+        ]
+        var catalog = DeckCatalog()
+        catalog.update(rows)
+        var query = DeckQuery(scope:.installed, order:.size, noPlayHistory:true)
+        XCTAssertEqual(catalog.results(query), ["update","local.1","repair"])
+        for order in DeckOrder.allCases {
+            query.order = order
+            let before = catalog.results(DeckQuery(scope:.installed, order:order))
+            let expected = before.filter { ["local.1","update","repair"].contains($0) }
+            XCTAssertEqual(catalog.results(query), expected)
+            XCTAssertEqual(catalog.results(query, limit:1), Array(expected.prefix(1)))
+        }
+        query.order = .size
+        query.hide32Bit = true
+        XCTAssertEqual(catalog.results(query), ["update","local.1"])
+        query.source = "steam"
+        query.text = "Ｔｗｉｎ"
+        XCTAssertEqual(catalog.results(query), ["update"])
+        query.noPlayHistory = false
+        XCTAssertEqual(Set(catalog.results(query)), ["date","steam.1","update"])
+        query.noPlayHistory = true
+        query.clearFilters()
+        XCTAssertEqual(query, DeckQuery(text:"Ｔｗｉｎ", scope:.installed, order:.size))
+        XCTAssertEqual(catalog.results(query), ["steam.1","update","local.1","date"])
+    }
+
+    func testNoHistoryRequiresBothEmptyFieldsAndStaysInInstalled() {
+        var catalog = DeckCatalog()
+        var query = DeckQuery(scope:.installed)
+        query.noPlayHistory = true
+        XCTAssertTrue(query.hasFilters)
+        var row = DeckRecord(id:"one", title:"One", availability:.ready)
+        for stamp in [0.0, -1, .nan, .infinity, -.infinity] {
+            row.played = Date(timeIntervalSince1970:stamp)
+            catalog.update([row])
+            XCTAssertTrue(catalog.results(query).isEmpty)
+        }
+        row.played = nil
+        for minutes in [-1, 1, Int.max, 0] {
+            row.minutes = minutes
+            catalog.update([row])
+            XCTAssertEqual(catalog.results(query), minutes == 0 ? ["one"] : [])
+        }
+        for scope in DeckScope.allCases where scope != .installed {
+            query.select(scope:scope)
+            XCTAssertFalse(query.hasFilters)
+            query.noPlayHistory = true // stale action from the old sheet
+            XCTAssertFalse(query.noPlayHistory)
+            query.select(scope:.installed)
+            XCTAssertFalse(query.noPlayHistory)
+            query.noPlayHistory = true
+        }
+        // A hidden time sentinel must not disturb the name tie-break or a result limit.
+        let rows = [DeckRecord(id:"z",title:"Twin",availability:.ready),
+                    DeckRecord(id:"s",title:"Twin",availability:.ready,played:.distantPast),
+                    DeckRecord(id:"a",title:"Twin",availability:.ready)]
+        catalog.update(rows)
+        for term in ["","Twin"] {
+            query.text = term
+            XCTAssertEqual(catalog.results(query,limit:1), ["a"])
+            XCTAssertEqual(catalog.results(query), ["a","z"])
+        }
+        query.select(collection:"weekend")
+        XCTAssertFalse(query.noPlayHistory)
+    }
+
     func testRefreshAndInvalidation() {
         var c = DeckCatalog()
         _=c.update([game,game2,game3])

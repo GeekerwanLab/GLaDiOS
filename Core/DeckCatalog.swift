@@ -33,7 +33,10 @@ enum DeckOrder: String, CaseIterable, Sendable {
 struct DeckQuery: Equatable, Sendable {
     var text = ""
     var scope: DeckScope = .all {
-        didSet { if !canFilterInstalled { installedOnly = false } }
+        didSet {
+            if !canFilterInstalled { installedOnly = false }
+            if scope != .installed { noPlayHistory = false }
+        }
     }
     var order: DeckOrder = .recent
     var source: String?
@@ -46,14 +49,20 @@ struct DeckQuery: Equatable, Sendable {
         didSet { if !canFilterInstalled { installedOnly = false } }
     }
 
+    var noPlayHistory = false {
+        // A delayed controller action must not enable a hidden filter in another scope.
+        didSet { if scope != .installed { noPlayHistory = false } }
+    }
+
     var canFilterInstalled: Bool { scope == .pinned || (scope == .all && collection != nil) }
-    var hasFilters: Bool { source != nil || hide32Bit || installedOnly }
+    var hasFilters: Bool { source != nil || hide32Bit || installedOnly || noPlayHistory }
     var isRestricted: Bool { hasFilters || !text.isEmpty || collection != nil || scope != .all }
 
     mutating func clearFilters() {
         source = nil
         hide32Bit = false
         installedOnly = false
+        noPlayHistory = false
     }
 
     mutating func select(scope: DeckScope) {
@@ -88,6 +97,7 @@ struct DeckRecord: Equatable, Sendable, Identifiable {
     var is32Bit = false
     var hasMacVersion = false
     var conflict = false
+    var isWindowsDesktop = false
 }
 
 /// Fold once when a name changes. The query follows the same rules. Separators
@@ -242,7 +252,8 @@ struct DeckCatalog: Sendable {
                 if row.played != prior.played || row.availability.installed != prior.availability.installed {
                     changedSorts.insert(.recent)
                 }
-                if row.is32Bit != prior.is32Bit || row.hasMacVersion != prior.hasMacVersion { filtersChanged = true }
+                if row.is32Bit != prior.is32Bit || row.hasMacVersion != prior.hasMacVersion ||
+                    row.isWindowsDesktop != prior.isWindowsDesktop { filtersChanged = true }
                 if row.source != prior.source { refreshSources = true }
                 if row.conflict != prior.conflict || row.availability != prior.availability { refreshCounts = true }
                 if row.bytes != prior.bytes { changedSorts.insert(.size) }
@@ -373,10 +384,14 @@ struct DeckCatalog: Sendable {
         let raw = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
         var parts = raw.split(whereSeparator: \.isWhitespace).map { DeckName.fold(String($0)) }.filter { !$0.isEmpty }
         let candidates = candidates(&parts)
+        // Matching games tie on both play fields. Reuse the title order even
+        // when an excluded game's date collides with the missing-date sentinel.
+        let history = query.scope == .installed && query.noPlayHistory
+        let sortKey: DeckOrder = history && (query.order == .recent || query.order == .hours) ? .title : query.order
         let order: [Int]
         let needsSort: Bool
         var included: [Bool] = []
-        if let candidates, candidates.count <= records.count / 2 || sorted[query.order]?.canFilter != true {
+        if let candidates, candidates.count <= records.count / 2 || sorted[sortKey]?.canFilter != true {
             order = candidates.map(Int.init)
             needsSort = true
         } else {
@@ -386,7 +401,7 @@ struct DeckCatalog: Sendable {
                 included = Array(repeating: false, count: records.count)
                 for i in candidates { included[Int(i)] = true }
             }
-            order = sortedIndices(by: query.order)
+            order = sortedIndices(by: sortKey)
             needsSort = false
         }
         let installedOnly = query.scope == .installed || (query.canFilterInstalled && query.installedOnly)
@@ -399,6 +414,8 @@ struct DeckCatalog: Sendable {
             if let ids = memberIDs, !ids.contains(row.id) { continue }
             if query.hide32Bit && row.is32Bit { continue }
             if installedOnly && !row.availability.installed { continue }
+            // Local games may have only a date. Steam may supply only minutes.
+            if history && (row.isWindowsDesktop || row.played != nil || row.minutes != 0) { continue }
             switch query.scope {
             case .all, .installed: break
             case .recentlyPlayed: if row.played == nil { continue }
@@ -415,7 +432,7 @@ struct DeckCatalog: Sendable {
             hits.append(i)
             if !needsSort && hits.count == maxCount { break }
         }
-        if needsSort { sort(&hits, by: query.order) }
+        if needsSort { sort(&hits, by: sortKey) }
         return hits.prefix(maxCount).map { records[$0].id }
     }
 }
