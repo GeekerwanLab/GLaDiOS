@@ -134,6 +134,19 @@ private extension DeckOptionGuide {
             precondition(page.matches(all.first { $0.key == key }!, term: shown))
         }
         precondition(BCDSettingsText.key("env.BCD_CUSTOM_USER_KEY") == "env.BCD_CUSTOM_USER_KEY")
+        // Short display names must still resolve to the original configuration keys.
+        let runtime = "env.MADEIRA_XINPUT"
+        precondition(BCDSettingsText.simpleEnvironmentKey(runtime) == "env.XINPUT")
+        precondition(BCDSettingsText.realKey(" ENV.xinput ", known: [runtime]) == runtime)
+        precondition(BCDSettingsText.realKey("env.XINPUT", known: [runtime, "env.XINPUT"]) == "env.XINPUT")
+        for key in keys where key.hasPrefix("env.MADEIRA_") {
+            precondition(BCDSettingsText.key(key).utf8.elementsEqual(BCDSettingsText.scrub(key).utf8))
+        }
+        for key in ["env.MADEIRA_MADEIRA_TEST", "env.MADEIRA_MadeiraMode", "env.MADEIRA_madeira.cfg",
+                    "env.MADEIRA_音量", "env.MADEIRA_", "custom.MADEIRA_XINPUT"] {
+            precondition(BCDSettingsText.simpleEnvironmentKey(key) == nil)
+            precondition(BCDSettingsText.key(key).utf8.elementsEqual(BCDSettingsText.scrub(key).utf8))
+        }
         let probe = all.first { $0.key == "async-submit" }!
         for term in ["异步提交","asynchronous submission","async-submit","direct3d 12"] {
             precondition(page.matches(probe,term:term))
