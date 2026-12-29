@@ -27,7 +27,8 @@ def pe(text):
     if (deck_start && result) deck_note_stall(deck_start);
     return result;''')
     text = change(text, 'static int mad_pso_async_queue(struct mad_pso *p) {',
-                  'static int deck_try_queue(struct mad_pso *p, int speculative) {')
+                  '''static int deck_try_queue(struct mad_pso *p, int speculative, const struct mad_list *recording) {
+    static uintptr_t last_bind; /* guarded by g_pa_lock */''')
     anchor = '    if (g_pa_tail - g_pa_head >= (ahead ? 32 : MAD_PA_MAX)) {'
     text = change(text, anchor, '''    /* No backlog and no active compiler. While holding the queue lock,
      * head counts dequeues, built + failed counts completed builds. */
@@ -38,10 +39,29 @@ def pe(text):
         InterlockedExchange(&p->async_q, 0);
         return 0;
     }
+    ULONG tail = ((ULONG)g_pa_tail - 1) % MAD_PA_MAX;
+    int replace = recording && g_pa_tail != g_pa_head &&
+                  deck_overwrites_tail(recording, last_bind, g_pa_q[tail]);
+    if (!replace && g_pa_tail - g_pa_head >= (ahead ? 32 : MAD_PA_MAX)) {''')
+    anchor = '    g_pa_q[(ULONG)g_pa_tail % MAD_PA_MAX] = p; g_pa_tail++;'
+    text = change(text, anchor, '''    last_bind = recording ? (uintptr_t)&recording->cmds[recording->ncmds - 1] : 0;
+    if (replace) {
+        /* Reuse the slot and its semaphore signal. Nothing that has
+         * started compiling can be replaced. Release outside the lock. */
+        struct mad_pso *old = g_pa_q[tail];
+        obj_handle_t dev = old->device_handle;
+        g_pa_q[tail] = p;
+        InterlockedExchange(&old->async_q, 0);
+        ReleaseSRWLockExclusive(&g_pa_lock);
+        InterlockedIncrement(&deck_replaced);
+        pso_Release((ID3D12PipelineState *)old);
+        NSObject_release(dev);
+        return 1;
+    }
 ''' + anchor)
     anchor = '/* madeira-bcd: PARALLEL FIRST USE.'
     text = change(text, anchor, '''static int mad_pso_async_queue(struct mad_pso *p) {
-    return deck_try_queue(p, 0);
+    return deck_try_queue(p, 0, NULL);
 }
 
 ''' + anchor)
@@ -54,6 +74,8 @@ def pe(text):
     text = text[:start] + change(text[start:end], qi, qi + '\n    if (SUCCEEDED(hr)) deck_first_use_created(p);') + text[end:]
     anchor = '        int is_lazy = p->is_compute ? (!p->cps && p->lazy_cs) : (!p->rps && p->lazy);'
     text = change(text, anchor, '        deck_first_use_end(p, 1);\n' + anchor)
+    text = change(text, '            mad_pso_async_queue(p);',
+                  '            deck_try_queue(p, 0, !p->is_compute && deck_selective_enabled() ? l : NULL);')
     anchor = '                    MadeiraCtl(&a43);'
     text = change(text, anchor, anchor + '\n                    deck_first_use_report();')
     anchor = '    for (i = 0; i < count && n < 256; i++) {'

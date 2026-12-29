@@ -220,6 +220,20 @@ with tempfile.TemporaryDirectory(prefix='ideck-pso-') as scratch:
                     else:
                         assert warm['hits'] == (n if flags & 2 else 1)
 
+            # Include any work left on the compiler after the next draw.
+            # An already-running compile may finish before replacement.
+            for flags in (12, 13):
+                seed += 65537
+                directory = temp / str(seed)
+                directory.mkdir()
+                stats = launch(directory, flags, seed, 24, 0, 0, 0, env)
+                assert not stats['queued'] and stats['pair_ns'] > 0
+                assert flags & 1 or not stats['replaced']
+                if stats['mode'] == 4:
+                    assert stats['misses'] + stats['replaced'] == 12 * 9
+                print(f"Overwrites flags={flags} replaced={stats['replaced']}/84 "
+                      f"mean through next draw and queue drain={stats['pair_ns']/12e6:.3f} ms")
+
         shared = source[source.index('struct mad_libshare {'):
                         source.index('/* madeira-bcd pso-lazy-libs (bcd.cfg or')]
         stage = source[source.index('static int deck_live_libraries('):

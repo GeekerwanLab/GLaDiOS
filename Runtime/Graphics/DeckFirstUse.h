@@ -12,7 +12,7 @@
 enum { DECK_OBSERVE = 1, DECK_RESERVED = 2 };
 
 static int deck_record_ahead(void);
-static int deck_try_queue(struct mad_pso *p, int speculative);
+static int deck_try_queue(struct mad_pso *p, int speculative, const struct mad_list *recording);
 
 static int deck_selective_enabled(void) {
     static _Atomic int enabled = -1;
@@ -26,6 +26,7 @@ static int deck_selective_enabled(void) {
 
 static SRWLOCK deck_select_lock = SRWLOCK_INIT;
 static _Atomic DWORD deck_last_stall;
+static volatile LONG deck_replaced;
 static struct deck_selection {
     DWORD epoch, burst, demand, attempt;
     unsigned created, reserved, queued, ready, late, unused, pressure, busy;
@@ -77,7 +78,7 @@ static void deck_first_use_created(struct mad_pso *p) {
         struct madeira_ctl_args a = {0};
         a.op = DeckPSOCanPrepare;
         MadeiraCtl(&a);
-        if (a.ret == 1 && deck_try_queue(p, 1)) {
+        if (a.ret == 1 && deck_try_queue(p, 1, NULL)) {
             state = DECK_RESERVED;
         } else {
             AcquireSRWLockExclusive(&deck_select_lock);
@@ -124,8 +125,30 @@ static void deck_first_use_report(void) {
     struct deck_selection s = deck_select;
     ReleaseSRWLockExclusive(&deck_select_lock);
     d3d12_log("[madeira-d3d12] pso-selective queued=%u ready-at-bind=%u late=%u "
-              "unbound-released=%u pending=%u pressure=%u busy=%u\n",
-              s.queued, s.ready, s.late, s.unused, s.reserved, s.pressure, s.busy);
+              "unbound-released=%u pending=%u pressure=%u busy=%u replaced=%ld\n",
+              s.queued, s.ready, s.late, s.unused, s.reserved, s.pressure, s.busy,
+              (long)__atomic_load_n(&deck_replaced, __ATOMIC_RELAXED));
+}
+
+/* The last queued bind is still waiting for a worker. Only replace it
+ * if this recording supersedes that exact graphics bind before any draw.
+ * Compare an address, never dereference a previous recording. A moved
+ * command buffer or an intervening enqueue just loses the optimization. */
+static int deck_overwrites_tail(const struct mad_list *list, uintptr_t last, struct mad_pso *old) {
+    if (!last || !old || old->is_compute) return 0;
+    unsigned at = list->ncmds - 1;
+    for (unsigned i = 0; at && i < 16; ++i) {
+        const struct mad_cmd *c = &list->cmds[--at];
+        switch (c->kind) {
+        case MC_PSO:
+            return (uintptr_t)c == last && c->u.pso == old;
+        case MC_DRAW: case MC_DRAW_INDEXED: case MC_DRAW_INDIRECT: case MC_DRAW_INDEXED_INDIRECT:
+            return 0;
+        default:
+            break;
+        }
+    }
+    return 0;
 }
 
 /* Skip overwritten bindings in the blocking prebuild batch. Replay keeps

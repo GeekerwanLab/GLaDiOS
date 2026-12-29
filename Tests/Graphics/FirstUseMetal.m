@@ -101,6 +101,40 @@ static void wait_until(uint64_t ns) {
     }
 }
 
+/* Bind eight cold PSOs, draw with the last one, then issue another
+ * independent draw. Keep every descriptor alive until both draws finish
+ * so a slow worker cannot hide in teardown between the two measurements. */
+static uint64_t draw_pair(id<MTLLibrary> lib, id<MTLCommandQueue> q, id<MTLTexture> target,
+                          unsigned seed, unsigned index) {
+    struct mad_pso p[9];
+    for (unsigned j=0; j<9; ++j) {
+        ready(&p[j],0);
+        p[j].extra.rp = (uintptr_t)descriptor(lib,seed+j);
+    }
+    uint64_t start = deck_arch_now_ns();
+    for (unsigned j=7; j<=8; ++j) {
+        struct mad_list list = {0};
+        ID3D12CommandList *recorded = &list;
+        uint64_t bind = deck_arch_now_ns();
+        for (unsigned k=j==7 ? 0 : 8; k<=j; ++k) list_SetPipelineState(&list,&p[k]);
+        mad_list_push(&list,MC_DRAW);
+        list.closed=1;
+        mad_prebuild_lists(1,&recorded);
+        uintptr_t state = mad_pso_realize(&p[j]);
+        uint64_t wait = deck_arch_now_ns()-bind;
+        assert(state);
+        draw(q,target,state,seed+j);
+        printf("FIRST %u 0 %llu %llu\n",index+j-7,wait,wait);
+    }
+    for (unsigned j=0; j<9; ++j) {
+        drained(&p[j]);
+        assert(!pthread_mutex_destroy(&p[j].rlock));
+        [(id)p[j].rps release];
+        [(id)p[j].extra.rp release];
+    }
+    return deck_arch_now_ns()-start;
+}
+
 /* One process per variant. A nonzero cadence supplies an identical period
  * between arrivals in both arms. Cold comparisons must use disjoint tags.
  * The read-only child repeats its own parent's exact tag range. */
@@ -109,6 +143,12 @@ static void first_use(const char *dir, unsigned flags, unsigned seed, unsigned c
     option = 1;
     selective = flags & 1;
     adaptive = !!(flags & 2);
+    int burst = !!(flags & 8);
+    if (burst) {
+        assert(!lead_us && !readonly && !transient && !(count % 2));
+        footprint = 10800;
+        assert(!deck_pso_sample().prepare);
+    }
     setenv("MADEIRA_ARCH_CHUNK",readonly ? "0" : "128",1);
     setenv("MADEIRA_PSO_ARCHIVE_MTL4","1",1);
     gpu = MTLCreateSystemDefaultDevice();
@@ -145,7 +185,12 @@ static void first_use(const char *dir, unsigned flags, unsigned seed, unsigned c
     int m4 = atomic_load(&cache.mode)==4;
     if (m4) assert(cache.m4_adaptive == adaptive);
     struct deck_arch_m4_comp_slot *held_slot = NULL;
-    for (unsigned i=0; i<count; ++i) @autoreleasepool {
+    uint64_t pair_total = 0;
+    for (unsigned i=0; i<count; i+=burst ? 2 : 1) @autoreleasepool {
+        if (burst) {
+            pair_total += draw_pair(lib,q,target,seed+9*(i/2),i);
+            continue;
+        }
         if (transient) {
             footprint = (i>=16 && i<32) ? 10600 : 8600;
             if (i==32) {
@@ -225,9 +270,9 @@ static void first_use(const char *dir, unsigned flags, unsigned seed, unsigned c
     if (m4 && (readonly || atomic_load(&cache.disk_cap_reached)))
         assert(!cache.m4_cap_slot);
     printf("RESULT mode=%llu hits=%llu misses=%llu chunks=%llu bytes=%llu queued=%u ready=%u late=%u "
-           "pressure=%u gpu=%u waits=%llu\n",stats.mode,stats.hits,stats.misses,stats.chunks,
+           "pressure=%u gpu=%u waits=%llu replaced=%ld pair_ns=%llu\n",stats.mode,stats.hits,stats.misses,stats.chunks,
            stats.disk_bytes,deck_select.queued,deck_select.ready,deck_select.late,deck_select.pressure,
-           count,atomic_load(&cache.m4_backpressure_waits));
+           count,atomic_load(&cache.m4_backpressure_waits),(long)deck_replaced,pair_total);
     deck_arch_destroy(&cache,0);
     [q release];
     [target release];

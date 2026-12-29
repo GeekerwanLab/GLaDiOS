@@ -66,6 +66,60 @@ static void dispose(struct mad_pso *p) {
     assert(!pthread_mutex_destroy(&p->rlock));
 }
 
+/* Hold every worker inside a real build, then exercise replacement with
+ * no race over which PSOs have already started. */
+static void overwritten(void) {
+    struct mad_pso busy[2], p[35];
+    struct mad_list l={0}, other={0};
+    LONG before=read_atomic(&deck_replaced);
+    for (int i=0;i<option;i++) {
+        ready(busy+i,0);
+        AcquireSRWLockExclusive(&busy[i].rlock);
+        list_SetPipelineState(&l,busy+i);
+        mad_list_push(&l,MC_DRAW);
+    }
+    for (int i=0;;i++) {
+        AcquireSRWLockExclusive(&g_pa_lock);
+        int started=g_pa_head==g_pa_tail;
+        ReleaseSRWLockExclusive(&g_pa_lock);
+        if (started) break;
+        assert(i<5000);
+        usleep(500);
+    }
+    for (int i=0;i<35;i++) ready(p+i,i==3);
+    list_SetPipelineState(&l,p);
+    list_SetPipelineState(&l,p+1);
+    assert(!p[0].async_q && p[0].refs==1 && p[1].async_q);
+    mad_list_push(&l,MC_DRAW_INDEXED_INDIRECT);
+    list_SetPipelineState(&l,p+2);
+    list_SetPipelineState(&l,p+3);
+    list_SetPipelineState(&l,p+4);
+    list_SetPipelineState(&other,p+4);
+    list_SetPipelineState(&other,p+5);
+    assert(read_atomic(&deck_replaced)==before+1);
+    for (int i=6;i<=32;i++) {
+        mad_list_push(&other,MC_DRAW);
+        list_SetPipelineState(&other,p+i);
+    }
+    /* A replacement needs neither a new slot nor a new wakeup. */
+    list_SetPipelineState(&other,p+33);
+    assert(!p[32].async_q && p[33].async_q && read_atomic(&deck_replaced)==before+2);
+    mad_list_push(&other,MC_DRAW);
+    list_SetPipelineState(&other,p+34);
+    assert(!p[34].async_q);
+    for (int i=0;i<option;i++) {
+        ReleaseSRWLockExclusive(&busy[i].rlock);
+        dispose(busy+i);
+    }
+    for (int i=0;i<35;i++) drained(p+i);
+    assert(!p[0].rps && !p[32].rps && !p[34].rps);
+    for (int i=1;i<=33;i++) if (i!=32) assert(p[i].rps || p[i].cps);
+    list_SetPipelineState(&other,p);
+    drained(p);
+    assert(p->rps);
+    for (int i=0;i<35;i++) dispose(p+i);
+}
+
 /* Isolate the blocking batch from ordinary speculative queue traffic. */
 static void demand(void) {
     struct mad_pso p[6];
@@ -223,6 +277,7 @@ int main(int argc, char **argv) {
     create(&p);
     assert(!p.async_q && !deck_select.demand);
     dispose(&p);
+    overwritten();
     demand();
     for(int i=0;i<5000 && read_atomic(&held);i++) usleep(500);
     assert(!read_atomic(&held) && !read_atomic(&g_pa_skips) && !read_atomic(&g_pso_lazy_failed));
