@@ -29,6 +29,8 @@
 
 [lto.json](lto.json) 固定基础编译配方、附加脚本和每个目标的实际范围。`sources` 按完整编译命令及对应对象提取位码源文件名，以 `FEXCore/Source/` 为根，路径用斜线分隔。按字典顺序排列，每行含一个 UTF-8 路径和末尾的 LF，记录整个列表的 SHA-256。`module` 为完整 DLL 的 SHA-256。中间位码可能含不同的编译目录和行位置，不能代替成品核对。
 
+`--fex-wide-lto` 在以上脚本后追加 [wide.cmake](wide.cmake)，只为 ARM64EC 再选 51 个单元。保留 `JitSymbols.cpp`、`DiskCache.cpp`、`Core.cpp`、`InterpreterFallbacks.cpp`、`FPState.cpp`、`LongJump.cpp` 和 `Telemetry.cpp` 为原生对象，以保持有序导入及内联汇编边界。原来的两个单元仍只应用一次 `-flto=full`。WoW64 的编译命令和两个目标的链接参数保持原样。[wide.json](wide.json) 固定 `lto.json` 的摘要、附加脚本和 ARM64EC 目标的 53 个来源及成品摘要。该构建使用独立标识，不增加应用内的指令开关。
+
 更新时在两个不同长度的干净路径重新编译。比较两份完整 DLL、导入库、模板的有序导入和导出、ARM64EC 混合入口与跳板，分别确认 60 个核心单元、五个反馈单元和两个目标的位码范围。不要跳过普通版或可选版的校验。首遍转译和命中查询应分开复测，另核对生成代码、双向页映射和用户程序的输出。
 
 [普通构建与原模板回退](../../../Docs/CPU转译.md#普通构建与回退)
