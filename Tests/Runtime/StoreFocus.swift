@@ -154,14 +154,19 @@ extension DeckStore {
         expect(!f.hasControl("store.retry"),"A confirmed empty response became an interrupted search")
 
         // Only the newer pull is cancelled. The first request may finish on either side of it.
-        for oldFirst in [true,false] {
+        func interrupt(_ query:String,oldFirst:Bool) {
             point("store.search")
-            submit("overlap")
+            submit(query)
             let newer=Task { await view.fetch(view.revision,true) }
             step()
             if oldFirst { step { Replies.send([21,22]) } }
             step { newer.cancel(); Replies.send([23],index:oldFirst ? 0 : 1) }
             if !oldFirst { step { Replies.send([21,22]) } }
+        }
+        for oldFirst in [true,false] {
+            // Start both orders without a result, then repeat each with a confirmed page.
+            let query=oldFirst ? "overlap first" : "overlap last"
+            interrupt(query,oldFirst:oldFirst)
             expect(!view.loading && !view.failure && view.games.isEmpty,"An obsolete response was published")
             step { f.move(.down) }
             bound("store.retry","Cancellation without a result left no retry action")
@@ -174,6 +179,11 @@ extension DeckStore {
             }
             step { Replies.send([24,25]) }
             expect(view.games.map(\.id)==[24,25],"Retry did not recover the current search")
+
+            interrupt(query,oldFirst:oldFirst)
+            expect(!view.loading && !view.failure && view.games.map(\.id)==[24,25],"Cancelled repeat lost the last page")
+            step { f.move(.down) }
+            bound("store.game.24","Cancellation left a stale action above the retained cards")
         }
         submit("retry")
         step { Replies.fail() }
@@ -405,13 +415,34 @@ extension DeckStore {
         // A completed query can be searched again. An active pull must retain its snapshot.
         submit(long)
         guard Replies.pending.count==1 else { print("Blocked a new search after completion"); exit(1) }
+        expect(view.games.map(\.id)==[35],"Repeating the search discarded the last page while loading")
         step { Replies.send([36]) }
         refresh()
         submit(long)
         guard Replies.pending.count==1 else { print("Submission displaced a pull"); exit(1) }
         step { Replies.fail() }
-        expect(view.failure && view.games.map(\.id)==[36],"Lost the last result on a failed pull")
+        expect(view.failure && view.games.map(\.id)==[36] && f.hasControl("store.refresh"),"Lost the result or retry on a failed pull")
+
+        // Replaying the current term should recover just like a pull, even with an unsent draft.
+        point("store.recent")
+        step { f.press(.a) }
+        step { f.press(.a) }
+        guard Replies.pending.count==1 else { print("Expected a single replay of the current term"); exit(1) }
+        step { Replies.fail() }
+        expect(view.failure && view.games.map(\.id)==[36],"Failed replay discarded the last page")
+        step { f.move(.down) }
+        bound("store.refresh","Cannot retry above the retained cards")
+        step { f.move(.down) }
+        bound("store.game.36","Retry blocked navigation to the retained cards")
+        step { f.move(.up) }
+        bound("store.refresh","Cannot return to retry from the first card")
+        step { view.term="draft"; f.press(.a) }
+        guard Replies.pending.count==1 else { print("Expected one retry"); exit(1) }
+        expect(view.term=="draft" && view.submitted==long && view.recent==[long],"Retry submitted the draft")
+        step { Replies.send([38]) }
+        expect(view.games.map(\.id)==[38] && !f.hasControl("store.refresh"),"Retry left stale results or actions")
         submit("timeout")
+        expect(view.games.isEmpty && !f.hasControl("store.game.38"),"Old cards survived a different search")
         step { Replies.fail() }
         point("store.retry")
         step { f.press(.a) }
