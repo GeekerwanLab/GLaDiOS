@@ -201,6 +201,9 @@ private final class DeckMacSurface: UIView {
     }
     @objc private func presented() { DeckMacSession.presented() }
     @objc private func closing() {
+        #if !IDECK_MAC_LAB
+        model.overlay.pageShown(nil)
+        #endif
         NotificationCenter.default.removeObserver(self)
         stopMapping()
         model.touch.discardButtons()

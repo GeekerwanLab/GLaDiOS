@@ -4,6 +4,16 @@ set -euo pipefail
 app=$1
 out=$2
 mkdir -p "$out"
+# Replay the shipping Mac menu and live reader without starting a game.
+{
+    sed -n '/^struct BCDLogLine:/,/^}/p' "$app/BCDSession.swift"
+    sed -n '/^@MainActor enum BCDLiveSessionLog {/,/^}/p' "$app/BCDSessionLive.swift"
+    sed -n '/^@MainActor private struct DeckMacLogPage {/,/^}/p' App/Integration/DeckMacMenu.swift
+    cat Tests/Runtime/MacMenuLog.swift
+} >"$out/MacMenuLog.swift"
+xcrun swiftc -O -parse-as-library "$out/MacMenuLog.swift" -o "$out/mac-menu-log"
+"$out/mac-menu-log"
+
 # Run the actual frame calculations and the restored HUD layouts without UIKit.
 {
     cat Tests/Runtime/MacHUDFrames.swift
