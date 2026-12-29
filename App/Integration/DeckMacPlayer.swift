@@ -348,7 +348,7 @@ import os
                         LogStore.shared.log("[mac] missing system interface \(name)")
                         failed(DeckMacLaunch.missingInterface(name), on: progress)
                     } else {
-                        failed(DeckLanguage.sentences(failure(status),
+                        failed(DeckLanguage.sentences(engine.returnIssue?.returnNote ?? failure(status),
                             deckText("请完全退出 GLaDiOS 后再启动其他游戏。",
                                      "Close GLaDiOS in the app switcher before starting another game.")), on: progress)
                     }
@@ -366,7 +366,7 @@ import os
         case 3: deckText("游戏目录不可用。请检查安装文件和外置存储的连接。", "Game folder unavailable. Check the installation and external drive connection.")
         case 4: deckText("内置 Mac 运行环境没有完整载入。", "The built-in Mac runtime didn’t finish loading.")
         case 5: deckText("无法加载 Mac 程序或其依赖库。这个版本可能需要额外适配。", "Can’t load the Mac executable or a required library. This version may need additional support.")
-        case 6: deckText("Mac 游戏报告启动失败。部分游戏需要桌面 Steam 服务。", "The Mac game failed to start. Some games require Steam desktop services.")
+        case 6: deckText("Mac 游戏在启动时返回了错误。", "The Mac game returned an error during startup.")
         case 7: deckText("启动前文件已变化。请校验 Mac 版安装。", "Files changed before launch. Verify the Mac installation.")
         case 8, 9: deckText("游戏需要的 macOS 接口或动态库暂不兼容。无需重新下载游戏。", "A required macOS interface or library isn’t supported yet. There’s no need to download the game again.")
         case 11: deckText("Mac 游戏在启动时调用了不兼容的系统接口。无需重新下载游戏。", "The Mac game called an unsupported system interface at startup. There’s no need to download it again.")
@@ -407,9 +407,9 @@ private extension DeckMacLaunch {
         case .coreCodeSpace: reason = deckText("系统拒绝了额外的 JIT 内存请求，游戏的 .NET 运行时初始化失败。", "The system denied a request for more JIT memory, so the game’s .NET runtime couldn’t start.")
         case .coreCLR: reason = deckText("游戏的 .NET 运行时初始化失败。", "The game’s .NET runtime couldn’t start.")
         case .steamClient, .steamInit, .desktopGL: return
-        case .managedEntry: reason = deckText("无法载入游戏的 .NET 入口。", "Couldn’t load the game’s .NET entry point.")
+        case .managedEntry: reason = issue.returnNote
         case .interface: reason = deckText("游戏需要的 macOS 接口或动态库暂不兼容。", "A required macOS interface or library isn’t supported yet.")
-        case .interrupted, .unity, .monoLoading: return
+        case .interrupted, .unity, .monoLoading, .applicationMenu: return
         }
         stopped(DeckLanguage.sentences(reason,
             deckText("如果启动停在这里，请从应用切换器关闭 GLaDiOS，再打开游戏详情查看说明。",

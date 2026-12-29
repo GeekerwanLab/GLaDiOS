@@ -103,7 +103,22 @@ enum DeckMacTrial {
 
         enum Issue: Int32 {
             case interrupted = 0, coreCLR, codeSpace, unity = 4, coreCodeSpace, interface, steamClient, managedEntry, monoLoading
-            case steamInit, desktopGL
+            case steamInit, desktopGL, applicationMenu
+
+            var returnNote: String {
+                switch self {
+                case .steamInit:
+                    deckText("游戏的 Steam 组件未能初始化，随后启动中断。部分游戏需要桌面 Steam 客户端。",
+                             "Steamworks failed to initialize and the game stopped. Some games require the Steam desktop client.")
+                case .steamClient:
+                    deckText("游戏未检测到桌面 Steam 客户端，随后启动中断。",
+                             "The game couldn’t find the Steam desktop client and stopped during startup.")
+                case .managedEntry:
+                    deckText("无法载入游戏的 .NET 入口。", "Couldn’t load the game’s .NET entry point.")
+                default: note
+                }
+            }
+
             var note: String {
                 switch self {
                 case .interrupted: deckText("上次在显示游戏窗口前启动中断。可能存在兼容性问题，仍可再次尝试。",
@@ -116,6 +131,8 @@ enum DeckMacTrial {
                         "JIT was enabled last time, but the system denied a request for more JIT memory and the game’s .NET runtime failed to start. No file repair is needed.")
                 case .steamInit: deckText("上次启动时，游戏自带的 Steamworks 初始化失败，随后启动中断。应用内登录可下载游戏，部分游戏还需要桌面 Steam 客户端。重新下载通常无效。",
                         "Steamworks failed to initialize and the game stopped. Signing in here enables downloads. Some games also require the Steam desktop client. Downloading again is unlikely to help.")
+                case .applicationMenu: deckText("无法载入这款 Mac 游戏的启动界面。当前版本可能还不兼容。",
+                        "The Mac game’s startup interface couldn’t load. This version may need compatibility updates.")
                 case .desktopGL: deckText("上次启动中断前，游戏请求了暂不支持的桌面 OpenGL 图形环境。若游戏提供 Metal 渲染模式，可尝试切换。无需修复文件。",
                         "The game requested an unsupported desktop OpenGL context before it stopped. Try Metal mode if the game offers it. No file repair is needed.")
                 case .steamClient: deckText("上次启动时，游戏未检测到桌面 Steam 客户端。应用内登录可下载游戏，依赖桌面客户端的功能仍可能不可用。无需修复文件。",
@@ -137,7 +154,12 @@ enum DeckMacTrial {
         struct Monitor {
             private var refused = false
             private(set) var persistent: Issue?
+            private(set) var menuFailed = false
+
             mutating func failure(kind: Int32, code: Int32) -> Issue? {
+                // An AppKit entry can be retried. Wait for the actual return
+                // before deciding whether a failed connection interrupted it.
+                if kind == 12 && (code == 0 || code == 1) { menuFailed = code == 1 }
                 if kind == 9 && code < 0 {
                     persistent = .managedEntry
                     return persistent
@@ -660,6 +682,17 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
             if missingClient || nativeHint != nil { return }
         }
         a.record.begin(a.id, build: a.build, issue: issue)
+    }
+
+    // Resolve only this attempt's evidence. A generic nonzero exit does
+    // not establish that Steam failed, even if a previous attempt did.
+    func issueOnReturn(_ status: Int32, monitor: DeckMacTrial.Startup.Monitor) -> DeckMacTrial.Startup.Issue? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard status == 6, !visible, attempt != nil else { return nil }
+        if let persistent = monitor.persistent { return persistent }
+        if monitor.menuFailed { return .applicationMenu }
+        return missingClient ? .steamClient : nativeHint
     }
 
     func stop() {

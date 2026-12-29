@@ -197,6 +197,15 @@ static BOOL playerMenu(NSApplication *app) {
     return app.delegate == delegate;
 }
 
+// The caller may recover and try again. Report only a numeric outcome,
+// never the nib name, game class or path.
+static BOOL DeckApplicationMenuReady(Class<DeckSessionBridge> bridge, NSApplication *app, BOOL loaded) {
+    BOOL connected = loaded && app.delegate != nil;
+    if ([bridge respondsToSelector:@selector(runtimeIssue:code:)])
+        [bridge runtimeIssue:12 code:(connected ? 0 : 1)];
+    return connected;
+}
+
 int DeckApplicationMain(void) {
     const char *path = AKGuestBundlePath();
     if (!path || !NSThread.isMainThread) return EXIT_FAILURE;
@@ -216,7 +225,7 @@ int DeckApplicationMain(void) {
     BOOL player = [name isEqual:@"PlayerApplication"] && [nib isEqual:@"MainMenu"] &&
                   [bridge respondsToSelector:@selector(usesPlayerMenu)] && [bridge usesPlayerMenu];
     BOOL loaded = player ? playerMenu(app) : [bundle loadNibNamed:nib owner:app topLevelObjects:NULL];
-    if (!loaded || !app.delegate) {
+    if (!DeckApplicationMenuReady(bridge, app, loaded)) {
         AKLog(@"Main nib did not connect the application delegate for %@", name);
         return EXIT_FAILURE;
     }
