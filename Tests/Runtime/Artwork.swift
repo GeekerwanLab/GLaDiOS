@@ -88,7 +88,8 @@ enum BCDArtFiles {
         return urls.first?.lastPathComponent == "wide" ? wide : png
     }
     static let gate = Mutex<DispatchSemaphore?>(nil)
-    static func decode(_ data: Data, pixels: CGSize, fit: BCDArt.Fit, shape: CGFloat?, preview: Bool = false) -> (image: CGImage, full: Bool)? {
+    static func decode(_ data: Data, pixels: CGSize, fit: BCDArt.Fit, shape: CGFloat?,
+                       preview: Bool = false) -> (image: CGImage, full: Bool, capped: Bool)? {
         precondition(!Thread.isMainThread)
         let pause = gate.withLock { current in
             defer { current = nil }
@@ -737,6 +738,39 @@ extension BCDArt {
             IO.widths.withLock { $0.sort() }
             check(1, [64, 96, 96, 96])
         }
+
+        // A slow miss still reads the fallback. Reuse its preview only
+        // when the ordered read confirms the bytes, never after a change.
+        for changed in [false, true] {
+            purge()
+            previews.removeAll()
+            let request = tile()
+            await subscribed(1)
+            await running.values.first!.previewTask!.value
+            precondition(previews.count == 1 && cached(sources, glow: false) == nil)
+            await IO.reply(remote, nil, absent: true)
+            await IO.reply(header, changed ? IO.wide : IO.png)
+            let result = await request.value!
+            precondition((result.image === previews[0]) == !changed)
+            precondition(result.image.size == CGSize(width: 96, height: changed ? 24 : 48))
+            precondition(cached(sources, glow: false)?.image === result.image)
+            check(2, changed ? [96, 96] : [96])
+        }
+
+        // Matching fallback bytes do not authorize using a capped preview.
+        purge()
+        let banner = Task {
+            await self.load([wide, header], pixels: CGSize(width: 960, height: 512), fit: .fill,
+                            glow: false, shape: heroRatio) { previews.append($0) }
+        }
+        await subscribed(1)
+        await running.values.first!.previewTask!.value
+        precondition(previews.last?.size.width == 1920)
+        await IO.reply(wide, nil)
+        await IO.reply(header, IO.wide)
+        let sharp = await banner.value!
+        precondition(sharp.image.size.width == 2048)
+        check(2, [960, 960])
     }
 }
 

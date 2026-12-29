@@ -123,6 +123,7 @@ def adapt(read,files,replace,section):
     }
 
     private typealias SharedBytes = (data: Data, temporary: Data?)
+    private typealias PreviewProof = (frame: Frame, digest: SHA256.Digest, full: Bool)
 
     @MainActor private final class Flight {
         let key: String
@@ -131,10 +132,10 @@ def adapt(read,files,replace,section):
         var waiters: [UUID: Waiter] = [:]
         var task: Task<Void, Never>?
         var previewTask: Task<Void, Never>?
-        var preview: UIImage?
+        var preview: (image: UIImage, proof: PreviewProof?)?
 
-        func show(_ image: UIImage) {
-            preview = image
+        func show(_ image: UIImage, proof: PreviewProof? = nil) {
+            preview = (image, proof)
             for waiter in waiters.values { waiter.show(image) }
         }
 
@@ -280,16 +281,16 @@ def adapt(read,files,replace,section):
                                 flight.show(box.image)
                                 return
                             }
-                            guard let image = await PreviewReader.shared.read(candidates, frame: frame),
+                            guard let (image, proof) = await PreviewReader.shared.read(candidates, frame: frame),
                                   !Task.isCancelled, self.running[key] === flight else { return }
-                            flight.show(UIImage(cgImage: image))
+                            flight.show(UIImage(cgImage: image), proof: proof)
                         }
                     }
                 }
                 let waiter = Waiter(frame: frame, glow: glow, preview: preview,
                                     cancelled: cancelled, continuation: continuation)
                 flight.waiters[id] = waiter
-                if let image = flight.preview { waiter.show(image) }
+                if let preview = flight.preview { waiter.show(preview.image) }
             }
         } onCancel: {
             cancelled?.withLock { $0 = true }
@@ -459,7 +460,11 @@ def adapt(read,files,replace,section):
             let checkHero = !recheck && previous == nil && url.scheme == "https" && data.count <= 2 << 20 &&
                 flight.waiters.values.contains { !$0.glow && ($0.frame.shape ?? 0) > 2.6 }
             let hit = checkHero ? recent.last(where: { $0.key == key && $0.source == url }) : nil
-            var digest = hit?.digest != nil && hit?.image != nil ? await Self.digest(data) : nil
+            // A slow miss may leave a fully decoded fallback on screen. Still
+            // re-read it in order and check its bytes before publishing it.
+            let verifyPreview = !recheck && url != candidates.first && data.count <= 2 << 20 &&
+                flight.preview?.proof != nil
+            var digest = verifyPreview || (hit?.digest != nil && hit?.image != nil) ? await Self.digest(data) : nil
             var recovered = false
             guard !Task.isCancelled else { return }
             var size = previous?.source == url ? previous?.image.size : nil
@@ -470,6 +475,10 @@ def adapt(read,files,replace,section):
                 if !glow, let digest, let hit, hit.digest == digest, let image = hit.matching(frame) {
                     // Reuse an existing view's image without reinserting it into NSCache.
                     box = Box(image: image, full: hit.full, glow: nil, source: url)
+                } else if !glow, verifyPreview, let preview = flight.preview, let proof = preview.proof,
+                          proof.frame == frame, proof.digest == digest {
+                    let decoded = Box(image: preview.image, full: proof.full, glow: nil, source: url)
+                    box = store(decoded, key: key, digest: checkHero ? digest : nil)
                 } else {
                     var picture = recheck && !recovered ? nil :
                         await Self.decode(data, for: frame, glow: glow, record: checkHero && digest == nil)
@@ -517,7 +526,7 @@ def adapt(read,files,replace,section):
                         break
                     }
                     let decoded = Box(image: UIImage(cgImage: picture.image), full: picture.full, glow: picture.glow, source: url)
-                    box = store(decoded, key: key, digest: digest ?? picture.digest)
+                    box = store(decoded, key: key, digest: checkHero ? (digest ?? picture.digest) : nil)
                 }
                 if !rejected.isEmpty { rejected[url] = nil }
                 size = box.image.size
@@ -543,9 +552,14 @@ def adapt(read,files,replace,section):
     private actor PreviewReader {
         static let shared = PreviewReader()
 
-        func read(_ urls: [URL], frame: Frame) -> CGImage? {
-            guard !Task.isCancelled, let data = BCDArtFiles.previewData(urls), !Task.isCancelled else { return nil }
-            return BCDArtFiles.decode(data, pixels: frame.pixels, fit: frame.fit, shape: frame.shape, preview: true)?.image
+        func read(_ urls: [URL], frame: Frame) -> (CGImage, PreviewProof?)? {
+            guard !Task.isCancelled, let data = BCDArtFiles.previewData(urls), !Task.isCancelled,
+                  let picture = BCDArtFiles.decode(data, pixels: frame.pixels, fit: frame.fit,
+                                                   shape: frame.shape, preview: true),
+                  !Task.isCancelled else { return nil }
+            // Do not promote a capped thumbnail or retain the compressed data.
+            guard !picture.capped, data.count <= 2 << 20 else { return (picture.image, nil) }
+            return (picture.image, (frame, SHA256.hash(data: data), picture.full))
         }
     }
 
@@ -633,8 +647,10 @@ def adapt(read,files,replace,section):
     }
 
 """)
-    change("static func decode(_ data: Data, pixels: CGSize, fit: BCDArt.Fit)", """static func decode(_ data: Data, pixels: CGSize, fit: BCDArt.Fit, shape: CGFloat? = nil,
-                       preview: Bool = false)""")
+    change("static func decode(_ data: Data, pixels: CGSize, fit: BCDArt.Fit) -> (image: CGImage, full: Bool)?",
+           """static func decode(_ data: Data, pixels: CGSize, fit: BCDArt.Fit, shape: CGFloat? = nil,
+                       preview: Bool = false) -> (image: CGImage, full: Bool, capped: Bool)?""")
+    change("return (image, long >= native)", "return (image, long >= native, long < target)")
     change("    /// The long side, in pixels,", """    // ImageIO can report a frame for a truncated header. Once written,
     // those bytes would mask every later response, even after a relaunch.
     static func canCacheDownload(_ data: Data) -> Bool {
