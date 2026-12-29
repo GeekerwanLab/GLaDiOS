@@ -123,6 +123,18 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                   "-Wno-deprecated-declarations", "translation/AppKit/AppKit.m", "translation/AppKit/DeckViews.m"]
         subprocess.run(appkit, cwd=source, check=True)
         prepare.configure_bg3(source)
+        # Use the prepared image and cursor implementations, with no AppKit
+        # dependency and no system pointer or screen access on the host.
+        cursors = source / "cursor-fixture"
+        cursors.mkdir()
+        for name in ("Images.h", "Images.m", "DeckCursors.inc"):
+            (cursors / name).write_bytes((source / "translation/AppKit" / name).read_bytes())
+        for name in ("AKSupport.h", "ImageHints.h"):
+            (cursors / name).touch()
+        link("-fobjc-arc", "-Icursor-fixture", "-framework", "Foundation", "-framework", "CoreGraphics",
+             ROOT / "Tests/MacLab/Cursors.m", "-o", "cursors")
+        execute("cursors")
+
         subprocess.run(appkit, cwd=source, check=True)
         subprocess.run(common + ["-fobjc-arc", "-Itranslation/Metal", "-framework", "Foundation",
                        "-framework", "Metal", "translation/Metal/LibraryContainer.m",

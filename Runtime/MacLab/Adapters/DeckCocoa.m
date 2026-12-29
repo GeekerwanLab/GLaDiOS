@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "DeckInput.h"
+#include "DeckCursors.inc"
 
 NSString *const NSApplicationDidBecomeActiveNotification = @"NSApplicationDidBecomeActiveNotification";
 NSString *const NSImageNameStatusAvailable = @"NSStatusAvailable";

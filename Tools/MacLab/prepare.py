@@ -476,6 +476,7 @@ def configure_bg3(source: Path) -> None:
     anchor = '- (void)postEvent:(NSEvent *)e atStart:(BOOL)atStart {'
     change(main, anchor, anchor + '\n    DeckObserveInput(e);')
     change(main, '        _active=NO; [self ak_notify:', '        DeckObserveInput(nil);\n        _active=NO; [self ak_notify:')
+    shutil.copy(LAB / "Adapters/DeckCursors.inc", kit)
     for name in ("DeckCocoa.m", "DeckMacDisplay.m", "DeckMacWebView.m", "DeckPasteboardItem.inc",
                  "DeckDesktopEvents.m", "DeckDesktopGL.m", "DeckDisplayLink.m", "DeckDesktopOptions.m", "DeckDesktopAccessibility.m"):
         shutil.copy(LAB / "Adapters" / name, kit)
