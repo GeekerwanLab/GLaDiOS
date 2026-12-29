@@ -105,6 +105,18 @@ static void *hook(const char *name) {
         *value = 0;
         return weak;
     }""")
+    # libobjc can export this legacy data symbol at absolute zero. Only
+    # accept a null result if the named library's own lookup succeeded.
+    lookup = '    if (!pointer && host && !absent) pointer=dlsym(host,name);'
+    change(guest, lookup, """    if (!pointer && host && !absent) {
+        const char *library = binder->image->dylibs[ordinal-1];
+        bool vtable = !weak && !lazy && !strcmp(symbol, "__objc_empty_vtable") &&
+            library && !strcmp(library, "/usr/lib/libobjc.A.dylib") &&
+            [native_profile_identifier isEqualToString:@"steam-macos"];
+        if (vtable) (void)dlerror();
+        pointer=dlsym(host,name);
+        if (vtable && !pointer && !dlerror()) { *value=0; return true; }
+    }""")
     # Avoid sending an allocation made by a guest engine's weak override
     # to the host libc++ allocator. Only affect a generic launch and keep
     # the original lookup when the client has no linked system provider.

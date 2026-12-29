@@ -202,6 +202,21 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                 < resolver.index("return weak;") < resolver.index("hook(name)"))
         assert "if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-guest.base), &cleared)) goto done;" in native_guest
         assert "if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-base+library_offset[k][i])," in native_guest
+        # Execute the configured named-library lookup on actual arm64
+        # linker output. Inspect the iOS fixture as data only, never dlopen it.
+        start = resolver.index("    bool named=binder")
+        end = resolver.index("    if (!pointer && !absent) pointer=dlsym(RTLD_DEFAULT,name);", start)
+        (source / "NamedHost.inc").write_text(resolver[start:end])
+        (source / "vtable.c").write_text('extern const char empty[] __asm__("__objc_empty_vtable");\n'
+                                         'const void *fields[] = {(void *)42, empty, (void *)73};\n')
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", "runtime/GuestMemory.c", "runtime/GuestImage.c",
+             "runtime/GuestFixups.c", ROOT / "Tests/MacLab/ObjCVTable.m", "-o", "vtable")
+        for sdk, target, mode in (("macosx", "arm64-apple-macos11.0", "no_fixup_chains"),
+                                  ("macosx", "arm64-apple-macos14.0", "fixup_chains"),
+                                  ("iphoneos", "arm64-apple-ios18.0", "fixup_chains")):
+            subprocess.run(["xcrun", "--sdk", sdk, "clang", "-target", target, "-dynamiclib", "-Wl,-" + mode,
+                            "vtable.c", "-lobjc", "-o", "field.dylib"], cwd=source, check=True)
+            execute("vtable", mode)
         assert "generic && !DeckZeroFill" not in native_guest
         assert "if (generic) DeckMacRuntimeIssue(3" not in native_guest
         subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios18.0",
