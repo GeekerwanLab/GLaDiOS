@@ -140,6 +140,12 @@ extension SessionTrial {
         _ = try file.change(.toggle, expecting: baseline.revision)
         let pending = try session(46, expects: [.submission])
         precondition(pending.confirmation?.option == .submission)
+        for read in [ResearchRead.missing, .globalEdit, .gameEdit, .changedThenRestored] {
+            let state = try session(52, expects: [.submission], read: read)
+            precondition(state.inFlight == nil && state.history == pending.history)
+            precondition(state.confirmation == pending.confirmation && state.kept.isEmpty)
+        }
+        print("PASS: failed reads and transient Wine settings invalidate successful measurements")
         for url in [game, global] {
             let original = try? Data(contentsOf: url)
             let edited = (original ?? Data()) + change

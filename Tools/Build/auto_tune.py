@@ -160,6 +160,11 @@ def integrate(replace, section, read):
         guard let url else { return }""")
     anchor = "        if let d = try? JSONEncoder().encode(m) { try? d.write(to: url, options: .atomic) }\n        armed = m"
     patch(anchor, "        m.deckRun = run\n" + anchor)
+    patch("        armed = nil\n        m.end = end", """        armed = nil
+        if let run = m.deckRun, run.researchFiles != nil {
+            m.deckRun?.researchExportMatched = DeckFEXOptions.trialReader.finish(run.id)
+        }
+        m.end = end""")
     patch("    static func reset(_ windowsPath: String) {", """    static func reset(_ windowsPath: String) {
         try? DeckTuneLive.store(windowsPath)?.reset()""")
     replace("LibraryBCD", "(AutoTune.stateURL(old), AutoTune.stateURL(new))]",

@@ -112,6 +112,33 @@ enum DeckFEXOptions {
         })
     }()
 
+    // Wine exports settings on a worker thread. Never retain the environment
+    // or let a second, matching export hide a mismatched one.
+    final class TrialReader: @unchecked Sendable {
+        private let lock = NSLock()
+        private var trial: (id: UUID, verify: @Sendable ([String: String]) -> Bool, matched: Bool?)?
+
+        func start(_ id: UUID, verify: @escaping @Sendable ([String: String]) -> Bool) {
+            lock.withLock { trial = (id, verify, nil) }
+        }
+
+        func observe(_ env: @autoclosure () -> [String: String]) {
+            lock.withLock {
+                guard let current = trial, current.matched != false else { return }
+                trial?.matched = current.verify(env())
+            }
+        }
+
+        func finish(_ id: UUID) -> Bool {
+            lock.withLock {
+                guard trial?.id == id else { return false }
+                defer { trial = nil }
+                return trial?.matched == true
+            }
+        }
+    }
+    static let trialReader = TrialReader()
+
     // Wine has already exported global and game settings, including empty
     // values and late repairs. Never turn an explicit value into a default.
     static func requestDefaults() {
@@ -122,6 +149,7 @@ enum DeckFEXOptions {
         }
         if let smc = env["FEX_SMCCHECKS"], !["", "none", "mtrack", "0", "1"].contains(smc.lowercased()) { return }
         fillMissing("1", env: env)
+        trialReader.observe(ProcessInfo.processInfo.environment)
     }
 
     // After the launch snapshot is restored, a failed game export must
@@ -132,6 +160,12 @@ enum DeckFEXOptions {
     }
 
     private static func fillMissing(_ value: String, env: [String: String]) {
+        for control in missingDefaults(value, env: env) {
+            _ = setenv(control.name, value, 0)
+        }
+    }
+
+    static func missingDefaults(_ value: String, env: [String: String]) -> Set<Control> {
         let locked = (env["MADEIRA_ENV_LOCKED"] ?? "").split(separator: ",").map {
             $0.trimmingCharacters(in: .whitespaces).uppercased()
         }
@@ -140,9 +174,8 @@ enum DeckFEXOptions {
         // folds enabled. Keep manual combinations and failed-launch zeros.
         let keepSIMD = value == "1" && manualScalarWithSIMD(bundledProfile)
             && env.contains { $0.key.uppercased() == Control.simd.name && $0.value == "1" }
-        for control in bundledDefaults where !occupied.contains(control.name) {
-            if control == .scalar && keepSIMD { continue }
-            _ = setenv(control.name, value, 0)
+        return bundledDefaults.filter { control in
+            !occupied.contains(control.name) && !(control == .scalar && keepSIMD)
         }
     }
 
@@ -172,6 +205,10 @@ enum DeckFEXOptions {
     }()
 
     static let inheritedKeys = Set(inherited.keys.map { "env." + $0.uppercased() })
+
+    static var tuningEnvironment: [String: String] {
+        inherited.filter { tuningKeys.contains("env." + $0.key.uppercased()) }.mapValues { String(cString: $0) }
+    }
 
     /// A case alias alone cannot turn on an exact, case-sensitive getenv.
     static let inheritedEnabledKeys = Set(controls.compactMap { control in

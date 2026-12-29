@@ -33,6 +33,27 @@ public func testGameOverrides(_ load: @convention(c) () -> Void) {
     let workingDirectory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
     precondition(global.deletingLastPathComponent().resolvingSymlinksInPath().path ==
                  workingDirectory.resolvingSymlinksInPath().path)
+    if !DeckFEXOptions.tuningKeys.isEmpty {
+        let profileText = "# previous\renv.gladios_fex_simd = 1\n"
+        let globalText = "env.GLADIOS_FEX_SCALAR = 0\n"
+        let cfg = workingDirectory.appendingPathComponent("read-test.cfg")
+        try! Data(globalText.utf8).write(to: global)
+        try! Data(profileText.utf8).write(to: cfg)
+        setenv("MADEIRA_CFG_GAME", cfg.path, 1)
+        let id = UUID()
+        DeckFEXOptions.trialReader.start(id) { env in
+            env["GLADIOS_FEX_SCALAR"] == "0" && env["gladios_fex_simd"] == "1"
+        }
+        load()
+        load()
+        precondition(!DeckFEXOptions.trialReader.finish(UUID()))
+        precondition(DeckFEXOptions.trialReader.finish(id))
+        precondition(!DeckFEXOptions.trialReader.finish(id))
+        try! FileManager.default.removeItem(at: cfg)
+        try! FileManager.default.removeItem(at: global)
+        unsetenv("MADEIRA_CFG_GAME")
+        DeckFEXOptions.restoreEnvironment()
+    }
     for key in DeckFEXOptions.defaultKeys {
         let name = String(key.dropFirst(4))
         let alias = name.lowercased()

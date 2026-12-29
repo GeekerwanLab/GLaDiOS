@@ -10,7 +10,7 @@ enum DeckTuneLive {
     // Main-thread launch hooks only. The launch entry includes the temporary
     // FX plan, while Library.begin receives the original library entry.
     private static var pending: (entry: LibraryEntry, plan: DeckTuneStore.Preparation, text: String?,
-                                 researchFiles: String?)?
+                                 researchFiles: String?, expectedExport: String?)?
     static var preparationID: UUID? { pending?.plan.run.id }
 
     static func preparedOverlay(_ id: UUID?) -> (entry: LibraryEntry, text: String)? {
@@ -44,24 +44,68 @@ enum DeckTuneLive {
         }
     }
 
-    // Watch both sides of an asynchronous handoff, including sessions with
-    // no overlay. Keep missing keys distinct from explicit empty values.
-    private static func researchFiles(_ path: String, savedProfile: String? = nil) -> String? {
+    private static func researchDigest(_ global: Data, _ gameText: String) -> String {
         let keys = DeckFEXOptions.tuningKeys
-        guard !keys.isEmpty else { return nil }
-        let global = MadeiraConfig.url.flatMap { try? Data(contentsOf: $0) } ?? Data()
-        let text = savedProfile ?? GameProfile(windowsPath: path).text
-        let game = MadeiraConfig.FEXOverrides(Data(text.utf8), keys: keys)
+        let game = MadeiraConfig.FEXOverrides(Data(gameText.utf8), keys: keys)
         return digest([MadeiraConfig.FEXOverrides(global, keys: keys), game].map { source in
             let values = source.finalValues
             return digest(values.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] })
         })
     }
 
+    private static var researchGlobal: Data {
+        MadeiraConfig.url.flatMap { try? Data(contentsOf: $0) } ?? Data()
+    }
+
+    private static func researchFiles(_ path: String) -> String? {
+        guard !DeckFEXOptions.tuningKeys.isEmpty else { return nil }
+        return researchDigest(researchGlobal, GameProfile(windowsPath: path).text)
+    }
+
+    private static func exportDigest(_ env: [String: String]) -> String {
+        let keys = DeckFEXOptions.tuningKeys
+        let values = env.filter { keys.contains("env." + $0.key.uppercased()) }
+        let locks = (env["MADEIRA_ENV_LOCKED"] ?? "").split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
+            .filter { keys.contains("env." + $0) }
+        return digest([digest(values.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] }), digest(locks.sorted())])
+    }
+
+    private static func expectedDigest(_ global: Data, _ game: String) -> String {
+        let lock = "MADEIRA_ENV_LOCKED"
+        var env = DeckFEXOptions.tuningEnvironment
+        env[lock] = ProcessInfo.processInfo.environment[lock]
+        let keys = DeckFEXOptions.tuningKeys.union(["env." + lock])
+        // The native writer checks exact names, trimming only ASCII spaces.
+        // The later default selector also respects case aliases.
+        for file in [global, Data(game.utf8)] {
+            for item in MadeiraConfig.FEXOverrides(file, keys: keys).settings {
+                let name = String(item.key.dropFirst(4))
+                let locked = (env[lock] ?? "").split(separator: ",").contains {
+                    $0.trimmingCharacters(in: CharacterSet(charactersIn: " ")) == name
+                }
+                if !locked { env[name] = item.value }
+            }
+        }
+        for control in DeckFEXOptions.missingDefaults("1", env: env) { env[control.name] = "1" }
+        return exportDigest(env)
+    }
+
     static func stage(_ plan: DeckTuneStore.Preparation?, for entry: LibraryEntry, text: String? = nil,
                       savedProfile: String? = nil) {
-        pending = plan.map { (entry, $0, $0.run.applied.isEmpty ? nil : text,
-                              researchFiles(entry.windowsPath, savedProfile: savedProfile)) }
+        guard let plan else { pending = nil; return }
+        var files: String?, expected: String?
+        if !DeckFEXOptions.tuningKeys.isEmpty {
+            let global = researchGlobal
+            let saved = savedProfile ?? GameProfile(windowsPath: entry.windowsPath).text
+            files = researchDigest(global, saved)
+            // Wine sees the entry followed by the selected file. Compare
+            // only the final settings, ignoring headers and unrelated lines.
+            let launch = MadeiraConfig.launchText(entry.gameConfigText, fexKeys: DeckFEXOptions.configurationKeys)
+            let game = [launch, text ?? saved].compactMap { $0 }.map(MadeiraConfig.profileBody).joined(separator: "\n")
+            expected = expectedDigest(global, game)
+        }
+        pending = (entry, plan, plan.run.applied.isEmpty ? nil : text, files, expected)
     }
 
     static func cancelPreparation(path: String, id: UUID?) {
@@ -99,6 +143,9 @@ enum DeckTuneLive {
             do {
                 var run = try launch.plan.begin()
                 run.researchFiles = launch.researchFiles
+                if let expected = launch.expectedExport {
+                    DeckFEXOptions.trialReader.start(run.id) { exportDigest($0) == expected }
+                }
                 return run
             }
             catch { LogStore.shared.log("[autotune] performance record changed or could not be saved", level: .error) }
@@ -309,10 +356,11 @@ enum DeckTuneLive {
     static func finish(_ ticket: DeckTuneRun?, path: String, sample: DeckTuneSample?,
                        report: AutoTuneReport, compatible: Bool, counts: ArraySlice<Int>) -> DeckTuneEvent? {
         guard var run = ticket, let file = store(path), AutoTune.enabled, AutoTune.isOn(path) else { return nil }
-        // An edit can also arrive between begin and the launch writer.
-        // Ignore a stale measurement but still roll back failures and vetoes.
+        // An editor can change a setting and undo it before this scan.
+        // Require the actual Wine export, even when both files look unchanged.
+        // Still roll back failures and player vetoes.
         if compatible, report.played, run.rejectedByPlayer != true,
-           let expected = run.researchFiles, researchFiles(path) != expected {
+           let expected = run.researchFiles, run.researchExportMatched != true || researchFiles(path) != expected {
             cancel(run, path: path)
             return nil
         }

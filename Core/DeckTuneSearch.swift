@@ -20,6 +20,7 @@ struct DeckTuneRun: Codable, Equatable {
     var activeFEX: Set<DeckTuneFEX>?
     // Only a digest of the research inputs, never raw environment values.
     var researchFiles: String?
+    var researchExportMatched: Bool?
     var options: [DeckTuneOption] { kept + [trial].compactMap { $0 } }
     var applied: [String] { options.map(\.line) + (fex?.lines ?? []) }
     var lines: [String] { applied }
