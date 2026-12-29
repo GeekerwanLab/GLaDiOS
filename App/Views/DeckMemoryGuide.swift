@@ -215,8 +215,8 @@ struct DeckMemoryGuide: View {
 
     private var footer: String {
         if access.granted { return deckText("当前进程上限是估算值，游戏还需与 GLaDiOS 共享这部分内存。", "The process limit is an estimate. The game shares this memory with GLaDiOS.") }
-        return deckText("覆盖安装后，重开 GLaDiOS 会自动检查。也可在「设置 › 关于 GLaDiOS › 安装自检」确认「提高内存上限」显示已授权。",
-                "GLaDiOS checks again when you reopen it after installation. You can also check that Increased Memory Limit shows Granted in Settings › About GLaDiOS › Installation Check.")
+        return deckText("覆盖安装后，重开 GLaDiOS 会自动检查。也可在「设置 › 支持 › 关于 GLaDiOS › 安装自检」确认「提高内存上限」显示已授权。",
+                "GLaDiOS checks again when you reopen it after installation. You can also check that Increased Memory Limit shows Granted in Settings › Support › About GLaDiOS › Installation Check.")
     }
 
     private func copy() {

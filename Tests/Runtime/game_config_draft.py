@@ -79,6 +79,9 @@ typealias LibraryEntry = Entry
 }
 @MainActor final class Model: BCDGameDetailBackend {
     var pending: BCDGamePending?
+    var deckSearchReturn: String? = "find.config"
+    var deckSearchQuery = "config"
+    var deckSearchEditing: Bool? = false
     var game: BCDGame? = 1
 """ + span(page, "    var configDraft: String?", "    let gameID: String").replace("@Published ", "") + """
     var messages: [String: String] = [:]
@@ -393,11 +396,15 @@ active.edit("key = mine")
 try external.write(to: file.url!)
 active.closePanel()
 precondition(active.exits == 0 && transient.configDraft == "key = mine")
+precondition(transient.deckSearchReturn == "find.config" && transient.deckSearchQuery == "config")
+precondition(transient.deckSearchEditing == false)
 active.reload()
 let late = transient.pending!
 transient.game = nil
 active.closePanel()
 precondition(active.exits == 1 && transient.pending == nil)
+precondition(transient.deckSearchReturn == nil && transient.deckSearchQuery.isEmpty)
+precondition(transient.deckSearchEditing == nil)
 transient.game = 1
 transient.answer(late, true)
 active.cancel()

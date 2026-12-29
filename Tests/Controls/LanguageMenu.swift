@@ -7,13 +7,24 @@ import XCTest
 @MainActor final class LanguageMenu: XCTestCase {
     private let app = XCUIApplication(bundleIdentifier: "local.ideck.preview")
 
-    private func launch(_ system: String, settings: Bool = false) {
+    private func launch(_ system: String, settings: Bool = false, game: Bool = false, portrait: Bool = false) {
         app.terminate()
         app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
-                               "-BCDOrientation", settings ? "landscape" : "portrait",
-                               "-BCDTab", settings ? "home" : "setup"]
+                               "-BCDOrientation", game ? "device" : (settings && !portrait ? "landscape" : "portrait"),
+                               "-BCDTab", settings || game ? "home" : "setup"]
         if settings { app.launchArguments += ["-DeckSettings", "YES"] }
+        if game { app.launchArguments += ["-DeckOpenID", "steam.2358720"] }
         app.launch()
+        if game {
+            // On a cold iPad launch the restored scene can still be landscape
+            // even when the sensor is portrait. Check the real app window
+            // before testing the first turn with the keyboard open.
+            if app.frame.width > app.frame.height {
+                XCUIDevice.shared.orientation = .landscapeRight
+                XCUIDevice.shared.orientation = .portrait
+            }
+            expectOrientation(landscape: false)
+        }
     }
 
     private func elements(_ title: String) -> XCUIElementQuery {
@@ -24,6 +35,13 @@ import XCTest
         XCTAssertTrue(elements(title).firstMatch.waitForExistence(timeout: 25), title)
     }
 
+    private func captureScreen(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
     private func select(_ language: String, from label: String, capture: String) {
         let button = app.buttons["settings.directory.language"].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 25))
@@ -31,10 +49,7 @@ import XCTest
         XCTAssertTrue(button.isHittable)
         button.tap()
         expect(language)
-        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        image.name = capture
-        image.lifetime = .keepAlways
-        add(image)
+        captureScreen(capture)
 
         let follow = label == "Language" ? "Follow System" : "跟随系统"
         var selected: XCUIElement?
@@ -76,6 +91,195 @@ import XCTest
             }
         }
         app.terminate()
+    }
+
+    private func button(_ id: String) -> XCUIElement {
+        let item = app.buttons[id].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 15), id)
+        XCTAssertTrue(item.isHittable, id)
+        return item
+    }
+
+    private func search(_ id: String, _ term: String) {
+        let field = app.textFields[id].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), id)
+        field.tap()
+        field.typeText(term)
+    }
+
+    private func expectOrientation(landscape: Bool) {
+        let rotated = NSPredicate { [app] _, _ in
+            let frame = app.frame
+            return !frame.isEmpty && (landscape ? frame.width > frame.height : frame.height > frame.width)
+        }
+        let orientationChanged = XCTNSPredicateExpectation(predicate: rotated, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [orientationChanged], timeout: 10), .completed)
+    }
+
+    /// Changing between the bottom sheet and side panel recreates the
+    /// search field. The user's draft and results should survive both ways.
+    private func rotateSearch(_ orientation: UIDeviceOrientation, editing: Bool = true) {
+        XCUIDevice.shared.orientation = orientation
+        expectOrientation(landscape: orientation.isLandscape)
+        XCTAssertTrue(app.buttons["game.panel.row.find.fps"].firstMatch.waitForExistence(timeout: 10))
+        let field = app.textFields["game.panel.lookup"].firstMatch
+        XCTAssertEqual(field.value as? String, "fps")
+        guard editing else {
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+            return
+        }
+        // Keep the keyboard usable through the transition without another tap.
+        field.typeText("x")
+        XCTAssertEqual(field.value as? String, "fpsx")
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertEqual(field.value as? String, "fps")
+        let result = button("game.panel.row.find.fps")
+        let keyboard = app.keyboards.firstMatch
+        if orientation.isLandscape && keyboard.exists {
+            // A text field can keep accepting keys while its first result
+            // is obscured on a 375-point-high display.
+            XCTAssertLessThanOrEqual(result.frame.maxY, keyboard.frame.minY)
+        }
+    }
+
+    func testGameOptionsAndSearch() {
+        continueAfterFailure = false
+        // Use an actual turn from portrait even if a prior test ended in landscape.
+        XCUIDevice.shared.orientation = .portrait
+        for language in ["zh-Hans", "en"] {
+            launch(language, game: true)
+            button("detail.options").tap()
+            let first = button("game.panel.tab.recommended")
+            XCTAssertTrue(first.isSelected)
+            XCTAssertEqual(first.label, language == "en" ? "Recommended" : "推荐")
+            captureScreen("Quick picks \(language)")
+            button("game.panel.row.quick.fps").tap()
+            XCTAssertTrue(button("game.panel.choice.2").isSelected)
+            button("game.panel.back").tap()
+            button("game.panel.tab.settings").tap()
+            XCTAssertTrue(button("game.panel.tab.settings").isSelected)
+            captureScreen("Game settings \(language)")
+            button("game.panel.tab.manage").tap()
+            XCTAssertTrue(button("game.panel.tab.manage").isSelected)
+            captureScreen("Management \(language)")
+            button("game.panel.searchButton").tap()
+            search("game.panel.lookup", "fps")
+            captureScreen("Game search \(language)")
+            rotateSearch(.landscapeLeft)
+            captureScreen("Typing in landscape \(language)")
+            rotateSearch(.portrait)
+            app.textFields["game.panel.lookup"].firstMatch.typeText("\n")
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+            rotateSearch(.landscapeLeft, editing: false)
+            rotateSearch(.portrait, editing: false)
+            button("game.panel.row.find.fps").tap()
+            button("game.panel.choice.2").tap()
+            XCTAssertTrue(button("game.panel.row.find.fps").exists)
+            XCTAssertEqual(app.textFields["game.panel.lookup"].firstMatch.value as? String, "fps")
+            button("game.panel.back").tap()
+            XCTAssertTrue(button("game.panel.tab.manage").isSelected)
+            button("game.panel.close").tap()
+            app.terminate()
+        }
+    }
+
+    func testSettingsTabsAndSearch() {
+        continueAfterFailure = false
+        for language in ["zh-Hans", "en"] {
+            launch(language, settings: true, portrait: true)
+            XCTAssertTrue(button("settings.directory.tab.recommended").isSelected)
+            captureScreen("Settings directory \(language)")
+            button("settings.directory.tab.more").tap()
+            XCTAssertTrue(button("settings.list.recommended").exists)
+            button("settings.directory.tab.support").tap()
+            XCTAssertTrue(button("settings.list.logs").exists)
+            search("settings.directory.search", "lut")
+            button("settings.list.graphics").tap()
+            let group = button("settings.graphics.expand.effects")
+            XCTAssertEqual(group.value as? String, language == "en" ? "Expanded" : "已展开")
+            captureScreen("Visual effects \(language)")
+            group.tap()
+            XCTAssertEqual(group.value as? String, language == "en" ? "Collapsed" : "已收起")
+            app.terminate()
+        }
+    }
+
+    private func launchNativeSettings(_ language: String) {
+        app.launchArguments = ["-AppleLanguages", "(\(language))", "-AppleLocale", language == "en" ? "en_US" : "zh_CN",
+                               "-BCDOrientation", "device", "-BCDTab", "settings", "-BCDDuo", "1"]
+        app.launch()
+        button("settings.directory.tab.support").tap()
+    }
+
+    func testDirectoryFallbackIsForOneVisit() { checkFallback(native: false) }
+    func testNativeDirectoryFallbackIsForOneVisit() { checkFallback(native: true) }
+
+    private func checkFallback(native: Bool) {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        for language in ["zh-Hans", "en"] {
+            if native { launchNativeSettings(language) }
+            else { launch(language, settings: true, portrait: true) }
+            let split = app.frame.width >= 700
+            let detail = app.buttons[native ? "settings.logs.expand.diagnostics" : "settings.graphics.expand.effects"].firstMatch
+            if split { XCTAssertTrue(detail.waitForExistence(timeout: 10)) }
+            search("settings.directory.search", "dxvk")
+            if split {
+                XCTAssertTrue(detail.exists, "No results should leave the open detail in place")
+                app.textFields["settings.directory.search"].firstMatch.typeText("\n")
+                XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(detail.exists)
+            }
+            button("settings.directory.advanced").tap()
+            let field = app.textFields["settings.all.search"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 10))
+            XCTAssertEqual(field.value as? String, "dxvk")
+            captureScreen((native ? "Native advanced search " : "Advanced search ") + language)
+            if !split {
+                let back = button("settings.back")
+                if native {
+                    XCTAssertEqual(back.label, language == "en" ? "Back to Settings" : "返回设置")
+                    let title = language == "en" ? "Advanced Settings" : "高级设置"
+                    XCTAssertTrue(app.navigationBars[title].exists)
+                    let headings = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title))
+                    XCTAssertLessThanOrEqual(headings.count, 1)
+                }
+                back.tap()
+            } else {
+                button("settings.directory.tab.support").tap()
+                button("settings.directory.tab.more").tap()
+            }
+            let advanced = app.buttons["settings.list.all"].firstMatch
+            XCTAssertTrue(advanced.waitForExistence(timeout: 10))
+            if !advanced.isHittable { app.buttons["settings.list.recommended"].firstMatch.swipeUp() }
+            button("settings.list.all").tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 10))
+            XCTAssertNotEqual(field.value as? String, "dxvk")
+            app.terminate()
+        }
+    }
+
+    func testNativeSettingsSearch() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        for language in ["zh-Hans", "en"] {
+            launchNativeSettings(language)
+            let split = app.frame.width >= 700
+            let previous = app.buttons["settings.logs.expand.diagnostics"].firstMatch
+            if split { XCTAssertTrue(previous.waitForExistence(timeout: 10)) }
+            search("settings.directory.search", "lut")
+            if split {
+                // Typing must not replace an open page such as an account sign-in.
+                XCTAssertTrue(previous.exists)
+                app.textFields["settings.directory.search"].firstMatch.typeText("\n")
+            } else {
+                button("settings.list.graphics").tap()
+            }
+            let effects = button("settings.graphics.expand.effects")
+            XCTAssertEqual(effects.value as? String, language == "en" ? "Expanded" : "已展开")
+            captureScreen("Native settings \(language)")
+            app.terminate()
+        }
     }
 
     func testWelcomeSettingsAndRelaunch() {

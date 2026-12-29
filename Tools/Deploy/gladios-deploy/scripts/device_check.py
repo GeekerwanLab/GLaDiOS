@@ -594,7 +594,9 @@ async def wait_for_selfcheck(container, panel, attempts=90):
         return data
 
     previous = (await read()).get("check")
-    print("请在设备「设置 › 关于 GLaDiOS」点一次「安装自检」，90 秒内有效。", file=sys.stderr, flush=True)
+    print("请在设备「设置 › 支持 › 关于 GLaDiOS」点一次「安装自检」，90 秒内有效。\n"
+          "On your device, open Settings › Support › About GLaDiOS and tap Installation Check within 90 seconds.",
+          file=sys.stderr, flush=True)
     for _ in range(attempts):
         await asyncio.sleep(1)
         data = await read()

@@ -85,6 +85,8 @@ def integrate(read,files,replace,section):
 }
 
 ''')
+    patch('private struct BCDFocusable: ViewModifier {', '''private struct BCDFocusable: ViewModifier {
+    @Environment(\\.deckSearchTarget) private var searchTarget''')
     section(unit,'        let isFocused = focus.controllerActive && focus.focused == id','            .accessibilityAddTraits(.isButton)','''        let isFocused = focus.controllerActive && focus.focused == id
         let row = id.hasPrefix("settings.") || id.hasPrefix("deck.")
         let editing = focus.deckAdjusting == id
@@ -98,6 +100,12 @@ def integrate(read,files,replace,section):
                         .padding(row ? 0 : -3)
                         .shadow(color:DeckInk.base.opacity(0.7),radius:2)
                         .background(DeckFocusReveal(key:id,animate:true))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                } else if !focus.controllerActive && searchTarget == id {
+                    let outline = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    outline.fill(BCDStyle.lavender.opacity(0.08))
+                        .overlay(outline.strokeBorder(BCDStyle.lavender.opacity(0.8), lineWidth: 1.5))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -197,7 +205,7 @@ def settings(read,files,replace,section):
             }
         }
         order = DeckFocusLayout.unique(ids)
-        guard focusFirst, let first = navigationOrder.first else { return }''')
+        guard focusFirst, let first = directoryMatch(in: navigationOrder) ?? navigationOrder.first else { return }''')
     patch('        if covered != nil { return coveredLayer == nil }',
           '''        if coveredLayer == Self.controllersLayer,let focus { return steerControllers(move,focus:focus) }
         if covered != nil { return coveredLayer == nil }''')
@@ -238,13 +246,12 @@ def settings(read,files,replace,section):
             let onList = id.flatMap(BCDSettingsID.listSection) != nil''')
     patch('title: onList ? "Open" : steps(id) ? "Next" : "Choose"', 'title:onList ? "打开" : steps(id) ? "调整" : "选择"')
     patch('title: navigator.back(from: id) == .close ? "关闭" : "Back"',
-          'title:inDirectory && (!deckQuery.isEmpty || !onList) ? "退出搜索" : navigator.back(from:id) == .close ? "关闭" : "返回"')
-    patch('            if let id, resetters[id] != nil {','''            let inDirectory = onList || id==Self.directorySearch || id==Self.advancedSearch
-            if onList && directoryGroups.count>1 {
-                list.append((BCDHint(button:.leftShoulder,title:"上一组"), { [weak self,weak focus] in
+          'title:backEndsSearch(from: id) ? "退出搜索" : navigator.back(from:id) == .close ? "关闭" : "返回"')
+    patch('            if let id, resetters[id] != nil {','''            if onList && (!searchingDirectory || directoryGroups.count>1) {
+                list.append((BCDHint(button:.leftShoulder,title:searchingDirectory ? "上一组" : DeckSettingsTab.previousHint), { [weak self,weak focus] in
                     if let focus { self?.jumpDirectory(-1,focus:focus) }
                 }))
-                list.append((BCDHint(button:.rightShoulder,title:"下一组"), { [weak self,weak focus] in
+                list.append((BCDHint(button:.rightShoulder,title:searchingDirectory ? "下一组" : DeckSettingsTab.nextHint), { [weak self,weak focus] in
                     if let focus { self?.jumpDirectory(1,focus:focus) }
                 }))
             }
@@ -254,13 +261,19 @@ def settings(read,files,replace,section):
                     self?.deckSearchRequest += 1
                 }))
             } else if let id, resetters[id] != nil {''')
-    old_hints='            ForEach(focus.hints.filter { layout != .phonePortrait || $0.button != .menu }) {'
+    patch('if covered == nil && confirm == nil && reading == nil, let tabCycle {',
+          '''if covered == nil && confirm == nil && reading == nil, let tabCycle,
+           !list.contains(where: { $0.0.button == .leftShoulder }) {''')
+    old_hints='''            // Upright there is room for three: Menu's Close goes (B closes from the list too).
+            ForEach(focus.hints.filter { layout != .phonePortrait || $0.button != .menu }) {
+                BCDHintView(hint: $0).fixedSize()
+            }'''
     # Full-screen and embedded Settings each have a hint bar.
     assert read(unit).count(old_hints)==2
-    files[unit]=read(unit).replace(old_hints,'''            ForEach(focus.hints.filter { hint in
+    files[unit]=read(unit).replace(old_hints,'''            DeckHintStrip(hints: focus.hints.filter { hint in
                 if hint.button == .menu { return layout != .phonePortrait && !focus.hints.contains { $0.button == .b && $0.title == hint.title } }
-                return layout != .phonePortrait || (hint.button != .leftShoulder && hint.button != .rightShoulder)
-            }) {''')
+                return true
+            }, switchingGroups: model.searchingDirectory)''')
     patch('        .onChange(of: mode) { _, new in model.layoutChanged(to: new) }','''        .onChange(of: mode) { _, new in model.layoutChanged(to: new) }
         .onChange(of: model.deckQuery) { _,_ in model.installButtons() }''')
     patch('            custom().id(section)','''            custom().id(section)
@@ -274,6 +287,13 @@ def settings(read,files,replace,section):
                 if phase == .interacting { focus.touched() }
                 // Recheck the final target after overlapping scrolls recycle variable-height rows.
                 if phase == .idle, section == .all { keepRingInView(proxy) }
+            }
+            .environment(\\.deckSearchTarget, section.searchTarget(model.deckQuery))
+            .task(id: model.deckQuery) {
+                guard let target = section.searchTarget(model.deckQuery) else { return }
+                await Task.yield()
+                guard !Task.isCancelled, model.selected == section else { return }
+                proxy.scrollTo(target, anchor: .top)
             }
             .onPreferenceChange(BCDSettingsOrderKey.self) { ids in''')
     patch('        let anchor: UnitPoint','''        // A queued layout correction may belong to a previous row or page.

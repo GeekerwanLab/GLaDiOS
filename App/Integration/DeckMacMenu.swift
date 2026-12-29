@@ -73,7 +73,8 @@ import GameController
 
 /// Never call LibraryModel.begin, Windows exit handlers or desktop input
 /// routing from a guest window. Reuse the session view and its focus model.
-@MainActor final class DeckMacMenu: BCDSessionMenuSource {
+@MainActor final class DeckMacMenu: BCDSessionMenuSource, DeckSessionToolbar {
+    var deckBarHidden: Bool { layout?.showsBar == false }
     private weak var layout: DeckMacLayout?
     private let session: DeckMacSessionInfo?
     private weak var pad: GCExtendedGamepad?
@@ -196,6 +197,10 @@ import GameController
         updateClock()
     }
 
+    private var keyboardRow: BCDMenuRow {
+        .init(id: "keyboard", title: deckText("打开键盘", "Show Keyboard"), symbol: "keyboard", kind: .action())
+    }
+
     func sections(_ tab: BCDSessionTab) -> [BCDMenuSection] {
         guard let layout else { return [] }
         switch tab {
@@ -204,7 +209,8 @@ import GameController
                 .init(id: "resume", title: deckText("返回游戏", "Resume Game"), symbol: "play.fill", kind: .action(primary: true)),
                 .init(id: "escape", title: deckText("发送 Esc 键", "Send Esc"),
                       detail: deckText("打开游戏自己的暂停菜单，或取消当前操作。", "Open the game’s pause menu or cancel the current action."),
-                      symbol: "escape", kind: .action())
+                      symbol: "escape", kind: .action()),
+                keyboardRow
             ]
             if let note = layout.serviceNote {
                 actions.append(.init(id: "service", title: note, symbol: "info.circle", kind: .note(.warm)))
@@ -233,23 +239,23 @@ import GameController
             if layout.items.contains(where: { $0.action.padName == "RS" }) {
                 rows.append(.init(id: "stick", title: deckText("右摇杆设置", "Right Stick Settings"), symbol: "circle.dotted", kind: .action()))
             }
-            rows.append(.init(id: "keyboard", title: deckText("打开键盘", "Show Keyboard"), symbol: "keyboard", kind: .action()))
+            rows.append(keyboardRow)
             let route = DeckMacSession.mapsGamepad
                 ? deckText("外接手柄映射为键鼠", "Controller Mapped to Keyboard and Mouse")
                 : deckText("由游戏直接读取外接手柄", "Native Controller Input")
             return [.init(id: "controls", rows: rows),
                     .init(id: "input", rows: [.init(id: "native", title: route,
-                                                    detail: deckText("可在游戏详情的「操控」中调整。", "Change this under Controls on the game page."),
+                                                    detail: deckText("可在「游戏选项 › 设置 › 操控」中调整。", "Change this in Game Options › Settings › Controls."),
                                                     symbol: "gamecontroller", kind: .note(.soft))])]
         case .tools:
-            return [.init(id: "logs", rows: [
+            return [.init(id: "help", rows: [
+                .init(id: "help", title: deckText("Mac 游戏运行帮助", "Mac Game Help"), symbol: "questionmark.circle", kind: .page("help", value: nil))
+            ]), .init(id: "logs", rows: [
                 .init(id: "log", title: deckText("查看实时日志", "View Live Log"), symbol: "text.alignleft", kind: .page("log", value: nil)),
                 .init(id: "showLog", title: deckText("在游戏中显示日志", "Show Log in Game"),
                       detail: deckText("日志可能包含个人信息，分享画面前请先关闭。",
                                        "Logs may contain personal information. Hide them before sharing your screen."),
                       symbol: "rectangle.on.rectangle", kind: .toggle(showsLog))
-            ]), .init(id: "help", rows: [
-                .init(id: "help", title: deckText("Mac 游戏运行帮助", "Mac Game Help"), symbol: "questionmark.circle", kind: .page("help", value: nil))
             ])]
         }
     }

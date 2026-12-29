@@ -85,26 +85,52 @@ for source_name,old,new in (
                 touch.configure(keys: false, screen: UIScreen.main.bounds.size)
                 touch.layouts.unsaved = UserDefaults.standard.bool(forKey: "DeckUnsaved")
             }'''),
+    ('BCDPreviewSession','final class BCDPreviewMenuSource: BCDSessionMenuSource {',
+     '''final class BCDPreviewMenuSource: BCDSessionMenuSource, DeckSessionToolbar {
+    var deckBarHidden: Bool { !desk && !bar.visible }
+    private var menuChord = BCDMenuChord.backStart'''),
     ('BCDPreviewSession','    private var eco = false, padMode = "keys", padAPI = "xinput"',
      '    private var bar = DeckPlayVisibility()\n    private var eco = false, padMode = "keys", padAPI = "xinput"'),
     ('BCDPreviewSession','                out.append(BCDMenuSection(id: "controller", title: "Controller", rows: [',
      """                out.append(BCDMenuSection(id: "deckBar", rows: [
-                    BCDMenuRow(id: "deckBar", title: deckText("显示游戏悬浮栏", "Show Game Toolbar"), detail: DeckPlayVisibility.hint,
+                    BCDMenuRow(id: "deckBar", title: deckText("显示游戏悬浮栏", "Show Floating Bar"), detail: DeckPlayVisibility.hint,
                                kind: .toggle(bar.visible))
                 ]))
+                out.append(BCDMenuSection(id: "mm.menu", rows: [
+                    BCDMenuRow(id: "mm.chord", title: deckText("用手柄打开此菜单", "Open this menu from a controller with"),
+                               kind: .choice(BCDMenuChord.choices.map { BCDChoice(id: $0.id, title: $0.title) }, selected: menuChord.rawValue)),
+                    BCDMenuRow(id: "mm.gest", title: deckText("手势", "Gestures"), symbol: "hand.tap",
+                               kind: .page("mm.gestures", value: nil))
+                ]))
                 out.append(BCDMenuSection(id: "controller", title: "Controller", rows: ["""),
+    ('BCDPreviewSession','        if let inputPage = BCDInputMenu.page(id,',
+     r'''        if id == "mm.gestures" {
+            let sections = BCDGestureHelp.sections(pointer: pointer, desktop: desk, touchControls: true, chord: menuChord)
+            return BCDMenuPage(id: id, title: deckText("手势", "Gestures"), sections: sections.enumerated().map { i, section in
+                BCDMenuSection(id: "mm.gest.\(i)", title: section.title, rows: section.lines.enumerated().map { j, text in
+                    BCDMenuRow(id: "mm.gest.\(i).\(j)", title: text, kind: .note(.soft))
+                })
+            })
+        }
+        if let inputPage = BCDInputMenu.page(id,'''),
     ('BCDPreviewSession','        case "eco": eco = on',
      '        case "deckBar": bar.setVisible(on)\n        case "eco": eco = on'),
     ('BCDPreviewSession','    private var fps = "1", scale = "fit", overlay = true',
      '''    private var frames = DeckFrameMode.off
     private var fps = "1", scale = "fit", overlay = true'''),
+    # The selected button follows the live value. The sample's fixed 60 FPS
+    # caption becomes stale as soon as a player changes the limit.
+    ('BCDPreviewSession','title: "Frame-rate limit", detail: "60 frames a second.",', 'title: "Frame-rate limit",'),
+    ('BCDPreviewSession','symbol: "icloud.and.arrow.up", kind: .action())]',
+     'symbol: "icloud.and.arrow.up", kind: .action(), confirm: .deckUploadAndClose)]'),
     ('BCDPreviewSession','            out.append(BCDMenuSection(id: "scale", title: "Picture", rows: [',
      '''            if !desk, let section = DeckFramePicker.preview.section(saved: frames, running: .off, session: .locked) {
                 out.append(section)
             }
             out.append(BCDMenuSection(id: "scale", title: "Picture", rows: ['''),
     ('BCDPreviewSession','        case "fps": fps = value',
-     '''        case "mm.frames": frames = DeckFrameMode(rawValue: value) ?? .off
+     '''        case "mm.chord": menuChord = BCDMenuChord(rawValue: value) ?? .backStart
+        case "mm.frames": frames = DeckFrameMode(rawValue: value) ?? .off
         case "fps": fps = value'''),
     ('BCDTouchPreview','name: "Full controller"', 'name: deckText("完整手柄", "Full Controller")'),
     ('BCDTouchPreview','name: "Custom Layout 1"', 'name: deckText("自定义布局 1", "Custom Layout 1")'),
@@ -112,8 +138,9 @@ for source_name,old,new in (
     ('BCDTouchPreview','nextName: "Custom Layout 2"', 'nextName: deckText("自定义布局 2", "Custom Layout 2")'),
     ('BCDPreviewSession','Drag to move the pointer, as on a trackpad. A tap clicks.',
      'Drag to move the pointer, as on a trackpad. A tap clicks. A game that looks around or aims with the mouse needs Mouse-look.'),
-    ('BCDPreviewSession','Type into the game; Esc, Ctrl, Alt and the arrows are above the keys.',
-     'Type into the game; Esc, Ctrl, Alt and the arrows are above the keys. Fn there has F1 to F12, Win and Alt+Tab.'),
+    ('BCDPreviewSession','detail: "Type into the game; Esc, Ctrl, Alt and the arrows are above the keys.", symbol: "keyboard", kind: .action()),',
+     '''symbol: "keyboard", kind: .action()),
+                        BCDMenuRow(id: "keybar", title: deckText("按键栏", "Key bar"), symbol: "keyboard.badge.ellipsis", kind: .action()),'''),
     # The preview does not load BCDHUDLive. Supply its two types of obstacles
     # from the real overlay geometry in the preview driver.
     ('BCDSession','DeckPlayLive(viewport: geo.size, insets: insets, report:',
@@ -129,6 +156,9 @@ for source_name,old,new in (
      "Direct3D 11 和 12 游戏按上方分辨率绘制，再由 MetalFX 放大。"),
     ('BCDGamePageSample','guard game.state.isInstalled else { return d }',
      'guard game.state.isInstalled else { DeckFixtures.facts(&d, game:game); return d }'),
+    ('BCDGamePageSample','    func set(_ setting: String, to value: String, for game: BCDGame) {',
+     '''    func set(_ setting: String, to value: String, for game: BCDGame) {
+        if ["fps", "touch"].contains(setting) { DeckFocusWalk.gameWrites.append(setting + "=" + value) }'''),
     ('BCDGamePageSample','        return d\n    }\n\n    func opened',
      '        DeckFixtures.facts(&d, game:game)\n        return d\n    }\n\n    func opened'),
     ('BCDControllerHubSample','reading.noteLast("Cross", .a)','reading.noteLast(BCDPadControl.a.title(.playStation), .a)'),
@@ -267,6 +297,11 @@ if (source/'Tests/Simulator/PreviewData.swift').exists():
                 .modifier(DeckMemoryStartup(focus: focus,
                     ready: UserDefaults.standard.bool(forKey: "DeckMemoryStartup"),
                     granted: store.system.increasedMemoryLimit))''')
+    # Let rotation tests follow the physical device like the library does.
+    # A fixed preview geometry can leave the iPad keyboard turned on its own.
+    orient = '                    orient()'
+    assert text.count(orient) == 1
+    text = text.replace(orient, '                    if UserDefaults.standard.string(forKey: "BCDOrientation") != "device" { orient() }')
     text=text.replace('                    lockOrientation()', '                    DeckFocusWalk.start(focus, store:store)\n                    lockOrientation()')
     write(sources[idx], text.replace(key,key+'\n        DeckFixtures.prepare(sample)').encode())
 # Apply exactly the same label and attribution rules to the upstream

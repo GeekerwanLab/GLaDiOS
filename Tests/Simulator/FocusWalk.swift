@@ -5,8 +5,10 @@ import SwiftUI
 
 @MainActor enum DeckFocusWalk {
     static var cpuWrites=[String]()
+    static var gameWrites=[String]()
     private struct Step:Encodable {
         var cpuWrites:[String]
+        var gameWrites:[String]
         var key:String
         var id:String
         var active:Bool
@@ -55,7 +57,7 @@ import SwiftUI
                     let insets=window.safeAreaInsets
                     log.shellWidth=Int((window.bounds.width-insets.left-insets.right).rounded())
                 }
-                log.steps.append(.init(cpuWrites:cpuWrites,key:key,id:now,active:focus.controllerActive,editing:focus.deckAdjusting != nil,
+                log.steps.append(.init(cpuWrites:cpuWrites,gameWrites:gameWrites,key:key,id:now,active:focus.controllerActive,editing:focus.deckAdjusting != nil,
                     playBar:DeckPlayVisibility.global,filesOpen:DeckFileInbox.shared.open,
                     favorites:store.deck.collections.favorites.count,
                     language:DeckLanguage.current.rawValue,preference:DeckLanguage.preference.rawValue,prompt:DeckJITNetwork.shared.quickPrompt.title,
@@ -63,6 +65,18 @@ import SwiftUI
                 try? JSONEncoder().encode(log).write(to:file,options:.atomic)
             }
             try? await Task.sleep(for:.milliseconds(1250))
+            // A compact phone starts in the directory. Open the selected page
+            // before focusing a control such as the pointer disclosure.
+            if let seed, let page = settings.string(forKey: "DeckSection"),
+               seed.hasPrefix("settings." + page + "."), focus.testFrames[seed] == nil,
+               focus.testFrames["settings.list." + page] != nil {
+                focus.preview(focused: "settings.list." + page)
+                focus.move(.right)
+                for _ in 0..<16 {
+                    if focus.testActions.contains(seed) { break }
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
+            }
             if let seed {focus.preview(focused:seed=="current" ? focus.focused : seed)}
             try? await Task.sleep(for:.milliseconds(260))
             log.initial=focus.testFrames.mapValues(rect)

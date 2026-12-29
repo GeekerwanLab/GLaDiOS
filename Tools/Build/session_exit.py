@@ -265,6 +265,14 @@ def integrate(replace):
     replace(core, '    var knownLead: String { knownLeadText ?? (knownNoFix == true ? "No setting changes this"',
             '''    static func deckRuleReason(_ id: String) -> String? {
         switch id {
+        case "dock-steam-client-lacks-interface-adapter":
+            return "游戏需要 SteamUtils011。请在「设置 › 更多 › Steam 客户端」选择 2026 年 11 月版并完成切换。此选择会影响其他 Steam 游戏，可在同一处切回。"
+        case "steamworks-version-mismatch":
+            return "Steam 客户端版本不匹配，游戏无法连接到 Steam。可在「设置 › 更多 › Steam 客户端」选择 2026 年 11 月版并完成切换。这会影响其他 Steam 游戏，可在同一处切回。"
+        case "steamworks-interface-missing":
+            return "游戏需要 SteamUtils011，成就或云存档可能无法使用。可在「设置 › 更多 › Steam 客户端」切换到 2026 年 11 月版。9 月版也支持此接口。切换会影响其他 Steam 游戏。"
+        case "steamworks-interface-missing-box":
+            return "游戏因缺少 SteamUtils011 而停止。可在「设置 › 更多 › Steam 客户端」切换到 2026 年 11 月版。9 月版也支持此接口。切换会影响其他 Steam 游戏。如果游戏提供 SteamOS/Linux 兼容启动方式，也可在「游戏选项」中搜索「Steam 启动选项」来选择它。"
         case "cpu-check-avx":
             return "游戏启动时提示需要 AVX。开启后，游戏可以检测到 AVX 和 AVX2 指令集。"
         case "doa4-rexruntime-avx-disabled":
@@ -389,8 +397,6 @@ def integrate(replace):
             return "Steam 未能及时确认这款游戏的许可。请检查网络连接，并核对当前账号的游戏库中是否有已安装的版本。"
         case "steam-cloud-save-transfer-paused-before-write":
             return "日志显示 Steam 云存档传输在写入前暂停。请检查同步状态，并保留本地存档。"
-        case "dock-steam-client-lacks-interface-adapter":
-            return "游戏需要 SteamUtils011。请在「设置 → 游戏与兼容性 → Steam 客户端」选择 2026 年 11 月版并完成切换。此选择会影响其他 Steam 游戏，可在同一处切回。"
         case "exe-too-large-for-fixed-window", "exe-window-widened-below-intruder":
             return "这次启动时，游戏所需的连续地址范围不足。请从多任务界面关闭 GLaDiOS，重新打开后检查启动空间。调大内存上限无效。"
         case "exe-window-not-held":
@@ -404,7 +410,9 @@ def integrate(replace):
         case "protection-layer-after-vendor-server": return "启动时发生访问冲突"
         case "jit-pool-exec-exhausted": return "JIT 分配提示"
         case "dock-licence-list-timeout": return "Steam 启动检查超时"
-        case "dock-steam-client-lacks-interface-adapter": return "需要较新的 Steam 客户端"
+        case "dock-steam-client-lacks-interface-adapter", "steamworks-version-mismatch",
+             "steamworks-interface-missing", "steamworks-interface-missing-box":
+            return "需要较新的 Steam 客户端"
         case "exe-too-large-for-fixed-window", "exe-window-widened-below-intruder", "exe-window-not-held":
             return "固定地址不足"
         default:

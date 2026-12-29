@@ -120,9 +120,10 @@ def integrate_orientation(replace, section):
 
     # Retain the setting only where it still has an effect. Never rewrite
     # saved game preferences merely by opening the page or saving a layout.
+    # Frame generation replaces the preceding block up to this declaration.
     replace('BCDGamePageLive', '        let fx = BCDLocalFXLive.controls(entry, profile)',
-            '''        if entry.desktop != true { settings.removeAll { $0.id == "orientation" } }
-        let fx = BCDLocalFXLive.controls(entry, profile)''')
+            '''        let fx = BCDLocalFXLive.controls(entry, profile)
+        if entry.desktop != true { settings.removeAll { $0.id == "orientation" } }''')
     section('BCDGamePageLive', 'note: "How the screen turns while this game runs.', '\n',
             'note: deckText("选择 Windows 桌面的屏幕方向。", "Choose the screen orientation for the Windows desktop.")),')
     replace('BCDMenuMore', '        let zoom = BCDMagnifierState.nearestZoom(BCDMagnifierCurrent.state.zoom)',

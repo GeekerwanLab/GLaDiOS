@@ -32,13 +32,16 @@ def check_touch(device, output):
         suite = controls / "LanguageMenu.swift"
         project = ui_project(folder, [host], suite, "Language")
         result = output.resolve() / "LanguageMenu.xcresult"
+        # Allow both languages and the keyboard/rotation scenarios to run
+        # on an iPad as well as compact phones, including XCTest idle waits.
         subprocess.run(["xcodebuild", "-quiet", "-project", project, "-scheme", "LanguageProbe", "-jobs", "2",
                         "-destination", "platform=iOS Simulator,id=" + device, "-derivedDataPath", folder / "Build",
                         "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never",
-                        "-resultBundlePath", result, "test"], check=True, timeout=480)
+                        "-resultBundlePath", result, "test"], check=True, timeout=900)
         summary = json.loads(subprocess.check_output(["xcrun", "xcresulttool", "get", "test-results",
                                                       "summary", "--path", result]))
-        verify(summary.get("passedTests", 0) > 0 and summary.get("failedTests") == 0, "No passing touch tests")
+        verify(summary.get("passedTests", 0) >= 7 and summary.get("failedTests") == 0
+               and summary.get("skippedTests", 0) == 0, "Check all seven menu and language touch tests")
 
 
 def main():
@@ -47,7 +50,7 @@ def main():
     parser.add_argument("--device", required=True, help="UDID of a booted simulator")
     parser.add_argument("--out", type=Path, required=True, help="New directory for traces and images")
     parser.add_argument("--screens", action="store_true")
-    parser.add_argument("--touch", action="store_true", help="Also tap both native language menus with XCUITest")
+    parser.add_argument("--touch", action="store_true", help="Also test language menus, settings tabs and search with XCUITest")
     args = parser.parse_args()
     device = args.device
     booted = json.loads(sim("list", "devices", "booted", "-j"))["devices"]

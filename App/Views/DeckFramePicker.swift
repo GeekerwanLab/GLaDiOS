@@ -35,7 +35,7 @@ struct DeckFramePicker {
             deckText("当前设备或图形路径不支持 MetalFX 帧生成。", "This device or graphics path doesn’t support MetalFX frame generation.")
         hint += deckText("插帧会增加延迟，快速移动时可能出现重影。", " Frame generation adds latency and may cause ghosting during fast motion.")
         if video { hint += deckText("系统视频插帧会同时开启实时超分与帧生成。", " System video interpolation also enables live upscaling and frame generation.") }
-        hint += deckText("Lossless Scaling 需先在「设置 › 图形与显示」中配置。", " Set up Lossless Scaling in Settings › Graphics & Display first.")
+        hint += deckText("请先在「设置 › 推荐 › 图形与显示 › Lossless Scaling 插帧」中完成配置。", " Set up Lossless Scaling in Settings › Graphics & Display › Lossless Scaling first.")
         let available = modes.contains(inherited) && (inherited != .metal || metal)
         return BCDGameSetting(id: "framegen", title: deckText("帧生成", "Frame Generation"), kind: .choice(list),
                               value: choice.rawValue, defaultValue: available ? inherited.rawValue : "", note: hint)
@@ -58,7 +58,7 @@ struct DeckFramePicker {
         var rows = [BCDMenuRow(id: "mm.frames", title: deckText("帧生成", "Frame Generation"), detail: notes.joined(separator: DeckLanguage.isChinese ? "" : " "),
                                kind: .choice(buttons, selected: saved.rawValue))]
         if saved.losslessFrames != nil && !lossless {
-            rows.append(BCDMenuRow(id: "mm.frames.setup", title: deckText("请先在「设置 › 图形与显示」配置 Lossless Scaling。", "Set up Lossless Scaling in Settings › Graphics & Display first."),
+            rows.append(BCDMenuRow(id: "mm.frames.setup", title: deckText("请先在「设置 › 推荐 › 图形与显示 › Lossless Scaling 插帧」中完成配置。", "Set up Lossless Scaling in Settings › Graphics & Display › Lossless Scaling first."),
                                    kind: .note(.warm)))
         } else if saved == .metal && !metal {
             rows.append(BCDMenuRow(id: "mm.frames.unavailable", title: deckText("当前设备或图形路径不支持 MetalFX 帧生成。", "This device or graphics path doesn’t support MetalFX frame generation."),

@@ -136,6 +136,28 @@ struct DeckPlayBar: View {
         .onDisappear { report(.zero) }
     }
 
+    // Keep the original hit targets and unobstructed area over the game.
+    // An icon alone leaves the layout picker and editor hard to distinguish.
+    private func caption(_ tool: DeckPlayLayout.Tool) -> String? {
+        switch tool {
+        case .fold: folded ? deckText("展开", "More") : deckText("收起", "Fold")
+        case .menu: menuSendsEscape ? nil : deckText("菜单", "Menu")
+        case .keyboard: deckText("键盘", "Keyboard")
+        case .pad: deckText("手柄", "Pad")
+        case .layouts: deckText("布局", "Layout")
+        case .edit: deckText("编辑", "Edit")
+        case .help: noticeOnly ? nil : deckText("帮助", "Help")
+        case .escape: nil
+        }
+    }
+
+    private func hint(_ tool: DeckPlayLayout.Tool) -> String {
+        if tool == .menu && !menuSendsEscape {
+            return deckText("打开游戏菜单，调整显示与操控或查看工具。", "Open the game menu for display settings, controls and tools.")
+        }
+        return tool == .fold ? deckText("也可以拖动悬浮栏，调整它在屏幕上的位置。", "Drag the floating bar to reposition it.") : ""
+    }
+
     /// The shadow hugs the symbol so bright and dark games can both show through.
     /// There is no plate, material, animation loop or fade timer over the game.
     private func button(_ tool: DeckPlayLayout.Tool) -> some View {
@@ -156,6 +178,7 @@ struct DeckPlayBar: View {
         case .escape: item = ("escape", deckText("发送 Esc 键", "Send Esc"), { escape?() })
         case .menu: item = ("line.3.horizontal", menuSendsEscape ? deckText("发送 Esc 键", "Send Esc") : deckText("游戏菜单", "Game Menu"), menu)
         }
+        let short = caption(tool) ?? (tool == .escape || (tool == .menu && menuSendsEscape) ? "Esc" : item.title)
         return Button {
             BCDTouchHaptic.tap()
             item.action()
@@ -164,8 +187,16 @@ struct DeckPlayBar: View {
                 if tool == .escape || (tool == .menu && menuSendsEscape) {
                     Text(verbatim: "Esc").font(.system(size: 14, weight: .semibold))
                 } else {
-                    Image(systemName: item.symbol)
-                        .font(.system(size: tool == .fold ? 13 : 16, weight: .semibold))
+                    VStack(spacing: 2) {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: tool == .fold ? 13 : 16, weight: .semibold))
+                            .frame(height: 18)
+                        if let label = caption(tool) {
+                            Text(verbatim: label).font(.system(size: 10, weight: .semibold))
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                                .frame(width: DeckPlayLayout.button - 2)
+                        }
+                    }
                 }
             }
             .foregroundStyle(tool == .help && highlightHelp ? DeckInk.active : DeckInk.shell)
@@ -176,7 +207,11 @@ struct DeckPlayBar: View {
         .buttonStyle(DeckPress())
         .accessibilityIdentifier("session.bar." + tool.rawValue)
         .accessibilityLabel(Text(verbatim: item.title))
-        .accessibilityHint(tool == .fold ? deckText("也可以拖动悬浮栏，调整它在屏幕上的位置。", "Drag the floating bar to reposition it.") : "")
+        .accessibilityInputLabels(short == item.title
+            ? [Text(verbatim: item.title)]
+            : [Text(verbatim: item.title), Text(verbatim: short)])
+        .accessibilityHint(Text(verbatim: hint(tool)))
+        .help(Text(verbatim: item.title))
     }
 }
 

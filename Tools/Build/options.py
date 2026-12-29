@@ -160,6 +160,7 @@ def integrate(read,files,replace,section,pairs):
     # presentation choices across that change, never the editor drafts or guide.
     replace("BCDSettings", "    @Published var selected: BCDSettingsSection", '''    @Observable final class OptionFilter {
         var query = ""
+        var fromDirectory = false
         var overridesOnly = false
         var technicalNotes = false
     }
@@ -169,7 +170,9 @@ def integrate(read,files,replace,section,pairs):
     }''')
     replace("BCDSettings", "    private func leave(_ section: BCDSettingsSection) {",
             '''    private func leave(_ section: BCDSettingsSection) {
-        if !retainsDetail && mode == .stacked && selected == .all { optionFilter = OptionFilter() }''')
+        if mode == .stacked && selected == .all && (!retainsDetail || optionFilter.fromDirectory) {
+            optionFilter = OptionFilter()
+        }''')
     replace("BCDSettings", "        allQuery = query", '''        optionFilter = OptionFilter()
         allQuery = query''')
     replace("BCDSettings", "Self.allSettings(model.backends.allSettings)", "allSettings(model.backends.allSettings)")

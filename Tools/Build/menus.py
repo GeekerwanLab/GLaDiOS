@@ -1,7 +1,241 @@
 """Adapt the engine's presentation models without changing game actions or storage."""
 
 
+def settings_details(read, replace):
+    """Preserve the engine's controls, footers and availability checks."""
+    unit = "BCDSettingsSections"
+    # The native split view already pins the section title. Keep the
+    # description and any nested sign-in heading, including its Back button.
+    replace("BCDSettings", ".navigationTitle(model.selected.title)",
+            ".environment(\\.deckSettingsHasNavigationTitle, true)\n            .navigationTitle(model.selected.deckLabel.0)")
+    for name, declaration in (("BCDSettings", "struct BCDSettingsDetail: View {"),
+                              ("BCDSectionKit", "    struct Page<Content: View>: View {")):
+        indent = "        " if name == "BCDSectionKit" else "    "
+        replace(name, declaration, declaration + "\n" + indent +
+                r"@Environment(\.deckSettingsHasNavigationTitle) private var hasNavigationTitle")
+    title = "Text(verbatim:section.deckLabel.0).font(.system(size:layout == .pad ? 28 : 23,weight:.bold))"
+    replace("BCDSettings", title, "if !hasNavigationTitle { " + title + " }")
+    replace("BCDSettings", ".accessibilityAddTraits(.isHeader)\n                    content",
+            ".accessibilityAddTraits(hasNavigationTitle ? [] : .isHeader)\n                    content")
+    title = "                    Text(title).bcdFont(.title, 28).accessibilityAddTraits(.isHeader)"
+    replace("BCDSectionKit", title, "                    if !hasNavigationTitle || back != nil {\n    " +
+            title + "\n                    }")
+    replace("BCDSettings", ".bcdFocusable(BCDSettingsID.back, cornerRadius: 18)",
+            ".accessibilityIdentifier(BCDSettingsID.back)\n        .bcdFocusable(BCDSettingsID.back, cornerRadius: 18)")
+    replace("BCDSettings", '.accessibilityLabel("Back to Settings")',
+            '.accessibilityIdentifier(BCDSettingsID.back)\n            .accessibilityLabel(deckText("返回设置", "Back to Settings"))')
+    replace("BCDSettingsAll", "                .focused($typing, equals: .search)",
+            '                .accessibilityIdentifier("settings.all.search")\n                .focused($typing, equals: .search)')
+    replace(unit, '"Direct3D, DXMT and MetalFX in All settings."',
+            'deckText("在「高级设置」中调整 Direct3D、DXMT 和 MetalFX。", "Adjust Direct3D, DXMT and MetalFX in Advanced Settings.")')
+    replace(unit, '"Every logging switch in All settings."',
+            'deckText("在「高级设置」中查看全部日志开关。", "See all logging switches in Advanced Settings.")')
+    replace("BCDGamePageLive",
+            '"Starts through BCD Dock request 512 MB for every Steam game until BCD closes. An explicit JIT pool size in All Settings takes priority."',
+            'deckText("在关闭 GLaDiOS 前，通过 Steam 客户端启动的所有游戏都会申请 512 MB 的 JIT 内存池。「设置 › 更多 › 高级设置」中指定的大小优先。", '
+            '"Games launched through the Steam client request a 512 MB JIT pool until GLaDiOS closes. A size specified in Settings › More › Advanced Settings takes priority.")')
+
+    # Location may be a direct row or a child of Saves & Files. Search
+    # takes the player to the same place in either layout.
+    storage = read(unit)
+    start = storage.index('footer: "Choose a folder on a USB-C SSD or drive in Files,')
+    end = storage.index('") {', start) + 1
+    replace(unit, storage[start:end],
+            r'''footer: deckText("在“文件”中选择 USB-C 移动硬盘或文件夹。Windows 会为其分配盘符，也可通过 C:\\External\\<名称> 访问。Steam 库会自动出现在游戏库中。其他游戏请点“查找游戏”。\n\n在游戏详情页可将 Steam 游戏安装到硬盘上的 <名称>\\SteamLibrary。要在设备和硬盘之间移动游戏，请在「游戏选项」中搜索「位置」。\n\n建议使用 exFAT 或 APFS。iPhone 和 iPad 只能读取 NTFS。游戏时保持硬盘连接。重新插入后若未自动打开，请点按硬盘并选择“重新连接”。",
+                                                 "Select a USB-C drive or a folder in Files. Windows assigns it a drive letter and exposes it as C:\\External\\<name>. Steam libraries appear automatically. Use Find Games to add other games.\n\nInstall Steam games to <name>\\SteamLibrary from the game page. To move games between this device and the drive, search Game Options for Location.\n\nUse exFAT or APFS. NTFS is read-only on iPhone and iPad. Keep the drive connected while playing. If it doesn’t open automatically after reconnecting, tap the drive and choose Reconnect.")''')
+    replace("BCDGamePageLive", '''"BCD Dock needs Valve's client components first: download them in Settings › BCD Dock."''',
+            '''deckText("请先在「设置 › 更多 › Steam 客户端」下载 Valve 客户端组件。",
+                                            "Download Valve’s client components in Settings › More › Steam Client first.")''')
+    replace("MadeiraDock",
+            '''"This build of the Steam client isn't one BCD Dock supports. Dock works only with client builds it has checked; the client's fingerprint and the check that failed are in the log. Open Settings > BCD Dock and choose Replace client components, then try again."''',
+            '''deckText("此 Steam 客户端版本未通过校验。日志中记录了客户端指纹和失败的检查项。请前往「设置 › 更多 › Steam 客户端」选择「替换客户端组件」，然后重试。",
+                                    "This Steam client build failed verification. The log contains its fingerprint and the failed check. In Settings › More › Steam Client, choose Replace Client Components, then try again.")''')
+
+    def move(start, end, before):
+        source = read(unit)
+        i = source.index(start)
+        block = source[i:source.index(end, i + len(start))]
+        replace(unit, block, "")
+        replace(unit, before, block + before)
+
+    # Put orientation next to the frame cap. The 32-bit driver belongs with
+    # compatibility options, not between two frequently changed settings.
+    orientation = '                BCDSettingsValueRow(id: BCDSettingsID.control(.graphics, "orientation")'
+    move('                BCDSettingsValueRow(id: BCDSettingsID.control(.graphics, "d3d9")',
+         orientation, '                BCDSettingsToggleRow(id: BCDSettingsID.control(.graphics, "present-fx")')
+    move(orientation, '            }\n            BCDSettingsGroup(title: "Performance HUD"',
+         '                BCDSettingsValueRow(id: BCDSettingsID.control(.graphics, "metalfx")')
+    # The controller test and global gamepad switch stay in the main list.
+    first_advanced = '                BCDSettingsValueRow(id: id("controller-api"),'
+    replace(unit, first_advanced, '''            }
+            DeckSettingsDisclosure(topic: .controller) {
+''' + first_advanced)
+    move('            BCDSettingsGroup(title: "Controllers")',
+         '            DeckSettingsDisclosure(topic: .controller)',
+         '            BCDSettingsGroup(title: "Pointer",')
+    move('                speedRow("mouse-speed",',
+         '            }\n            BCDSettingsGroup(title: "Mouse",',
+         '                if backend.mouseNeedsAssistiveTouch {')
+    move('                BCDSettingsGroup(title: "Memory for games")',
+         '                BCDSettingsGroup(title: "Speed and power")',
+         '                if backend.restartNeeded { BCDSettingsNotice(text: bcdSettingsRestartNote) }\n            }\n            BCDSettingsGroup(title: "In the background"')
+    # Leave the active layout and editor in reach. Preserve all of the
+    # backend's capability checks inside the management section.
+    source = read(unit)
+    start = source.index('                    if backend.canSaveLayouts {', source.index('struct BCDControlsSettings<'))
+    layout = source[start:source.index('                }\n                BCDSettingsActionRow(id: id("edit")', start)]
+    replace(unit, layout, "")
+    advanced = '            DeckSettingsDisclosure(topic: .pointer,'
+    layout_group = '''            if backend.layoutsShown, backend.canSaveLayouts ||
+                (backend.canShareLayouts && backend.layouts.contains { $0.id == backend.activeLayout && !$0.builtIn }) {
+                DeckSettingsDisclosure(topic: .layouts) {
+''' + layout + '''                }
+            }
+'''
+    # Saves must not move below an arbitrarily long list of games. Keep
+    # the importer and the share sheet attached to their original group.
+    move('            BCDSettingsGroup(title: "Saves",',
+         '            if let tools = backend.prefixToolsView',
+         '            BCDSettingsGroup(title: "Games", footer:')
+    # Put everyday support tasks ahead of network and trace settings. The
+    # access switch, connection status and privacy warning stay visible.
+    live = '            BCDSettingsGroup(title: "Live logs",'
+    move('            BCDSettingsGroup(title: "Export")',
+         '            BCDSettingsGroup(title: "Diagnostics")', live)
+    move('            BCDSettingsGroup(title: "After a crash")',
+         '            BCDSettingsGroup(title: "Screenshots",', live)
+    move('            BCDSettingsGroup(title: "Screenshots",',
+         '            if backend.restartNeeded || backend.crashTuning', live)
+    move('            if backend.restartNeeded || backend.crashTuning',
+         '        }\n        .sheet(item: $sharing)',
+         '            BCDSettingsGroup(title: "Screenshots",')
+    source = read(unit)
+    start = source.index('                BCDSettingsToggleRow(id: BCDSettingsID.control(.logs, "live-keep-key")')
+    preferences = source[start:source.index('                switch backend.liveLogState', start)]
+    replace(unit, preferences, "")
+    send = '            BCDSettingsGroup(title: "Send a log",'
+    replace(unit, send, '            DeckSettingsDisclosure(topic: .logAccess) {\n' + preferences + '            }\n' + send)
+    move('            BCDSettingsGroup(title: "Diagnostics")',
+         '        }\n        .sheet(item: $sharing)', send)
+    for title, topic in (
+        ("Diagnostics", "diagnostics"),
+        ("Experimental", "rendering"), ("Visual effects (Post-FX)", "effects"),
+        ("其他帧生成方式 · Lossless Scaling", "lossless"), ("Memory for games", "allocation"),
+        ("Pointer", "pointer"), ("Mouse", "mouse"), ("Keyboard and mouse mode", "mapping"),
+    ):
+        replace(unit, f'BCDSettingsGroup(title: "{title}"', f'DeckSettingsDisclosure(topic: .{topic}')
+    replace(unit, advanced, layout_group + advanced)
+
+
+def session_help(read, replace):
+    # Some input adapters supply their own layout-specific explanation.
+    # Only replace the original generic line if that is still present.
+    missed = '"A touch that misses every control is the mouse as described above, unless the on-screen controller is shown: then it does nothing (Touches that miss the controls, in this tab, changes that)."'
+    if missed in read("BCDGestureHelp"):
+        replace("BCDGestureHelp", missed,
+                'deckText("显示虚拟手柄时，触碰按键外的区域不会操作鼠标。隐藏手柄或改用键鼠布局后，可在「操控 › 手势与触控外观」中设置触摸模拟鼠标。", '
+                '"Touches outside the virtual controller do not move the mouse. After hiding it or switching to a keyboard and mouse layout, adjust touch input under Controls › Gestures & Touch Appearance.")')
+    for old, zh, en in (
+        ("The menu button is the small round button at the top right. Drag it where it is not in the way: it stays there.",
+         "轻点悬浮栏的「菜单」。可拖动悬浮栏调整位置。隐藏后，在画面顶部双指按住半秒，再到「推荐」打开悬浮栏。",
+         "Tap Menu on the floating bar. Drag the bar to move it. If hidden, hold two fingers at the top for half a second, then use Quick to show it again."),
+        ("In the menu: D-pad up and down move, A chooses, left and right change a slider, B goes back, LB and RB change the page.",
+         "用方向键上下移动，按 A 选择。调节滑块时，先按 A，再按左右键调整，按 A 完成。按 B 返回。在菜单首页用 LB 和 RB 切换标签。",
+         "Move up or down with the D-pad. Press A to select. On a slider, press A, adjust with left or right, then press A to finish. B goes back. LB and RB switch tabs at the top level."),
+    ):
+        replace("BCDGestureHelp", '"' + old + '"', f'deckText("{zh}", "{en}")')
+    replace("BCDGestureHelp",
+            '"Game › Keyboard types into the game. Game › Key bar puts Esc, Alt+Tab, Alt+Enter, Win, F1 to F12 and Ctrl, Alt and Shift latches over it."',
+            'deckText("在「推荐 › 键盘」中输入文字。「推荐 › 按键栏」提供 Esc、Alt+Tab、Alt+Enter、Win、F1 至 F12 和可锁定的 Ctrl、Alt、Shift。", '
+            '"Use Quick › Keyboard to type. Quick › Key bar adds Esc, Alt+Tab, Alt+Enter, Win, F1 to F12 and latching Ctrl, Alt and Shift keys.")')
+
+
 def integrate(read, files, replace, section):
+    # Upload signs out of Steam and closes the app on success. As with Quit,
+    # dispatch only after an explicit answer, with Cancel focused first.
+    replace("BCDSessionLive", 'symbol: "icloud.and.arrow.up", kind: .action(), enabled: !working), at: 0)',
+            'symbol: "icloud.and.arrow.up", kind: .action(), enabled: !working, confirm: .deckUploadAndClose), at: 0)')
+    replace("BCDSessionLive", '        case "cloud.upload": uploadAndClose(replace: false)\n', '')
+    replace("BCDSessionLive", '        case ("cloud.replace", "replace"): uploadAndClose(replace: true)',
+            '''        case ("cloud.upload", "upload"): uploadAndClose(replace: false)
+        case ("cloud.replace", "replace"): uploadAndClose(replace: true)''')
+    # Reuse the engine's exact frame choices on both session tabs. Extract
+    # just this section so opening Quick does not scan filters on disk.
+    replace("BCDSessionLive", "final class BCDLibraryMenuSource: BCDSessionMenuSource {",
+            '''final class BCDLibraryMenuSource: BCDSessionMenuSource, DeckSessionFrameRate, DeckSessionToolbar {
+    var deckBarHidden: Bool { !model.deckBar.visible }''')
+    replace("BCDSessionLive", '''    private var displaySections: [BCDMenuSection] {
+        var out: [BCDMenuSection] = []
+        let mode = model.fpsMode''',
+            '''    var deckRateSection: BCDMenuSection {
+        let mode = model.fpsMode''')
+    replace("BCDSessionLive", '        out.append(BCDMenuSection(id: "fps", title: "Frame rate", rows: [',
+            '        return BCDMenuSection(id: "fps", title: "Frame rate", rows: [')
+    replace("BCDSessionLive", '''        ]))
+        if sessionTools {
+            let choices = DisplayMode.allCases.map''',
+            '''        ])
+    }
+
+    private var displaySections: [BCDMenuSection] {
+        var out = [deckRateSection]
+        if sessionTools {
+            let choices = DisplayMode.allCases.map''')
+    # Both the in-game selector and the game-specific LUT picker refer
+    # to the same import control in global Settings.
+    for unit, help_text in (
+        ("BCDPostFX", "Import .cube color grading files in Settings › Graphics."),
+        ("BCDGamePageLive", "Optional Adobe .cube color grading file imported in Settings › Graphics."),
+    ):
+        replace(unit, '"' + help_text + '"',
+                'deckText("可在「设置 › 推荐 › 图形与显示 › 画面滤镜」中导入 .cube 调色文件。", '
+                '"Import .cube color grading files under Settings › Graphics & Display › Visual Effects.")')
+    replace("BCDEpic/BCDEpicHostFiles",
+            '''static let notStartedWords = "BCD Host stopped before the game started; your Epic sign-in is fine. Press Play to try again, and if it "
+        + "happens again, send the log from Settings › Logs."''',
+            '''static var notStartedWords: String {
+        deckText("游戏启动前，GLaDiOS 的运行进程已停止。Epic 登录正常。请重新启动游戏。若问题再次出现，可从「设置 › 支持 › 日志与诊断」发送日志。",
+                 "GLaDiOS Host stopped before the game started. Your Epic sign-in is fine. Press Play to try again. If it happens again, send the log from Settings › Support › Logs & Diagnostics.")
+    }''')
+    section("BCDMidi/BCDGamePageLiveMidi", '            note: "Many older games play their music as MIDI.',
+            '        return BCDGameSettingGroup(id: "sound",',
+            '''            note: deckText("部分老游戏使用 MIDI 音乐。GLaDiOS 通过 Apple 合成器和通用 MIDI 音色库播放，仅在播放时占用约 17 至 30 MB 内存。关闭后，这类游戏将听不到 MIDI 音乐。设置在下次启动游戏时生效。全局开关在「设置 › 更多 › 高级设置 › 音频」。",
+                           "Some older games use MIDI music. GLaDiOS uses Apple’s synthesizer and a General MIDI sound bank, which take about 17 to 30 MB of memory only while MIDI plays. Turning this off silences MIDI music. The change takes effect the next time you start the game. The global switch is in Settings › More › Advanced Settings › Audio."))
+''')
+    replace("BCDSessionLive", "info.tip = BCDLiveSession.menuTip", "info.tip = menuTip")
+    section("BCDSessionLive", '    static var menuTip: String {', '    func starting(_ action: BCDStartingAction) {',
+            '''    private var menuTip: String {
+        let touch = model.deckBar.visible
+            ? deckText("轻点悬浮栏的「菜单」。", "Tap Menu on the floating bar.")
+            : deckText("在画面顶部双指按住半秒打开游戏菜单。", "Hold two fingers at the top for half a second to open the game menu.")
+        if BCDChordSetting.mode == .holdStart {
+            return touch + deckText("也可按 Back + Start 或长按 Start。", " Or press Back + Start or hold Start.")
+        }
+        if LibraryController.homeHold || BCDChordSetting.mode == .holdGuide {
+            return touch + deckText("也可按 Back + Start 或长按 Home。", " Or press Back + Start or hold Home.")
+        }
+        return touch + deckText("也可按手柄 Back + Start。", " Or press Back + Start on a controller.")
+    }
+
+''')
+    replace("BCDSessionLive", '"The game menu: the ≡ button beside the game."',
+            'deckText("轻点画面旁的 ≡ 打开菜单。", "Tap ≡ beside the screen to open the menu.")')
+    for old, zh, en in (
+        ("The slots are set on the game's page: Options › Radial menu.",
+         "在「游戏选项 › 设置 › 扩展控制 › 轮盘菜单」中设置各个槽位。",
+         "Set the slots under Game Options › Settings › More Controls › Radial Menu."),
+        ("Macros are set on the game's page: Options › Turbo and macros.",
+         "在「游戏选项 › 设置 › 扩展控制 › 连发与宏」中设置宏。",
+         "Set macros under Game Options › Settings › More Controls › Turbo and Macros."),
+        ("No gesture is bound. Taps, swipes and pinches with several fingers can each run a key or an action: Options › Touch gestures.",
+         "尚未绑定手势。可在「游戏选项 › 设置 › 扩展控制 › 触控手势」中为多指轻点、滑动和捏合分配按键或操作。",
+         "No gestures are assigned. Assign multi-finger taps, swipes and pinches under Game Options › Settings › More Controls › Touch Gestures."),
+    ):
+        replace("BCDInputMenu", '"' + old + '"', f'deckText("{zh}", "{en}")')
+    replace("BCDSessionLive",
+            '''"The game's picture, without the menu, the HUD or the touch controls. It is kept in Files › BCD › Screenshots, and you can send it with a log from Settings › Logs."''',
+            '''deckText("只截取游戏画面，保存在「文件 › GLaDiOS › Screenshots」。可在「设置 › 支持 › 日志与诊断」中随日志发送。",
+                                "Only the game is captured. Screenshots are saved in Files › GLaDiOS › Screenshots. Send one with a log under Settings › Support › Logs & Diagnostics.")''')
     replace("BCDLauncherView", r"\(spec.companyPossessive) installer", r"\(spec.company) installer")
     # Keep the card menu small and non-destructive. The full game page owns
     # uninstall, file deletion and the associated confirmation questions.
@@ -195,45 +429,130 @@ def integrate(read, files, replace, section):
                     controllerAction = row.enabled ? row.run : nil
                 }''')
 
+    patch('    @Published var messages: [String: String] = [:]',
+          '''    @Published var messages: [String: String] = [:]
+    @Published var deckSearchQuery = ""
+    var deckSearchEditing: Bool?
+    var deckSearchReturn: DeckGameSearchReturn?''')
     patch('enum BCDGameOptionsPage: Equatable {\n    case main',
-          'enum BCDGameOptionsPage: Equatable {\n    case main\n    case folder(DeckGameFolder)')
+          '''enum BCDGameOptionsPage: Hashable {
+    static var main: Self { .root(.recommended) }
+    case root(DeckGameTab)
+    case search(DeckGameTab, String?)
+    case quickChoice(String)
+    case folder(DeckGameFolder)''')
     patch('    func back(_ details: BCDGameDetails) -> (page: BCDGameOptionsPage, focus: String)? {',
-          '''    @MainActor func back(_ details: BCDGameDetails, game:BCDGame?) -> (page: BCDGameOptionsPage, focus: String)? {
+          '''    @MainActor func back(_ model: BCDGamePageModel) -> (page: BCDGameOptionsPage, focus: String)? {
+        if let link = model.deckSearchReturn, link.target == self { return (link.origin, link.resultID) }
+        let details = model.details, game = model.game
         func owner(_ key:String) -> (BCDGameOptionsPage,String) {
             let plan=BCDGameOptionsList.options(details,game:game).plan
-            let page=plan.parent(of:key).map(BCDGameOptionsPage.folder) ?? .main
+            let page=plan.parent(of:key).map(BCDGameOptionsPage.folder) ?? .root(plan.tab(for:key) ?? .recommended)
             return (page,"game.panel.row."+key)
         }''')
     patch('        case .main: return nil\n        case .group(let id):',
-          '''        case .main: return nil
-        case .folder(let folder): return (.main,"game.panel.row."+folder.id)
+          '''        case .root: return nil
+        case .search(let tab, let anchor):
+            return (.root(tab), anchor ?? BCDGameOptionsList.firstRow(.root(tab), details, game:game) ?? "game.panel.close")
+        case .quickChoice(let id): return owner("quick." + id)
+        case .folder(let folder): return owner(folder.id)
         case .group(let id):''')
     patch('            if let parent = details.groups.first(where: { $0.id == id })?.parent { return (.group(parent), "game.panel.row." + id) }',
           '            if let link=DeckGameOptions.parentLink(to:id,in:details) { return (.group(link.group),link.focus) }')
     patch('            return (.main, "game.panel.row.group." + id)', '            return owner("group."+id)')
-    for key in ('tuning', 'config'):
+    patch('            return (.group(group.id), "game.panel.row." + id)',
+          '            return (.group(DeckGameOptions.owner(of: id, in: group)), "game.panel.row." + id)')
+    patch('            row.value = setting.summary.isEmpty ? nil : setting.summary',
+          '''            row.value = setting.summary.isEmpty ? nil : setting.summary
+            DeckGameOptions.describe(&row, details: model.details)''')
+    for key in ('cloud', 'recommended', 'tuning', 'config'):
         patch('case .'+key+': return (.main, "game.panel.row.'+key+'")',
               'case .'+key+': return owner("'+key+'")')
+    patch('case .recommended: return "Recommended settings"', 'case .recommended: return DeckGameOptions.presetsTitle')
+    patch('BCDGameRow(id: "recommended", title: "Recommended settings",',
+          'BCDGameRow(id: "recommended", title: DeckGameOptions.presetsTitle,')
     assert read(unit).count(".back(model.details)") == 5
-    files[unit] = read(unit).replace(".back(model.details)", ".back(model.details,game:model.game)")
+    files[unit] = read(unit).replace(".back(model.details)", ".back(model)")
+    # Only choices opened from a shortcut return directly to Recommended.
+    # The regular editor keeps its category as its parent.
+    patch('guard let back = BCDGameOptionsPage.setting(id).back(model)',
+          'guard let back = page.back(model)')
+    patch('    private func backFromSetting(_ id: String) {', '    private func backFromSetting(_: String) {')
+    patch('        if options == .config && page != .config { keepConfigDraft() }',
+          '''        if options == .config && page != .config { keepConfigDraft() }
+        // A result can point to the very tab which launched the search.
+        // Consume its return link once, even when both tabs are identical.
+        if case .search = page {
+            model.deckSearchReturn = nil
+            model.deckSearchEditing = id == nil ? nil : false
+            if id == nil { model.deckSearchQuery = "" }
+        } else if case .root = page, model.deckSearchReturn?.target != page {
+            model.deckSearchReturn = nil
+            model.deckSearchQuery = ""
+        }''')
+    patch('        if options == .config { keepConfigDraft() } else { model.configDraft = nil }',
+          '''        if options == .config { keepConfigDraft() } else { model.configDraft = nil }
+        model.deckSearchReturn = nil
+        model.deckSearchEditing = nil
+        model.deckSearchQuery = ""''')
+    patch('if case .setting(let id) = page, let setting = model.details.setting(id)?.setting,',
+          '''if case .root(let tab) = page {
+                let plan = BCDGameOptionsList.options(model.details, game:model.game).plan
+                list += plan.tabHints(from: tab) { showOptions(.root($0)) }
+                list.append((BCDHint(button: .y, title: DeckGameSearch.hint), {
+                    showOptions(.search(plan.visibleTab(tab), focus.focused))
+                }))
+            }
+            if let id = page.choiceID, let setting = model.details.setting(id)?.setting,''')
+    patch('case .setting(let id): return model.details.setting(id)?.setting.title ?? "Options"',
+          'case .setting(let id), .quickChoice(let id): return model.details.setting(id)?.setting.title ?? deckText("游戏选项", "Game Options")')
+    for line in ('if let setting = model.details.setting(id)?.setting {',
+                 'guard let setting = details.setting(id)?.setting else { return "game.panel.back" }'):
+        patch('case .setting(let id):\n            '+line,
+              'case .setting(let id), .quickChoice(let id):\n            '+line)
+    # A controller can invoke the registered action twice without SwiftUI
+    # recreating the button. Resolve the actual value again at activation.
+    patch('row.run = { model.request(.set(id, setting.isOn ? "0" : "1")) }',
+          '''row.run = {
+                guard let current = model.details.setting(id)?.setting, current.kind == .toggle,
+                      current.locked == nil else { return }
+                model.request(.set(id, current.isOn ? "0" : "1"))
+            }''')
+    for kind in ("choice", "text"):
+        anchor = f"        case .{kind}:\n            row.value = setting.summary"
+        patch(anchor, anchor + "\n            row.enabled = setting.locked == nil")
+    for radius, action in [(10, "run"), (14, "pick")]:
+        anchor = f'        .bcdFocusable(id, cornerRadius: {radius}, action: {action})\n        .id(id)'
+        patch(anchor, anchor + '.accessibilityIdentifier(id)')
+    patch('.accessibilityLabel(choice.label + (choice.value == setting.defaultValue ? ", default" : ""))',
+          '.accessibilityLabel(choice.label + (choice.value == setting.defaultValue ? deckText("，默认", ", default") : ""))')
+    patch('.accessibilityLabel(on ? "On" : "Off")',
+          '.accessibilityLabel(on ? deckText("开", "On") : deckText("关", "Off"))')
     patch('BCDGameConfigPage(game: game, model: model, done: { show(.main, "game.panel.row.config") })',
           '''BCDGameConfigPage(game: game, model: model, done: {
-                if let back=page.back(model.details,game:game) { show(back.page,back.focus) }
-            })''')
+                if let back=page.back(model) { show(back.page,back.focus) }
+            }).id(model.configReloadID)''')
     game_config_draft(patch, replace)
 
-    patch('case .main: return "Options"', '''case .main: return "游戏选项"
+    patch('case .main: return "Options"', '''case .root: return "游戏选项"
+        case .search: return DeckGameSearch.title
         case .folder(let folder): return folder.title''')
     patch('title: group.title, symbol: group.symbol, detail: group.summary,',
           'title: DeckGameOptions.title(group,in:d), symbol: group.symbol, detail: group.summary,')
     patch('case .group(let id): return model.details.groups.first { $0.id == id }?.title ?? "Options"',
           '''case .group(let id):
-            return model.details.groups.first { $0.id==id }.map { DeckGameOptions.title($0,in:model.details) } ?? "游戏选项"''')
-    patch('            let sections = Self.sections(model.details, game: game, model: model, commands: commands)',
-          '''            let sections = Self.options(model.details,game:game,model:model,commands:commands)
-                .root { show(.folder($0),nil) }''')
+            return model.details.deckGroup(id).map { DeckGameOptions.title($0,in:model.details) } ?? "游戏选项"''')
+    patch('if let group = model.details.groups.first(where: { $0.id == id }) { groupPage(group) }',
+          'if let group = model.details.deckGroup(id) { groupPage(group) }')
+    patch('return details.groups.first { $0.id == id }?.settings.first.map',
+          'return details.deckGroup(id)?.settings.first.map')
+    patch('        case .main:\n            let sections = Self.sections(model.details, game: game, model: model, commands: commands)',
+          '''        case .search: EmptyView()
+        case .root(let tab):
+            let sections = Self.options(model.details,game:game,model:model,commands:commands)
+                .root(tab, show: show, row: row)''')
     patch('            sectionViews(sections)\n        case .group(let id):',
-          '''            sectionViews(sections)
+          '''            DeckGameDirectory(sections: sections)
         case .folder(let folder):
             let rows=Self.options(model.details,game:game,model:model,commands:commands).contents(folder)
             ForEach(rows) { row in BCDGameRowView(row:row) }
@@ -244,10 +563,12 @@ def integrate(read, files, replace, section):
         options(details,game:game,model:nil,commands:nil)
     }''')
     patch('!BCDGameOptionsList.sections(model.details, game: model.game).isEmpty',
-          '!BCDGameOptionsList.options(model.details,game:model.game).plan.sections.isEmpty')
+          '!BCDGameOptionsList.options(model.details,game:model.game).plan.tabs.isEmpty')
     patch('case .main: return sections(details, game: game).first?.rows.first?.focusID ?? "game.panel.close"',
-          '''case .main:
-            let first=options(details,game:game).plan.sections.first?.items.first
+          '''case .search: return DeckGameSearch.fieldID
+        case .root(let tab):
+            let plan=options(details,game:game).plan
+            let first=plan.sections(in:plan.visibleTab(tab)).first?.items.first
             return first.map { "game.panel.row."+$0 } ?? "game.panel.close"
         case .folder(let folder):
             return options(details,game:game).contents(folder).first?.focusID ?? "game.panel.back"''')
@@ -256,12 +577,64 @@ def integrate(read, files, replace, section):
     patch('        withAnimation(.easeOut(duration: 0.18)) { options = page }',
           '''        let tuningLink = (page == .tuning && id == nil) || (options == .tuning && id == "game.panel.row.tuning")
         withAnimation(tuningLink ? nil : .easeOut(duration: 0.18)) { options = page }''')
+    patch('case .cloud: return "game.panel.row.sync"',
+          '''case .cloud:
+            switch details.cloud {
+            case .off: return "game.panel.row.cloudon"
+            case nil, .unsupported, .checking, .moving: return "game.panel.back"
+            default: return "game.panel.row.sync"
+            }''')
     patch('    private static func sections(_ d: BCDGameDetails, game: BCDGame?, model: BCDGamePageModel?,\n'
           '                                 commands: Commands?) -> [BCDGameSection] {',
           '''    private static func options(_ d: BCDGameDetails, game: BCDGame?, model: BCDGamePageModel?,
                                 commands: Commands?) -> DeckGameOptions {''')
     patch('        return list\n    }\n\n    // MARK: A section',
-          '        return DeckGameOptions(list.flatMap(\\.rows))\n    }\n\n    // MARK: A section')
+          '        return DeckGameOptions(list.flatMap(\\.rows), details:d)\n    }\n\n    // MARK: A section')
+    patch('private struct BCDGameOptionsList: View {',
+          'private struct BCDGameOptionsList: View {\n    @Environment(\\.verticalSizeClass) private var panelHeight')
+    section(unit, '            header\n            ScrollViewReader { scroller in',
+            '        .accessibilityHidden(model.pending != nil || model.chooser != nil)',
+          '''            if case .search = page {
+                let compact = panelHeight == .compact
+                if !compact { header }
+                DeckGameSearch(menu: Self.options(model.details, game: game), model: model, origin: page,
+                               show: show, compact: compact, close: close)
+            } else {
+                header
+                if case .root(let tab) = page {
+                    let plan = Self.options(model.details, game: game).plan
+                    DeckOptionTabs(tabs: plan.tabs, selected: plan.visibleTab(tab), prefix: "game.panel.tab.") {
+                        show(.root($0), nil)
+                    }
+                    .padding(.horizontal, 18)
+                }
+                ScrollViewReader { scroller in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 8) { content }
+                            .padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 60)
+                            .environment(\\.deckSearchTarget, model.deckSearchReturn?.target == page ? model.deckSearchReturn?.targetID : nil)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .onAppear {
+                        if let id = focus.focused, model.deckSearchReturn != nil {
+                            scroller.scrollTo(id, anchor: .center)
+                        }
+                    }
+                    .onChange(of: focus.focused) { _, id in
+                        guard let id, id.hasPrefix(BCDGamePage.panelLayer) else { return }
+                        withAnimation(.easeOut(duration: 0.2)) { scroller.scrollTo(id, anchor: .center) }
+                    }
+                }
+            }
+        }
+''')
+    # Give the first page room for the common choices above the home
+    # indicator. Let the sheet shrink when a software keyboard is visible.
+    patch('            Spacer(minLength: m.insets.top + 40)', '            Spacer(minLength: 0)')
+    patch('.frame(height: (m.size.height + m.insets.bottom) * 0.8)',
+          '.frame(height: (m.size.height + m.insets.bottom) * 0.9)')
+    patch('        .ignoresSafeArea(edges: .bottom)\n    }\n\n    private var gone:',
+          '        .ignoresSafeArea(.container, edges: .bottom)\n    }\n\n    private var gone:')
 
     # Keep the panel's back/close controls large and its headings navigable.
     s=read(unit)
@@ -270,9 +643,15 @@ def integrate(read, files, replace, section):
     header=s[start:end].replace("width: 38, height: 38","width: 44, height: 44")
     header=header.replace("cornerRadius: 19","cornerRadius: 22")
     header=header.replace('            Spacer(minLength: 8)', '''            .accessibilityElement(children:.combine).accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)''')
-    header=header.replace('.accessibilityLabel("Back")','.accessibilityLabel("返回上一级")')
-    header=header.replace('.accessibilityLabel("Close Options")','.accessibilityLabel("关闭游戏选项")')
+            Spacer(minLength: 8)
+            if case .root(let tab) = page {
+                DeckGameSearchButton(tab: Self.options(model.details, game: game).plan.visibleTab(tab), show: show)
+            }''')
+    # BCDFocusable registers the action on appearance. A reused arrow must
+    # not retain an earlier page's destination when activated by a controller.
+    header=header.replace('.accessibilityLabel("Back")',
+                          '.accessibilityLabel("返回上一级").accessibilityIdentifier("game.panel.back").id(page)')
+    header=header.replace('.accessibilityLabel("Close Options")','.accessibilityLabel("关闭游戏选项").accessibilityIdentifier("game.panel.close")')
     files[unit]=s[:start]+header+s[end:]
     patch('                Text(section.title)\n                    .font(.system(size: 17, weight: .bold).width(.condensed))',
           '                Text(section.title)\n                    .font(.system(size: 17, weight: .bold).width(.condensed)).accessibilityAddTraits(.isHeader)')
@@ -350,11 +729,6 @@ def game_config_draft(patch, replace):
                 if case .reloadConfig? = old?.action, options == .config, model.configConflict == nil {
                     focus.focused = "game.panel.save"
                 }''')
-    patch('''            BCDGameConfigPage(game: game, model: model, done: {
-                if let back=page.back(model.details,game:game) { show(back.page,back.focus) }
-            })''', '''            BCDGameConfigPage(game: game, model: model, done: {
-                if let back=page.back(model.details,game:game) { show(back.page,back.focus) }
-            }).id(model.configReloadID)''')
     patch('TextEditor(text: $draft)', '''TextEditor(text: Binding(get: { draft }, set: { text in
                 guard let savedConfig, editID == model.configEditID, model.pending == nil else { return }
                 draft = text

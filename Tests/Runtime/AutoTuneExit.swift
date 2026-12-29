@@ -375,6 +375,12 @@ enum ExitChecks {
             precondition(state.knownAdvice.contains(description) && !state.knownAdvice.contains("BCD"))
         }
         state.knownLeadText = "Choose a newer Steam client in Settings > BCD Dock"
+        for id in [adapter, "steamworks-version-mismatch", "steamworks-interface-missing", "steamworks-interface-missing-box"] {
+            state.known = id
+            let path = deckText("设置 › 更多 › Steam 客户端", "Settings › More › Steam Client")
+            precondition(state.knownAdvice.contains(path) && !state.knownAdvice.contains("BCD Dock"))
+            precondition(AutoTuneState.deckRuleReason(id)?.contains(path) == true)
+        }
         for (id, detail) in [(adapter, "SteamUtils011"), ("exe-too-large-for-fixed-window", deckText("连续地址", "contiguous address space")),
                              ("exe-window-widened-below-intruder", deckText("连续地址", "contiguous address space"))] {
             state.known = id

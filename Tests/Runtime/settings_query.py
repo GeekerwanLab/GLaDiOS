@@ -227,6 +227,18 @@ $header        }
             model.input.wrappedValue = "D3D"
             turn("D3D", settingsOnly: false, technical: false)
             precondition(model.allQuery.isEmpty)
+            model.retainsDetail = true
+            model.leaveDetail()
+            expect("native detail retains direct edits", "D3D")
+            model.optionFilter.fromDirectory = true
+            model.input.wrappedValue = "dxvk"
+            if wide {
+                model.leaveDetail()
+                expect("fallback remains in visible split detail", "dxvk")
+            }
+            reopen()
+            expect("directory search ends on exit", "")
+            precondition(!model.optionFilter.fromDirectory && model.allQuery.isEmpty)
             model.toggle = nil
             model.notes = nil
             model.scope = nil
@@ -242,7 +254,7 @@ $header        }
 """).substitute(
     request=span(settings, "@Published var allQuery", "\n"),
     selection=span(settings, "@Observable final class OptionFilter", "    /// Upright phone:"),
-    leave=span(settings, "        if !retainsDetail && mode == .stacked && selected == .all", "        if retainsDetail {"),
+    leave=span(settings, "        if mode == .stacked && selected == .all", "        if retainsDetail {"),
     bind=span(settings, "@Bindable var filter = ", "\n"),
     arguments=span(settings, "query: $filter.query", "))"),
     state=span(page, "@Binding var query", "    @State private var guide"),

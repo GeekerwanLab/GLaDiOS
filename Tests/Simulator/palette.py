@@ -88,7 +88,7 @@ def main():
             if sheet:
                 walk = ["-DeckWalk", "wait,wait,wait," + token, "-DeckGap", "300"]
             if options:
-                walk = ["-DeckWalk", "x,wait,down,down,down,down,wait," + token,
+                walk = ["-DeckWalk", "x,wait," + "down," * 6 + "wait," + token,
                         "-DeckSeed", "game.main", "-DeckGap", "255"]
             sim("launch", "--terminate-running-process", args.device, app,
                 "-AppleLanguages", f"({args.system_language})", "-AppleLocale", locale,

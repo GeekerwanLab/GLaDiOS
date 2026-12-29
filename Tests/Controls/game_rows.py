@@ -54,6 +54,11 @@ enum Change {case set(String,String), setTuning(Bool)}
         BCDGameSetting(id:"locked",title:"",kind:.toggle,value:"0",locked:"temporary")
     ])],tuning:BCDGameTuning(on:false))
     var messages=[String:String]()
+    var configDraft: String?
+    struct Link { let target: Rows.BCDGameOptionsPage }
+    var deckSearchReturn: Link?
+    var deckSearchQuery = ""
+    var deckSearchEditing: Bool?
     @Published var enabled=true
     var writes=[String]()
     var requests=0
@@ -76,7 +81,10 @@ enum Change {case set(String,String), setTuning(Bool)}
 struct Rows:View {
     @ObservedObject var model:Sample
     @EnvironmentObject private var focus:BCDFocus
-    enum BCDGameOptionsPage { case main, tuning, config }
+    enum BCDGameOptionsPage {
+        static var main: Self { .root }
+        case root, search, tuning, config
+    }
     @State private var options:BCDGameOptionsPage? = .tuning
     private func keepConfigDraft() { preconditionFailure() }
 '''

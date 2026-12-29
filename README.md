@@ -67,7 +67,7 @@ Download the universal IPA (`*.ipa` for macOS or `*.Windows.zip` for Windows) fr
 | **macOS · Full Xcode** | Follow the [macOS deployment guide (zh-CN)](Docs/部署.md) to automatically match your signing team, profiles, and connected device. |
 | **Local JIT / VPN Troubleshooting** | Jump straight to the [Local JIT Guide (zh-CN)](Tools/Deploy/gladios-deploy/references/jit.md) (no re-install required). |
 
-Personal re-signed packages are for your own device only. Apple login, 2FA, keychain approvals, and pairing files stay strictly on your local machine. After installation, verify both helpers and `memoryLimit=true` in **Settings › About GLaDiOS › Installation Check**.
+Personal re-signed packages are for your own device only. Apple login, 2FA, keychain approvals, and pairing files stay strictly on your local machine. After installation, verify both helpers and `memoryLimit=true` in **Settings › Support › About GLaDiOS › Installation Check**.
 
 ---
 

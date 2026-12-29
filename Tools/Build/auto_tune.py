@@ -413,9 +413,9 @@ def page(replace, section):
             'BCDSettingsGroup(title: "自动调优与故障诊断")')
     section("BCDSettingsSections", '                                     note: "On by default for every game (each game',
             "                                     isOn: backend.crashTuning)",
-            '''                                     note: "默认开启。退出后分析启动问题，并在游戏选项的「自动调优」中显示帧率与卡顿。性能探索须为每款游戏单独开启。更改总开关后请重启 GLaDiOS。",
+            '''                                     note: "默认开启。退出后分析启动问题，并在「游戏详情 › 自动调优」中显示帧率与卡顿。性能探索须为每款游戏单独开启。更改总开关后请重启 GLaDiOS。",
 ''')
     section("BCDSettingsSections", '                                         note: "Auto-tune still reads the log after a crash,',
             "                                         isOn: backend.asksBeforeFix)",
-            '''                                         note: "开启后，新的兼容性修复和每次性能试验均需你确认。可在游戏选项的「自动调优」里查看和确认。",
+            '''                                         note: "开启后，新的兼容性修复和每次性能试验均需你确认。可在「游戏详情 › 自动调优」里查看和确认。",
 ''')

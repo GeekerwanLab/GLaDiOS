@@ -111,13 +111,56 @@ def main():
     bar = walk("bar", "focus=menu.row.deckBar a wait a wait")
     state = [e["playBar"] for e in bar if e["key"] in {"initial", "wait"}]
     verify(state in ([1, 0, 1], [0, 1, 0]) and bar[-1]["id"] == "menu.row.deckBar", "bar switches both ways")
+    if state[0] == 1:
+        hidden = "a wait "
+    else:
+        hidden = ""
+    recover = walk("recover-bar", "focus=menu.row.deckBar " + hidden + "lb lb wait focus=menu.row.deckBar a wait")
+    verify(recover[-4]["playBar"] == 0 and recover[-4]["id"] == "menu.row.deckBar"
+           and recover[-1]["playBar"] == 1 and recover[-1]["id"] == "menu.row.resume"
+           and "menu.row.deckBar" not in recover[-1]["targets"], "restore from Quick without losing focus")
     events = walk("slider", "focus=menu.row.speed right a right right a right wait")
     verify(events[2]["speed"] == 2 and events[3]["editing"] == "menu.row.speed", "A enters edit mode")
     verify(abs(events[-1]["speed"] - 2.2) < .001 and not events[-1]["editing"], "A locks slider")
     nested = walk("nested", "focus=menu.row.binds a wait down a down b b wait")
     verify(nested[-1]["id"] == "menu.row.binds" and nested[5]["id"] != "menu.row.binds", "B restores focus")
-    tabs = walk("tabs", "up right a down rb lb rb rb lb", "")
-    verify(tabs[2]["id"] == "menu.tab.display" and tabs[-1]["id"] == "menu.touch.visible", "tab switch")
+    tabs = walk("tabs", "up right a down rb lb rb rb lb down down wait", "")
+    verify(tabs[2]["id"] == "menu.tab.display" and tabs[-5]["id"] == "menu.row.deckBar"
+           and tabs[-4]["id"] == "menu.row.deck.folder.shortcuts" and tabs[-1]["id"] == "menu.touch.visible",
+           "tab switch, toolbar and touch controls")
+    help_path = "focus=menu.row.deck.folder.shortcuts a wait focus=menu.row.mm.gest a wait "
+    notes = walk("gesture-help", help_path + "a " + "down " * 16 + "wait")
+    verify(notes[6]["id"] == notes[7]["id"] == "menu.read.mm.gest.0.0"
+           and notes[-1]["id"] == "menu.read.mm.gest.3.0", "read to the last help line without closing")
+    help_back = walk("gesture-back", help_path + "down b wait b wait")
+    verify(help_back[-4]["id"] == "menu.row.mm.gest" and
+           help_back[-1]["id"] == "menu.row.deck.folder.shortcuts", "return from gesture help")
+    controller = walk("advanced-controller", "focus=menu.row.deck.folder.controller a wait focus=menu.row.in.players wait")
+    verify("menu.row.in.players" not in controller[0]["targets"] and "menu.row.binds" in controller[0]["targets"]
+           and "menu.row.pad.api.xinput" in controller[-1]["targets"] and controller[-1]["id"] == "menu.row.in.players",
+           "controller API and players are grouped")
+    rate = walk("quick-rate", "focus=menu.row.fps.3 a wait rb wait", "", portrait=True)
+    verify(rate[0]["id"] == "menu.row.resume" and
+           {"menu.row.keyboard", "menu.row.keybar", "menu.row.cloud.upload", "menu.row.quit", "menu.row.fps.3"} <= set(rate[0]["targets"])
+           and rate[-1]["id"] == "menu.row.fps.3", "Quick and Display share the rate selector")
+    upload = walk("upload-confirm", "focus=menu.row.cloud.upload a wait", "", portrait=True)
+    verify(upload[-1]["id"] == "menu.confirm.cancel" and "menu.confirm.upload" in upload[-1]["targets"]
+           and "menu.confirm.replace" not in upload[-1]["targets"], "upload and close defaults to cancel")
+    cancel = walk("upload-cancel", "focus=menu.row.cloud.upload a wait b wait a a wait", "", rapid=True)
+    verify(cancel[3]["id"] == "menu.confirm.cancel" and cancel[5]["id"] == cancel[-1]["id"] == "menu.row.cloud.upload",
+           "B and a second A both return to Upload without closing")
+    inputs = walk("advanced-input", "focus=menu.row.deck.folder.input a wait a wait b wait b wait")
+    verify("menu.row.in.turbo" not in inputs[0]["targets"] and
+           {"menu.row.in.turbo", "menu.row.in.radial"} <= set(inputs[3]["targets"]) and
+           inputs[5]["id"] != "menu.row.in.turbo" and inputs[7]["id"] == "menu.row.in.turbo" and
+           inputs[-1]["id"] == "menu.row.deck.folder.input", "nested turbo page and return")
+    gestures = walk("advanced-touch", "focus=menu.row.deck.folder.touch a wait", portrait=True)
+    verify("menu.row.in.pencil" not in gestures[0]["targets"] and
+           {"menu.row.in.pencil", "menu.row.in.look"} <= set(gestures[-1]["targets"]), "touch options")
+    tools = walk("diagnostics", "focus=menu.row.deck.folder.diagnostics a wait b wait", "tools")
+    verify("menu.row.capture" not in tools[0]["targets"] and "menu.row.log" in tools[0]["targets"]
+           and "menu.row.capture" in tools[3]["targets"] and tools[-1]["id"] == "menu.row.deck.folder.diagnostics",
+           "advanced diagnostics and return")
     stick = "focus=menu.touch.stick a wait "
     tuned = walk("stick", stick + "focus=menu.touch.stick.reset a focus=menu.touch.stick.swipe a "
                  "focus=menu.touch.stick.sensitivity a right right a wait")
@@ -127,7 +170,7 @@ def main():
     verify(reset[0]["stickMode"] == "swipe" and reset[0]["stickSpeed"] == 110 and
            reset[-1]["stickMode"] == "stick" and reset[-1]["stickSpeed"] == 100,
            "profile is saved immediately and can be reset")
-    quick = walk("rapid", "rb rb rb lb lb lb wait down down down a a wait", "", rapid=True)
+    quick = walk("rapid", "rb rb rb lb lb lb wait down down down down down down a a wait", "", rapid=True)
     verify(quick[-4]["id"] == "menu.confirm.cancel" and quick[-1]["id"] == "menu.row.quit",
            "second A must cancel quit")
     layout = walk("layout", "focus=menu.touch.layout a wait focus=menu.touch.layout.u1 a wait b wait b wait",
@@ -135,7 +178,8 @@ def main():
     verify(layout[6]["id"] == "menu.touch.confirm.cancel" and layout[-1]["id"] == "menu.touch.layout"
            and "menu.touch.layout.u1" not in layout[-1]["targets"], "cancel and close layout picker")
     for portrait in (False, True):
-        last = walk("end-portrait" if portrait else "end", "down " * 24 + "wait", rapid=True, portrait=portrait)[-1]
+        # Wrapped English choice rows, e.g. Mouse-look on portrait iPad, add stops.
+        last = walk("end-portrait" if portrait else "end", "down " * 30 + "wait", rapid=True, portrait=portrait)[-1]
         verify(last["id"] == "menu.row.speed" and last["frame"][3] > 0, "end of controls")
         if args.screens:
             walk("media-portrait" if portrait else "media-landscape", "wait", "display", portrait=portrait)

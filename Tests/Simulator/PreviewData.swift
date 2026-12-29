@@ -20,6 +20,42 @@ import Foundation
         case "automatic":
             details.settings = "Auto-tune on"
             details.program = "64-bit · Direct3D 12"
+        case "cloud-off":
+            details.cloud = .off
+        case "cloud-unsupported":
+            details.cloud = .unsupported
+        case "limited-options":
+            for i in details.groups.indices {
+                details.groups[i].settings.removeAll { ["fps", "framegen", "hud", "sound.volume"].contains($0.id) }
+                if let j = details.groups[i].settings.firstIndex(where: { $0.id == "touch" }) {
+                    details.groups[i].settings[j].locked = deckText("此游戏已锁定触控。", "Touch is locked for this game.")
+                }
+                if let j = details.groups[i].settings.firstIndex(where: { $0.id == "resolution" }) {
+                    details.groups[i].settings[j].locked = deckText("此游戏已锁定分辨率。", "This game locks the resolution.")
+                }
+            }
+        case "detail-options":
+            // Use real option names so text layout and search are exercised
+            // even when the simulator cannot bring up the renderer.
+            for i in details.groups.indices {
+                let rows: [(String, String)]
+                switch details.groups[i].id {
+                case "controls":
+                    rows = [("deckBar", deckText("游戏悬浮栏", "Floating Bar")),
+                            ("size", deckText("触控按键大小", "Touch Control Size")),
+                            ("deckEarlyPad", deckText("启动时预留玩家 1 手柄", "Reserve Player 1 at Launch"))]
+                case "display":
+                    rows = [("presentfx", deckText("实时超分与帧生成（实验性）", "Live Upscaling & Frame Generation (Experimental)")),
+                            ("postfx-preset", deckText("画面滤镜", "Visual Effects (Post-FX)")),
+                            ("bcd-fx-input", deckText("渲染分辨率", "Render Resolution")),
+                            ("bcd-fx-temporal", deckText("时域倍率", "Temporal Scale"))]
+                default: continue
+                }
+                for (key, label) in rows where !details.groups[i].settings.contains(where: { $0.id == key }) {
+                    let choice = BCDGameChoice(value: "", label: deckText("默认", "Default"))
+                    details.groups[i].settings.append(BCDGameSetting(id: key, title: label, kind: .choice([choice])))
+                }
+            }
         case "menus":
             // The live backend may expose these groups together. The standard
             // sample supplies only Start, so exercise the paired launch pages.

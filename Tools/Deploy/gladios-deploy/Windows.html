@@ -152,7 +152,7 @@ footer p{user-select:text}
 <p data-i18n="deviceIntro">Complete these steps directly on your iPhone or iPad. This offline page never reads device state.</p>
 <ol>
 <li data-i18n-html="devStep1"><strong>Trust the App.</strong> Keep your device online. Under <em>Settings › General › VPN &amp; Device Management</em>, trust only your own signing identity. Enable Developer Mode in <em>Privacy &amp; Security</em> if prompted.</li>
-<li data-i18n-html="devStep2"><strong>Run Installation Check.</strong> Open <em>Settings › About GLaDiOS › Installation Check</em> and verify both the JIT helper and Memory helper are installed. Under <em>Settings › JIT &amp; VPN</em>, select the Built-in helper and verify pairing. Without the built-in VPN extension, use <strong>AmneziaWG</strong> or <strong>WireGuard</strong> (existing LocalDevVPN setups continue to work).</li>
+<li data-i18n-html="devStep2"><strong>Run Installation Check.</strong> Open <em>Settings › Support › About GLaDiOS › Installation Check</em> and verify both the JIT helper and Memory helper are installed. Under <em>Settings › JIT &amp; VPN</em>, select the Built-in helper and verify pairing. Without the built-in VPN extension, use <strong>AmneziaWG</strong> or <strong>WireGuard</strong> (existing LocalDevVPN setups continue to work).</li>
 <li data-i18n-html="devStep3"><strong>Using AmneziaWG or WireGuard:</strong> Open <em>WireGuard Loopback</em> under Local Connection, tap <em>Share Loopback Profile</em>, and import it only on this device. Connect the tunnel, return to GLaDiOS, tap <em>Test</em>, then enable JIT. Never share pairing files, tunnel configs, or unredacted logs.</li>
 <li data-i18n-html="devStep4"><strong>Confirm Increased Memory Limit.</strong> Check that Increased Memory Limit shows granted in Installation Check. Extended Virtual Addressing may show unavailable on Personal Teams. If memory limit is not granted, tap that row for repair steps while keeping your existing install.</li>
 </ol>
@@ -204,7 +204,7 @@ const I18N = {
     h1Device: "Finish Setup on Device",
     deviceIntro: "Complete these steps directly on your iPhone or iPad. This offline page never reads device state.",
     devStep1: "<strong>Trust the App.</strong> Keep your device online. Under <em>Settings › General › VPN &amp; Device Management</em>, trust only your own signing identity. Enable Developer Mode in <em>Privacy &amp; Security</em> if prompted.",
-    devStep2: "<strong>Run Installation Check.</strong> Open <em>Settings › About GLaDiOS › Installation Check</em> and verify both the JIT helper and Memory helper are installed. Under <em>Settings › JIT &amp; VPN</em>, select the Built-in helper and verify pairing. Without the built-in VPN extension, use <strong>AmneziaWG</strong> or <strong>WireGuard</strong> (existing LocalDevVPN setups continue to work).",
+    devStep2: "<strong>Run Installation Check.</strong> Open <em>Settings › Support › About GLaDiOS › Installation Check</em> and verify both the JIT helper and Memory helper are installed. Under <em>Settings › JIT &amp; VPN</em>, select the Built-in helper and verify pairing. Without the built-in VPN extension, use <strong>AmneziaWG</strong> or <strong>WireGuard</strong> (existing LocalDevVPN setups continue to work).",
     devStep3: "<strong>Using AmneziaWG or WireGuard:</strong> Open <em>WireGuard Loopback</em> under Local Connection, tap <em>Share Loopback Profile</em>, and import it only on this device. Connect the tunnel, return to GLaDiOS, tap <em>Test</em>, then enable JIT. Never share pairing files, tunnel configs, or unredacted logs.",
     devStep4: "<strong>Confirm Increased Memory Limit.</strong> Check that Increased Memory Limit shows granted in Installation Check. Extended Virtual Addressing may show unavailable on Personal Teams. If memory limit is not granted, tap that row for repair steps while keeping your existing install.",
     troubleSummary: "Unable to verify the app or enable JIT?",
@@ -258,7 +258,7 @@ const I18N = {
     h1Device: "在设备上完成设置",
     deviceIntro: "这些确认由你在 iPhone 或 iPad 上完成。这个页面不会读取设备状态。",
     devStep1: "<strong>验证应用。</strong> 保持设备联网。如系统提示，在「设置 › 通用 › VPN 与设备管理」中仅信任你自己的开发者身份。在「隐私与安全性」中按提示开启开发者模式。",
-    devStep2: "<strong>先做安装自检。</strong> 在 GLaDiOS「设置 › 关于 GLaDiOS」点「安装自检」，确认 JIT 助手和内存助手都已安装。在「设置 › JIT 与 VPN」选择「内置」助手并确认配对。无内置 VPN 时，国区可用 <strong>AmneziaWG</strong>，也可选 <strong>WireGuard</strong>，已有 LocalDevVPN 可继续用。",
+    devStep2: "<strong>先做安装自检。</strong> 在 GLaDiOS「设置 › 支持 › 关于 GLaDiOS」点「安装自检」，确认 JIT 助手和内存助手都已安装。在「设置 › JIT 与 VPN」选择「内置」助手并确认配对。无内置 VPN 时，国区可用 <strong>AmneziaWG</strong>，也可选 <strong>WireGuard</strong>，已有 LocalDevVPN 可继续用。",
     devStep3: "<strong>使用 AmneziaWG 或 WireGuard 时，</strong>在「本地连接」打开「WireGuard 环回连接」，点「共享环回配置」，仅导入这台设备的客户端。由本人允许并连接，返回 GLaDiOS 点「测试」，成功后再点「开启 JIT」。排障时请勿分享配置、配对文件或原始日志。",
     devStep4: "<strong>核对提高内存上限。</strong> 在「安装自检」中确认该项已授权。普通团队的「扩展虚拟地址」可显示未授权。若内存上限未获授权，请点该行查看修复步骤，保留原安装。",
     troubleSummary: "无法验证应用或连接 JIT？",

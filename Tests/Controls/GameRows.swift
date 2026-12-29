@@ -10,7 +10,13 @@ struct DeckFocusReveal:View {
     let animate:Bool
     var body:some View { Color.clear }
 }
-enum DeckInk { static let green=Color.green }
+enum DeckInk {
+    static let base = Color.black
+    static let active = Color.orange
+    static let shell = Color.white
+}
+enum BCDStyle { static let lavender = Color.orange }
+extension EnvironmentValues { @Entry var deckSearchTarget: String? = nil }
 
 @main @MainActor enum Probe {
     static func main() {

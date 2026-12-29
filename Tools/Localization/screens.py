@@ -53,8 +53,25 @@ phrases=(
 # Only the deliberate query typed by the tester can remain in Chinese.
 # Other user-supplied text (such as game artwork) needs a manual review.
 queries = {"library-mac-search": "星际探险", "directory-bar": "悬浮栏", "directory-zh": "内存与性能",
-           "tune-search": "自动优化"}
+           "tune-search": "自动优化", "directory-effects-portrait": "滤镜", "options-find-arrow": "存档与文件",
+           "directory-overrides": "仅看已设置", "options-find-performance-back": "性能探索",
+           "options-find-performance-absent": "性能探索", "options-find-overlay": "悬浮窗",
+           "directory-overlay": "悬浮窗", "directory-touch": "触控", "directory-edit": "编辑布局",
+           "directory-backup": "存档备份", "directory-export": "导出日志", "directory-live": "实时日志",
+           "directory-running": "后台", "directory-gamepad": "手柄", "directory-virtual": "虚拟手柄"}
 english_terms = {
+    "options-quick": ("Game Options", "Settings", "Manage", "Resolution", "Frame-rate limit"),
+    "options-settings": ("Display", "Controls", "Sound"),
+    "options-manage": ("Saves & Files", "Library & Versions", "Uninstall"),
+    "options-find-fps": ("Matching Options", "Frame-rate limit"),
+    "options-find-presets": ("Game Presets", "Reset to Recommended"),
+    "directory-first": ("Graphics & Display", "Controls & Input", "More", "Support"),
+    "directory-effects": ("Visual Effects", "Default preset"),
+    "directory-overlay": ("Show Floating Bar",),
+    "directory-backup": ("Back up every save",),
+    "directory-export": ("Export GLaDiOS",),
+    "expand-logAccess": ("Live Log Connection",),
+    "expand-diagnostics": ("Detailed logs",),
     "options-confirm": ("Uninstall", "Cancel"),
     "options-paper": ("Cloud", "Not checked"),
     "options-confirm-paper": ("Uninstall Black Myth", "Cancel"),
@@ -64,7 +81,7 @@ english_terms = {
     "install-unknown": ("Install size unknown", "14 GB"),
     "facts-custom": ("32-bit", "Your own"),
     "facts-automatic": ("64-bit", "Auto-tune on"),
-    "start-memory": ("JIT pool",),
+    "expand-allocation": ("JIT pool",),
     "end-graphics": ("OpenGL",),
     "vertical-developer": ("Left stick", "Right stick", "Triggers"),
     "cpu-left": ("Done",),
@@ -147,6 +164,18 @@ def inspect(folder):
     for key,expected in {
             'language': ('语言','跟随系统'),
             'recommended-filter': ('条配置',),
+            'options-quick': ('游戏选项','推荐','设置','管理','分辨率','帧率上限'),
+            'options-settings': ('显示','操控','声音'),
+            'options-manage': ('存档与文件','游戏库与版本','卸载'),
+            'options-find-fps': ('匹配选项','帧率上限'),
+            'options-find-presets': ('游戏预设','恢复推荐设置'),
+            'directory-first': ('图形与显示','控制与输入','更多','支持'),
+            'directory-effects': ('画面滤镜','预设'),
+            'directory-overlay': ('显示游戏悬浮栏',),
+            'directory-backup': ('备份全部存档',),
+            'directory-export': ('导出GLaDiOS运行日志',),
+            'expand-logAccess': ('实时日志连接选项',),
+            'expand-diagnostics': ('详细日志',),
             'options-confirm':('卸载','取消'),
             'options-paper':('云存档','尚未检'),
             'options-confirm-paper':('卸载黑神话','取消'),
@@ -160,7 +189,7 @@ def inspect(folder):
         if key not in words:continue
         text=compact(' '.join(words[key]))
         for item in expected:
-            if item not in text:failures.append((key,'Missing '+item))
+            if compact(item) not in text:failures.append((key,'Missing '+item))
         for phrase in ('Download size','Size on this device','Your own','Auto-tune on','32-bit','64-bit'):
             if compact(phrase) in text:failures.append((key,phrase))
     if 'vertical-developer' in words:
@@ -171,9 +200,9 @@ def inspect(folder):
     for page in ('cpu-left','cpu-touch'):
         if page in words and not any('完成' in compact(t) for t in words[page]):
             failures.append((page,'Missing touch exit in settings'))
-    if 'start-memory' in words:
-        if not any('代码池' in compact(t) for t in words['start-memory']):
-            failures.append(('start-memory','Chinese code-pool title not visible'))
+    if 'expand-allocation' in words:
+        if not any('代码池' in compact(t) for t in words['expand-allocation']):
+            failures.append(('expand-allocation','Chinese code-pool title not visible'))
     if 'end-graphics' in words and not any('opengl' in compact(t) for t in words['end-graphics']):
         failures.append(('end-graphics','OpenGL frame missing'))
     if 'shop-timeout' in words and '超时' not in compact(' '.join(words['shop-timeout'])):

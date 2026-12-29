@@ -232,6 +232,31 @@ def rewrite(source, rows, pairs, english):
             original = (original.replace("Settings › JIT", "Settings › JIT & VPN")
                         .replace("Settings › Steam", "Settings › Stores & Accounts")
                         .replace("Settings › JIT & VPN & VPN", "Settings › JIT & VPN"))
+        # These English sentences are recovered from the engine sources.
+        # Keep their translation keys intact and update only navigation copy.
+        if file in ("BCDSetupView.swift", "BCDReadinessCore.swift", "AutoTune.swift"):
+            original = (original.replace("Settings › .NET Framework", "Settings › More › .NET Runtime")
+                        .replace(r"Settings \u{203A} .NET Framework", "Settings › More › .NET Runtime")
+                        .replace("Settings › Visual C++ runtime", "Settings › More › Visual C++"))
+        if file in ("BCDSetupView.swift", "SteamRuntime.swift"):
+            for separator in (" › ", " > "):
+                original = original.replace("Settings" + separator + "BCD Dock", "Settings › More › Steam Client")
+        if file == "MemoryRights.swift":
+            original = original.replace("Settings › Logs", "Settings › Support › Logs & Diagnostics")
+        elif file == "SwiftSteam/Core/SteamError.swift":
+            original = original.replace("Enter it in the game's Options › Version, or pick another version.",
+                                        "Search for Version in Game Options to enter the code or choose a different version.")
+        elif file == "BCDAspectRatioMods.swift":
+            original = original.replace("Options › Components", "Game Options › Settings › Compatibility & Tuning › Windows › Components")
+        elif file == "BCDGameDLC.swift":
+            original = original.replace("Options › DLC", "Game Options › Manage › Library & Versions › DLC")
+        elif file == "AutoTune.swift":
+            original = original.replace("on the game's page, under Auto-tune", "under Game Options › Settings › Compatibility & Tuning › Auto-Tune")
+        elif file == "BCDVTInterp.swift":
+            original = original.replace("Settings (Graphics, Experimental)", "Settings › Graphics & Display › Compatibility & Experiments")
+        elif file == "BCDLossless.swift":
+            original = (original.replace("Settings, under Graphics", "Settings › Graphics & Display › Lossless Scaling")
+                        .replace("Settings under Graphics", "Settings › Graphics & Display › Lossless Scaling"))
         if HAN.search(original):
             raise ValueError('Untranslated English expression in ' + file + ': ' + original)
         if file == 'ConfigCatalog.generated.swift':
