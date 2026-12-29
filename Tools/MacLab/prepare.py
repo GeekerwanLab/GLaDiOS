@@ -418,7 +418,8 @@ def configure_bg3(source: Path) -> None:
     change(source / "runtime/NativeGuest.m", anchor, """    if (!strcmp(name, "OBJC_CLASS_$_WKWebView")) name = "OBJC_CLASS_$_DeckMacWebView";
     if (!strcmp(name, "OBJC_METACLASS_$_WKWebView")) name = "OBJC_METACLASS_$_DeckMacWebView";
 """ + anchor)
-    change(kit / "ldflags", "-framework UIKit", "-framework UIKit -framework WebKit")
+    shutil.copy(LAB / "Adapters/DeckBitmap.inc", kit)
+    change(kit / "ldflags", "-framework UIKit", "-framework UIKit -framework WebKit -framework ImageIO")
     change(kit / "Storyboards.m", "    [self viewWillAppear];\n    [self viewDidAppear];",
            "    [self viewWillAppear];\n    [self viewWillLayout];\n    [self viewDidLayout];\n    [self viewDidAppear];")
     main = kit / "AppKit.m"
@@ -475,6 +476,7 @@ def configure_bg3(source: Path) -> None:
     anchor = '- (void)postEvent:(NSEvent *)e atStart:(BOOL)atStart {'
     change(main, anchor, anchor + '\n    DeckObserveInput(e);')
     change(main, '        _active=NO; [self ak_notify:', '        DeckObserveInput(nil);\n        _active=NO; [self ak_notify:')
+    shutil.copy(LAB / "Adapters/DeckCursors.inc", kit)
     for name in ("DeckCocoa.m", "DeckMacDisplay.m", "DeckMacWebView.m", "DeckPasteboardItem.inc",
                  "DeckDesktopEvents.m", "DeckDesktopGL.m", "DeckDisplayLink.m", "DeckDesktopOptions.m", "DeckDesktopAccessibility.m"):
         shutil.copy(LAB / "Adapters" / name, kit)

@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "DeckInput.h"
+#include "DeckCursors.inc"
 
 NSString *const NSApplicationDidBecomeActiveNotification = @"NSApplicationDidBecomeActiveNotification";
 NSString *const NSImageNameStatusAvailable = @"NSStatusAvailable";
@@ -59,6 +60,8 @@ static char titlebarTransparent;
     return nil;
 }
 @end
+
+#include "DeckBitmap.inc"
 
 // AppKit coalesces layout requests until the next pass through the run loop.
 static char layoutPending;
