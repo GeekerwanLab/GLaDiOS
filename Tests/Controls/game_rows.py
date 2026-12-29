@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 GeekerwanLab
 # Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
-"""Run a hidden macOS SwiftUI test on the game options of the restored app/Madeira."""
+"""Exercise the restored app/Madeira game options in a hidden macOS window in both UI languages."""
 from pathlib import Path
 import subprocess
 import sys
@@ -43,18 +43,18 @@ def row_source(src):
     s+='struct BCDGameDetails {\n    var groups:[BCDGameSettingGroup]\n    var tuning:BCDGameTuning?\n'
     s+=span(src,'    func setting(_ id: String) -> (group:', '\n}')+'\n}\n'
     s+=span(src,'struct BCDGameRowView: View {','    private var titleText: some View')
-    s+='    private var content: some View { Text(row.id + (row.toggle == true ? " 1" : " 0")).frame(width:210,height:38) }\n}\n'
+    s+='    private var content: some View { Text(row.title + (row.toggle == true ? " 1" : " 0")).frame(width:210,height:38) }\n}\n'
     s+='''
 enum Change {case set(String,String), setTuning(Bool)}
 @MainActor final class Sample:ObservableObject {
     @Published var details=BCDGameDetails(groups:[BCDGameSettingGroup(id:"items",title:"",symbol:"",settings:[
-        BCDGameSetting(id:"external",title:"",kind:.toggle,value:"0"),
-        BCDGameSetting(id:"zero",title:"",kind:.toggle,value:"0"),
-        BCDGameSetting(id:"one",title:"",kind:.toggle,value:"1"),
-        BCDGameSetting(id:"locked",title:"",kind:.toggle,value:"0",locked:"temporary")
+        BCDGameSetting(id:"external",title:deckText("外部更改","External change"),kind:.toggle,value:"0"),
+        BCDGameSetting(id:"zero",title:deckText("初始关闭","Initially off"),kind:.toggle,value:"0"),
+        BCDGameSetting(id:"one",title:deckText("初始开启","Initially on"),kind:.toggle,value:"1"),
+        BCDGameSetting(id:"locked",title:deckText("已锁定","Locked"),kind:.toggle,value:"0",locked:"temporary")
     ])],tuning:BCDGameTuning(on:false))
+    var configDraft:String?
     var messages=[String:String]()
-    var configDraft: String?
     struct Link { let target: Rows.BCDGameOptionsPage }
     var deckSearchReturn: Link?
     var deckSearchQuery = ""
@@ -111,12 +111,12 @@ struct Rows:View {
             if options == .tuning {
                 if let tuning=model.details.tuning { tuningPage(tuning) }
             } else {
-                BCDGameRowView(row:BCDGameRow(id:"tuning",title:"",chevron:true,run:{
+                BCDGameRowView(row:BCDGameRow(id:"tuning",title:deckText("自动调优","Auto-tune"),chevron:true,run:{
                     model.writes.append("open")
                     showOptions(.tuning)
                 }))
             }
-            BCDGameRowView(row:BCDGameRow(id:"action",title:"",enabled:model.enabled,run:{ model.writes.append("action") }))
+            BCDGameRowView(row:BCDGameRow(id:"action",title:deckText("操作","Action"),enabled:model.enabled,run:{ model.writes.append("action") }))
         }
         .onAppear {
             focus.setHandlers([(BCDHint(button:.b,title:""),{ showOptions(.main,focusing:"game.panel.row.tuning") })])
@@ -157,12 +157,20 @@ def run(app):
     with tempfile.TemporaryDirectory() as folder:
         temp = Path(folder)
         focus, rows, probe = (temp / name for name in ("Focus.swift", "Rows.swift", "probe"))
-        focus.write_text(focus_source((app / "BCDFocus.swift").read_text()))
+        ink = whole((ROOT / "App/Views/DeckKit.swift").read_text(), "enum DeckInk {")
+        focus.write_text(focus_source((app / "BCDFocus.swift").read_text()) + ink)
         rows.write_text(row_source((app / "BCDGamePage.swift").read_text()))
         subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-O", "-j", "1", "-num-threads", "1",
                         "-whole-module-optimization", focus, rows, ROOT / "Core/DeckFocusLayout.swift",
+                        ROOT / "Core/DeckLanguage.swift", ROOT / "Core/DeckPalette.swift",
                         Path(__file__).with_name("GameRows.swift"), "-o", probe], check=True)
-        check(subprocess.check_output([probe], text=True, timeout=30))
+        for language, title in (("en", "Initially off"), ("zh-Hans", "初始关闭")):
+            output = subprocess.check_output([probe, "-GLaDiOS.interfaceLanguage", language], text=True, timeout=30)
+            header, _, trace = output.partition("\n")
+            if header != f"{language} {title}":
+                raise AssertionError(f"Expected {language} {title}, got {header!r}")
+            check(trace)
+            print(f"Game rows passed ({language})")
 
 
 if __name__ == "__main__":
