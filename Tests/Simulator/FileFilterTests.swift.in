@@ -185,6 +185,31 @@ import XCTest
         XCTAssertLessThanOrEqual(target.frame.maxY, keyboard.exists ? keyboard.frame.minY : app.frame.maxY)
     }
 
+    func testUpAfterReenteringLongFolder() {
+        openLargeFilter(.accessibilityExtraExtraExtraLarge)
+        field.tap()
+        field.typeText("zzz999")
+        let target = app.buttons["Mod1205-" + String(repeating: "测", count: 80) + "-zzz999"]
+        expectCount(text("共 4,097 项，匹配 1 项", "1 of 4,097 matched"))
+        for _ in 0..<2 {
+            // A 255-byte name can be taller than the screen. Tap only its visible part.
+            XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            let keyboard = app.keyboards.firstMatch
+            let bottom = keyboard.exists ? keyboard.frame.minY : app.frame.maxY
+            let top = field.frame.maxY
+            let visible = target.frame.intersection(CGRect(x: 0, y: top, width: app.frame.width, height: bottom - top))
+            XCTAssertGreaterThanOrEqual(visible.height, 44)
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: visible.midX, dy: visible.midY)).tap()
+            let up = app.buttons[text("上一级", "Up One Level")]
+            XCTAssertTrue(up.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertGreaterThanOrEqual(up.frame.minY, field.frame.maxY)
+            XCTAssertLessThanOrEqual(up.frame.maxY, keyboard.exists ? keyboard.frame.minY : app.frame.maxY)
+            up.tap()
+            expectCount(text("4,097 项", "4,097 items"))
+            XCTAssertFalse(clear.exists)
+        }
+    }
+
     func testScrollDismissesKeyboard() {
         openFilter()
         expect(app.keyboards.firstMatch)

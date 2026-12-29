@@ -86,11 +86,12 @@ def main():
         folder.mkdir()
         cleanup.callback(folder.rmdir)
         # Keep 4,097 entries, including enough folders for a return well off screen.
+        long_folder = root / ("Mod1205-" + "测" * 80 + "-zzz999")
         for i in range(1001, 1513):
-            mod = root / f"Mod{i}-模组"
+            mod = long_folder if i == 1205 else root / f"Mod{i}-模组"
             mod.mkdir()
             cleanup.callback(mod.rmdir)
-        for file in [folder / "NestedOnly.dat", root / "ZZ_Needle42.dat",
+        for file in [folder / "NestedOnly.dat", long_folder / "Nested.dat", root / "ZZ_Needle42.dat",
                      *(root / f"Item{i:05}.dat" for i in range(4095 - 512))]:
             file.touch(exist_ok=False)
             cleanup.callback(file.unlink)

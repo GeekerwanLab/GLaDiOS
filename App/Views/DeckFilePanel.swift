@@ -153,6 +153,13 @@ struct DeckFilePanel: View {
                     list.scrollTo("game.files.listing", anchor: .top)
                 }
             }
+            .onChange(of: files.path) { previous, current in
+                // A wrapped path can fill the screen. Show the filter and Up One Level
+                // together on entry, leaving recovery notices and return positioning alone.
+                if typeSize.isAccessibilitySize, files.writable, !current.isRoot, current.parent == previous {
+                    list.scrollTo("game.files.listing", anchor: .top)
+                }
+            }
             .onChange(of: files.returnTarget) { _, target in
                 guard let target, target == files.returnTarget else { return }
                 files.cancelReturn()
