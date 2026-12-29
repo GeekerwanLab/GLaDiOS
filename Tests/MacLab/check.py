@@ -277,6 +277,20 @@ int WaitingEnds(void);
         prepare.sources(WORK / "archives", product_src, distribution=True)
         product.configure(product_src)
         native_guest = (product_src / "runtime/NativeGuest.m").read_text()
+
+        # Compile the product's actual retry sites with the pinned resolver.
+        def section(start, stop):
+            pos = native_guest.index(start)
+            return native_guest[pos:native_guest.index(stop, pos)]
+
+        (product_src / "CaseReads.inc").write_text(
+            section("static bool case_variant(const char *path,", "static void case_found(") +
+            section("static int guest_open(const char *path, int flags, ...) {", "static int guest_stat(const char *path,") +
+            section("static int guest_access(const char *path,", "// A guest imports fopen") +
+            section("static FILE *traced_fopen(", "static int fopen_flags("))
+        subprocess.run(common + ["-I.", "runtime/GuestPaths.c", str(ROOT / "Tests/MacLab/CaseReads.c"),
+                       "-o", "case-reads"], cwd=product_src, check=True)
+        subprocess.run(["./case-reads"], cwd=product_src, check=True, timeout=10)
         # Preserve valid in-bundle links and ensure optional absence is
         # handled before either the host path resolver or its symbol hooks.
         opening = native_guest[native_guest.index("static void open_dependencies("):]
