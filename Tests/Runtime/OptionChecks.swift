@@ -165,6 +165,32 @@ private extension DeckOptionGuide {
         precondition(page.entries(all, matching: xinput, overrides: overrides).isEmpty)
         precondition(page.entries(all, matching: empty, overrides: overrides) == [probe])
         precondition(page.entries(all, matching: empty) == all)
+        // Both menu languages work on one page. Changing the selection must
+        // re-evaluate the filter without indexing raw values or user text.
+        for entry in all where entry.kind == .choice {
+            for language in [DeckLanguage.chinese, .english] {
+                let menu = page.display(entry, technical: false, in: language)
+                for choice in menu.choices {
+                    let term = DeckOptionGuide.searchKey(BCDSettingsText.scrub(choice.label))
+                    precondition(page.entries([entry], matching: term) == [entry])
+                    precondition(page.entries([entry], matching: term, overrides: [entry.key: choice.value]) == [entry])
+                }
+            }
+        }
+        var menu = arbitrary
+        menu.kind = .choice
+        menu.choices = [.init(value: "private-payload", label: "XInput rumble only"), .init(value: "", label: "Off")]
+        for text in ["仅 XInput 振动", "XINPUT RUMBLE ONLY"] {
+            let term = DeckOptionGuide.searchKey(text)
+            precondition(page.entries([menu], matching: term, overrides: [menu.key: "private-payload"]) == [menu])
+            for values in [[menu.key: ""], [menu.key: "unknown"], [:]] {
+                precondition(page.entries([menu], matching: term, overrides: values).isEmpty)
+            }
+        }
+        let literal = DeckOptionGuide.searchKey("private-payload")
+        for row in [arbitrary, menu] {
+            precondition(page.entries([row], matching: literal, overrides: [row.key: "private-payload"]).isEmpty)
+        }
         let sampleTerms = ["异步提交","direct3d 12","env.xinput","手柄","dxmt","线程","steam","_","x86","音量","调试","画质","nvapi"]
         for pattern in sampleTerms {
             let term = DeckOptionGuide.searchKey(pattern)
