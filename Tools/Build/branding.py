@@ -159,7 +159,18 @@ def integrate(read, files, replace):
             let short = "env." + key.dropFirst(prefix.count)
             if !ConfigCatalog.keys.contains(short) { return short }
         }
-        return scrub(key)
+        return simpleEnvironmentKey(key) ?? scrub(key)
+    }
+
+    // The first search indexes every visible key. Skip the general text
+    // replacements only when removing this prefix leaves no other old name.
+    static func simpleEnvironmentKey(_ key: String) -> String? {
+        let prefix = "env.MADEIRA_"
+        guard key.hasPrefix(prefix) else { return nil }
+        let suffix = key.dropFirst(prefix.count)
+        guard !suffix.isEmpty, suffix.unicodeScalars.allSatisfy({ $0.isASCII }),
+              !suffix.lowercased().contains("madeira") else { return nil }
+        return "env." + suffix
     }''')
     # New wallpaper exports use the product name. Existing profiles still
     # read their saved paths and old bitmaps are not renamed or deleted.
