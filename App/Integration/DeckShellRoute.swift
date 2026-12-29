@@ -195,7 +195,7 @@ enum DeckTransferFocus {
                 if direction == .down {return bottom()}
             }
         case .store:
-            if ["store.search","store.clear","store.web","store.cart"].contains(id) && direction == .up {
+            if ["store.search","store.clear","store.recent","store.web","store.cart"].contains(id) && direction == .up {
                 return header(id=="store.web" ? "settings" : id=="store.cart" ? "quick" : "search")
             }
             if ["store.all","store.retry","store.browser"].contains(id) && direction == .down {return bottom()}

@@ -37,6 +37,9 @@ struct DeckStore: View {
     @FocusState private var typing:Bool
     @State private var term=""
     @State private var submitted=""
+    // This visit only. Drafts, retries and refreshes never populate this list.
+    @State private var recent:[String]=[]
+    @State private var showingRecent=false
     @State private var selected=DeckShelf.hot
     @State private var feed=DeckShowcase()
     // nil means the current submission has no response yet. A successful search can return [].
@@ -68,12 +71,16 @@ struct DeckStore: View {
         ScrollViewReader { reader in
             VStack(alignment:.leading,spacing:m.compact ? 10 : 17) {
                 heading.id("store.top")
-                bar
+                if showingRecent { recentSearches }
+                bar.id("store.bar")
                 content
                 footer
             }.padding(.horizontal,m.margin).padding(.top,m.compact ? 7 : 16).padding(.bottom,32)
             .modifier(StoreRefresh(revision:revision) { [revision] in await fetch(revision,true) })
             .onScrollPhaseChange { _,phase in if phase == .interacting { focus.touched() } }
+            .onChange(of:typing) { _,active in
+                if active { closeRecent() }
+            }
             .onChange(of:searchRequest) { _,_ in
                 reader.scrollTo("store.top",anchor:.top)
                 typing=true
@@ -82,9 +89,13 @@ struct DeckStore: View {
             .onChange(of:focus.focused) { old,target in
                 repairFocus(previous:old)
                 guard focus.controllerActive,let target,target==focus.focused,target.hasPrefix("store.") else {return}
-                let top = ["store.cart","store.search","store.clear","store.web"].contains(target) || target.hasPrefix("store.category.")
+                let category=target.hasPrefix("store.category.")
+                let top = ["store.cart","store.search","store.clear","store.recent","store.web"].contains(target) || category
                 withAnimation(reduce ? nil : DeckInk.quick) {
-                    if target == "store.retry" || target == "store.browser" {
+                    if category && showingRecent {
+                        // A short viewport may not fit the header, history and categories together.
+                        reader.scrollTo("store.bar")
+                    } else if target == "store.retry" || target == "store.browser" {
                         // Keep the query and failure message in sight when they fit.
                         reader.scrollTo(target)
                     } else {
@@ -148,7 +159,8 @@ struct DeckStore: View {
                     Image(systemName:"magnifyingglass").font(.system(size:18,weight:.medium)).frame(width:44,height:44)
                 }.buttonStyle(.plain).accessibilityLabel(deckText("搜索 Steam", "Search Steam"))
                     .bcdFocusable("store.search") { typing=true }
-                let prompt = m.accessibility ? deckText("搜索", "Search") : deckText("搜索 Steam 商店", "Search Steam Store")
+                let shortPrompt=m.accessibility || (m.narrow && !recent.isEmpty)
+                let prompt = shortPrompt ? deckText("搜索", "Search") : deckText("搜索 Steam 商店", "Search Steam Store")
                 TextField(prompt, text: $term, prompt: Text(verbatim: prompt).foregroundColor(DeckInk.muted))
                     .submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
                     .focused($typing).onSubmit(submit)
@@ -161,6 +173,12 @@ struct DeckStore: View {
                             .frame(width:44,height:44)
                     }.accessibilityLabel(deckText("清除搜索", "Clear Search")).bcdFocusable("store.clear",action:reset)
                 }
+                if !recent.isEmpty {
+                    DeckIcon(symbol:"clock.arrow.circlepath",label:deckText("最近搜索", "Recent Searches"),
+                             selected:showingRecent,size:44,action:toggleRecent)
+                        .bcdFocusable("store.recent",action:toggleRecent)
+                        .accessibilityIdentifier("store.recent")
+                }
             }
             .padding(.horizontal,7)
             .frame(maxWidth:stacked ? .infinity : m.narrow ? 262 : 334)
@@ -168,6 +186,30 @@ struct DeckStore: View {
             .overlay(Capsule().strokeBorder(typing ? DeckInk.active : DeckInk.line,lineWidth:typing ? 1.5 : 0.6))
             if !stacked { links }
         }
+    }
+
+    private var recentSearches:some View {
+        VStack(spacing:0) {
+            ForEach(Array(recent.enumerated()),id:\.offset) { index,query in
+                let id="store.recent."+String(index)
+                let run={ term=query; submit() }
+                Button(action:run) {
+                    HStack {
+                        Image(systemName:"magnifyingglass").foregroundStyle(DeckInk.muted).accessibilityHidden(true)
+                        Text(verbatim:query).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength:0)
+                    }.padding(.horizontal,14).frame(minHeight:44).contentShape(Rectangle())
+                }.buttonStyle(DeckPress()).bcdFocusable(id,action:run)
+                    .accessibilityIdentifier(id).id(id)
+            }
+            Divider()
+            Button(action:clearRecent) {
+                Label(deckText("清空最近搜索", "Clear Recent Searches"),systemImage:"trash")
+                    .font(.subheadline).frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+            }.buttonStyle(DeckPress()).foregroundStyle(DeckInk.muted)
+                .bcdFocusable("store.recent.clear",action:clearRecent)
+                .accessibilityIdentifier("store.recent.clear").id("store.recent.clear")
+        }.background(DeckInk.panel,in:RoundedRectangle(cornerRadius:16))
     }
 
     private var links: some View {
@@ -308,18 +350,41 @@ struct DeckStore: View {
                 .font(.footnote).foregroundStyle(DeckInk.muted).fixedSize(horizontal:false,vertical:true)
         }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,5)
     }
+    private func toggleRecent() {
+        typing=false
+        showingRecent.toggle()
+        if canRepairFocus { focus.focused=showingRecent ? "store.recent.0" : "store.recent" }
+    }
+    private func closeRecent() {
+        guard showingRecent else {return}
+        showingRecent=false
+        if canRepairFocus { focus.focused="store.search" }
+    }
+    private func clearRecent() {
+        closeRecent()
+        recent.removeAll()
+    }
     private func submit() {
+        closeRecent()
         let q=DeckSteamLink.clean(term)
         if q.isEmpty && !filtering { typing=true;return }
         typing=false
         term=q
+        // Repeated confirmation must not cancel a matching search, retry or pull.
+        if loading && q==submitted {return}
         submitted=q
+        if !q.isEmpty {
+            recent.removeAll { $0.caseInsensitiveCompare(q) == .orderedSame }
+            recent.insert(q,at:0)
+            if recent.count>3 { recent.removeLast() }
+        }
         matches=nil
         loading=true
         issue=nil
         revision &+= 1
     }
     private func reset() {
+        closeRecent()
         typing=false;term=""
         if focus.controllerActive { focus.focused="store.search" }
         if filtering { submit() }
@@ -395,10 +460,11 @@ struct DeckStore: View {
         let hero=split
         focus.setNavigator("store.",owner:owner) { [weak focus] direction in
             guard let focus,let id=focus.focused else {return false}
-            let links=["store.search","store.clear","store.cart","store.web"].filter(focus.hasControl)
+            let links=["store.search","store.clear","store.recent","store.cart","store.web"].filter(focus.hasControl)
+            let history=showingRecent ? recent.indices.map{"store.recent."+String($0)}+["store.recent.clear"] : []
             let shelves=DeckShelf.allCases.map{"store.category."+$0.rawValue}.filter(focus.hasControl)
             let active="store.category."+selected.rawValue
-            let tab=shelves.contains(active) ? active : (shelves.first ?? "store.search")
+            let tab=shelves.contains(active) ? active : (shelves.first ?? history.last ?? "store.search")
             let fallback=["store.retry","store.browser"].filter(focus.hasControl)
             let footer=["store.all"].filter(focus.hasControl)
             @MainActor func linear(_ ids:[String],up:String?,down:String?)->Bool {
@@ -414,8 +480,17 @@ struct DeckStore: View {
                 return true
             }
             let content=paths.first?.first ?? fallback.first ?? footer.first
-            if linear(links,up:nil,down:shelves.isEmpty ? content : tab) {return true}
-            if linear(shelves,up:"store.search",down:content) {return true}
+            let below=shelves.isEmpty ? content : tab
+            if linear(links,up:nil,down:history.first ?? below) {return true}
+            if let i=history.firstIndex(of:id) {
+                switch direction {
+                case .up:focus.focused=i>0 ? history[i-1] : "store.recent"
+                case .down:focus.focused=i+1<history.count ? history[i+1] : (below ?? id)
+                case .left,.right:break
+                }
+                return true
+            }
+            if linear(shelves,up:history.last ?? "store.search",down:content) {return true}
             if linear(fallback,up:tab,down:footer.first) {return true}
             if linear(footer,up:paths.last?.first ?? fallback.first ?? tab,down:nil) {return true}
             guard let y=paths.firstIndex(where:{$0.contains(id)}),let x=paths[y].firstIndex(of:id) else {return false}

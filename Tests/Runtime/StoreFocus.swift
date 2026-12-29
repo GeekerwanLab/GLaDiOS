@@ -26,7 +26,9 @@ private struct PullProbe:View,Equatable {
     private static func record(_ value:RefreshAction?) { action=value; updates+=1 }
 }
 struct DeckIcon: View {
-    let symbol:String, label:String, size:CGFloat, action:()->Void
+    let symbol:String, label:String
+    var selected=false
+    let size:CGFloat, action:()->Void
     var body:some View { Button(label,action:action) }
 }
 // Only artwork is a placeholder. Exercise the actual button and its focus registration.
@@ -103,6 +105,7 @@ extension DeckStore {
         func dismiss() { step { view.web=nil; view.restore() } }
 
         step { Replies.send([1,2]) }
+        expect(!f.hasControl("store.recent"),"Showed history before the first submission")
         guard let pull=PullProbe.action else { print("Missing refresh action"); exit(1) }
         let before=PullProbe.updates
         step { Task { await pull() } }
@@ -308,6 +311,7 @@ extension DeckStore {
             expect(view.web == .product(1),"Changing a quote left A without a product")
             dismiss()
         }
+        let previous = view.recent
         let original = DeckLanguage.preference
         step {
             view.term = "unsent"
@@ -325,6 +329,96 @@ extension DeckStore {
         guard Replies.pending.count == 1 else { print("Missing restored-language request"); exit(1) }
         step { Replies.send([11]) }
         expect(view.games.map(\.id) == [11], "Returned to the wrong results")
+        expect(view.recent==previous,"Language changes or retries recorded a draft")
+
+        // Only explicit submissions enter this visit's history, including failed searches.
+        for q in ["空 白","Alpha","beta"," aLPHa ","slow"] {
+            submit(q)
+            if q != "slow" { step { Replies.send([31]) } }
+            if q==" aLPHa " {
+                expect(view.recent==["aLPHa","beta","空 白"],"Duplicate displaced a distinct query")
+            }
+        }
+        expect(view.recent==["slow","aLPHa","beta"],"Wrong order, size or spelling of recent searches")
+        point("store.search")
+        step { view.term="draft"; f.move(.right) }
+        step { f.move(.right) }
+        bound("store.recent","Recent searches unreachable from the input")
+        step { f.move(.up) }
+        bound("deck.header.search","History broke navigation to the header")
+        step { f.move(.down) }
+        step { f.press(.a) }
+        bound("store.recent.0","History did not focus the first choice")
+        step { f.move(.down) }
+        bound("store.recent.1","Second recent query not reachable")
+        expect(view.term=="draft" && Replies.pending.count==1,"Browsing submitted a draft")
+        step { f.press(.a) }
+        bound("store.search","Running a recent query lost the selection")
+        guard Replies.pending.count==2 else { print("Expected exactly one replay"); exit(1) }
+        expect(view.term=="aLPHa" && view.submitted=="aLPHa" && view.recent==["aLPHa","slow","beta"],
+               "Replay did not promote the selected term")
+        step { Replies.send([32],index:1) }
+        step { Replies.send([33]) }
+        expect(view.games.map(\.id)==[32],"Stale request displaced the replay")
+        step { f.touched(); view.toggleRecent() }
+        expect(!f.controllerActive && f.hasControl("store.recent.clear"),"Touch opening history took controller focus")
+        step { f.activate("store.recent.2") }
+        expect(view.submitted=="beta" && !f.controllerActive,"Reordered entry ran the wrong action")
+        step { Replies.fail() }
+        point("store.retry")
+        step { f.press(.a) }
+        step { Replies.send([]) }
+        expect(view.matches?.isEmpty==true && view.recent==["beta","aLPHa","slow"],"Retry changed history or lost empty results")
+        point("store.clear")
+        step { f.press(.a) }
+        step { Replies.send([34]) }
+        step { f.move(.right) }
+        bound("store.recent","Clearing the input also cleared recent searches")
+        step { f.press(.a) }
+        for _ in 0..<4 { step { f.move(.down) } }
+        bound("store.category.top_sellers","History blocked the shelves")
+        step { f.move(.up) }
+        bound("store.recent.clear","Cannot clear recent searches from the shelf")
+        step { view.term="unsent"; f.press(.a) }
+        bound("store.search","Clearing history did not return to search")
+        expect(view.recent.isEmpty && !f.hasControl("store.recent") && !f.hasControl("store.recent.0"),
+               "History still present after clearing")
+        expect(view.term=="unsent" && view.submitted.isEmpty && view.games.map(\.id)==[34] && Replies.pending.isEmpty,
+               "Clearing recent searches changed the draft, page or request")
+        submit(" \u{202e} ")
+        expect(view.recent.isEmpty && Replies.pending.isEmpty,"Empty cleaned input started a query")
+        let long=String(repeating:"词",count:128)
+        for draft in ["n","ni","你","e\u{301}","👩🏾‍💻"] {
+            step { view.term=draft }
+        }
+        expect(view.recent.isEmpty && Replies.pending.isEmpty,"Draft edits triggered a search")
+        submit(long+"尾")
+        submit("  "+long+"另")
+        step { f.activate("store.recent") }
+        step { f.press(.a) }
+        guard Replies.pending.count==1 else { print("Repeated confirmation restarted a pending query"); exit(1) }
+        expect(view.recent==[long] && view.submitted==long,"History retained unsubmitted text")
+        step { f.activate("store.recent") }
+        step { f.activate("store.recent.clear") }
+        step { Replies.send([35]) }
+        expect(view.recent.isEmpty && view.games.map(\.id)==[35],"Response restored cleared history or lost the result")
+        // A completed query can be searched again. An active pull must retain its snapshot.
+        submit(long)
+        guard Replies.pending.count==1 else { print("Blocked a new search after completion"); exit(1) }
+        step { Replies.send([36]) }
+        refresh()
+        submit(long)
+        guard Replies.pending.count==1 else { print("Submission displaced a pull"); exit(1) }
+        step { Replies.fail() }
+        expect(view.failure && view.games.map(\.id)==[36],"Lost the last result on a failed pull")
+        submit("timeout")
+        step { Replies.fail() }
+        point("store.retry")
+        step { f.press(.a) }
+        submit("timeout")
+        guard Replies.pending.count==1 else { print("Repeated confirmation restarted retry"); exit(1) }
+        step { Replies.send([37]) }
+        expect(!view.failure && view.games.map(\.id)==[37],"Lost a successful network retry")
         if failures>0 { exit(1) }
         print("Store controller focus checks passed")
     }

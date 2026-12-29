@@ -258,7 +258,8 @@ struct DeckRoot: View {
         if nav.tab != .home {
             list.append((.init(button:.b,title:deckText("返回", "Back")),{ [weak nav, weak store, weak focus] in
                 guard let nav else { return }
-                if nav.tab == .store,let focus,focus.hasControl("store.clear") { focus.activate("store.clear") }
+                if nav.tab == .store,let focus,focus.hasControl("store.recent.clear") { focus.activate("store.recent") }
+                else if nav.tab == .store,let focus,focus.hasControl("store.clear") { focus.activate("store.clear") }
                 else if nav.search, let store { nav.find(store.deck) } else { nav.tab = .home }
             }))
         }
