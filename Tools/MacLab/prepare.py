@@ -423,6 +423,28 @@ def configure_bg3(source: Path) -> None:
     change(kit / "Storyboards.m", "    [self viewWillAppear];\n    [self viewDidAppear];",
            "    [self viewWillAppear];\n    [self viewWillLayout];\n    [self viewDidLayout];\n    [self viewDidAppear];")
     main = kit / "AppKit.m"
+    shutil.copy(LAB / "Adapters/DeckWindowVisibility.inc", kit)
+    change(main, "#pragma mark - NSWindow\n", '#pragma mark - NSWindow\n#include "DeckWindowVisibility.inc"\n')
+    change(main, "- (NSUInteger)occlusionState { return self.isVisible && "
+           "_uiWindow.windowScene.activationState!=UISceneActivationStateBackground ? 2 : 0; }",
+           "- (NSUInteger)occlusionState { return DeckVisibility(self); }")
+    change(main, "- (NSWindow *)mainWindow { for(NSWindow *window in _windows.reverseObjectEnumerator) "
+           "if(window.visible) return window; return nil; }",
+           "- (NSWindow *)mainWindow { return DeckMainWindow(); }")
+    anchor = "NSApp=self; _queue = [NSMutableArray new]; _windows = [NSMutableArray new];"
+    change(main, anchor, anchor + "\n        DeckObserveVisibility(self);")
+    # Hiding a window can synchronously notify observers. Invalidate every
+    # window from this process before anyone can query its retired code.
+    change(main, """    for (NSWindow *window in windows.copy) {
+        if (window->_processSlot!=slot) continue;
+        window->_processExited=YES;""", """    NSArray *snapshot = windows.copy;
+    for (NSWindow *window in snapshot)
+        if (window->_processSlot == slot) window->_processExited = YES;
+    for (NSWindow *window in snapshot) {
+        if (window->_processSlot!=slot) continue;""")
+    for event in ("[_uiWindow makeKeyAndVisible];", "_uiWindow.hidden=NO;", "_uiWindow.hidden = YES;",
+                  "window->_uiWindow.hidden=YES;"):
+        change(main, event, event + " DeckPublishVisibility();")
     change(main, "l.frame = _frame; l.delegate", "l.frame = DeckLayerFrame(self); l.delegate")
     change(main, "    _layer.frame = f;", """    _layer.frame = DeckLayerFrame(self);
     if (!CGSizeEqualToSize(oldSize, f.size)) {
