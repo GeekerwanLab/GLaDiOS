@@ -42,14 +42,44 @@ struct DeckSteamOrder {
     /// even when localizedStandardCompare distinguishes their encodings.
     mutating func sort<Game>(_ games: inout [Game], title: (Game) -> String) {
         let locale = Locale.current
-        if gamesLocale != locale || titles.count != games.count ||
-            !games.indices.allSatisfy({ DeckCatalog.sameSpelling(title(games[$0]), titles[$0]) }) {
+        var rebuild = gamesLocale != locale || titles.count != games.count
+        if rebuild {
             titles = games.map(title)
+            gamesLocale = locale
+        } else {
+            var edited: Int?
+            for i in games.indices {
+                let name = title(games[i])
+                guard !DeckCatalog.sameSpelling(name, titles[i]) else { continue }
+                titles[i] = name
+                if edited != nil { rebuild = true }
+                edited = i
+            }
+            if let edited, !rebuild { reposition(edited) }
+        }
+        if rebuild {
             offsets = titles.indices.sorted {
                 titles[$0].localizedStandardCompare(titles[$1]) == .orderedAscending
             }
-            gamesLocale = locale
         }
         games = offsets.map { games[$0] }
+    }
+
+    /// A single rename leaves all other entries in order. Equal titles
+    /// retain their incoming positions relative to one another, even across stores.
+    private mutating func reposition(_ edited: Int) {
+        offsets.removeAll { $0 == edited }
+        var low = 0, high = offsets.count
+        while low < high {
+            let mid = (low + high) / 2
+            let i = offsets[mid]
+            let comparison = titles[i].localizedStandardCompare(titles[edited])
+            if comparison == .orderedAscending || (comparison == .orderedSame && i < edited) {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        offsets.insert(edited, at: low)
     }
 }
