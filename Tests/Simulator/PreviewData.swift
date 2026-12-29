@@ -127,6 +127,14 @@ import Foundation
             shown.append(BCDGame(id:"epic.Forest",title:deckText("森林漫游", "Forest Walk"),searchAliases:["森林漫游", "Forest Walk"],store:.epic,state:.notInstalled,hasMacVersion:true))
             shown.append(BCDGame(id:"epic.Stars",title:deckText("星际探险", "Star Explorer"),searchAliases:["星际探险", "Star Explorer"],store:.epic,state:.notInstalled))
         }
+        if UserDefaults.standard.bool(forKey:"DeckHistorySample") {
+            let name = deckText("星港", "Starport")
+            shown += [
+                BCDGame(id:"local.port",title:name,store:.local,state:.ready,size:2_000_000_000),
+                BCDGame(id:"epic.port",title:name,store:.epic,state:.ready,size:3_000_000_000,minutesPlayed:15),
+                BCDGame(id:"local.night",title:deckText("夜航", "Night Flight"),store:.local,state:.ready,size:12_000_000_000)
+            ]
+        }
         if UserDefaults.standard.bool(forKey:"DeckTestSleeves") {
             for i in shown.indices {
                 shown[i].coverArt=[]

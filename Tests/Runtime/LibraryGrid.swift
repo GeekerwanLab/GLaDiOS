@@ -174,6 +174,40 @@ enum DeckShellRoute {
         precondition(hub.query == DeckQuery() && focus.focused == key)
     }
 
+    func checkPlayHistory() {
+        var game = BCDGame(id:"local.1", title:"Twin", store:.local, state:.ready)
+        let other = BCDGame(id:"steam.1", title:"Twin", store:.steam, state:.ready, minutesPlayed:1)
+        let key = "library.game." + game.id
+        func load(_ visible:Bool) {
+            hub.load([game, other], differences:[])
+            refresh(visible ? [game.id] : [])
+            precondition(focus.focused == (visible ? key : "library.empty"))
+        }
+        hub.query = DeckQuery(text:"Twin", scope:.installed, order:.size, noPlayHistory:true)
+        load(true)
+        let press = gameAction(game.id, tile:key)
+        game.lastPlayed = Date(timeIntervalSince1970:1)
+        load(false)
+        press()
+        precondition(nav.opened == nil)
+        game.lastPlayed = nil
+        load(true)
+        game.isWindowsDesktop = true
+        load(false)
+        game.isWindowsDesktop = false
+        load(true)
+        game.state = .downloading(progress:0.25)
+        load(false)
+        game.state = .updateAvailable(bytes:1)
+        load(true)
+        game.minutesPlayed = 5
+        load(false)
+        hub.query.noPlayHistory = false
+        refresh([game.id,other.id])
+        precondition(focus.focused == key && hub.query.text == "Twin" && hub.query.scope == .installed)
+        hub.query = DeckQuery()
+    }
+
     func checkActivation() {
         var game = BCDGame(id: "steam.2", title: "Twin", store: .steam, state: .ready)
         hub.load([game], differences: [])
@@ -257,6 +291,7 @@ enum DeckShellRoute {
         defer { preferences.removePersistentDomain(forName: suite) }
         let hub = DeckHub(preferences: preferences)
         GridCheck(hub).checkInstalledOnly()
+        GridCheck(hub).checkPlayHistory()
         GridCheck(hub).checkActivation()
         weak var released: DeckLibraryGrid?
         let focus: BCDFocus

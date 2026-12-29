@@ -108,6 +108,12 @@ def menus(add):
     add("library-installed-only","library.scope.type.pinned",
         "a wait up a wait "+"down "*5+"a wait "+"down "*10+"wait b wait down down a wait up up a wait",
         "library","-DeckSearch nomatch12345","deck.filter.sort.recent",portrait=True)
+    add("library-no-history","library.scope.type.installed",
+        "a wait up right a wait "+"down "*4+"a down a wait b wait down down wait",
+        "library","-DeckHistorySample YES","library.game.local.night",portrait=True)
+    add("library-no-history-recover","library.scope.type.installed",
+        "a wait up a wait "+"down "*5+"a wait b wait down down wait a wait",
+        "library","-DeckSearch 2358720","library.game."+GAME,portrait=True)
     add("library-search","library.game."+GAME,"y wait b wait","library",end="library.scope.type.all")
     add("library-search-portrait","library.scope.type.installed","a y wait b wait down up","library",
         end="library.scope.type.installed",portrait=True)
@@ -268,6 +274,23 @@ def check_menu(name,report,ids):
         visible(report,step=waits[2])
         visible(report,step=waits[3])
         visible(report,step=waits[5])
+    elif name in ("library-no-history","library-no-history-recover"):
+        waits=[s for s in report["steps"] if s["key"]=="wait"]
+        expected=["library.scope.type.installed","deck.filter.sort.recent","deck.filter.history","library.filter"]
+        if name=="library-no-history":
+            expected+=["library.game.local.night"]
+            verify("deck.filter.sort.size" in ids,ids)
+            verify(targets("library.game.")=={"local.night","local.port"},actions)
+        else:
+            expected+=["library.empty","library.game."+GAME]
+            verify({"library.search","library.clear","library.filter","library.cancel"} <= actions,actions)
+            field,clear,cancel=(report["frames"]["library."+key] for key in ("search","clear","cancel"))
+            # Keep a usable text field when the filter and Clear share its row.
+            verify(field[2]>=field[3] and field[0]+field[2]<=clear[0]+1,(field,clear))
+            verify(clear[0]+clear[2]<=cancel[0]+1 or clear[1]+clear[3]<=cancel[1]+1,(clear,cancel))
+            visible(report,step=waits[4])
+        verify([s["id"] for s in waits]==expected,ids)
+        visible(report,step=waits[2])
     elif name=="library-mac":
         verify(ids[1]=="library.scope.type.nativeMac" and "game.main" in ids,ids)
         verify(ids[4]==ids[8]=="library.game.steam.620",ids)
