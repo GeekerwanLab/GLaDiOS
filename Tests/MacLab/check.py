@@ -155,6 +155,9 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                                                    story.index("// AppKit classes whose iOS namesakes")])
         start = story.index('    long long flags = [nib number:@"NSvFlags"')
         (source / "TagRestore.inc").write_text(story[start:story.index("    NSUInteger cell =", start)])
+        image = (source / "translation/AppKit/DeckCocoa.m").read_text()
+        start = image.index("@interface NSImageView :")
+        (source / "ImageControl.inc").write_text(image[start:image.index("@interface NSAnimationContext", start)])
         subprocess.run(common + ["-fobjc-arc", "-I.", "-Itranslation/AppKit", "-framework", "Foundation",
                        "-framework", "CoreGraphics", "translation/AppKit/NibArchive.m",
                        str(ROOT / "Tests/MacLab/WindowViews.m"), "-o", "views"], cwd=source, check=True)

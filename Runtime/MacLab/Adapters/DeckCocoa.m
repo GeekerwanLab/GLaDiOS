@@ -384,11 +384,20 @@ static DeckModal *modal;
 
 // Keep images in their AppKit layer order. A separate UIImageView above
 // every custom layer would cover the launcher's own buttons.
-@interface NSImageView : NSView
+@interface NSImageView : NSControl
 @property(nonatomic, strong) NSImage *image;
 @property(nonatomic) NSUInteger imageScaling;
 @end
 @implementation NSImageView
+// NSView already positions the image layer. Do not mount AKNativeView's
+// separate UIKit view above it, where it would intercept touches.
+- (void)ak_place {}
+- (id)objectValue { return self.image; }
+- (void)setObjectValue:(id)value {
+    if (value && ![value isKindOfClass:NSImage.class])
+        [NSException raise:NSInvalidArgumentException format:@"NSImageView expects an NSImage"];
+    self.image = value;
+}
 - (void)updateImage {
     self.wantsLayer = YES;
     CGImageRef pixels = [_image CGImageForProposedRect:NULL context:nil hints:nil];

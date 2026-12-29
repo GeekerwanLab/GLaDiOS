@@ -1,6 +1,7 @@
 // Only the geometry and event operations needed by DeckViews. This runs
 // without UIKit, an application session, or a guest executable.
 #import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 #include <assert.h>
 
 typedef NS_ENUM(NSUInteger, NSEventType) {
@@ -14,7 +15,15 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
 @implementation NSEvent
 @end
 
+@interface ImageLayer : NSObject
+@property CGFloat contentsScale;
+@property(copy) NSString *contentsGravity;
+@property(strong) id contents;
+@end
+@implementation ImageLayer @end
 @interface NSView : NSObject
+@property BOOL wantsLayer;
+@property(strong) ImageLayer *layer;
 @property CGRect frame, bounds;
 @property BOOL flipped, hidden;
 @property NSUInteger autoresizingMask;
@@ -27,8 +36,15 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
 - (void)mouseDown:(NSEvent *)event { (void)event; }
 - (void)mouseUp:(NSEvent *)event { (void)event; }
 @end
-@interface NSControl : NSView
+@interface AKNativeView : NSView
+@property NSUInteger nativePlacements;
+@end
+@implementation AKNativeView
+- (void)ak_place { ++_nativePlacements; }
+@end
+@interface NSControl : AKNativeView
 @property NSInteger tag;
+@property(nonatomic, strong) id objectValue;
 @end
 @implementation NSControl @end
 @interface Button : NSControl
@@ -54,6 +70,63 @@ static NSApplication *NSApp;
 #include "TagReader.inc"
 static void restoreTag(AKNibReader *nib, NSUInteger index, NSView *view) {
 #include "TagRestore.inc"
+}
+
+// The image is presented by its layer, without another hit-testable UIKit view.
+static NSString *const kCAGravityResize = @"resize", *const kCAGravityCenter = @"center",
+                      *const kCAGravityResizeAspect = @"aspect";
+@interface NSImage : NSObject
+@property CGSize size;
+@property CGImageRef pixels;
+@end
+@implementation NSImage
+- (CGImageRef)CGImageForProposedRect:(CGRect *)rect context:(id)context hints:(NSDictionary *)hints {
+    (void)rect; (void)context; (void)hints;
+    return _pixels;
+}
+@end
+#include "ImageControl.inc"
+
+static void testImageTag(void) {
+    NSView *root = [NSView new];
+    NSImageView *image = [NSImageView new];
+    image.layer = [ImageLayer new];
+    root.subviews = @[image];
+    AKNibReader *reader = [AKNibReader new];
+    reader.objects = @[@{@"class": @"NSImageView", @"values": @[@[@"NSTag", @(-37)], @[@"NSvFlags", @0x80000021]]}];
+    assert([root viewWithTag:0] == image);
+    restoreTag(reader, 0, image);
+    assert([root viewWithTag:-37] == image && ![root viewWithTag:0] && image.hidden);
+    assert([image isKindOfClass:NSControl.class]);
+    NSControl *control = (NSControl *)image;
+    [control ak_place];
+    assert(control.nativePlacements == 0);
+
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef bitmap = CGBitmapContextCreate(NULL, 8, 8, 8, 32, rgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGImageRef pixels = CGBitmapContextCreateImage(bitmap);
+    assert(pixels);
+    NSImage *sample = [NSImage new];
+    sample.size = CGSizeMake(4, 4);
+    sample.pixels = pixels;
+    image.image = sample;
+    assert(control.objectValue == sample && image.layer.contents == (__bridge id)pixels);
+    assert(image.wantsLayer && image.layer.contentsScale == 2);
+    image.imageScaling = 2;
+    assert(image.layer.contentsGravity == kCAGravityCenter);
+    control.objectValue = nil;
+    assert(!image.image && !image.layer.contents);
+    control.objectValue = sample;
+    assert(image.image == sample && image.layer.contents == (__bridge id)pixels);
+    BOOL rejected = NO;
+    @try { control.objectValue = @"not an image"; }
+    @catch (NSException *error) { rejected = [error.name isEqual:NSInvalidArgumentException]; }
+    assert(rejected && image.image == sample && [root viewWithTag:-37] == image);
+    image.image = nil;
+    CGImageRelease(pixels);
+    CGContextRelease(bitmap);
+    CGColorSpaceRelease(rgb);
+    puts("PASS: image control tag, layer placement and image value");
 }
 
 static void testTags(void) {
@@ -118,6 +191,7 @@ static void attach(NSView *view, NSView *parent, CGRect frame, BOOL flipped) {
 int main(void) {
     @autoreleasepool {
         testTags();
+        testImageTag();
         NSWindow *window = [NSWindow new];
         NSApp = (NSApplication *)(id)[NSObject new];
         assert(!DeckModalTouch(window));
