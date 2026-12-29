@@ -261,9 +261,19 @@ struct DeckStore: View {
         }
     }
 
+    private func reload(_ id:String)->some View {
+        let retry={
+            guard !loading && canRetry else {return}
+            revision &+= 1
+        }
+        return DeckAction(name:deckText("重新载入", "Reload"),symbol:"arrow.clockwise",tone:.subdued,small:true,action:retry)
+            .bcdFocusable(id,action:retry).id(id)
+    }
+
     @ViewBuilder private var content:some View {
         if failure && !games.isEmpty {
             Text((issue?.title ?? deckText("刷新失败", "Refresh Failed"))+deckText("。当前展示上次载入的内容。", ". Showing the last results.")).foregroundStyle(DeckInk.muted)
+            if !loading { reload("store.refresh") }
         }
         if games.isEmpty {
             VStack(spacing:m.compact ? 8 : 15) {
@@ -284,10 +294,7 @@ struct DeckStore: View {
                     }
                     let actions=m.stackActions ? AnyLayout(VStackLayout(spacing:12)) : AnyLayout(HStackLayout(spacing:12))
                     actions {
-                        if canRetry {
-                            DeckAction(name:deckText("重新载入", "Reload"),symbol:"arrow.clockwise",tone:.subdued,small:true) { revision &+= 1 }
-                                .bcdFocusable("store.retry") { revision &+= 1 }
-                        }
+                        if canRetry { reload("store.retry") }
                         DeckAction(name:filtering ? deckText("在 Steam 搜索", "Search on Steam") : deckText("打开 Steam 商店", "Open Steam Store"),symbol:"safari",small:true) { present(address) }
                             .bcdFocusable("store.browser") {present(address)}
                     }
@@ -372,13 +379,15 @@ struct DeckStore: View {
         term=q
         // Repeated confirmation must not cancel a matching search, retry or pull.
         if loading && q==submitted {return}
+        // Repeating the same search is a refresh. Keep its last response until
+        // the replacement arrives, but never show it under a different term.
+        if q != submitted { matches=nil }
         submitted=q
         if !q.isEmpty {
             recent.removeAll { $0.caseInsensitiveCompare(q) == .orderedSame }
             recent.insert(q,at:0)
             if recent.count>3 { recent.removeLast() }
         }
-        matches=nil
         loading=true
         issue=nil
         revision &+= 1
@@ -435,6 +444,7 @@ struct DeckStore: View {
         switch id {
         case "store.clear":valid=canClear
         case "store.retry":valid=games.isEmpty && !loading && canRetry
+        case "store.refresh":valid = !games.isEmpty && !loading && failure
         case "store.browser":valid=games.isEmpty && !loading
         case "store.all":valid = !games.isEmpty
         case _ where id.hasPrefix("store.category."):valid = !filtering
@@ -479,7 +489,9 @@ struct DeckStore: View {
                 if let target {focus.focused=target}
                 return true
             }
-            let content=paths.first?.first ?? fallback.first ?? footer.first
+            let refresh=focus.hasControl("store.refresh") ? "store.refresh" : nil
+            let first=paths.first?.first
+            let content=refresh ?? first ?? fallback.first ?? footer.first
             let below=shelves.isEmpty ? content : tab
             if linear(links,up:nil,down:history.first ?? below) {return true}
             if let i=history.firstIndex(of:id) {
@@ -491,6 +503,7 @@ struct DeckStore: View {
                 return true
             }
             if linear(shelves,up:history.last ?? "store.search",down:content) {return true}
+            if let refresh,linear([refresh],up:tab,down:first) {return true}
             if linear(fallback,up:tab,down:footer.first) {return true}
             if linear(footer,up:paths.last?.first ?? fallback.first ?? tab,down:nil) {return true}
             guard let y=paths.firstIndex(where:{$0.contains(id)}),let x=paths[y].firstIndex(of:id) else {return false}
@@ -501,7 +514,7 @@ struct DeckStore: View {
             case .left:col-=1
             case .right:col+=1
             }
-            guard row>=0 else {focus.focused=tab;return true}
+            guard row>=0 else {focus.focused=refresh ?? tab;return true}
             guard row<paths.count else {
                 if let last=footer.first {focus.focused=last}
                 return true
