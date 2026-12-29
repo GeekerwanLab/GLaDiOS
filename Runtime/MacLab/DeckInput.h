@@ -40,9 +40,17 @@ NS_SWIFT_UI_ACTOR
 @property(class, nonatomic, readonly, nullable) UIWindowScene *deckLaunchScene;
 @end
 
+// The pinned runtime's MetalFX entry hides the system framework. Control
+// links it as a required library, so let the native framework answer the
+// game's capability checks. Do not force a scaler or change game settings.
+static inline const char *DeckMacAdapterNames(uint32_t game, BOOL mapToKeys) {
+    if (game == 870780) return mapToKeys ? "GameController" : "";
+    return mapToKeys ? "GameController:MetalFX" : "MetalFX";
+}
+
 // Only the keyboard/mouse route needs the adapter that hides native pads.
 static inline const char *DeckMacAdapters(Class<DeckSessionBridge> host, uint32_t game) {
-    return [host prepareGamepadForGame:game] ? "GameController:MetalFX" : "MetalFX";
+    return DeckMacAdapterNames(game, [host prepareGamepadForGame:game]);
 }
 
 NS_ASSUME_NONNULL_END

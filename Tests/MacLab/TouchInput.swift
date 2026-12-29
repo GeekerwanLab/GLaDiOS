@@ -37,6 +37,16 @@ import GameController
         func adapters(_ game: UInt32) -> String {
             String(cString: DeckMacAdapters(DeckMacSession.self, game))
         }
+        for mapped in [false, true] {
+            let control = String(cString: DeckMacAdapterNames(870780, mapped))
+            precondition(control == (mapped ? "GameController" : ""))
+            for game: UInt32 in [1091500, 1086940, 1145350, 1332010, 1601580, 275850] {
+                let original = String(cString: DeckMacAdapterNames(game, mapped))
+                precondition(original == (mapped ? "GameController:MetalFX" : "MetalFX"))
+            }
+        }
+        let control = adapters(870780)
+        precondition(control == (DeckMacSession.mapsGamepad ? "GameController" : ""))
         precondition(adapters(1091500) == "GameController:MetalFX" && DeckMacSession.mapsGamepad)
         precondition(adapters(1086940) == "MetalFX" && !DeckMacSession.mapsGamepad)
         precondition(adapters(1145350) == "MetalFX" && !DeckMacSession.mapsGamepad)
