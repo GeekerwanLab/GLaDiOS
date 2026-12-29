@@ -102,6 +102,24 @@ extension SessionTrial {
         print("PASS: native config at the byte limit and one over, standalone, merged, Steam pools and partner settings")
     }
 
+    static func researchRestart(_ mode: String) throws {
+        precondition(DeckFEXOptions.tuningKeys.contains("env.GLADIOS_FEX_SIMD"))
+        if mode == "seed" {
+            try Data(own.utf8).write(to: GameProfile(windowsPath: path).url!)
+            let baseline = try session(40, expects: [])
+            _ = try file.change(.toggle, expecting: baseline.revision)
+            let trial = try session(47, expects: [.submission])
+            precondition(trial.confirmation?.option == .submission)
+            return
+        }
+        let previous = try file.load()
+        precondition(previous.confirmation?.option == .submission)
+        let run = DeckTuneLive.prepare(entry, state: AutoTune.state(path), blockedKeys: AutoTune.userKeys(entry))!.run
+        precondition((run.profile.fingerprint == previous.profile?.fingerprint) == (mode == "same"))
+        precondition((run.trial == .submission) == (mode == "same"))
+        precondition((try? file.load()) == previous)
+    }
+
     static func changedResearchInputs() throws {
         let game = GameProfile(windowsPath: path).url!
         let global = MadeiraConfig.url!

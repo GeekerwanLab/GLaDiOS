@@ -65,6 +65,25 @@ Path(sys.argv[1]).write_bytes(plistlib.dumps(dict(CFBundleExecutable="trial",
 PY
 HOME="$home" CFFIXED_USER_HOME="$home" MADEIRA_DOCS_DIR="$profiles" "$contents/MacOS/trial" "$profiles" research
 
+# One on-disk confirmation, different launcher environments. No user file changes.
+home="$temp/restart"
+profiles="$home/Library/Application Support/GameConfigs"
+mkdir -p "$profiles"
+research_restart() {
+    local mode=$1
+    shift
+    env -i HOME="$home" CFFIXED_USER_HOME="$home" MADEIRA_DOCS_DIR="$profiles" \
+        "$@" "$contents/MacOS/trial" "$profiles" "$mode" research-restart
+}
+research_restart seed GLADIOS_FEX_SIMD=0
+research_restart same GLADIOS_FEX_SIMD=0 MADEIRA_ENV_LOCKED=UNRELATED
+research_restart changed GLADIOS_FEX_SIMD=1
+research_restart changed gladios_fex_simd=0
+research_restart changed GLADIOS_FEX_SIMD=0 MADEIRA_ENV_LOCKED=GLADIOS_FEX_SCALAR
+research_restart changed
+research_restart same GLADIOS_FEX_SIMD=0
+echo "PASS: research trial identity across launcher restarts"
+
 # The same native ring as the HUD, two independent readers. Only the test
 # clock, the menu and system services are substitutes.
 for unit in BCDFrameRing BCDPauseGate; do

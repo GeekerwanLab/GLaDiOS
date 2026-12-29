@@ -256,6 +256,11 @@ struct LogStore {
         repairApproval()
         defaults.setVolatileDomain([AutoTune.globalKey: true, AutoTuneAsk.key: false], forName: UserDefaults.argumentDomain)
         precondition(AutoTune.enabled)
+        if CommandLine.arguments.last == "research-restart" {
+            DeckFEXOptions.captureInheritedEnvironment()
+            try researchRestart(CommandLine.arguments[2])
+            return
+        }
         for name in ProcessInfo.processInfo.environment.keys where DeckFEXOptions.keys.contains("env." + name.uppercased()) {
             unsetenv(name)
         }

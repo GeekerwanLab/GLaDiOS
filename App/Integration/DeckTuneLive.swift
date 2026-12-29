@@ -65,16 +65,23 @@ enum DeckTuneLive {
     private static func exportDigest(_ env: [String: String]) -> String {
         let keys = DeckFEXOptions.tuningKeys
         let values = env.filter { keys.contains("env." + $0.key.uppercased()) }
+        // Alias matching suppresses defaults, while Wine's lock check
+        // distinguishes spellings and only strips ASCII spaces.
         let locks = (env["MADEIRA_ENV_LOCKED"] ?? "").split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
-            .filter { keys.contains("env." + $0) }
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " ")) }
+            .filter { keys.contains("env." + $0.trimmingCharacters(in: .whitespaces).uppercased()) }
         return digest([digest(values.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] }), digest(locks.sorted())])
+    }
+
+    private static var researchEnvironment: [String: String] {
+        var env = DeckFEXOptions.tuningEnvironment
+        env["MADEIRA_ENV_LOCKED"] = ProcessInfo.processInfo.environment["MADEIRA_ENV_LOCKED"]
+        return env
     }
 
     private static func expectedDigest(_ global: Data, _ game: String) -> String {
         let lock = "MADEIRA_ENV_LOCKED"
-        var env = DeckFEXOptions.tuningEnvironment
-        env[lock] = ProcessInfo.processInfo.environment[lock]
+        var env = researchEnvironment
         let keys = DeckFEXOptions.tuningKeys.union(["env." + lock])
         // The native writer checks exact names, trimming only ASCII spaces.
         // The later default selector also respects case aliases.
@@ -318,7 +325,14 @@ enum DeckTuneLive {
         // An alias can suppress a default even if the PE only uses the
         // canonical name. Keep both spellings in the performance identity.
         let global = MadeiraConfig.all(fexKeys: DeckFEXOptions.tuningKeys, includeFEXAliases: true)
-        let identity = fingerprint(entry, configuration: AutoTune.fingerprint(entry), kept: state.kept, global: global)
+        var configuration = AutoTune.fingerprint(entry)
+        if !DeckFEXOptions.tuningKeys.isEmpty {
+            // A research launcher can change inherited settings across
+            // restarts without touching either file. Keep stock profiles intact.
+            let startup = exportDigest(researchEnvironment)
+            if startup != exportDigest([:]) { configuration = digest([configuration, startup]) }
+        }
+        let identity = fingerprint(entry, configuration: configuration, kept: state.kept, global: global)
         // Include the recommended file even when a compatibility rule may
         // raise a listed value. Performance experiments never do so.
         var keys = blockedKeys
