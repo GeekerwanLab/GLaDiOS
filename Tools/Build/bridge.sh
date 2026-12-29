@@ -53,11 +53,17 @@ for cpp in "$pe/mad_bcn.cpp" "$dx/dxmt/dxmt_bcn.cpp"; do
 done
 c=$pe/madeira_d3d12.c
 if test -f "$pe/DeckCommands.h"; then build="1023-local dj"; else build="1023-local dh"; fi
-if [[ "$iv" = 1 ]]; then build="1023-local ${IDECK_BUILD:-dev}"; fi
+if [[ "$iv" = 1 ]]; then
+    build="1023-local ${IDECK_BUILD:-dev}"
+    # Compose after the optional frame timers. Leave the BCD comparison alone.
+    python3 -B "$tools/pipeline_policy.py" pe "$pe" "$out"
+    c=$out/madeira_d3d12.c
+fi
 # CI compiler source date for reproducing the stock baseline (header time may vary).
 export SOURCE_DATE_EPOCH=$(python3 -c 'import datetime;print(int(datetime.datetime(2026,12,19,14,57,3,tzinfo=datetime.timezone.utc).timestamp()))')
 "$bin/arm64ec-w64-mingw32-clang" -shared -O2 -Wall -DMAD_SC_CONVERTER_ID='"ea968d228a68b060"' -DMAD_HAVE_KERNELS -DMAD_HAVE_KERNELS_IOS18 -DMAD_BUILD_ID="\"$build\"" \
- -o "$out/madeira_d3d12.dll" "$c" "$out/mad_bcn.o" "$out/dxmt_bcn.o" "$pe/d3d12.def" -I"$pe" -I"$out" -I"$src" -I"$dx/winemetal" -L"$out" -lwinemetal -luuid -lole32 2>"$out/compile.err" ||
+ -o "$out/madeira_d3d12.dll" "$c" "$out/mad_bcn.o" "$out/dxmt_bcn.o" "$pe/d3d12.def" -I"$pe" -I"$out" -I"$src" -I"$dx/winemetal" \
+ -I"$tools/../../Runtime/Graphics" -L"$out" -lwinemetal -luuid -lole32 2>"$out/compile.err" ||
  { grep -m10 'error:' "$out/compile.err";exit 1; }
 for input in old new;do
  f="$out/madeira_d3d12.dll"

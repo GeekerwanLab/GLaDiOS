@@ -61,6 +61,11 @@ def instrument(source):
     render = '            built = mad_new_render_pipeline(p->device_handle, &p->rp, p->has_vd ? &p->vd : NULL, &err, p->vs_name);'
     swap(render, '        {\n            LONG64 deck_metal = mad_qpc();\n' + render +
          '\n            deck_span(DECK_METAL_RENDER, deck_metal, built != 0);\n        }')
+    if '#define MAD_PSO_HAVE_EXTRA 1' in source:
+        extra = ('                built = ex ? mad_new_render_pipeline(p->device_handle, &ex->rp, '
+                 'p->has_vd ? &ex->vd : NULL, &err, p->vs_name) : 0;')
+        swap(extra, '                LONG64 deck_metal = mad_qpc();\n' + extra +
+             '\n                deck_span(DECK_METAL_RENDER, deck_metal, built != 0);')
     compute = '            p->cps = MTLDevice_newComputePipelineState(p->device_handle, &ci, &err);'
     swap(compute, '            LONG64 deck_metal = mad_qpc();\n' + compute +
          '\n            deck_span(DECK_METAL_COMPUTE, deck_metal, p->cps != 0);')
