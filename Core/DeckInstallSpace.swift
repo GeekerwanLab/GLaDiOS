@@ -19,9 +19,11 @@ struct DeckInstallSpace {
         available = free.flatMap { $0 >= 0 && $0 < .max ? $0 : nil }
     }
 
+    // Keep the value and unit together when an accessibility size wraps the line.
     static func bytes(_ value: Int64) -> String {
         ByteCountFormatStyle(style: .file, allowedUnits: value < 1_000 ? .bytes : .all,
                              spellsOutZero: false, locale: DeckLanguage.current.locale).format(value)
+            .replacingOccurrences(of: " ", with: "\u{00A0}")
     }
 
     var line: String {
@@ -44,7 +46,7 @@ struct DeckInstallSpace {
             return deckText("空间可能不足，请为临时文件预留空间。", "Space may be tight. Allow room for temporary files.")
         }
         let gap = Self.bytes(estimate - available)
-        return deckText("按估算还差约 \(gap)，安装时可能还需要临时空间。",
-                        "You may need about \(gap) more, plus room for temporary files.")
+        return deckText("预计还差 \(gap)，请另留临时空间。",
+                        "About \(gap) short. Allow for temporary files.")
     }
 }

@@ -23,6 +23,14 @@ final class InstallSpaceTests: XCTestCase {
         XCTAssertNil(local(17 * gb, 17 * gb + 1).warning)
     }
 
+    func testSizeAndUnitStayTogether() {
+        let sample = local(17 * gb + gb / 2, 14 * gb)
+        XCTAssertTrue(sample.line.contains("17.5\u{00A0}GB"))
+        XCTAssertTrue(sample.line.contains("14\u{00A0}GB"))
+        XCTAssertTrue(sample.warning?.contains("3.5\u{00A0}GB") == true)
+        XCTAssertTrue(sample.warning?.contains(DeckLanguage.isChinese ? "临时空间" : "temporary files") == true)
+    }
+
     func testUnknownAndZero() {
         for input: Int64? in [nil, -1, .max] {
             let missing = local(input, input)
