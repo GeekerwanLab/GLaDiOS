@@ -1125,7 +1125,7 @@ typedef struct DeckMTL4Slot {
     uint64_t  scratch_gpu;
     uint32_t  scratch_cap;
     uint32_t  scratch_used;
-    uint64_t  in_flight_serial;
+    _Atomic uint64_t in_flight_serial;
     uint64_t  reuse_count;
     uint8_t   rp_dirty_colors;
     uint8_t   rp_dirty_depth;
@@ -1133,6 +1133,7 @@ typedef struct DeckMTL4Slot {
     uint8_t   rp_dirty_vis;
     uint8_t   rp_dirty_dims;
     uint8_t   rp_pad[3];
+    os_unfair_lock rp_lock;
     uint64_t  buf_base[5][DECK_MTL4_MAX_ARG_BUFFERS]; /* VS=0, FS=1, CS=2, OBJ=3, MESH=4 */
     uint64_t  buf_addr[5][DECK_MTL4_MAX_ARG_BUFFERS];
     uint64_t  tex_id[3][DECK_MTL4_MAX_ARG_TEXTURES];
@@ -2238,6 +2239,17 @@ void deck_mtl4_reset_rp_desc_fast(DeckMTL4Slot *slot, MTL4RenderPassDescriptor *
     slot->rp_dirty_vis = 0;
 }
 
+/* The reusable descriptor owns its last pass's attachments, even when the
+ * next use of this slot is a blit or there is no next pass. */
+static inline API_AVAILABLE(ios(26.0), macos(26.0))
+void deck_mtl4_retire_pass(DeckMTL4Slot *slot) {
+    if (slot->rp_dirty_colors || slot->rp_dirty_depth || slot->rp_dirty_stencil || slot->rp_dirty_vis) {
+        @autoreleasepool {
+            deck_mtl4_reset_rp_desc_fast(slot, DECK_MTL4_BORROW(slot->rp_desc));
+        }
+    }
+}
+
 static inline API_AVAILABLE(ios(26.0), macos(26.0))
 void deck_mtl4_cache_arg_imps(DeckMTL4Queue *q, id<MTL4ArgumentTable> tbl) {
     Class cls = object_getClass(tbl);
@@ -2605,7 +2617,11 @@ DeckMTL4Slot *deck_mtl4_acquire_slot_locked(DeckMTL4Queue *q, uint32_t flags, ui
         [alloc reset];
         q->stats.allocator_resets++;
         slot->reuse_count++;
+        /* A matching receipt may still be retiring the previous pass. Close
+         * that window before the next encoder can touch this descriptor. */
+        os_unfair_lock_lock(&slot->rp_lock);
         slot->in_flight_serial = 0;
+        os_unfair_lock_unlock(&slot->rp_lock);
     } else if (__builtin_expect(!slot->allocator, 0)) {
         @autoreleasepool {
             id<MTLResidencySet> irset = DECK_MTL4_BORROW(q->internal_rset);
@@ -2616,6 +2632,7 @@ DeckMTL4Slot *deck_mtl4_acquire_slot_locked(DeckMTL4Queue *q, uint32_t flags, ui
             q->auto_res_dirty = 1u;
         }
     }
+    deck_mtl4_retire_pass(slot);
     slot->scratch_used = 0;
     return slot;
 }
@@ -2941,6 +2958,7 @@ static DECK_MTL4_UNUSED void deck_mtl4_queue_get_feedback(DeckMTL4Queue *q, Deck
         os_unfair_lock_unlock(&fb->ring_lock);
     }
     if (out->lookup_serial != 0 || out->dump_ring != 0) {
+        uint64_t completed = 0;
         os_unfair_lock_lock(&fb->ring_lock);
         if (out->dump_ring) deck_mtl4_fb_dump_ring_locked(fb, "ctl-query");
         if (out->lookup_serial != 0 && !out->lookup_found) {
@@ -2999,6 +3017,7 @@ static DECK_MTL4_UNUSED void deck_mtl4_queue_get_feedback(DeckMTL4Queue *q, Deck
                 }
             }
             if (hit && hit->done) {
+                if (!hit->error_code) completed = hit->internal_serial;
                 out->lookup_found = 1u;
                 out->lookup_error_code = hit->error_code;
                 out->lookup_gpu_start_s = hit->gpu_start_s;
@@ -3006,6 +3025,23 @@ static DECK_MTL4_UNUSED void deck_mtl4_queue_get_feedback(DeckMTL4Queue *q, Deck
             }
         }
         os_unfair_lock_unlock(&fb->ring_lock);
+        /* A receipt may be consumed just once, while an unrelated producer
+         * holds q->lock. Match the published serial outside both queue locks
+         * and recheck under the slot lock to exclude reuse. Neither encoding
+         * (serial 0 or UINT64_MAX) nor a GPU wait holds this lock. */
+        if (@available(iOS 26.0, macOS 26.0, *)) {
+            if (completed && completed != UINT64_MAX) {
+                for (uint32_t i = 0; i < q->slot_count; ++i) {
+                    DeckMTL4Slot *slot = &q->slots[i];
+                    if (atomic_load_explicit(&slot->in_flight_serial, memory_order_acquire) != completed)
+                        continue;
+                    os_unfair_lock_lock(&slot->rp_lock);
+                    if (slot->in_flight_serial == completed)
+                        deck_mtl4_retire_pass(slot);
+                    os_unfair_lock_unlock(&slot->rp_lock);
+                }
+            }
+        }
     }
 }
 
@@ -3854,6 +3890,10 @@ static DeckMTL4Queue *deck_mtl4_queue_create(id<MTLDevice> device,
         pthread_mutex_init(&q->bb_lock, NULL);
         q->device = DECK_MTL4_STORE_RETAIN(device);
         q->slot_count = allocator_count;
+        for (uint32_t i = 0; i < allocator_count; ++i) {
+            atomic_init(&q->slots[i].in_flight_serial, 0);
+            q->slots[i].rp_lock = (os_unfair_lock)OS_UNFAIR_LOCK_INIT;
+        }
         q->scratch_default_bytes = scratch_bytes;
         q->next_prep_gen = 1u;
         q->last_batch_end_stages = DECK_MTL4_STAGE_ALL;
@@ -6813,6 +6853,10 @@ static int deck_mtl4_execute_batch_impl(DeckMTL4Queue *q, DeckMTL4BatchReq *req,
             if (cb_open) { [cb endCommandBuffer]; cb_open = 0; }
             if (__builtin_expect(f0_trace, 0)) t_end_cb = deck_mtl4_now_ns();
 
+            /* An abandoned encoding has no future receipt. Never discard
+             * references on the partially submitted handoff path. */
+            if (__builtin_expect((failed || need_scratch_grow) && !did_segment_commit, 0))
+                deck_mtl4_retire_pass(slot);
             if (need_scratch_grow) {
                 [alloc reset];
                 if (!is_prepare) q->stats = stats_snap;
@@ -7076,6 +7120,7 @@ static DECK_MTL4_UNUSED int deck_mtl4_commit_prepared_ex(DeckMTL4Queue *q, DeckM
                 [(id<MTL4CommandAllocator>)DECK_MTL4_BORROW(slot->allocator) reset];
                 q->stats.allocator_resets++;
             }
+            deck_mtl4_retire_pass(slot);
             slot->in_flight_serial = 0;
             if (!cancel) {
                 q->stats.batches_fallback++;
@@ -9738,6 +9783,8 @@ static int deck_mtl4_execute_wmt_direct_impl(DeckMTL4Queue *q, DeckMTL4WmtBatchR
             if (cb_open) { [cb endCommandBuffer]; cb_open = 0; }
             if (__builtin_expect(f0_trace, 0)) t_end_cb = deck_mtl4_now_ns();
 
+            if (__builtin_expect(failed || need_scratch_grow, 0))
+                deck_mtl4_retire_pass(slot);
             if (need_scratch_grow) {
                 [alloc reset];
                 if (!is_prepare) q->stats = stats_snap;

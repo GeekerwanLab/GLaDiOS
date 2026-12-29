@@ -200,6 +200,100 @@ static void shared_residency(id<MTLDevice> dev, int cancel) {
     deck_mtl4_queue_destroy(f.q);
 }
 
+static int completed_pass(Fixture *f, uint64_t serial) {
+    DeckMTL4FeedbackQuery fb = {.lookup_serial = serial};
+    deck_mtl4_queue_get_feedback(f->q, &fb);
+    assert(!fb.faulted && !fb.lookup_error_code);
+    return fb.lookup_found;
+}
+
+/* The last render pass can keep a full-size target alive across a long
+ * idle period. Use distinct external and internal serials and share the
+ * target across two slots, then visit an old receipt after slot reuse. */
+static void retire_render_pass(id<MTLDevice> dev) {
+    Fixture f = fixture(dev);
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                              width:8 height:8 mipmapped:NO];
+    td.storageMode = MTLStorageModeShared;
+    td.usage = MTLTextureUsageRenderTarget;
+    id<MTLTexture> color = [dev newTextureWithDescriptor:td];
+    assert(color);
+    struct {
+        DeckMTL4CmdBeginRenderPass pass;
+        DeckMTL4CmdEndPass end;
+        DeckMTL4CmdGenMipmaps invalid;
+    } cmds = {
+        .pass = {
+            .hdr = {.op = DECK_MTL4_OP_BEGIN_RENDER_PASS, .size = sizeof(cmds.pass)},
+            .colors = {{.texture = DECK_MTL4_OBJ_HANDLE(color), .load_action = MTLLoadActionClear,
+                        .store_action = MTLStoreActionStore, .clear_r = 1, .clear_a = 1}},
+            .visibility_buffer = DECK_MTL4_OBJ_HANDLE(f.dst),
+        },
+        .end = {.hdr = {.op = DECK_MTL4_OP_END_RENDER_PASS, .size = sizeof(cmds.end)}},
+        .invalid = {.hdr = {.op = DECK_MTL4_OP_GENERATE_MIPMAPS, .size = sizeof(cmds.invalid)}},
+    };
+    DeckMTL4BatchReq r = {.cmds_ptr = (uintptr_t)&cmds, .cmds_bytes = sizeof(cmds),
+                          .flags = DECK_MTL4_BATCH_FLAG_AUTO_RESIDENCY};
+    MTL4RenderPassDescriptor *rp = DECK_MTL4_BORROW(f.q->slots[0].rp_desc);
+    MTL4RenderPassDescriptor *other = DECK_MTL4_BORROW(f.q->slots[1].rp_desc);
+    /* Reject the final op after encoding the render pass. No receipt will
+     * follow, even if the caller falls back to another backend forever. */
+    for (unsigned prepared = 0; prepared < 2; ++prepared) {
+        uint32_t token = 0;
+        assert(!deck_mtl4_execute_batch_impl(f.q, &r, prepared ? &token : NULL));
+        assert(!token && !f.q->next_serial && r.out_fallback_reason == DECK_MTL4_FB_INVALID_RESOURCE);
+        assert(r.out_unsupported_op == DECK_MTL4_OP_GENERATE_MIPMAPS);
+        assert(!rp.colorAttachments[0].texture && !rp.visibilityResultBuffer);
+    }
+    r.cmds_bytes -= sizeof(cmds.invalid);
+    for (unsigned i = 1; i <= 4; i++) {
+        DeckMTL4CommitPreparedReq c = {
+            .wait_event_handle = DECK_MTL4_OBJ_HANDLE(f.gate), .wait_value = i,
+            .signal_event_handle = DECK_MTL4_OBJ_HANDLE(f.out), .signal_value = 100 + i,
+        };
+        cmds.pass.colors[0].clear_g = i % 2;
+        assert(deck_mtl4_execute_batch_impl(f.q, &r, &c.prepared_token));
+        if (i == 1) {
+            DeckMTL4CommitPreparedReq cancel = {.flags = DECK_MTL4_COMMIT_FLAG_CANCEL};
+            assert(deck_mtl4_execute_batch_impl(f.q, &r, &cancel.prepared_token));
+            assert(other.colorAttachments[0].texture == color && other.visibilityResultBuffer == f.dst);
+            assert(deck_mtl4_commit_prepared(f.q, &cancel));
+            assert(!other.colorAttachments[0].texture && !other.visibilityResultBuffer);
+        } else if (i == 2) {
+            assert(completed_pass(&f, 101)); /* already reserved for the next pass */
+        }
+        assert(rp.colorAttachments[0].texture == color && rp.visibilityResultBuffer == f.dst);
+        assert(deck_mtl4_commit_prepared(f.q, &c));
+        assert(!deck_mtl4_queue_wait_idle(f.q, 2));
+        if (i > 1) assert(completed_pass(&f, 100 + i - 1));
+        assert(!completed_pass(&f, 100 + i));
+        assert(rp.colorAttachments[0].texture == color && rp.visibilityResultBuffer == f.dst);
+        f.gate.signaledValue = i;
+        assert(deck_mtl4_queue_drain_feedback(f.q, 3000, 3000));
+        assert(!completed_pass(&f, 0) && !completed_pass(&f, 999));
+        assert(rp.colorAttachments[0].texture == color && rp.visibilityResultBuffer == f.dst);
+        uint8_t pixel[4] = {0};
+        [color getBytes:pixel bytesPerRow:4 fromRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0];
+        assert(pixel[0] == 255 && pixel[1] == (i % 2) * 255 && pixel[2] == 0 && pixel[3] == 255);
+        if (i == 2) continue; /* delay the first successful 102 lookup until 103 is in flight */
+        if (i == 4) {
+            /* Without a lookup, a blit must still retire the pass. */
+            assert(rp.colorAttachments[0].texture == color);
+            DeckMTL4BatchReq copy = request(&f, DECK_MTL4_BATCH_FLAG_WAIT_COMPLETE);
+            copy.signal_value = 105;
+            assert(deck_mtl4_execute_batch(f.q, &copy));
+            check_bytes(&f, 0x42);
+        } else {
+            /* A one-shot lookup must work even with the producer busy. */
+            if (i == 3) pthread_mutex_lock(&f.q->lock);
+            assert(completed_pass(&f, 100 + i));
+            if (i == 3) pthread_mutex_unlock(&f.q->lock);
+        }
+        assert(!rp.colorAttachments[0].texture && !rp.visibilityResultBuffer);
+    }
+    deck_mtl4_queue_destroy(f.q);
+}
+
 static void precommit_flag_and_signal_only(id<MTLDevice> dev) {
     /* 1. Verify capability bits advertised */
     DeckMTL4Caps caps = {0};
@@ -323,8 +417,9 @@ int main(void) {
             shared_residency(dev, i);
         }
         precommit_flag_and_signal_only(dev);
+        retire_render_pass(dev);
         out_of_pass_and_null_buffer_offset(dev);
-        puts("PASS Metal 4 timeout, deferred release, producer guard, partial submission, residency, precommit/signal-only and timestamps");
+        puts("PASS Metal 4 timeout, deferred release, producer guard, partial submission, residency, precommit/signal-only, pass retirement and timestamps");
     }
     return 0;
 }
