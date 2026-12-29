@@ -250,9 +250,12 @@ import XCTest
         let done = expectation(for: completed, evaluatedWith: app.staticTexts["trace"])
         wait(for: [done], timeout: 12)
         let record = trace()
-        for step in ["holdRevoked", "tvTap", "tvHoldRevoked", "quickReturn", "flushTap", "dropNow",
-                     "tvDrag", "tvDropNow", "sameLocal", "localDrop", "focusDrop", "padDrop",
-                     "releaseShortcut", "releaseLayout", "legacyHold", "legacyDropNow", "legacyTap"] {
+        for step in ["lateHold", "lateTrackpad", "holdRevoked", "tvTap", "tvHoldRevoked", "quickReturn",
+                     "tapDown", "flushTap", "dropNow", "tvDrag", "tvDropNow", "sameLocal", "localDrop",
+                     "focusDrop", "padDrop", "padLift", "holdShortcut", "releaseShortcut", "releaseLayout",
+                     "lateLegacy", "legacyHold", "legacyDropNow", "legacyTap", "trackpadDown",
+                     "layoutStillHeld", "layoutLift", "legacyDown", "legacyStillHeld", "legacyLift",
+                     "twoTap", "dragOwner", "extraLift"] {
             XCTAssertEqual(record[step], 1, "\(step) \(record)")
         }
     }

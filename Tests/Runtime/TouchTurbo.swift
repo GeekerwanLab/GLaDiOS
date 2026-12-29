@@ -38,6 +38,25 @@ func winios_pointer(_ x: Int32, _ y: Int32, _ flags: UInt32, _ data: UInt32) {
         check(.mouse(BCDTouchEvent.leftDown), .mouse(BCDTouchEvent.leftUp))
         check(.mouse(BCDTouchEvent.rightDown), .mouse(BCDTouchEvent.rightUp))
         check(.key(0x41, down: true), .key(0x41, down: false))
+        // A delayed Pencil or radial lift must not interrupt a new press.
+        for down: UInt32 in [2, 8, 32] {
+            let up = down << 1
+            DeckPointerWindows.post(73, 29, 0x8000 | down, 0)
+            DeckPointerWindows.button(down, layout: true)
+            DeckPointerWindows.post(73, 29, 0x8000 | up, 0)
+            precondition(queue == [.mouse(down)])
+            DeckPointerWindows.button(up, layout: true)
+            precondition(queue == [.mouse(down), .mouse(up)])
+            queue.removeAll()
+            DeckPointerWindows.button(down, x: 73, y: 29, absolute: true)
+            DeckPointerWindows.post(0, 0, down, 0)
+            DeckPointerWindows.post(0, 0, 0x800, 120)
+            DeckPointerWindows.button(up, x: 73, y: 29, absolute: true)
+            precondition(queue == [.mouse(down), .mouse(0x800)])
+            DeckPointerWindows.post(0, 0, up, 0)
+            precondition(queue == [.mouse(down), .mouse(0x800), .mouse(up)])
+            queue.removeAll()
+        }
         let keyboard = KeyboardAccessory()
         for code: Int32 in [0x10, 0x11, 0x12] {
             keyboard.toggle(code)

@@ -15,13 +15,25 @@
         if held.edge(code, down: down) { winios_post_key(code, down ? 1 : 0) }
     }
 
-    static func button(_ flags: UInt32, x: Int32 = 0, y: Int32 = 0, absolute: Bool = false, layout: Bool = false) {
-        // The three mouse pairs are 2/4, 8/16 and 32/64.
+    // The three mouse pairs are 2/4, 8/16 and 32/64. Direct Windows
+    // touches still use their original queue functions to update the cursor.
+    static func shouldSendButton(_ flags: UInt32, layout: Bool = false) -> Bool {
         let down = flags & 0x2A != 0
         let code = -Int32(down ? flags : flags >> 1)
-        if layout && !controls.edge(code, down: down) { return }
-        guard held.edge(code, down: down) else { return }
-        let position: UInt32 = absolute ? (down ? 0x8001 : 0x8000) : 0
-        winios_pointer(x, y, flags | position, 0)
+        if layout && !controls.edge(code, down: down) { return false }
+        return held.edge(code, down: down)
+    }
+
+    // Trackpad, Pencil and gesture actions post one button at a time,
+    // optionally with position flags. Motion and scrolling pass through.
+    static func post(_ x: Int32, _ y: Int32, _ flags: UInt32, _ data: UInt32, layout: Bool = false) {
+        let edge = flags & 0x7E
+        guard edge == 0 || shouldSendButton(edge, layout: layout) else { return }
+        winios_pointer(x, y, flags, data)
+    }
+
+    static func button(_ flags: UInt32, x: Int32 = 0, y: Int32 = 0, absolute: Bool = false, layout: Bool = false) {
+        let position: UInt32 = absolute ? (flags & 0x2A != 0 ? 0x8001 : 0x8000) : 0
+        post(x, y, flags | position, 0, layout: layout)
     }
 }

@@ -17,16 +17,19 @@
     }
 
     private func deckTouchDown(_ x: Int32, _ y: Int32) {
+        let first = deckDownPoint == nil
         deckDownPoint = (x, y)
-        winios_post_touch_down(x, y)
+        if first && DeckPointerWindows.shouldSendButton(F_LDOWN) { winios_post_touch_down(x, y) }
+        else { winios_post_touch_move(x, y) }
     }
     private func deckTouchMove(_ x: Int32, _ y: Int32) {
         if deckDownPoint != nil { deckDownPoint = (x, y) }
         winios_post_touch_move(x, y)
     }
     private func deckTouchUp(_ x: Int32, _ y: Int32) {
+        guard deckDownPoint != nil else { return }
         deckDownPoint = nil
-        winios_post_touch_up(x, y)
+        if DeckPointerWindows.shouldSendButton(F_LUP) { winios_post_touch_up(x, y) }
     }
 
     @objc private func deckInterrupted() { deckUpdatePadLock(true) }
@@ -90,7 +93,11 @@
             guard touch.type == .direct || touch.type == .pencil else { return true }
             let id = ObjectIdentifier(touch)
             switch phase {
-            case .began: return deckContacts.begin(id)
+            case .began:
+                // A second finger must not turn an armed trackpad drag into
+                // a scroll and consume the first finger's button release.
+                if dragActive && touch.type == .direct { return false }
+                return deckContacts.begin(id)
             case .ended, .cancelled: return deckContacts.finish(id)
             default: return deckContacts.accepted.contains(id)
             }

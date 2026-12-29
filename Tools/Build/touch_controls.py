@@ -483,6 +483,19 @@ def integrate(read, files, replace, section):
     for stage in ("began", "moved", "ended", "cancelled"):
         marker = f"        guard let touches = BCDTouchExtras.filter(self, touches, .{stage})"
         replace(content, marker, f"        guard let touches = deckFilter(touches, .{stage}, event) else {{ return }}\n" + marker)
+    # Legacy clicks and delayed Pencil/radial releases can overlap a
+    # layout press or a new drag after a display handoff.
+    for unit, calls in (
+        (content, ["flags, UInt32(bitPattern: data)", "down | F_ABS, 0", "up | F_ABS, 0"]),
+        ("BCDTouchExtrasLive", [f"{edge} | Self.absolute, 0" for edge in ("down", "up", "Self.leftDown", "Self.leftUp")]),
+    ):
+        for args in calls:
+            replace(unit, f"winios_pointer(x, y, {args})", f"DeckPointerWindows.post(x, y, {args})")
+    radial = "BCDRadialLive"
+    step = "winios_pointer(0, 0, step.flags, UInt32(bitPattern: step.data))"
+    if read(radial).count(step) != 2:
+        raise ValueError("Unexpected radial mouse delivery")
+    files[radial] = read(radial).replace(step, step.replace("winios_pointer", "DeckPointerWindows.post"))
     # Capture the last actual contact position so the transition can release
     # a direct Windows drag without inventing a move or a new click.
     code = read(content)

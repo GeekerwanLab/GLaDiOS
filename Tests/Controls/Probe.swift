@@ -377,6 +377,11 @@ private final class Finger: UITouch {
     override func location(in view: UIView?) -> CGPoint { point }
 }
 
+private final class FingerEvent: UIEvent {
+    var active = Set<UITouch>()
+    override func touches(for view: UIView) -> Set<UITouch>? { active }
+}
+
 /// Keep a real UIKit view and its key window in place. Only the external
 /// display's presence is simulated. Inspect edges before sending old lifts.
 @MainActor private func checkOutputChanges(_ view: MetalBackedView) async {
@@ -403,7 +408,18 @@ private final class Finger: UITouch {
         Trace.edges = []
         Trace.keys = []
     }
+    // Let the timer fire after the window changes but before tvChanged.
+    func delayedDisplay(_ tv: Bool, _ step: String) async {
+        start(old)
+        BCDTVOutputLive.window = tv ? window : nil
+        try? await Task.sleep(for: .milliseconds(tv ? 350 : 600))
+        check(step)
+        MetalBackedView.tvChanged()
+        lift(old)
+    }
     Trace.edges = []
+    await delayedDisplay(true, "lateHold")
+    await delayedDisplay(false, "lateTrackpad")
     start(old)
     display(true)
     try? await Task.sleep(for: .milliseconds(300))
@@ -425,8 +441,9 @@ private final class Finger: UITouch {
     // A completed tap can still have a pending 40 ms button release.
     start(fresh)
     lift(fresh)
+    check("tapDown", ["down"])
     display(true)
-    check("flushTap", ["down", "up"])
+    check("flushTap", ["up"])
     display(false)
 
     start(old)
@@ -457,24 +474,28 @@ private final class Finger: UITouch {
     drag(old)
     TouchControlsModel.shared.visible = true
     TouchMouseGate.refresh()
+    check("padDrop", ["down", "move", "up"])
     display(true)
     TouchControlsModel.shared.visible = false
     TouchMouseGate.refresh()
     lift(old)
-    check("padDrop", ["down", "move", "up"])
+    check("padLift")
 
     display(false)
     DeckPointerWindows.key(17, true, layout: true)
     prefs.update { $0.map.bind(.hold, to: .init(key: 49, modifier: .control)) }
     start(old)
     try? await Task.sleep(for: .milliseconds(300))
+    check("holdShortcut", keys: [17, 49])
     display(true)
-    check("releaseShortcut", keys: [17, 49, -49])
+    check("releaseShortcut", keys: [-49])
     lift(old)
     DeckPointerWindows.key(17, false, layout: true)
     check("releaseLayout", keys: [-17])
     display(false)
     prefs.update { $0.style = .standard }
+    await delayedDisplay(true, "lateLegacy")
+    display(false)
     start(old)
     display(true)
     try? await Task.sleep(for: .milliseconds(350))
@@ -490,6 +511,45 @@ private final class Finger: UITouch {
     start(fresh)
     lift(fresh)
     check("legacyTap", ["down", "up"])
+
+    // A keyboard layout and the trackpad can both hold the same button.
+    // A display switch retires only the current finger's contribution.
+    display(true)
+    start(old)
+    try? await Task.sleep(for: .milliseconds(600))
+    check("trackpadDown", ["down"])
+    DeckPointerWindows.button(2, layout: true)
+    display(false)
+    lift(old)
+    check("layoutStillHeld")
+    DeckPointerWindows.button(4, layout: true)
+    check("layoutLift", ["up"])
+    start(old)
+    drag(old)
+    check("legacyDown", ["down", "move"])
+    DeckPointerWindows.button(2, layout: true)
+    display(true)
+    lift(old)
+    check("legacyStillHeld")
+    DeckPointerWindows.button(4, layout: true)
+    check("legacyLift", ["up"])
+
+    // A second finger may scroll or right-click before a trackpad drag
+    // starts. After the hold resolves, the first finger owns the drop.
+    let pair = FingerEvent()
+    pair.active = [old, fresh]
+    start(old)
+    view.touchesBegan([fresh], with: pair)
+    view.touchesEnded([old, fresh], with: nil)
+    check("twoTap", ["rightDown", "rightUp"])
+    start(old)
+    try? await Task.sleep(for: .milliseconds(600))
+    view.touchesBegan([fresh], with: pair)
+    lift(old)
+    check("dragOwner", ["down", "up"])
+    lift(fresh)
+    check("extraLift")
+    display(false)
     Trace.hit("outputDone")
 }
 
