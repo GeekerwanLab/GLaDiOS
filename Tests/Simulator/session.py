@@ -177,6 +177,47 @@ def main():
                   rapid=True, unsaved=True)
     verify(layout[6]["id"] == "menu.touch.confirm.cancel" and layout[-1]["id"] == "menu.touch.layout"
            and "menu.touch.layout.u1" not in layout[-1]["targets"], "cancel and close layout picker")
+    pointer = "focus=menu.touch.pointer a wait "
+    heading = walk("pointer-heading", pointer + "b wait")
+    opened, closed = [e for e in heading if e["key"] == "wait"]
+    verify("menu.touch.pointer.standard" in opened["targets"] and
+           "menu.touch.pointer.standard" not in closed["targets"] and
+           opened["id"] == closed["id"] == heading[-1]["id"] == "menu.touch.pointer",
+           "Back collapses a freshly opened touch profile")
+    strategy = walk("pointer-rts", pointer + "focus=menu.touch.pointer.rts a wait", portrait=True)
+    verify(strategy[-1]["pointerStyle"] == "rts" and strategy[-1]["pointerKeep"], "RTS preset and hot switch")
+    reading = walk("pointer-novel", pointer + "focus=menu.touch.pointer.novel a wait", portrait=True)
+    verify("menu.touch.pointer.up" in reading[-1]["targets"] and reading[-1]["pointerStyle"] == "novel",
+           "visual novel exposes individual directions")
+    picker = walk("pointer-picker", pointer + "focus=menu.touch.pointer.tap a wait focus=menu.touch.pointer.tap.enter wait")
+    verify(picker[-1]["id"] == "menu.touch.pointer.tap.enter", "open and focus a tap binding")
+    rebound = walk("pointer-rebind", pointer + "focus=menu.touch.pointer.tap a wait focus=menu.touch.pointer.tap.enter a wait "
+                   "focus=menu.touch.pointer.adjust a wait focus=menu.touch.pointer.holdMS a right right a wait")
+    verify(rebound[9]["id"] == "menu.touch.pointer.tap" and rebound[-1]["pointerTap"] == "enter" and
+           rebound[-1]["pointerHold"] == 600 and not rebound[-1]["editing"], "action, focus and tuning")
+    keys = pointer + "focus=menu.touch.pointer.left a wait focus=menu.touch.pointer.left.keys a wait "
+    keypad = walk("pointer-keypad", keys + "focus=menu.touch.pointer.left.modifier17 a wait "
+                  "focus=menu.touch.pointer.left.key49 wait", portrait=True)
+    verify("menu.touch.pointer.left.key123" in keypad[-1]["targets"] and
+           keypad[-1]["id"] == "menu.touch.pointer.left.key49", "key picker includes F12 and focuses 1")
+    bound = walk("pointer-keys", keys + "focus=menu.touch.pointer.left.modifier17 a wait "
+                 "focus=menu.touch.pointer.left.key49 wait a wait", portrait=True)
+    verify(bound[-1]["pointerLeft"] == [17, 49] and bound[-1]["id"] == "menu.touch.pointer.left",
+           "custom Ctrl+1 chord and focus")
+    swipe = "左划" if args.system_language == "zh-Hans" else "Swipe Left"
+    verify(swipe + " · Ctrl + 1" in bound[-1]["pointerHelp"], "gesture help follows custom shortcuts")
+    isolated = walk("pointer-crpg", pointer + "focus=menu.touch.pointer.crpg a wait")
+    verify(isolated[0]["pointerTap"] == "enter" and isolated[0]["pointerHold"] == 600 and
+           isolated[0]["pointerLeft"] == [17, 49] and not isolated[-1]["pointerLeft"] and
+           isolated[-1]["pointerTap"] == "left" and isolated[-1]["pointerHold"] == 400, "relaunch and isolation")
+    reset = walk("pointer-reset", pointer + "focus=menu.touch.pointer.novel a wait focus=menu.touch.pointer.reset a wait "
+                 "focus=menu.touch.pointer.drag a wait focus=menu.touch.pointer.drag.scroll b wait b wait", portrait=True)
+    verify(reset[9]["id"] == "menu.touch.pointer.novel" and
+           reset[-1]["pointerTap"] == "left" and reset[-1]["pointerHold"] == 500 and
+           reset[-4]["id"] == "menu.touch.pointer.drag" and reset[-1]["id"] == "menu.touch.pointer",
+           "profile reset and Back dismisses action picker then profile")
+    original = walk("pointer-original", pointer + "focus=menu.touch.pointer.standard a wait")
+    verify(original[-1]["pointerStyle"] == "standard" and not original[-1]["pointerKeep"], "original policy")
     for portrait in (False, True):
         # Wrapped English choice rows, e.g. Mouse-look on portrait iPad, add stops.
         last = walk("end-portrait" if portrait else "end", "down " * 30 + "wait", rapid=True, portrait=portrait)[-1]

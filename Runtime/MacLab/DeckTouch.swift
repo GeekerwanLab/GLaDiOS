@@ -21,15 +21,56 @@ import GameController
             readExternal()
         }
     }
-    private var hasController = false
+    private(set) var hasController = false
+    let pointer = DeckPointerInput()
     private var prompt = false
     private(set) var acceptsPromptTap = false
 
     // A desktop-client error can present its own mouse-only button. Let a
     // finger reach it only in free space while the pad is completely idle.
     func servicePrompt(_ active: Bool) {
+        if active && !prompt { pointer.cancel() }
         prompt = active
         updateOwnership()
+    }
+
+    func direct(_ touches: Set<UITouch>, phase: UITouch.Phase, in surface: UIView, map: DeckPointerMap) {
+        guard !mappingPaused, !hasController, !prompt, target?.window?.isKeyWindow == true else { pointer.cancel(); return }
+        let direct = touches.filter { $0.type == .direct }
+        guard !direct.isEmpty else { return }
+        // Unity's UI may need a hover frame before a fresh mouse down.
+        // Position the pointer on contact, while the tap is still pending.
+        let hover = phase == .began && !pointer.active && DeckMacSession.separatesTouchHover &&
+            direct.count == 1 && map[.tap].button != nil
+        pointer.receive(direct, phase: phase, in: surface, map: map,
+                        canContinue: { [weak self] in self?.target?.canPoint() == true }) { [weak self, weak surface] event in
+            guard let self, let surface else { return }
+            self.sendPointer(event, from: surface)
+        }
+        if hover, pointer.active, let finger = direct.first {
+            sendPointer(.point(finger.location(in: surface)), from: surface)
+        }
+    }
+
+    // Keep UIKit points for gesture thresholds. The guest view's transform
+    // accounts for scaling and letterboxing exactly once, at the boundary.
+    func sendPointer(_ event: DeckPointerEvent, from surface: UIView) {
+        guard let target else { return }
+        // The guest can close its window during the initial hover.
+        let generation = resetGeneration
+        switch event {
+        case let .point(p): target.point(at: surface.convert(p, to: target))
+        case let .button(index, down, p):
+            if down { target.point(at: surface.convert(p, to: target)) }
+            guard generation == resetGeneration else { return }
+            press(.mouse(index), down)
+        case let .key(code, down):
+            if let binding = DeckMacButton.layout(code) { press(binding, down) }
+        case let .wheel(ticks, p):
+            target.point(at: surface.convert(p, to: target))
+            guard generation == resetGeneration else { return }
+            target.scroll(CGPoint(x: 0, y: Int(ticks)))
+        }
     }
 
     private func updateOwnership(force: Bool = false) {
@@ -147,9 +188,19 @@ import GameController
         // A guest can close its window synchronously inside a key event.
         // Do not dispatch the rest of this frame or restart its pointer.
         let generation = resetGeneration
-        for old in held.subtracting(keys) {
+        // Keep modifier flags on key-up and mouse-up when a switch
+        // interrupts a shortcut. Physical controls can still own those keys.
+        let released = held.subtracting(keys)
+        for old in released {
+            if case .modifier = old { continue }
             press(old, false)
             guard generation == resetGeneration else { return }
+        }
+        for old in released {
+            if case .modifier = old {
+                press(old, false)
+                guard generation == resetGeneration else { return }
+            }
         }
         for new in keys.subtracting(held) {
             press(new, true)
@@ -243,6 +294,8 @@ import GameController
 
     private func resetButtons(deliver: Bool, keepingPhysical: Bool = false) {
         resetGeneration &+= 1
+        // The latch below reconciles gesture, pad and toolbar holds once.
+        pointer.cancel(deliver: false)
         escapeRelease?.invalidate()
         escapeRelease = nil
         pad.clear()

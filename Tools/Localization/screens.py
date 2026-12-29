@@ -53,7 +53,7 @@ phrases=(
 # Only the deliberate query typed by the tester can remain in Chinese.
 # Other user-supplied text (such as game artwork) needs a manual review.
 queries = {"library-mac-search": "星际探险", "directory-bar": "悬浮栏", "directory-zh": "内存与性能",
-           "tune-search": "自动优化", "directory-effects-portrait": "滤镜", "options-find-arrow": "存档与文件",
+           "directory-novel": "视觉小说", "directory-novel-open": "视觉小说", "tune-search": "自动优化", "directory-effects-portrait": "滤镜", "options-find-arrow": "存档与文件",
            "directory-overrides": "仅看已设置", "options-find-performance-back": "性能探索",
            "options-find-performance-absent": "性能探索", "options-find-overlay": "悬浮窗",
            "directory-overlay": "悬浮窗", "directory-touch": "触控", "directory-edit": "编辑布局",

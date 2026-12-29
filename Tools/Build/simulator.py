@@ -63,6 +63,13 @@ for source_name,old,new in (
         }'''),
     ('BCDTouchPreview','BCDTouchPlayBar(visible: true, showsLayouts: true,',
      'DeckPlayBar(viewport: screen, insets: insets, visible: true, showsLayouts: true, report: { _ in },'),
+    ('BCDTouchPreview','screen: CGSize, held names:', 'screen: CGSize, insets: EdgeInsets = .init(), held names:'),
+    ('BCDTouchPreview','Self.controllerLayout(screen)', 'Self.controllerLayout(screen, insets: insets)'),
+    ('BCDTouchPreview','spec == "touch-picker", screen: screen,',
+     'spec == "touch-picker", screen: screen, insets: insets,'),
+    ('BCDTouchPreview','.onChange(of: screen) { _, _ in configure() }',
+     '''.onChange(of: screen) { _, _ in configure() }
+        .onChange(of: insets) { _, _ in configure() }'''),
     ('BCDTouchPreview','func done() { select(nil) }',
      '@Published var deckEditing = false\n    func done() { select(nil); deckEditing = false }'),
     # The in-memory preview actions always complete. Match the layout picker's success contract.
@@ -184,6 +191,23 @@ for source_name,old,new in (
     assert original.count(old)==1, (source_name,old[:50])
     sources[i]=obj/(source_name+'.swift')
     write(sources[i],original.replace(old,new).encode())
+# There is no TouchControl storage model in the offline adapter. Map the
+# production preset directly to the controls drawn by the shared touch layer.
+touch = next(f for f in sources if f.stem == 'BCDTouchPreview')
+data = touch.read_text()
+a = data.index('    static func controllerLayout(_ screen: CGSize)')
+b = data.index('    /// Controls with looks of their own', a)
+write(touch, (data[:a] + '''    static func controllerLayout(_ screen: CGSize, insets: EdgeInsets) -> [BCDTouchItem] {
+        let layout = DeckPadLayout(width: screen.width, height: screen.height,
+                                   left: insets.leading, right: insets.trailing,
+                                   top: insets.top, bottom: insets.bottom)
+        return layout.buttons().map {
+            BCDTouchItem(id: UUID(), x: $0.x, y: $0.y, scale: $0.diameter / BCDTouchGeometry.base,
+                         action: .pad($0.name))
+        }
+    }
+
+''' + data[b:]).encode())
 # Reuse the exact bilingual JIT wait and recovery messages in the offline
 # session. The live helper itself is not linked into the preview.
 session = next(f for f in sources if f.stem == 'BCDPreviewSession')

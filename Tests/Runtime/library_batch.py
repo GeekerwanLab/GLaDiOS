@@ -161,6 +161,9 @@ struct Control: Codable, Equatable { var face: Face?; struct Face: Codable, Equa
 struct TouchControlsModel {
     static let shared = Self()
     var controls = [Control](), layoutID: String?, visible = false, sizeScale = 1.0
+    // Presets are disabled in this batch test, so nothing is refitted.
+    var deckStoredControls: [Control] { controls }
+    var deckStoredLayout: String? { layoutID }
 }
 @MainActor enum BCDDuoFeatures { static var active = false }
 enum MadeiraConfig { static func flag(_ key: String) -> Bool { true } }

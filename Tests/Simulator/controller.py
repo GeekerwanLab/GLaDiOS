@@ -237,6 +237,12 @@ def menus(add):
     add("directory-zh","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 内存与性能",end="settings.list.memory")
     add("directory-en","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery Performance",end="settings.list.memory")
     add("directory-bar","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 悬浮栏",end="settings.list.controls")
+    add("directory-pointer","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery RTS",end="settings.list.controls")
+    add("directory-novel","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 视觉小说",end="settings.list.controls")
+    add("directory-pointer-open","current","a wait",flags="-DeckSettings YES -DeckDirectoryQuery RTS",
+        end="settings.controls.expand.pointer",portrait=True)
+    add("directory-novel-open","current","a wait",flags="-DeckSettings YES -DeckDirectoryQuery 视觉小说",
+        end="settings.controls.expand.pointer",portrait=True)
     add("directory-empty","settings.directory.search","down wait",flags="-DeckSettings YES -DeckDirectoryQuery developer",
         end="settings.directory.advanced")
     add("directory-advanced","settings.directory.search","down a wait",flags="-DeckSettings YES -DeckDirectoryQuery DXVK",

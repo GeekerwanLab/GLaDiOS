@@ -72,6 +72,7 @@ enum BCDTouchFeel {
 
     static func attach(to parent: UIViewController, input: UIView & DeckInputTarget) {
         let surface = DeckMacSurface(frame: parent.view.bounds)
+        surface.isMultipleTouchEnabled = true
         let model = surface.model
         model.touch.target = input
         surface.keyboard.target = input
@@ -213,37 +214,40 @@ private final class DeckMacSurface: UIView {
         model.touch.interrupt()
         keyboard.resignFirstResponder()
     }
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        guard bounds.contains(point) else { return false }
-        #if !IDECK_MAC_LAB
-        if model.menu != nil || model.movingHUD { return true }
-        #endif
-        if model.editing || model.tuning || model.bar.contains(point) { return true }
-        guard model.visible else { return false }
-        if model.items.contains(where: { $0.action.isPad }) {
-            if let event, event.type == .hover || event.type == .scroll || event.type == .transform ||
-                !event.buttonMask.isEmpty || event.allTouches?.contains(where: { $0.type == .indirectPointer }) == true {
-                return false
-            }
-            if !model.touch.acceptsPromptTap { return true }
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard isUserInteractionEnabled, !isHidden, alpha > 0.01, bounds.contains(point) else { return nil }
+        if model.touch.mappingPaused || model.editing || model.tuning != nil || model.bar.contains(point) {
+            return super.hitTest(point, with: event)
         }
-        return hitsControl(point)
+        if let event, event.type == .hover || event.type == .scroll || event.type == .transform ||
+            !event.buttonMask.isEmpty || event.allTouches?.contains(where: { $0.type == .indirectPointer }) == true {
+            return nil
+        }
+        if hitsControl(point) { return super.hitTest(point, with: event) }
+        // Empty space over a pad has no SwiftUI actions. A passive hit here
+        // cannot wake the guest mouse or begin a new gesture on the next lift.
+        if model.touch.hasController { return model.touch.acceptsPromptTap ? nil : self }
+        guard model.pointer.profile.style != .standard, !DeckMacSession.clientPrompt,
+              event?.allTouches?.contains(where: { $0.type == .pencil }) != true,
+              let target = model.touch.target, target.canPoint(),
+              target.bounds.contains(convert(point, to: target)) else { return nil }
+        return self
     }
 
     fileprivate func hitsControl(_ point: CGPoint) -> Bool {
-        guard model.visible else { return false }
-        let items = DeckPadAreas.presented(model.items, size: bounds.size,
-                                           swipe: DeckStickPreferences.shared.value.mode == .swipe)
-        return items.contains { item in
-            let delta = CGPoint(x: point.x - item.x * bounds.width, y: point.y - item.y * bounds.height)
-            if let zone = item.ownZone {
-                return DeckPadAreas.contains(point, center: CGPoint(x: item.x * bounds.width, y: item.y * bounds.height),
-                                             zone: zone, size: bounds.size)
-            }
-            let diameter = BCDTouchGeometry.diameter(scale: item.scale, layoutScale: model.scale)
-            return BCDTouchGeometry.inside(delta, item.shape, diameter: diameter)
-        }
+        model.visible && model.hitsControl(point, in: bounds.size)
     }
+
+    private func receive(_ touches: Set<UITouch>, _ phase: UITouch.Phase) {
+        guard !model.touch.hasController, !model.editing, model.tuning == nil,
+              model.pointer.profile.style != .standard else { return }
+        model.touch.direct(touches, phase: phase, in: self, map: model.pointer.profile.map)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { receive(touches, .began) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { receive(touches, .moved) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { receive(touches, .ended) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { receive(touches, .cancelled) }
 }
 
 enum DeckLayoutKind: String, CaseIterable {
@@ -291,6 +295,8 @@ enum DeckLayoutKind: String, CaseIterable {
 
 @MainActor final class DeckMacLayout: ObservableObject, BCDTouchArranging {
     let touch = DeckTouch()
+    let pointer: DeckPointerPreferences
+    enum Tuning { case stick, pointer }
     var bar = CGRect.zero
     #if !IDECK_MAC_LAB
     @Published var menu: BCDSessionMenuModel?
@@ -299,23 +305,23 @@ enum DeckLayoutKind: String, CaseIterable {
     var auxiliary = false
     lazy var overlay = DeckMacMenu(layout: self)
     var canRecoverBar: Bool {
-        !showsBar && !editing && !tuning && !movingHUD && !auxiliary && menu == nil &&
+        !showsBar && !editing && tuning == nil && !movingHUD && !auxiliary && menu == nil &&
             touch.target?.window?.isKeyWindow == true
     }
 
     func syncInput() {
-        touch.mappingPaused = menu != nil || movingHUD || auxiliary || editing || tuning
+        touch.mappingPaused = menu != nil || movingHUD || auxiliary || editing || tuning != nil
     }
     #endif
     @Published var area = CGSize.zero
     @Published var insets = EdgeInsets()
     @Published var scale = 1.0
-    @Published var items = [BCDTouchItem]()
+    @Published var items = [BCDTouchItem]() { didSet { hitMap.invalidate() } }
     @Published var selected: UUID?
     @Published var visible: Bool
     @Published var serviceNote: String?
     @Published var editing = false
-    @Published var tuning = false
+    @Published var tuning: Tuning?
     private(set) var kind: DeckLayoutKind
     private var baseline = [BCDTouchItem]()
     private var start = CGPoint.zero
@@ -324,10 +330,19 @@ enum DeckLayoutKind: String, CaseIterable {
     private let prefix: String
     private var key: String { prefix + kind.storage }
 
+    private var hitMap = DeckPadHitMap()
+
+    func hitsControl(_ point: CGPoint, in size: CGSize) -> Bool {
+        hitMap.contains(point, in: size, scale: scale,
+                        swipe: DeckStickPreferences.shared.value.mode == .swipe, items: items)
+    }
+
     // Keep historical defaults as the starting point for every game.
     // Subsequent changes to one game's controls never rewrite that layout.
     init(game: UInt32?, preferences: UserDefaults = .standard) {
         self.preferences = preferences
+        pointer = DeckPointerPreferences(defaults: preferences)
+        pointer.select(game.map { "mac." + String($0) } ?? "lab")
         prefix = game.map { "GLaDiOS.mac.pad.v1." + String($0) + "." } ?? "iDeck.pad."
         visible = preferences.object(forKey: prefix + "visible") as? Bool ??
             preferences.object(forKey: "iDeck.pad.visible") as? Bool ?? true
@@ -343,20 +358,41 @@ enum DeckLayoutKind: String, CaseIterable {
         area = size
         insets = edges
         scale = min(1, min(size.width / 720, size.height / 360))
-        if !editing { load() }
+        if !editing || kind == .xbox { load(resizing: true) }
     }
 
-    private func load() {
+    private func load(resizing: Bool = false) {
         let screen = ControlPresetScreen(width: area.width, height: area.height, left: insets.leading,
                                          right: insets.trailing, top: insets.top, bottom: insets.bottom)
         let data = preferences.data(forKey: key) ?? preferences.data(forKey: "iDeck.pad." + kind.storage)
-        let source = data.flatMap { try? JSONDecoder().decode([TouchControl].self, from: $0) }
-            ?? kind.controls(for: screen)
-        items = source.map(BCDTouchItem.init(stored:))
+        let saved = data.flatMap { try? JSONDecoder().decode([TouchControl].self, from: $0) }
+        var source = saved ?? kind.controls(for: screen)
+        // The full preset already fits this window. Compensate for the legacy
+        // canvas scale only when creating it, keeping saved editor units intact.
+        if saved == nil, kind == .xbox {
+            let prior = editing ? baseline : items
+            for i in source.indices {
+                if scale < 1 { source[i].scale = BCDTouchGeometry.clampScale(source[i].scale / scale) }
+                if resizing, prior.indices.contains(i), prior[i].action.padName == source[i].action.padName {
+                    source[i].id = prior[i].id
+                }
+            }
+        }
+        let next = source.map(BCDTouchItem.init(stored:))
+        if resizing && editing {
+            // A dirty draft stays under the player's fingers. Revert should
+            // still return to the right preset for the new window.
+            guard saved == nil else { return }
+            let pristine = !changed
+            baseline = next
+            guard pristine else { return }
+        }
+        items = next
         touch.configure(visible ? items : [])
     }
 
     func setVisible(_ value: Bool) {
+        guard value != visible else { return }
         visible = value
         preferences.set(value, forKey: prefix + "visible")
         touch.configure(value ? items : [])
@@ -364,7 +400,8 @@ enum DeckLayoutKind: String, CaseIterable {
     func choose(_ layout: DeckLayoutKind) {
         kind = layout
         preferences.set(prefix == "iDeck.pad." ? kind.rawValue : kind.storage, forKey: prefix + "style")
-        setVisible(true)
+        visible = true
+        preferences.set(true, forKey: prefix + "visible")
         load()
     }
     func edit() {
@@ -443,8 +480,17 @@ private struct DeckMacControls: View {
         if let note = model.serviceNote { paragraphs.append(note) }
         offersQuit = model.serviceNote != nil && model.touch.target?.canRequestQuit() == true
         acknowledged = model.serviceNote
-        paragraphs.append(deckText("点悬浮栏的手柄图标可隐藏按键、直接触摸画面。点四格图标切换布局，点滑杆图标添加按键。",
-                "Tap the controller on the floating bar to hide the buttons and use direct touch. Tap the grid to switch layouts or the sliders to add buttons."))
+        let profile = model.pointer.profile
+        if profile.style == .standard {
+            paragraphs.append(deckText("点悬浮栏的手柄图标可隐藏按键、直接触摸画面。点四格图标选择触控方案或布局，点滑杆图标添加按键。",
+                    "Tap the controller on the floating bar to hide the buttons and use direct touch. Tap the grid to choose a touch profile or layout, or the sliders to add buttons."))
+        } else {
+            if model.touch.hasController {
+                paragraphs.append(deckText("点手指图标切到触控，点手柄图标切回。", "Tap the hand to switch to touch or the controller to switch back."))
+            }
+            paragraphs.append(([profile.style.title] + profile.gestureHelp).joined(separator: "\n"))
+            paragraphs.append(deckText("点悬浮栏的四格图标，在「触控方案」里修改手势。", "Tap the grid on the floating bar and choose Touch Profiles to edit gestures."))
+        }
         paragraphs.append(offersQuit
             ? deckText("若一直卡在加载画面，可以请求游戏正常退出。游玩中请先保存进度。",
                     "If loading stalls, you can ask the game to quit normally. Save your progress first if you’re playing.")
@@ -458,22 +504,30 @@ private struct DeckMacControls: View {
     var body: some View {
         let bounds = CGRect(origin: .zero, size: model.area)
         ZStack {
-            if model.visible && !model.tuning && !overlayOwnsInput {
+            if model.visible && model.tuning == nil && !overlayOwnsInput {
                 BCDTouchLayer(items: model.items, screen: model.area, layoutScale: model.scale,
                               opacity: model.editing ? 1 : 0.74, editing: model.editing,
                               selected: model.selected, input: model.touch, arranging: model)
             }
-            if model.tuning {
+            if let tuning = model.tuning {
                 Color.black.opacity(0.55).ignoresSafeArea()
                 VStack(spacing: 8) {
                     HStack {
-                        Text(deckText("右摇杆", "Right Stick")).font(.headline)
+                        Text(tuning == .stick ? deckText("右摇杆", "Right Stick") : deckText("触控方案", "Touch Profiles")).font(.headline)
                         Spacer()
-                        Button(deckText("完成", "Done")) { model.tuning = false }
+                        Button(deckText("完成", "Done")) { model.tuning = nil }
                             .font(.headline).foregroundStyle(DeckInk.active).frame(minHeight: 44)
+                            .accessibilityIdentifier("session.tuning.done")
                     }
                     .padding(.horizontal, 14)
-                    if let stick = model.items.first(where: { $0.action.padName == "RS" }) {
+                    if tuning == .pointer {
+                        ScrollView {
+                            DeckPointerSettings(preferences: model.pointer, controller: model.touch.hasController,
+                                                windows: false) {
+                                if model.touch.hasController { model.setVisible(false) }
+                            }
+                        }
+                    } else if let stick = model.items.first(where: { $0.action.padName == "RS" }) {
                         ScrollView {
                             DeckStickSettings(diameter: BCDTouchGeometry.diameter(scale: stick.scale, layoutScale: model.scale))
                         }
@@ -526,7 +580,7 @@ private struct DeckMacControls: View {
             }
         }
         .frame(width: bounds.width, height: bounds.height)
-        .onChange(of: model.editing || model.tuning || picking || helping || confirmQuit) { _, paused in
+        .onChange(of: model.editing || model.tuning != nil || picking || helping || confirmQuit) { _, paused in
             #if IDECK_MAC_LAB
             model.touch.mappingPaused = paused
             #else
@@ -557,9 +611,17 @@ private struct DeckMacControls: View {
         #endif
         let obstacles = model.visible ? DeckPlayLayout.controls(model.items, scale: model.scale, area: bounds) : []
         let bar = DeckPlayBar(viewport: model.area, insets: model.insets, visible: model.visible,
-                              showsLayouts: true, menuSendsEscape: escape == nil, escape: escape, obstacles: obstacles,
-                              report: { model.bar = $0 }, keyboard: { model.touch.keyboard?.toggle() },
-                              toggleVisible: { model.setVisible(!model.visible) }, layouts: layouts,
+                              showsLayouts: true, menuSendsEscape: escape == nil,
+                              quickSwitch: model.pointer.profile.style != .standard && model.items.contains { $0.action.isPad },
+                              escape: escape, obstacles: obstacles,
+                              report: { model.bar = $0 }, keyboard: {
+                                  model.touch.pointer.cancel()
+                                  model.touch.keyboard?.toggle()
+                              },
+                              toggleVisible: { model.setVisible(!model.visible) }, layouts: {
+                                  model.touch.pointer.cancel()
+                                  layouts()
+                              },
                               edit: model.edit, menu: menu, help: showHelp,
                               highlightHelp: needsHelp, noticeOnly: noticeOnly)
         #if IDECK_MAC_LAB
@@ -581,10 +643,14 @@ private struct DeckMacControls: View {
                     "Unsaved progress may be lost. The game can cancel the request. GLaDiOS may close when the game quits. Reopen it to return to your library."))
         }
         .confirmationDialog(deckText("选择布局", "Choose Layout"), isPresented: $picking) {
+            Button(deckText("触控方案", "Touch Profiles")) {
+                model.touch.releaseButtons()
+                model.tuning = .pointer
+            }
             if model.items.contains(where: { $0.action.padName == "RS" }) {
                 Button(deckText("右摇杆设置", "Right Stick Settings")) {
                     model.touch.releaseButtons()
-                    model.tuning = true
+                    model.tuning = .stick
                 }
             }
             ForEach(DeckLayoutKind.allCases, id: \.self) { kind in

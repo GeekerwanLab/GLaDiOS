@@ -66,7 +66,7 @@ import SwiftUI
             }
             try? await Task.sleep(for:.milliseconds(1250))
             // A compact phone starts in the directory. Open the selected page
-            // before focusing a control such as the pointer disclosure.
+            // before focusing a detail such as the touch profile disclosure.
             if let seed, let page = settings.string(forKey: "DeckSection"),
                seed.hasPrefix("settings." + page + "."), focus.testFrames[seed] == nil,
                focus.testFrames["settings.list." + page] != nil {

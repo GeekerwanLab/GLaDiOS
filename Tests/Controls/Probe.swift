@@ -6,7 +6,13 @@ import UIKit
 @MainActor enum Trace {
     static var counts = [String: Int]()
     static weak var label: UILabel?
+    static var buttonAt: TimeInterval?
+    static var keys = [Int32]()
+    static var edges: [String]?
     static func hit(_ kind: String, value: Int? = nil) {
+        if edges != nil, ["down", "up", "rightDown", "rightUp", "move", "wheel"].contains(kind) {
+            edges?.append(kind)
+        }
         counts[kind] = value ?? counts[kind, default: 0] + 1
         label?.accessibilityValue = counts.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ")
     }
@@ -16,13 +22,20 @@ import UIKit
     static let shared = LibraryModel()
     var current: UUID? = UUID()
     var desktopHome = false
+    var blocksGameplayTouch = false
+    let menu = false, launching = false
+    let deckBar = (visible: false, folded: false)
+    let menuButtonRect = CGRect.zero, performanceRect = CGRect.zero
 }
+enum ControlPresetsModel { static let enabled = true }
 @MainActor final class TouchControlsModel {
     static let shared = TouchControlsModel()
-    var visible = true, editing = false
+    var visible = true, editing = false, sessionPanel = false
+    var deckHasPad: Bool { controls.contains { $0.action.padName != nil } }
     let deckBarRect = CGRect.zero
-    var controls = [TouchControl]()
-    static func diameter(_ c: TouchControl) -> CGFloat { CGFloat(64 * c.scale) }
+    var controls = [TouchControl]() { didSet { deckHitMap.invalidate() } }
+    var sizeScale = 1.0
+    private var deckHitMap = DeckPadHitMap()
     // WINDOW_HIT
 }
 extension BCDTouchFeel {
@@ -36,7 +49,7 @@ struct LogStore {
     static let shared = Self()
     func log(_ s: String) {}
 }
-enum BCDTVOutputLive { static let window: UIWindow? = nil }
+@MainActor enum BCDTVOutputLive { static var window: UIWindow? }
 enum BCDFoldable { static let active = false }
 struct FoldTabletop {
     static let shared = Self()
@@ -46,19 +59,11 @@ enum BCDTabletopTouchpad {
     static let on = false
     static func owns(_ p: CGPoint, below: CGRect, on: Bool) -> Bool { false }
 }
-struct BCDTouchFeelModel {
+@MainActor struct BCDTouchFeelModel {
     static let shared = Self()
-    func gameTouched() {}
-}
-enum Stage { case began, moved, ended, cancelled }
-enum GestureKind { case tap2, tap3 }
-@MainActor enum BCDTouchExtras {
-    static func replaces(_ gesture: GestureKind) -> Bool { false }
-    static func cancelForPad() {}
-    static func filter(_ view: UIView, _ t: Set<UITouch>, _ s: Stage) -> Set<UITouch>? {
-        Trace.hit("extras")
+    func gameTouched() {
         let delay = UserDefaults.standard.double(forKey: "takeover")
-        if s == .began, delay > 0, Trace.counts["armed"] == nil {
+        if delay > 0, Trace.counts["armed"] == nil {
             Trace.hit("armed")
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 TouchControlsModel.shared.visible = true
@@ -71,6 +76,15 @@ enum GestureKind { case tap2, tap3 }
                 }
             }
         }
+    }
+}
+enum Stage { case began, moved, ended, cancelled }
+enum GestureKind { case tap2, tap3 }
+@MainActor enum BCDTouchExtras {
+    static func replaces(_ gesture: GestureKind) -> Bool { false }
+    static func cancelForPad() {}
+    static func filter(_ view: UIView, _ t: Set<UITouch>, _ s: Stage) -> Set<UITouch>? {
+        Trace.hit("extras")
         return t
     }
 }
@@ -78,8 +92,10 @@ enum RelativeMode { case off }
 @MainActor final class HardwareInput {
     static let shared = HardwareInput()
     static let activeRelativeCursorMode = RelativeMode.off
+    static func isPointerEvent(_ event: UIEvent?) -> Bool { false }
+    let pointerHeldByProgram = false
     func interceptTouches(_ t: Set<UITouch>, _ event: UIEvent?, _ s: Stage) -> Bool { false }
-    func noteTouchCursor(x: Int32, y: Int32) {}
+    func noteTouchCursor(x: Int32, y: Int32, directProfile: Bool = false) {}
     func stickMoved() {}
 }
 @MainActor final class InputSettings {
@@ -96,10 +112,28 @@ enum RelativeMode { case off }
 @MainActor func winios_post_touch_up(_ x: Int32, _ y: Int32) { Trace.hit("up") }
 @MainActor func winios_post_touch_move(_ x: Int32, _ y: Int32) { Trace.hit("move") }
 @MainActor func winios_cursor_move(_ x: Int32, _ y: Int32) { Trace.hit("cursor") }
+@MainActor func winios_post_key(_ code: Int32, _ down: Int32) {
+    Trace.keys.append(down == 1 ? code : -code)
+    Trace.hit(down == 1 ? "keyDown" : "keyUp")
+    if Trace.keys == [17, 49, -49, -17] { Trace.hit("chord") }
+}
 @MainActor func winios_pointer(_ x: Int32, _ y: Int32, _ flags: UInt32, _ data: UInt32) {
     Trace.hit("pointer")
-    if flags & 2 != 0 { Trace.hit("down") }
-    if flags & 4 != 0 { Trace.hit("up") }
+    if flags & 2 != 0 {
+        if Trace.buttonAt != nil { Trace.hit("overlap") }
+        Trace.buttonAt = ProcessInfo.processInfo.systemUptime
+        Trace.hit("down")
+    }
+    if flags & 4 != 0 {
+        if let start = Trace.buttonAt {
+            Trace.hit("pulseMS", value: Int((ProcessInfo.processInfo.systemUptime - start) * 1000))
+        }
+        Trace.buttonAt = nil
+        Trace.hit("up")
+    }
+    if flags & 8 != 0 { Trace.hit("rightDown") }
+    if flags & 16 != 0 { Trace.hit("rightUp") }
+    if flags & 0x800 != 0 { Trace.hit("wheel", value: (Trace.counts["wheel"] ?? 0) + Int(Int32(bitPattern: data)) / 120) }
 }
 func winios_screen_size(_ w: inout Int32, _ h: inout Int32) { w = 1920; h = 1080 }
 
@@ -109,16 +143,31 @@ final class MetalBackedView: UIView, DeckInputTarget {
     func canRequestQuit() -> Bool { window?.isKeyWindow == true }
     func requestQuit() { Trace.hit("macQuit") }
     func setControllerActive(_ active: Bool) { Trace.hit("macPad", value: active ? 1 : 0) }
-    func touchKey(_ code: UInt16, characters: String, pressed: Bool) {}
+    func canPoint() -> Bool { true }
+    func point(at p: CGPoint) { Trace.hit("macPoint") }
+    func touchKey(_ code: UInt16, characters: String, pressed: Bool) { Trace.hit(pressed ? "macKeyDown" : "macKeyUp") }
     func touchModifier(_ usage: UInt32, pressed: Bool) {}
-    func touchButton(_ button: UInt32, pressed: Bool) { Trace.hit(pressed ? "macDown" : "macUp") }
-    func scroll(_ delta: CGPoint) {}
+    func touchButton(_ button: UInt32, pressed: Bool) {
+        Trace.hit(pressed ? "macDown" : "macUp")
+        Trace.hit("macButton", value: Int(button))
+    }
+    func scroll(_ delta: CGPoint) { Trace.hit("macScroll", value: Int(delta.y)) }
     func move(_ delta: CGPoint) { Trace.hit("macLook") }
     func touchInsertText(_ text: String) {}
     static weak var keyboardTarget: MetalBackedView?
     static var touchesSinceLaunch = 0 { didSet { Trace.hit("contacts", value: touchesSinceLaunch) } }
+    func gameRect() -> CGRect {
+        UserDefaults.standard.bool(forKey: "letterbox") ? bounds.insetBy(dx: bounds.width * 0.2, dy: 0) : bounds
+    }
     func mapTouch(_ t: UITouch) -> (Int32, Int32) { mapPoint(t.location(in: self)) }
     func mapPoint(_ p: CGPoint) -> (Int32, Int32) { (Int32(p.x), Int32(p.y)) }
+    static func refreshDisplayMode(reason: String) {}
+    func updateTVNote() {}
+    // TV_CALLBACK
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // WINDOW_OBSERVERS
+    }
     // POINTER_METHODS
 }
 
@@ -136,6 +185,15 @@ final class MetalBackedView: UIView, DeckInputTarget {
     func touch(owner: UUID, control: UUID, value: GamepadSample?) {
         state.update(owner: owner, control: control, value: value)
         let v = state.sample
+        if Trace.counts["padWidth"] != nil {
+            // Decode the delivered sample independently of the expected tap target.
+            if let button = TouchPadAction.buttons.first(where: { $0.value == v.buttons }) { Trace.hit(button.key) }
+            if v.lt == 255 { Trace.hit("LT") }
+            if v.rt == 255 { Trace.hit("RT") }
+            if v.lx > 0 { Trace.hit("LS") }
+            if v.rx < 0 { Trace.hit("RS") }
+            if value == nil && !state.hasActiveTouches { Trace.hit("released") }
+        }
         if v.rt > 0 { Trace.hit("trigger") }
         if v.rx != 0 || v.ry != 0 {
             Trace.hit("right")
@@ -147,10 +205,18 @@ final class MetalBackedView: UIView, DeckInputTarget {
     }
 }
 
-final class PadOverlay: UIView {
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        TouchControlsModel.shared.hitsInteractive(point, in: bounds)
+// Count full UIKit / SwiftUI hit tests separately from the window's shape check.
+class ProbeHostingView: UIView {
+    weak var rootViewController: UIViewController?
+    var traversals = 0
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        traversals += 1
+        return super.hitTest(point, with: event)
     }
+}
+
+final class PadOverlay: ProbeHostingView {
+    // WINDOW_ROUTE
 }
 
 final class ProbeController: UIViewController {
@@ -158,22 +224,22 @@ final class ProbeController: UIViewController {
     let overlay = PadOverlay()
     let game = MetalBackedView()
     let status = UILabel()
+    private var fullPad: UIHostingController<BCDTouchLayer>?
+    private var lastScreen: ControlPresetScreen?
+    weak var macSurface: UIView?
     override func viewDidLoad() {
         super.viewDidLoad()
         let params = UserDefaults.standard
+        let profile = DeckPointerStyle(rawValue: params.string(forKey: "profile") ?? "") ?? .standard
+        DeckPointerPreferences.shared.update {
+            $0.style = profile
+            if params.bool(forKey: "chord") { $0.map.bind(.left, to: .init(key: 49, modifier: .control)) }
+        }
         let prefs = DeckStickPreferences.shared
         prefs.select("probe")
         prefs.update(DeckStickTuning(mode: params.bool(forKey: "swipe") ? .swipe : .stick))
         let pad = TouchControlsModel.shared
         pad.visible = !params.bool(forKey: "hidden")
-        for (name, x, y, size) in [("RS", 0.76, 0.70, 1.5), ("LS", 0.19, 0.70, 1.5), ("RT", 0.85, 0.38, 1.0)] {
-            var c = TouchControl()
-            c.action = .pad(name)
-            c.scale = size
-            c.nx = x
-            c.ny = y
-            pad.controls.append(c)
-        }
         game.isMultipleTouchEnabled = true
         game.isAccessibilityElement = true
         game.accessibilityIdentifier = "game"
@@ -182,17 +248,35 @@ final class ProbeController: UIViewController {
         MetalBackedView.keyboardTarget = game
         view.addSubview(game)
         view.addSubview(overlay)
-        input.state.configure(Set(pad.controls.map(\.id)))
-        let items = pad.controls.map(BCDTouchItem.init(stored:))
-        let sink = input
-        let root = UIHostingController(rootView: GeometryReader { g in
-            BCDTouchLayer(items: items, screen: g.size, input: sink)
-        })
-        root.safeAreaRegions = []
+        let root: UIViewController
+        if params.bool(forKey: "fullPad") {
+            let host = UIHostingController(rootView: BCDTouchLayer(items: [], screen: .zero, input: input))
+            host.safeAreaRegions = []
+            fullPad = host
+            root = host
+        } else {
+            for (name, x, y, size) in [("RS", 0.76, 0.70, 1.5), ("LS", 0.19, 0.70, 1.5), ("RT", 0.85, 0.38, 1.0)] {
+                var c = TouchControl()
+                c.action = .pad(name)
+                c.scale = size
+                c.nx = x
+                c.ny = y
+                pad.controls.append(c)
+            }
+            input.state.configure(Set(pad.controls.map(\.id)))
+            let items = pad.controls.map(BCDTouchItem.init(stored:))
+            let sink = input
+            let host = UIHostingController(rootView: GeometryReader { g in
+                BCDTouchLayer(items: items, screen: g.size, input: sink)
+            })
+            host.safeAreaRegions = []
+            root = host
+        }
         root.view.backgroundColor = .clear
         root.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         root.view.frame = overlay.bounds
         addChild(root)
+        overlay.rootViewController = root
         overlay.addSubview(root.view)
         root.didMove(toParent: self)
         status.accessibilityIdentifier = "trace"
@@ -204,6 +288,9 @@ final class ProbeController: UIViewController {
         Trace.hit("ready")
         if params.bool(forKey: "mac") {
             // The argument domain would override writes made by the toolbar.
+            if !params.bool(forKey: "resumeProfile") {
+                params.removeObject(forKey: "GLaDiOS.pointer.v1.lab")
+            }
             params.set(params.bool(forKey: "clientPrompt"), forKey: "iDeck.playBar.folded")
             params.set(true, forKey: "iDeck.pad.visible")
             pad.visible = false
@@ -211,25 +298,72 @@ final class ProbeController: UIViewController {
             prefs.select("mac.probe", pointer: true)
             prefs.update(DeckStickTuning())
             DeckMacSession.attach(to: self, input: game)
+            macSurface = view.subviews.last
             if params.bool(forKey: "clientPrompt") {
                 DeckMacSession.updateService("测试桌面客户端提示", clientPrompt: true)
             }
         }
-        TouchMouseGate.override = .on
+        TouchMouseGate.override = params.bool(forKey: "never") ? .off : .on
         TouchMouseGate.refresh()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if UserDefaults.standard.bool(forKey: "lifetime") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { checkLifetime() }
+        if ProcessInfo.processInfo.environment["DECK_TEST_OUTPUT"] == "1" {
+            Task { await checkOutputChanges(game) }
         }
+        if UserDefaults.standard.bool(forKey: "lifetime") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.checkHitPath()
+                if !UserDefaults.standard.bool(forKey: "mac") { checkLifetime() }
+            }
+        }
+    }
+    private func checkHitPath() {
+        let mac = UserDefaults.standard.bool(forKey: "mac")
+        guard let layer = mac ? macSurface : overlay else { return }
+        if !mac {
+            let stick = CGPoint(x: layer.bounds.width * 0.19, y: layer.bounds.height * 0.70)
+            guard overlay.hitTest(stick, with: nil) != nil else { return }
+        }
+        // The phone can still be in portrait during launch. Its D-pad extends
+        // into the left third there, while the picture center stays clear.
+        let p = CGPoint(x: layer.bounds.midX, y: layer.bounds.midY)
+        let before = overlay.traversals
+        var passive = 0
+        for _ in 0..<1000 {
+            let hit = layer.hitTest(p, with: nil)
+            if mac ? hit === layer : hit == nil { passive += 1 }
+        }
+        Trace.hit("passive", value: passive)
+        Trace.hit("traversals", value: overlay.traversals - before)
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         game.frame = view.bounds
         overlay.frame = view.bounds
         status.frame = CGRect(x: 32, y: 18, width: 180, height: 40)
+        guard let fullPad, let edges = view.window?.safeAreaInsets, !overlay.bounds.isEmpty else { return }
+        let size = overlay.bounds.size
+        let screen = ControlPresetScreen(width: size.width, height: size.height, left: edges.left,
+                                         right: edges.right, top: edges.top, bottom: edges.bottom)
+        guard screen != lastScreen else { return }
+        lastScreen = screen
+        let controls = ControlPresetLayout.xbox(for: screen)
+        TouchControlsModel.shared.controls = controls
+        input.state.configure(Set(controls.map(\.id)))
+        TouchMouseGate.refresh()
+        fullPad.rootView = BCDTouchLayer(items: controls.map(BCDTouchItem.init(stored:)), screen: size, input: input)
+        Trace.counts = Trace.counts.filter { !$0.key.hasPrefix("x.") && !$0.key.hasPrefix("y.") }
+        for c in controls {
+            guard let name = c.action.padName else { continue }
+            Trace.counts["x." + name] = Int((c.nx * size.width).rounded())
+            Trace.counts["y." + name] = Int((c.ny * size.height).rounded())
+        }
+        Trace.counts["padCount"] = controls.count
+        Trace.counts["padPortrait"] = size.height > size.width ? 1 : 0
+        Trace.counts["padHeight"] = Int(size.height.rounded())
+        Trace.hit("padWidth", value: Int(size.width.rounded()))
     }
 }
 
@@ -243,7 +377,208 @@ private final class Finger: UITouch {
     override func location(in view: UIView?) -> CGPoint { point }
 }
 
+private final class FingerEvent: UIEvent {
+    var active = Set<UITouch>()
+    override func touches(for view: UIView) -> Set<UITouch>? { active }
+}
+
+/// Keep a real UIKit view and its key window in place. Only the external
+/// display's presence is simulated. Inspect edges before sending old lifts.
+@MainActor private func checkOutputChanges(_ view: MetalBackedView) async {
+    guard let window = view.window else { return }
+    let prefs = DeckPointerPreferences.shared
+    prefs.update { $0.map.holdMS = 200 }
+    let old = Finger(), fresh = Finger()
+    func start(_ finger: Finger) {
+        finger.time = ProcessInfo.processInfo.systemUptime
+        finger.point = CGPoint(x: 80, y: 80)
+        view.touchesBegan([finger], with: nil)
+    }
+    func drag(_ finger: Finger) {
+        finger.point.x += 50
+        view.touchesMoved([finger], with: nil)
+    }
+    func lift(_ finger: Finger) { view.touchesEnded([finger], with: nil) }
+    func display(_ tv: Bool) {
+        BCDTVOutputLive.window = tv ? window : nil
+        MetalBackedView.tvChanged()
+    }
+    func check(_ name: String, _ edges: [String] = [], keys: [Int32] = []) {
+        if Trace.edges == edges && Trace.keys == keys { Trace.hit(name) }
+        Trace.edges = []
+        Trace.keys = []
+    }
+    // Let the timer fire after the window changes but before tvChanged.
+    func delayedDisplay(_ tv: Bool, _ step: String) async {
+        start(old)
+        BCDTVOutputLive.window = tv ? window : nil
+        try? await Task.sleep(for: .milliseconds(tv ? 350 : 600))
+        check(step)
+        MetalBackedView.tvChanged()
+        lift(old)
+    }
+    Trace.edges = []
+    await delayedDisplay(true, "lateHold")
+    await delayedDisplay(false, "lateTrackpad")
+    start(old)
+    display(true)
+    try? await Task.sleep(for: .milliseconds(300))
+    lift(old)
+    check("holdRevoked")
+    start(fresh)
+    lift(fresh)
+    check("tvTap", ["down", "up"])
+    start(old)
+    display(false)
+    try? await Task.sleep(for: .milliseconds(600))
+    lift(old)
+    check("tvHoldRevoked")
+    start(old)
+    display(true)
+    display(false)
+    lift(old)
+    check("quickReturn")
+    // A completed tap can still have a pending 40 ms button release.
+    start(fresh)
+    lift(fresh)
+    check("tapDown", ["down"])
+    display(true)
+    check("flushTap", ["up"])
+    display(false)
+
+    start(old)
+    drag(old)
+    display(true)
+    check("dropNow", ["down", "move", "up"])
+    start(fresh)
+    display(true) // Size change on the same display.
+    try? await Task.sleep(for: .milliseconds(600))
+    lift(old)
+    check("tvDrag", ["down"])
+    display(false)
+    check("tvDropNow", ["up"])
+    start(old)
+    display(false)
+    try? await Task.sleep(for: .milliseconds(300))
+    lift(fresh)
+    check("sameLocal", ["rightDown"])
+    lift(old)
+    check("localDrop", ["rightUp"])
+
+    start(old)
+    drag(old)
+    NotificationCenter.default.post(name: UIWindow.didResignKeyNotification, object: window)
+    check("focusDrop", ["down", "move", "up"])
+    lift(old)
+    start(old)
+    drag(old)
+    TouchControlsModel.shared.visible = true
+    TouchMouseGate.refresh()
+    check("padDrop", ["down", "move", "up"])
+    display(true)
+    TouchControlsModel.shared.visible = false
+    TouchMouseGate.refresh()
+    lift(old)
+    check("padLift")
+
+    display(false)
+    DeckPointerWindows.key(17, true, layout: true)
+    prefs.update { $0.map.bind(.hold, to: .init(key: 49, modifier: .control)) }
+    start(old)
+    try? await Task.sleep(for: .milliseconds(300))
+    check("holdShortcut", keys: [17, 49])
+    display(true)
+    check("releaseShortcut", keys: [-49])
+    lift(old)
+    DeckPointerWindows.key(17, false, layout: true)
+    check("releaseLayout", keys: [-17])
+    display(false)
+    prefs.update { $0.style = .standard }
+    await delayedDisplay(true, "lateLegacy")
+    display(false)
+    start(old)
+    display(true)
+    try? await Task.sleep(for: .milliseconds(350))
+    lift(old)
+    check("legacyHold")
+    display(false)
+    start(old)
+    drag(old)
+    display(true)
+    check("legacyDropNow", ["down", "move", "up"])
+    display(false)
+    lift(old)
+    start(fresh)
+    lift(fresh)
+    check("legacyTap", ["down", "up"])
+
+    // A keyboard layout and the trackpad can both hold the same button.
+    // A display switch retires only the current finger's contribution.
+    display(true)
+    start(old)
+    try? await Task.sleep(for: .milliseconds(600))
+    check("trackpadDown", ["down"])
+    DeckPointerWindows.button(2, layout: true)
+    display(false)
+    lift(old)
+    check("layoutStillHeld")
+    DeckPointerWindows.button(4, layout: true)
+    check("layoutLift", ["up"])
+    start(old)
+    drag(old)
+    check("legacyDown", ["down", "move"])
+    DeckPointerWindows.button(2, layout: true)
+    display(true)
+    lift(old)
+    check("legacyStillHeld")
+    DeckPointerWindows.button(4, layout: true)
+    check("legacyLift", ["up"])
+
+    // A second finger may scroll or right-click before a trackpad drag
+    // starts. After the hold resolves, the first finger owns the drop.
+    let pair = FingerEvent()
+    pair.active = [old, fresh]
+    start(old)
+    view.touchesBegan([fresh], with: pair)
+    view.touchesEnded([old, fresh], with: nil)
+    check("twoTap", ["rightDown", "rightUp"])
+    start(old)
+    try? await Task.sleep(for: .milliseconds(600))
+    view.touchesBegan([fresh], with: pair)
+    lift(old)
+    check("dragOwner", ["down", "up"])
+    lift(fresh)
+    check("extraLift")
+    display(false)
+    Trace.hit("outputDone")
+}
+
 @MainActor private func checkLifetime() {
+    // An offset custom zone replaces the old stick footprint, including in
+    // the lower controls region on a foldable screen.
+    let window = TouchControlsModel()
+    let screen = CGRect(x: 0, y: 0, width: 800, height: 800)
+    let lower = CGRect(x: 0, y: 400, width: 800, height: 400)
+    var item = TouchControl()
+    item.action = .pad("RS")
+    item.nx = 0.65
+    item.ny = 0.5
+    window.controls = [item]
+    func hit(_ x: CGFloat, _ y: CGFloat) -> Bool {
+        window.hitsInteractive(CGPoint(x: x, y: y), in: screen, topBar: false, controlsArea: lower)
+    }
+    guard hit(520, 600), !hit(280, 600), !hit(520, 200) else { return }
+    item.zone = .init(w: 0.16, h: 0.24, ox: -0.30)
+    window.controls = [item]
+    guard !hit(520, 600), hit(280, 600), !hit(280, 200) else { return }
+    item.action = .pad("RT")
+    item.zone = nil
+    window.controls = [item]
+    guard hit(565, 600), !hit(280, 600) else { return }
+    window.sizeScale = 0.5
+    guard !hit(565, 600), hit(520, 600) else { return }
+    Trace.hit("geometry")
+
     let sink = ProbeSink()
     let stick = DeckPadView(frame: CGRect(x: 0, y: 0, width: 96, height: 96))
     let trigger = DeckPadView(frame: stick.frame)

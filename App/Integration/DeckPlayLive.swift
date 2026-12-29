@@ -11,6 +11,7 @@ struct DeckPlayLive: View {
     let report: (CGRect) -> Void
     let menu: () -> Void
     @ObservedObject private var model = TouchControlsModel.shared
+    @ObservedObject private var pointer = DeckPointerPreferences.shared
     @ObservedObject private var fold = FoldTabletop.shared
 
     var body: some View {
@@ -18,6 +19,8 @@ struct DeckPlayLive: View {
         let area = fold.bottom ?? CGRect(origin: .zero, size: viewport)
         DeckPlayBar(viewport: viewport, insets: insets, visible: model.visible,
                     showsLayouts: TouchControlsOverlay.showsLayoutMenu(model),
+                    quickSwitch: (pointer.profile.style != .standard || pointer.profile.keepPad) && model.deckHasPad &&
+                        (TouchMouseGate.override ?? TouchMouseGate.mode) != .off,
                     obstacles: model.visible ? DeckPlayLayout.controls(live.items, scale: model.sizeScale, area: area) : [],
                     report: report, keyboard: {
             if LibraryModel.shared.current == nil { MetalBackedView.toggleKeyboard() }

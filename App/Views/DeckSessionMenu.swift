@@ -19,6 +19,7 @@ struct BCDInGameMenu: View {
     @State private var pages: [String]
     @State private var anchors: [String] = []
     @State private var returnAnchor: String?
+    @State private var touchProfileExpanded = false
     @State private var asking: BCDMenuRow?
     @State private var share: Export?
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -110,6 +111,7 @@ struct BCDInGameMenu: View {
         .onChange(of: focus.focused) { _, key in
             if key != focus.deckAdjusting { focus.deckAdjusting = nil }
         }
+        .onPreferenceChange(DeckTouchProfileExpanded.self) { touchProfileExpanded = $0 }
         .onReceive(model.commands, perform: command)
         .onDisappear {
             focus.steer = nil
@@ -545,12 +547,34 @@ private extension BCDInGameMenu {
         if case .pick = row.kind { back() } else { restore() }
     }
 
+    // When a controller opens the disclosure the ring can stay on the
+    // heading. Back must still close the profile before leaving the menu.
+    private var inTouchProfile: Bool {
+        guard let id = focus.focused else { return false }
+        return id.hasPrefix("menu.touch.pointer.") ||
+            (id == "menu.touch.pointer" && touchProfileExpanded)
+    }
+
     func back() {
         if share != nil { share = nil; return }
         if focus.deckAdjusting != nil { focus.deckAdjusting = nil; return }
         if focus.hasControl("menu.touch.confirm.cancel") {
             focus.activate("menu.touch.confirm.cancel")
             focus.focused = "menu.touch.layout"
+            return
+        }
+        if inTouchProfile {
+            // Back out of an action picker before leaving the profile or menu.
+            for gesture in DeckPointerGesture.allCases {
+                let row = "menu.touch.pointer." + gesture.rawValue
+                if !focus.visibleControls(row + ".").isEmpty {
+                    focus.activate(row)
+                    focus.focused = row
+                    return
+                }
+            }
+            focus.activate("menu.touch.pointer")
+            focus.focused = "menu.touch.pointer"
             return
         }
         if !focus.visibleControls("menu.touch.layout.").isEmpty {
@@ -722,7 +746,8 @@ private extension BCDInGameMenu {
                 }
                 Spacer(minLength: 0)
                 hint("A", deckText("选择", "Select"))
-                hint("B", asking != nil ? deckText("取消", "Cancel") : pages.isEmpty ? deckText("返回游戏", "Resume Game") : deckText("返回", "Back"))
+                let nested = !pages.isEmpty || inTouchProfile
+                hint("B", asking != nil ? deckText("取消", "Cancel") : nested ? deckText("返回", "Back") : deckText("返回游戏", "Resume Game"))
             }
         }
         .font(.system(size: 13, weight: .medium))

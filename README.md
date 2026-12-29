@@ -69,6 +69,8 @@ Download the universal IPA (`*.ipa` for macOS or `*.Windows.zip` for Windows) fr
 
 Personal re-signed packages are for your own device only. Apple login, 2FA, keychain approvals, and pairing files stay strictly on your local machine. After installation, verify both helpers and `memoryLimit=true` in **Settings › Support › About GLaDiOS › Installation Check**.
 
+- **[Set up touch controls](Docs/触控方案.md#touch-profiles).** Drag to select units in an RTS, move the camera in a CRPG or turn pages in a visual novel. Customize shortcuts and switch back to the controller from the floating bar.
+
 ---
 
 ## Multi-Repository Architecture & Optional Dependency Sync

@@ -58,8 +58,10 @@ extension DeckPlayLayout {
         items.map { item in
             let d = BCDTouchGeometry.diameter(scale: item.scale, layoutScale: scale)
             let shape = BCDTouchGeometry.size(item.shape, diameter: d)
-            // Default controls also take touches inside the enclosing button circle.
-            let width = max(shape.width, CGFloat(d)), height = max(shape.height, CGFloat(d))
+            // Pad surfaces follow the outline. A nominal circle would
+            // double the height of View/Menu and unnecessarily move the HUD.
+            let circle: CGFloat = item.action.isPad ? 0 : d
+            let width = max(shape.width, circle), height = max(shape.height, circle)
             return CGRect(x: area.minX + item.x * area.width - width / 2,
                           y: area.minY + item.y * area.height - height / 2,
                           width: width, height: height)
@@ -73,6 +75,7 @@ struct DeckPlayBar: View {
     let visible: Bool
     let showsLayouts: Bool
     var menuSendsEscape = false
+    var quickSwitch = false
     var escape: (() -> Void)?
     var obstacles: [CGRect] = []
     let report: (CGRect) -> Void
@@ -104,8 +107,8 @@ struct DeckPlayBar: View {
                           height: max(0, viewport.height - insets.top - insets.bottom))
         return DeckPlayLayout(viewport: viewport, safe: safe, anchor: anchor,
                               shift: shift, collapsed: folded, layouts: showsLayouts, help: help != nil,
-                              highlightHelp: highlightHelp, escape: escape != nil, noticeOnly: noticeOnly,
-                              avoiding: obstacles)
+                              highlightHelp: highlightHelp, quickSwitch: quickSwitch, escape: escape != nil,
+                              noticeOnly: noticeOnly, avoiding: obstacles)
     }
 
     var body: some View {
@@ -143,7 +146,7 @@ struct DeckPlayBar: View {
         case .fold: folded ? deckText("展开", "More") : deckText("收起", "Fold")
         case .menu: menuSendsEscape ? nil : deckText("菜单", "Menu")
         case .keyboard: deckText("键盘", "Keyboard")
-        case .pad: deckText("手柄", "Pad")
+        case .pad: quickSwitch && visible ? deckText("触控", "Touch") : deckText("手柄", "Pad")
         case .layouts: deckText("布局", "Layout")
         case .edit: deckText("编辑", "Edit")
         case .help: noticeOnly ? nil : deckText("帮助", "Help")
@@ -168,8 +171,13 @@ struct DeckPlayBar: View {
                     folded ? deckText("展开悬浮栏", "Expand Floating Bar") : deckText("收起悬浮栏", "Collapse Floating Bar"), { folded.toggle() })
         case .keyboard: item = ("keyboard", deckText("键盘", "Keyboard"), keyboard)
         case .pad:
-            item = (visible ? "gamecontroller.fill" : "gamecontroller",
-                    visible ? deckText("隐藏虚拟手柄", "Hide Virtual Controller") : deckText("显示虚拟手柄", "Show Virtual Controller"), toggleVisible)
+            if quickSwitch {
+                item = (visible ? "hand.tap" : "gamecontroller",
+                        visible ? deckText("切到触控", "Switch to Touch") : deckText("切回虚拟手柄", "Switch to Controller"), toggleVisible)
+            } else {
+                item = (visible ? "gamecontroller.fill" : "gamecontroller",
+                        visible ? deckText("隐藏虚拟手柄", "Hide Virtual Controller") : deckText("显示虚拟手柄", "Show Virtual Controller"), toggleVisible)
+            }
         case .layouts: item = ("square.grid.2x2", deckText("选择布局", "Choose Layout"), layouts)
         case .edit: item = ("slider.horizontal.3", deckText("编辑虚拟手柄", "Edit Virtual Controller"), edit)
         case .help:

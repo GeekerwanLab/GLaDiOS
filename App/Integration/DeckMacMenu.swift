@@ -141,7 +141,7 @@ import GameController
     }
 
     private func sample(_ pad: GCExtendedGamepad) {
-        guard let layout, focused, !layout.auxiliary, !layout.editing, !layout.tuning else {
+        guard let layout, focused, !layout.auxiliary, !layout.editing, layout.tuning == nil else {
             keys = DeckMacMenuKeys()
             return
         }
@@ -175,7 +175,7 @@ import GameController
     }
 
     func open(controller: Bool = false, tab: BCDSessionTab = .game, page: String? = nil) {
-        guard let layout, focused, layout.menu == nil, !layout.editing, !layout.tuning,
+        guard let layout, focused, layout.menu == nil, !layout.editing, layout.tuning == nil,
               !layout.movingHUD, !layout.auxiliary else { return }
         layout.touch.keyboard?.resignFirstResponder()
         layout.touch.releaseButtons()
@@ -183,6 +183,15 @@ import GameController
         layout.bar = .zero
         let menu = BCDSessionMenuModel(source: self, tab: tab, page: page)
         menu.openedWithPad = controller
+        menu.custom["pointer"] = { [weak layout] in
+            guard let layout else { return AnyView(EmptyView()) }
+            return AnyView(DeckPointerDisclosure(prefix: "menu.touch", controller: layout.touch.hasController,
+                                                 allowed: true, preferences: layout.pointer, windows: false) {
+                guard layout.touch.hasController else { return }
+                layout.setVisible(false)
+                layout.menu?.changed()
+            })
+        }
         layout.menu = menu
         layout.syncInput()
         updateClock()
@@ -195,6 +204,10 @@ import GameController
         layout.syncInput()
         if focused && !layout.touch.mappingPaused { layout.touch.target?.becomeFirstResponder() }
         updateClock()
+    }
+
+    private var pointerRow: BCDMenuRow {
+        .init(id: "pointer", title: deckText("触控方案", "Touch Profiles"), kind: .custom("pointer"))
     }
 
     private var keyboardRow: BCDMenuRow {
@@ -232,6 +245,7 @@ import GameController
                 BCDMenuRow(id: "deckBar", title: deckText("显示游戏悬浮栏", "Show Floating Bar"), detail: DeckPlayVisibility.hint,
                            symbol: "line.3.horizontal", kind: .toggle(layout.showsBar)),
                 BCDMenuRow(id: "pad", title: deckText("显示虚拟手柄", "Show Virtual Controller"), symbol: "gamecontroller", kind: .toggle(layout.visible)),
+                pointerRow,
                 BCDMenuRow(id: "layout", title: deckText("选择布局", "Choose Layout"), symbol: "square.grid.2x2",
                            kind: .page("layout", value: layout.kind.title)),
                 BCDMenuRow(id: "edit", title: deckText("编辑虚拟手柄", "Edit Virtual Controller"), symbol: "slider.horizontal.3", kind: .action())
@@ -273,6 +287,7 @@ import GameController
             var rows = DeckLayoutKind.allCases.map { kind in
                 BCDMenuRow(id: kind.storage, title: kind.title, kind: .pick(selected: layout?.kind == kind))
             }
+            rows.append(pointerRow)
             if layout?.items.contains(where: { $0.action.padName == "RS" }) == true {
                 rows.append(.init(id: "stick", title: deckText("右摇杆设置", "Right Stick Settings"), symbol: "circle.dotted", kind: .action()))
             }
@@ -284,6 +299,15 @@ import GameController
             }
             notes.append(.init(id: "touch", title: deckText("隐藏虚拟手柄即可直接点按游戏。完整手柄的左摇杆发送 WASD，右摇杆移动指针。", "Hide the virtual controller to tap the game directly. In Full Controller, the left stick sends WASD and the right stick moves the pointer."),
                                kind: .note(.normal)))
+            if let profile = layout?.pointer.profile, profile.style != .standard {
+                notes.append(.init(id: "profile", title: profile.style.title, symbol: "hand.tap", kind: .note(.normal)))
+                for (index, binding) in profile.gestureHelp.enumerated() {
+                    notes.append(.init(id: "gesture.\(index)", title: binding, kind: .note(.normal)))
+                }
+            }
+            notes.append(.init(id: "pointer", title: deckText("在「操控」或悬浮栏四格图标下打开「触控方案」，可试用和更改手势。",
+                                 "Open Touch Profiles under Controls or the grid on the floating bar to practice and customize gestures."),
+                               kind: .note(.soft)))
             notes.append(.init(id: "bar", title: DeckPlayVisibility.hint, kind: .note(.soft)))
             notes.append(.init(id: "quit", title: deckText("菜单不会暂停游戏。请先在游戏内保存，再退出。若停止响应，可从应用切换器关闭 GLaDiOS。", "This menu doesn’t pause the game. Save in the game before quitting. If the game stops responding, close GLaDiOS in the app switcher."),
                                kind: .note(.soft)))
@@ -297,7 +321,7 @@ import GameController
         switch row {
         case "resume": close()
         case "edit": layout.edit(); close()
-        case "stick": layout.tuning = true; close()
+        case "stick": layout.tuning = .stick; close()
         case "keyboard": close(); layout.touch.keyboard?.toggle()
         case "escape": close(); layout.touch.tapEscape()
         case "moveHUD": hud.beginMoving(); close()
