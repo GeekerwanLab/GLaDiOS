@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-groups = {"hero-action", "home-return", "detail-check", "rail-edge"}
+groups = {"hero-action", "home-return", "detail-check", "rail-edge", "download-route"}
 if len(sys.argv) < 2 or set(sys.argv[2:]) - groups:
     raise SystemExit(f"Usage: {sys.argv[0]} <restored-source-root> [groups from {sorted(groups)}]")
 

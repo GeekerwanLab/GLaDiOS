@@ -135,11 +135,13 @@ enum DeckTransferFocus {
                 if direction == .down {return bottom()}
             }
         case .downloads:
-            let jobs = store.downloads.map { DeckTransferFocus.row($0.id) }.filter(focus.hasControl)
+            // Progress, filters and row ownership can change between presses.
+            // Generate keys on demand and inspect only the controls along the route.
+            let jobs = store.downloads.lazy.map { DeckTransferFocus.row($0.id) }
             let leading = [DeckTransferFocus.clear, DeckTransferFocus.shortcut].first(where: focus.hasControl)
             if id == leading || id == DeckTransferFocus.filter {
                 if direction == .up { return header() }
-                if direction == .down { return go(jobs.first) || bottom() }
+                if direction == .down { return go(jobs.first(where: focus.hasControl)) || bottom() }
                 if direction == (id == leading ? .right : .left) { return go(DeckTransferFocus.storage) }
                 return true
             }
@@ -149,21 +151,27 @@ enum DeckTransferFocus {
                 if direction == .up {return header("settings")}
                 if direction == .down {
                     if store.downloads.isEmpty { return go(DeckTransferFocus.library) }
-                    return go(jobs.first) || bottom()
+                    return go(jobs.first(where: focus.hasControl)) || bottom()
                 }
             }
             if id == DeckTransferFocus.library {
                 if direction == .up {return go(DeckTransferFocus.storage)}
                 if direction == .down {return bottom()}
             }
-            if let index = jobs.firstIndex(of: DeckTransferFocus.primary(id)) {
+            let current = DeckTransferFocus.primary(id)
+            if focus.hasControl(current), let index = jobs.firstIndex(of: current) {
                 switch direction {
                 case .left:
-                    if id == jobs[index], let leading { return go(leading) }
-                    return go(jobs[index])
-                case .right:return go(jobs[index] + DeckTransferFocus.cancel)
-                case .up:return go(index>0 ? jobs[index-1] : DeckTransferFocus.storage)
-                case .down:return index+1<jobs.count ? go(jobs[index+1]) : bottom()
+                    if id != current { return go(jobs[index]) }
+                    if let leading { return go(leading) }
+                    return true
+                case .right:
+                    if id == current { return go(jobs[index] + DeckTransferFocus.cancel) }
+                    return true
+                case .up:
+                    return go(jobs[..<index].last(where: focus.hasControl) ?? DeckTransferFocus.storage)
+                case .down:
+                    return go(jobs[(index + 1)...].first(where: focus.hasControl)) || bottom()
                 }
             }
         case .library:
