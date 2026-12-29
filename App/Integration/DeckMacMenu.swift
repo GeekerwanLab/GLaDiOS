@@ -39,6 +39,38 @@ import GameController
     }
 }
 
+/// Per window. Freeze the lines the player actually saw, even if more
+/// entries arrived between the last refresh and the button press.
+@MainActor private struct DeckMacLogPage {
+    private var shown = false
+    private var displayed = [BCDLogLine]()
+    private(set) var paused = false
+    var needsRefresh: Bool { shown && !paused }
+
+    mutating func show(_ id: String?) {
+        if id == "log" { shown = true }
+        else { self = Self() }
+    }
+
+    mutating func pause(_ on: Bool) {
+        if shown { paused = on }
+    }
+
+    mutating func lines() -> [BCDLogLine] {
+        // SwiftUI reads the first frame before reporting the page change.
+        if !paused { displayed = Self.current() }
+        return displayed
+    }
+
+    static func current() -> [BCDLogLine] {
+        #if IDECK_PREVIEW
+        [.init(id: 0, text: deckText("Mac 版 · 游戏窗口已显示", "Mac · Game window opened"))]
+        #else
+        BCDLiveSessionLog.lines(120)
+        #endif
+    }
+}
+
 /// Never call LibraryModel.begin, Windows exit handlers or desktop input
 /// routing from a guest window. Reuse the session view and its focus model.
 @MainActor final class DeckMacMenu: BCDSessionMenuSource {
@@ -48,7 +80,7 @@ import GameController
     private var padTimer: Timer?
     private var keys = DeckMacMenuKeys()
     private var clock: Timer?
-    private var readingLog = false
+    private var logPage = DeckMacLogPage()
     private var lastSubtitle = ""
     private var lastQuit = false
     private var active = false
@@ -156,6 +188,7 @@ import GameController
     }
 
     func close() {
+        pageShown(nil)
         guard let layout else { return }
         layout.menu = nil
         layout.syncInput()
@@ -223,7 +256,13 @@ import GameController
 
     func page(_ id: String) -> BCDMenuPage? {
         switch id {
-        case "log": return .init(id: id, title: deckText("实时日志", "Live Log"), kind: .log)
+        case "log":
+            let pause = BCDMenuRow(id: "pauseLog", title: deckText("暂停日志显示", "Pause Log View"),
+                detail: deckText("游戏和日志记录会继续。关闭此开关即可查看最新日志。",
+                                 "The game and logging continue. Turn this off to see the latest entries."),
+                kind: .toggle(logPage.paused))
+            return .init(id: id, title: deckText("实时日志", "Live Log"), kind: .log,
+                         sections: [.init(id: id, rows: [pause])])
         case "layout":
             var rows = DeckLayoutKind.allCases.map { kind in
                 BCDMenuRow(id: kind.storage, title: kind.title, kind: .pick(selected: layout?.kind == kind))
@@ -275,9 +314,10 @@ import GameController
             layout.showsBar = on
             DeckMacPad.setBar(session.bar.override, for: session.id)
         case "pad": layout.setVisible(on)
+        case "pauseLog": logPage.pause(on)
         case "showLog":
             showsLog = on
-            log.lines = on ? Array(logLines().suffix(20)) : []
+            log.lines = on ? Array(DeckMacLogPage.current().suffix(20)) : []
             updateClock()
         default: break
         }
@@ -292,14 +332,8 @@ import GameController
     }
 
     func slide(_ row: String, _ value: Double) {}
-    func logLines() -> [BCDLogLine] {
-        #if IDECK_PREVIEW
-        [.init(id: 0, text: deckText("Mac 版 · 游戏窗口已显示", "Mac · Game window opened"))]
-        #else
-        BCDLiveSessionLog.lines(120)
-        #endif
-    }
-    func pageShown(_ id: String?) { readingLog = id == "log" }
+    func logLines() -> [BCDLogLine] { logPage.lines() }
+    func pageShown(_ id: String?) { logPage.show(id) }
 
     private func updateClock() {
         guard active && (layout?.menu != nil || showsLog) else {
@@ -314,13 +348,13 @@ import GameController
                 if let menu = layout.menu {
                     let subtitle = self.subtitle
                     let quit = self.canQuit
-                    if self.readingLog || self.lastSubtitle != subtitle || self.lastQuit != quit {
+                    if self.logPage.needsRefresh || self.lastSubtitle != subtitle || self.lastQuit != quit {
                         self.lastSubtitle = subtitle
                         self.lastQuit = quit
                         menu.changed()
                     }
                 } else if self.showsLog {
-                    let lines = Array(self.logLines().suffix(20))
+                    let lines = Array(DeckMacLogPage.current().suffix(20))
                     if self.log.lines != lines { self.log.lines = lines }
                 }
             }

@@ -288,6 +288,45 @@ import XCTest
         guest()
     }
 
+    private func checkLogPause(system: String) {
+        let english = system == "en"
+        let off = english ? "Off" : "已关闭"
+        let on = english ? "Enabled" : "已开启"
+        start("play", system: system)
+        guest()
+        tap("session.bar.menu")
+        tap("menu.tab.tools")
+        tap("menu.row.log")
+        let row = button("menu.row.pauseLog", english ? "Pause Log View" : "暂停日志显示")
+        func check(_ value: String) {
+            XCTAssertTrue(row.isHittable)
+            XCTAssertEqual(row.value as? String, value)
+        }
+        check(off)
+        row.tap()
+        check(on)
+        row.tap()
+        check(off)
+        row.tap()
+        check(on)
+        tap("menu.back")
+        tap("menu.row.log")
+        check(off)
+        row.tap()
+        check(on)
+        tap("menu.close")
+        guest()
+        tap("session.bar.menu")
+        tap("menu.tab.tools")
+        tap("menu.row.log")
+        check(off)
+        tap("menu.close")
+        guest()
+    }
+
+    func testLogPauseEnglish() { checkLogPause(system: "en") }
+    func testLogPauseChinese() { checkLogPause(system: "zh-Hans") }
+
     func testConfirmedQuit() {
         start("play")
         guest()
