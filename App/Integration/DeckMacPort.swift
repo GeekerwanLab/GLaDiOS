@@ -104,8 +104,12 @@ extension DeckMacPorts {
                      cpu: offer.cpu ?? (method(game, id: id) != nil ? .appleSilicon : nil))
     }
 
-    @MainActor static func downloadInfo(_ original: SteamOwnedGame, into details: inout BCDGameDetails) -> SteamOwnedGame {
-        guard let offer = original.deckMacOffer, let id = UInt32(exactly: original.id) else { return original }
+    @MainActor static func downloadInfo(_ original: SteamOwnedGame, estimate: DeckSteamInstallEstimate? = nil,
+                                        into details: inout BCDGameDetails) -> SteamOwnedGame {
+        var game = original
+        let branch = SteamOwnedLibrary.shared.branchToDownload(original.id)
+        game.installBytes = estimate?.size(for: original, os: "windows", branch: branch)
+        guard let offer = original.deckMacOffer, let id = UInt32(exactly: original.id) else { return game }
         let choice = selection(original, offer, id)
         let active = locked(original, id: id)?.platform
         let mac = (active ?? choice.platform) == .macos
@@ -132,13 +136,14 @@ extension DeckMacPorts {
                 details.installWarning = DeckLanguage.sentences(selected, explanation, needs)
             }
         }
-        guard mac else { return original }
-        var game = original
-        game.installBytes = offer.install > 0 ? offer.install : nil
+        guard mac else { return game }
+        game.installBytes = estimate?.size(for: original, os: "macos", branch: branch)
         game.downloadBytes = offer.download > 0 ? offer.download : nil
         game.depotLanguages = offer.languages
         if demand {
-            game.installBytes = offer.install > DeckMacPacks.bytes ? offer.install - DeckMacPacks.bytes + DeckMacPacks.estimatedCache : nil
+            game.installBytes = game.installBytes.flatMap {
+                $0 > DeckMacPacks.bytes ? $0 - DeckMacPacks.bytes + DeckMacPacks.estimatedCache : nil
+            }
             game.downloadBytes = nil
         }
         return game

@@ -54,6 +54,45 @@ struct DeckMacOffer: Codable, Hashable, Sendable {
     }
 }
 
+/// Keep only an estimate from the product already read for the open page.
+/// Cached installSize(for:) can silently substitute compressed download bytes.
+struct DeckSteamInstallEstimate: Equatable, Sendable {
+    let appID: UInt32
+    let buildID: UInt32
+    let os: String
+    let language: String
+    let bytes: UInt64
+
+    init?(_ app: SteamAppInfo, os: String) {
+        let product = os == "macos" ? app.deckMacProduct : app
+        let selected = product.depotLanguage
+        guard app.branch == SteamAppInfo.publicBranch, app.buildID > 0,
+              !app.depots.contains(where: {
+                  $0.supports(os: os) && $0.dlcAppID == nil && !$0.lowViolence && !$0.isProvidedRedistributable &&
+                  ($0.language.isEmpty || $0.language.caseInsensitiveCompare(selected) == .orderedSame) &&
+                  $0.fromApp != nil && $0.publicManifestID == nil
+              }) else { return nil }
+        var total: UInt64 = 0
+        for depot in product.installDepots(os: os, language: selected) {
+            let count = depot.publicSizeBytes
+            guard count > 0, count < UInt64(Int64.max) - total else { return nil }
+            total += count
+        }
+        guard total > 0 else { return nil }
+        appID = app.appID
+        buildID = app.buildID
+        self.os = os
+        language = SteamLanguage.download(for: appID)
+        bytes = total
+    }
+
+    func size(for game: SteamOwnedGame, os: String, branch: String) -> UInt64? {
+        guard Int(appID) == game.id, Int(buildID) == game.buildID, self.os == os,
+              language == SteamLanguage.download(for: appID), branch == SteamAppInfo.publicBranch else { return nil }
+        return bytes
+    }
+}
+
 extension SteamAppInfo {
     /// A desktop listing alone also covers Intel games and launchers. A single
     /// ordinary entry can be checked against a freshly authorized depot. Some

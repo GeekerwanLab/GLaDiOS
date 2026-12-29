@@ -78,6 +78,11 @@ struct DeckDetails: View {
                     VStack(alignment:.leading, spacing:0) {
                         top(plan,m).id("game.top")
                         VStack(alignment:.leading,spacing:m.compact ? 13 : 20) {
+                            if let line=plan.installLine {
+                                Text(verbatim:line).font(.callout).foregroundStyle(DeckInk.muted)
+                                    .fixedSize(horizontal:false,vertical:true)
+                                    .accessibilityIdentifier("detail.installSpace")
+                            }
                             if let version=model.details.deckEdition { edition(version,m) }
                             #if !IDECK_PREVIEW
                             if model.details.deckMacCheckAvailable,let id=game.deckSteamID {
@@ -85,7 +90,6 @@ struct DeckDetails: View {
                             }
                             #endif
                             if let progress=plan.progress { transfer(progress) }
-                            if let line=plan.installLine { Text(line).font(.callout).foregroundStyle(DeckInk.muted) }
                             warnings(plan.notes)
                             if m.width - 2*m.margin > 750 && !type.isAccessibilitySize {
                                 HStack(alignment:.top,spacing:20) {
@@ -512,9 +516,15 @@ struct DeckDetails: View {
     private func tools(_ plan:BCDGamePagePlan,_ m:DeckMetrics) -> some View {
         VStack(alignment:.leading,spacing:12) {
             if !plan.others.isEmpty {
-                LazyVGrid(columns:[GridItem(.adaptive(minimum:165),alignment:.leading)],alignment:.leading,spacing:10) {
-                    ForEach(Array(plan.others.enumerated()),id:\.offset) { i,item in
-                        choice(item,id:"game.other.\(i)",small:true)
+                let choices=ForEach(Array(plan.others.enumerated()),id:\.offset) { i,item in
+                    choice(item,id:"game.other.\(i)",small:true)
+                }
+                if type.isAccessibilitySize {
+                    // Register offscreen choices before controller navigation, and leave room for large text.
+                    VStack(alignment:.leading,spacing:10) { choices }
+                } else {
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum:165),alignment:.leading)],alignment:.leading,spacing:10) {
+                        choices
                     }
                 }
             }

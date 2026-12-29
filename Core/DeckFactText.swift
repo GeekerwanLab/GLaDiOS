@@ -3,6 +3,7 @@
 // Only format the value when the corresponding row defines its meaning.
 enum DeckFactText {
     static func title(_ key: String) -> String {
+        if key == "Size on this device" { return deckText("安装后占用", "Install size") }
         guard DeckLanguage.isChinese else { return key }
         return switch key {
         case "Last played": "上次游玩"
@@ -13,7 +14,6 @@ enum DeckFactText {
         case "Program": "程序"
         case "Settings": "配置"
         case "Download", "Download size": "下载大小"
-        case "Size on this device": "安装后占用"
         case "Needs": "所需空间"
         default: key
         }
