@@ -493,6 +493,10 @@ def configure_bg3(source: Path) -> None:
     [[NSApplication sharedApplication] run];
     return 0;""", """    extern int DeckApplicationMain(void);
     return DeckApplicationMain();""")
+    shutil.copy(LAB / "Adapters/DeckICNS.inc", kit)
+    flags = kit / "ldflags"
+    extra = " -lz" + ("" if "-framework ImageIO" in flags.read_text() else " -framework ImageIO")
+    change(flags, "-framework QuartzCore", "-framework QuartzCore" + extra)
     nib = kit / "Nibs.m"
     change(nib, "    BOOL directory=NO;", """    if (![NSFileManager.defaultManager fileExistsAtPath:path]) {
         path = [[path.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Base.lproj"]

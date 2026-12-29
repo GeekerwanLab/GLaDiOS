@@ -40,6 +40,8 @@ static char titlebarTransparent;
 }
 @end
 
+#include "DeckICNS.inc"
+
 @implementation NSImage (DeckImages)
 + (instancetype)imageNamed:(NSString *)name {
     const char *path = AKGuestBundlePath();
@@ -47,6 +49,15 @@ static char titlebarTransparent;
     NSString *directory = [@(path) stringByAppendingPathComponent:@"Contents/Resources"];
     NSString *stem = name.stringByDeletingPathExtension;
     NSString *extension = name.pathExtension.lowercaseString;
+    if ([extension isEqual:@"icns"]) {
+        CGSize points;
+        CGImageRef pixels = DeckCreateIcon(DeckIconData(path, name), &points);
+        if (pixels) {
+            id icon = [[self alloc] initWithCGImage:pixels size:points];
+            CGImageRelease(pixels);
+            return icon;
+        }
+    }
     if (!extension.length) extension = @"png";
     if (![@[@"png", @"jpg", @"jpeg", @"gif"] containsObject:extension]) return nil;
     for (NSString *suffix in @[@"@3x", @"@2x", @""]) {
