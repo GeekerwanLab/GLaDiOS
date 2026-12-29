@@ -60,6 +60,8 @@ static char titlebarTransparent;
 }
 @end
 
+#include "DeckBitmap.inc"
+
 // AppKit coalesces layout requests until the next pass through the run loop.
 static char layoutPending;
 @implementation NSView (DeckLayout)
