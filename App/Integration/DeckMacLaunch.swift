@@ -27,6 +27,31 @@ import UIKit
     private var previousIdle: Bool?
     private var stage: BCDStartStep = .starting
     private var loadingSince: TimeInterval?
+    private weak var quitAlert: UIAlertController?
+    private var quitPending = false
+    private var quitSent = false
+    private var waitingLong: Bool {
+        guard stage == .loading, let loadingSince else { return false }
+        return ProcessInfo.processInfo.systemUptime - loadingSince >= 30
+    }
+
+    private var canRequestQuit: Bool {
+        #if !IDECK_PREVIEW || DECK_MAC_PREVIEW
+        guard waitingLong, !ended, !presented, !canceled, active, !quitPending, !quitSent,
+              warning == nil, cover.isKeyWindow, cover.rootViewController?.presentedViewController == nil,
+              let owner = NSClassFromString("DeckWaitingGame") as? DeckWaitingApplication.Type else { return false }
+        return owner.canAskToQuit()
+        #else
+        return false
+        #endif
+    }
+
+    #if DECK_MAC_PREVIEW
+    func previewLongWait() {
+        loadingSince = ProcessInfo.processInfo.systemUptime - 31
+        refresh()
+    }
+    #endif
     private var detail = ""
     private var failure: String?
     private var cancel: (() -> Void)?
@@ -50,7 +75,9 @@ import UIKit
         info.tip = deckText("轻点悬浮栏的菜单键，或按 Back + Start。隐藏后可在顶部双指按住半秒。",
                             "Tap Menu or press Back + Start. If the bar is hidden, hold two fingers at the top for half a second.")
         feed = BCDStartingFeed(info)
-        let host = UIHostingController(rootView: DeckMacLaunchView(feed: feed) { [weak self] in self?.act($0) })
+        let host = DeckMacLaunchHost(rootView: DeckMacLaunchView(feed: feed, size: scene.coordinateSpace.bounds.size) {
+            [weak self] in self?.act($0)
+        })
         host.view.backgroundColor = UIColor(DeckInk.base)
         cover.rootViewController = host
         // Keep the real presentation owner key while the detail sheet
@@ -128,6 +155,10 @@ import UIKit
                 dismissFailure()
                 return
             }
+            if canRequestQuit {
+                confirmWaitingQuit()
+                return
+            }
             guard let cancel else { return }
             self.cancel = nil
             canceled = true
@@ -137,13 +168,61 @@ import UIKit
         }
     }
 
+    private func confirmWaitingQuit() {
+        guard canRequestQuit, let host = cover.rootViewController, quitAlert == nil else { return }
+        let alert = UIAlertController(
+            title: deckText("请求退出这款游戏？", "Ask this game to quit?"),
+            message: deckText("游戏尚未显示窗口。它可以拒绝退出。退出后可能需要重新打开 GLaDiOS。",
+                              "The game hasn’t opened a window yet. It can decline the request. You may need to reopen GLaDiOS."),
+            preferredStyle: .alert)
+        quitAlert = alert
+        alert.addAction(UIAlertAction(title: deckText("继续等待", "Keep Waiting"), style: .cancel) { [weak self] _ in
+            self?.quitAlert = nil
+        })
+        alert.addAction(UIAlertAction(title: deckText("请求退出", "Request Quit"), style: .destructive) { [weak self] _ in
+            self?.submitWaitingQuit()
+        })
+        host.present(alert, animated: true)
+    }
+
+    private func submitWaitingQuit() {
+        guard !quitPending, let alert = quitAlert else { return }
+        quitPending = true
+        // Leave the button callback first. The guest may open its own
+        // window or finish launching while the confirmation is closing.
+        Task { @MainActor [weak self, weak alert] in
+            for _ in 0..<30 {
+                guard alert?.presentingViewController != nil else { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let self else { return }
+            self.quitPending = false
+            self.quitAlert = nil
+            guard self.canRequestQuit else { return }
+            #if !IDECK_PREVIEW || DECK_MAC_PREVIEW
+            guard let owner = NSClassFromString("DeckWaitingGame") as? DeckWaitingApplication.Type else { return }
+            // The delegate can defer termination or re-enter the run loop.
+            // Only send one request for this launch, even if it stays active.
+            self.quitSent = true
+            owner.askToQuit()
+            #endif
+            self.refresh()
+        }
+    }
+
+    private func dismissQuitAlert() {
+        quitAlert?.dismiss(animated: false)
+        quitAlert = nil
+    }
+
     private func refresh(progress: Double? = nil) {
         guard !ended, !presented, warning == nil else { return }
         var info = feed.info
         info.seconds = Int(max(0, ProcessInfo.processInfo.systemUptime - started))
         info.preparationButton = dismissFailure != nil
             ? deckText("返回游戏库", "Back to Library")
-            : (cancel != nil ? deckText("取消启动", "Cancel Launch") : nil)
+            : (cancel != nil ? deckText("取消启动", "Cancel Launch") :
+                (canRequestQuit ? deckText("请求退出游戏", "Request Quit") : nil))
         info.stepProgress = progress ?? (info.step == stage ? info.stepProgress : nil)
         info.step = stage
         var note = detail
@@ -171,7 +250,7 @@ import UIKit
         }
         info.notes = note.isEmpty ? [] : [.init(id: "mac", text: note)]
         if stage == .stopped { info.failure = failure }
-        if stage == .loading, let loadingSince, ProcessInfo.processInfo.systemUptime - loadingSince >= 30 {
+        if waitingLong {
             info.notes = [.init(id: "mac", text: deckText("仍在等待游戏窗口。首次启动可能较慢，可查看实时日志。",
                 "Still waiting for the game window. The first launch can take longer. Check the live log for details."))]
         }
@@ -190,6 +269,7 @@ import UIKit
     /// Called only after preflight or the native entry has returned. A
     /// live guest blocked in initialization still owns its stack.
     func showFailure(_ text: String, dismiss: @escaping () -> Void) -> Bool {
+        dismissQuitAlert()
         guard active, !presented, cover.isKeyWindow, cover.rootViewController?.presentedViewController == nil else {
             return false
         }
@@ -226,6 +306,7 @@ import UIKit
     func windowPresented() {
         guard !ended, !presented else { return }
         presented = true
+        dismissQuitAlert()
         timer?.invalidate()
         timer = nil
         // Drop the artwork, live log and SwiftUI work behind a memory-hungry
@@ -241,6 +322,7 @@ import UIKit
     // Paint the failure immediately without waiting for another SwiftUI pass.
     func stopped(_ message: String) {
         guard !presented, !ended, let host = cover.rootViewController else { return }
+        dismissQuitAlert()
         timer?.invalidate()
         let label = warning ?? UILabel()
         if label.superview == nil {
@@ -273,6 +355,7 @@ import UIKit
     func finish() {
         guard !ended else { return }
         ended = true
+        dismissQuitAlert()
         timer?.invalidate()
         timer = nil
         cancel = nil
@@ -286,8 +369,21 @@ import UIKit
     }
 }
 
+// The secondary window can rotate while SwiftUI keeps the original
+// portrait proposal. Invalidate that layout when UIKit resizes the host.
+// Keep the same controller, shared progress feed and any quit alert.
+private final class DeckMacLaunchHost: UIHostingController<DeckMacLaunchView> {
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let size = view.bounds.size
+        guard size.width > 0, size.height > 0, size != rootView.size else { return }
+        rootView.size = size
+    }
+}
+
 private struct DeckMacLaunchView: View {
     let feed: BCDStartingFeed
+    var size: CGSize
     let act: (BCDStartingAction) -> Void
 
     var body: some View {
@@ -298,6 +394,8 @@ private struct DeckMacLaunchView: View {
                 .transaction { $0.disablesAnimations = true }
                 .accessibilityIdentifier("mac.launch")
         }
+        .id(size)
+        .frame(width: size.width, height: size.height)
         .ignoresSafeArea()
         .environment(\.locale, DeckLanguage.current.locale)
         .deckDarkPresentation()

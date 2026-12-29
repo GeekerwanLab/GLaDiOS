@@ -183,6 +183,67 @@ import XCTest
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 2))
     }
 
+    func testWaitingForFirstWindow() {
+        start("delayed")
+        button("start.cancel", "请求退出游戏").tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 4))
+        app.alerts.buttons["继续等待"].tap()
+        button("start.log", "实时日志").tap()
+        button("start.log", "隐藏日志").tap()
+        button("start.cancel", "请求退出游戏").tap()
+        XCTAssertTrue(app.alerts.buttons["请求退出"].waitForExistence(timeout: 4))
+        app.alerts.buttons["请求退出"].tap()
+        button("start.library", "返回游戏库").tap()
+        returned()
+    }
+
+    func testWaitingAfterLandscapeLock() {
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        defer { app.terminate(); device.orientation = .portrait }
+        start("turnWaiting", portrait: true)
+        let quit = button("start.cancel", "请求退出游戏")
+        func checkControls() {
+            XCTAssertGreaterThan(app.frame.width, app.frame.height)
+            let log = button("start.log", "实时日志")
+            XCTAssertTrue(app.frame.contains(log.frame) && app.frame.contains(quit.frame))
+            XCTAssertTrue(log.isHittable && quit.isHittable)
+            XCTAssertFalse(log.frame.intersects(quit.frame))
+            log.tap()
+            XCTAssertTrue(app.staticTexts["暂无日志"].waitForExistence(timeout: 3))
+            button("start.log", "隐藏日志").tap()
+        }
+        let landscape = app.windows.matching(NSPredicate(format: "identifier IN %@", ["mac.wait.right", "mac.wait.left"])).firstMatch
+        XCTAssertTrue(landscape.waitForExistence(timeout: 5))
+        checkControls()
+        snapshot("autoLandscape")
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(app.windows["mac.wait.right"].waitForExistence(timeout: 5))
+        checkControls()
+        device.orientation = .landscapeRight
+        XCTAssertTrue(app.windows["mac.wait.left"].waitForExistence(timeout: 5))
+        checkControls()
+        snapshot("otherLandscape")
+        quit.tap()
+        XCTAssertTrue(app.alerts.buttons["继续等待"].waitForExistence(timeout: 3))
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(app.windows["mac.wait.right"].waitForExistence(timeout: 5))
+        app.alerts.buttons["继续等待"].tap()
+        button("start.cancel", "请求退出游戏").tap()
+        app.alerts.buttons["请求退出"].tap()
+        XCTAssertTrue(app.windows["mac.wait.sent"].waitForExistence(timeout: 5))
+        XCTAssertTrue(quit.waitForNonExistence(timeout: 3))
+        button("start.log", "实时日志").tap()
+        XCTAssertFalse(quit.exists || app.alerts.firstMatch.exists)
+    }
+
+    func testWaitingWithoutQuitDelegate() {
+        start("noDelegate", system: "en")
+        _ = button("start.log", "Live log")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Still waiting")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["start.cancel"].exists)
+    }
+
     func testMenuIsNotEscape() {
         start("flow")
         guest()
