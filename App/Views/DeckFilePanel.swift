@@ -396,7 +396,8 @@ struct DeckFilePanel: View {
             } else if !items.isEmpty && filter.rows.isEmpty {
                 Text(deckText("没有匹配项", "No Matches")).foregroundStyle(DeckInk.muted)
             } else {
-                ForEach(filter.rows) { item in
+                // Keep the full path as identity without joining its components for every row.
+                ForEach(filter.rows, id: \.path) { item in
                     row(item).listRowInsets(rowInsets)
                 }
             }

@@ -174,12 +174,114 @@ import XCTest
         filter.query = ""
         assertSameStorage(filter.rows, items)
         XCTAssertEqual(calls.withLock { $0 }, items.count)
+
+        // The panel may disappear before the task for a cached query starts.
+        filter.query = "件1"
+        let retry = Task { await filter.search() }
+        retry.cancel()
+        await retry.value
+        XCTAssertTrue(filter.rows.isEmpty)
+        XCTAssertNotNil(filter.requestID)
+        await filter.search()
+        assertSameStorage(filter.rows, results)
+        XCTAssertEqual(calls.withLock { $0 }, items.count)
     }
 
     private func assertSameStorage(_ lhs: [DeckFileItem], _ rhs: [DeckFileItem]) {
         lhs.withUnsafeBufferPointer { a in
             rhs.withUnsafeBufferPointer { b in XCTAssertEqual(a.baseAddress, b.baseAddress) }
         }
+    }
+
+    func testBackspaceAndReorderReuseMatchesOnlyUntilRefresh() async throws {
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let filter = DeckFileFilter { name, query in
+            calls.withLock { $0 += 1 }
+            return name.localizedCaseInsensitiveContains(query)
+        }
+        var items = try largeDirectory()
+        items[1] = try item("Été1", size: 1, seconds: 4)
+        items[2] = try item("Été2", size: 2, seconds: 4)
+        items[3] = try item("Été3", size: 2, seconds: 5)
+        filter.replace(.init(items))
+        let word = "e\u{301}TÉ"
+        for query in [word, word + "x", word] {
+            filter.query = query
+            XCTAssertTrue(filter.rows.isEmpty)
+            await filter.search()
+        }
+        XCTAssertEqual(filter.rows.map(\.name), ["Été1", "Été2", "Été3"])
+        filter.order = .largest
+        await filter.search()
+        XCTAssertEqual(filter.rows.map(\.name), ["Été2", "Été3", "Été1"])
+        filter.order = .newest
+        await filter.search()
+        XCTAssertEqual(filter.rows.map(\.name), ["Été3", "Été1", "Été2"])
+        XCTAssertEqual(calls.withLock { $0 }, 2 * items.count)
+
+        items[1] = try item("Été1", inode: 42, seconds: 10)
+        filter.replace(.init(items))
+        XCTAssertTrue(filter.rows.isEmpty)
+        await filter.search()
+        XCTAssertEqual(filter.rows.first?.stamp.inode, 42)
+        XCTAssertEqual(calls.withLock { $0 }, 3 * items.count)
+    }
+
+    func testSearchHistoryIsBoundedByWordsBytesAndRows() async throws {
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let filter = DeckFileFilter { name, query in
+            calls.withLock { $0 += 1 }
+            if query.hasPrefix("group") { return name != "Item1024" }
+            return name.contains(query)
+        }
+        let items = try (0..<1_025).map { try item("Item\($0)") }
+        filter.replace(.init(items))
+        func check(_ query: String, rows: Int = 0, cached: Bool = false) async {
+            let before = calls.withLock { $0 }
+            filter.query = query
+            await filter.search()
+            XCTAssertEqual(filter.rows.count, rows)
+            XCTAssertEqual(calls.withLock { $0 } - before, cached ? 0 : items.count)
+        }
+        for i in 0..<8 { await check("absent\(i)") }
+        await check("absent0", cached: true)
+        await check("absent8")
+        await check("absent1")
+        await check("absent0", cached: true)
+        let long = String(repeating: "x", count: 8_192)
+        await check(long)
+        await check(long + "y")
+        await check(long, cached: true)
+        await check(long + "y")
+        await check("group1", rows: 1_024)
+        await check("group2", rows: 1_024)
+        await check("Item", rows: 1_025)
+        await check("group1", rows: 1_024, cached: true)
+        await check("Item", rows: 1_025)
+        await check("group3", rows: 1_024)
+        await check("group2", rows: 1_024)
+    }
+
+    func testLongUnicodeQueryRunsOffMainEvenForOneFile() async throws {
+        let filter = DeckFileFilter { name, query in
+            XCTAssertFalse(Thread.isMainThread)
+            return name.localizedCaseInsensitiveContains(query)
+        }
+        let name = String(repeating: "é", count: 120)
+        filter.replace(.init([try item(name)]))
+        // The decomposed query exceeds the filename byte limit but is a valid match.
+        filter.query = String(repeating: "e\u{301}", count: 120)
+        XCTAssertNotNil(filter.requestID)
+        XCTAssertTrue(filter.rows.isEmpty)
+        await filter.search()
+        XCTAssertEqual(filter.rows.map(\.name), [name])
+        filter.query = String(repeating: "\u{301}", count: 2_048)
+        XCTAssertNotNil(filter.requestID)
+        await filter.search()
+        XCTAssertTrue(filter.rows.isEmpty)
+        filter.query = ""
+        XCTAssertNil(filter.requestID)
+        XCTAssertEqual(filter.rows.map(\.name), [name])
     }
 
     func testLateSearchCannotReplaceNewInput() async throws {
@@ -261,14 +363,17 @@ import XCTest
         var iterator = started.makeAsyncIterator()
         let ready: Void? = await iterator.next()
         XCTAssertNotNil(ready)
+        let beforeResume: Int
         do {
             defer { resume.signal() }
             try await change(filter, old)
+            beforeResume = calls.withLock { $0 }
         }
         let expected = filter.rows
         let request = filter.requestID
         await old.value
-        if old.isCancelled { XCTAssertEqual(calls.withLock { $0 }, 1) }
+        // A superseded worker must stop even before the panel cancels its outer task.
+        XCTAssertEqual(calls.withLock { $0 }, beforeResume)
         XCTAssertEqual(filter.requestID, request)
         assertSameStorage(filter.rows, expected)
         return filter
