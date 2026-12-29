@@ -17,6 +17,7 @@ final class DeckOptionGuide {
     }()
     private var index: [String:Data] = [:]
 
+    private static let manualCombination = "Requires AFP off. With GLADIOS_FEX_SIMD=1, set GLADIOS_FEX_SCALAR=1 to combine them."
     private static let scalarReview = "FEX scalar arithmetic across blocks (experimental)"
     private static func scalarTitle(in language: DeckLanguage) -> String {
         deckText("FEX 标量运算（跨基本块） · 实验", scalarReview, in: language)
@@ -24,6 +25,10 @@ final class DeckOptionGuide {
 
     private func scalarReviewNote(for entry: BCDConfigEntry, in language: DeckLanguage) -> String? {
         guard entry.key == "env.GLADIOS_FEX_SCALAR", entry.title == Self.scalarReview, catalog != nil else { return nil }
+        if entry.note == Self.manualCombination {
+            return deckText("跨基本块检查高位，可能增加首次转译耗时。开启 SIMD 后，须为标量选择「请求开启」才能同时使用。仅在 AFP 关闭时生效。修改后请重启 GLaDiOS。",
+                            "Checks upper bits across blocks. Initial translation may take longer. With SIMD on, enable scalar arithmetic manually to use both. Requires AFP off. Restart GLaDiOS to apply.", in: language)
+        }
         return deckText("研究构建沿用原有标量开关。跨基本块检查高位，可能增加首次转译耗时。仅在 AFP 关闭时使用。重启 GLaDiOS 后生效。",
                         "This build uses the scalar switch to check upper bits across blocks. Initial translation may take longer. Use only with AFP off. Restart GLaDiOS to apply.", in: language)
     }
@@ -35,9 +40,10 @@ final class DeckOptionGuide {
         return DeckFEXOptions.rows.compactMap { row in
             guard row.group == .common || row.group == choice.group else { return nil }
             let title = research && row.key == .scalar ? scalarReview : row.title
+            let manual = row.key == .scalar && defaults.contains(.scalar) && DeckFEXOptions.manualScalarWithSIMD(profile)
             return BCDConfigEntry(key: "env." + row.key.name, title: title, kind: .toggle,
                                   defaultValue: defaults.contains(row.key) ? "1" : choice.fallback,
-                                  category: "x86 emulation (FEX)", note: row.note, choices: [])
+                                  category: "x86 emulation (FEX)", note: manual ? manualCombination : row.note, choices: [])
         }
     }
 

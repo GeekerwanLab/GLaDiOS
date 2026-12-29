@@ -31,7 +31,9 @@ private extension DeckOptionGuide {
         let mask = ["env.GLADIOS_FEX_SCALAR_MASK"]
         let integer = ["NARROW_COMPARE", "MOVZX_SHR", "SHIFT_ALU", "PRODUCT_ALU"].map { "env.GLADIOS_FEX_" + $0 }
         let known = Set([controls, rip, vector, wow, mask, integer].joined())
-        precondition(Set(DeckFEXOptions.automatic.keys) == ["research-scalar", "research-scalar-rip", "research-vector"])
+        let scalarOnly: Set<String> = ["research-scalar", "research-scalar-rip", "research-wow64-absolute",
+                                       "research-scalar-mask", "research-integer"]
+        precondition(Set(DeckFEXOptions.automatic.keys) == scalarOnly.union(["research-vector"]))
         precondition(DeckOptionGuide.translationEntries(profile:nil).isEmpty)
         for profile in ["unsupported", "template", "optimized", "optimized-wow64-lto", "optimized-lto",
                         "block-links-lifetime", "research", "vector",
@@ -49,8 +51,10 @@ private extension DeckOptionGuide {
                                         ("research-scalar-mask", "0", mask), ("research-integer", "0", integer)] {
             let page = DeckOptionGuide()
             let rule = DeckFEXOptions.automatic[profile]
-            let enabled = ["research-scalar": [controls[0]], "research-scalar-rip": [controls[0]],
-                           "research-vector": [controls[0]] + vector][profile] ?? []
+            let enabled = profile == "research-vector" ? [controls[0]] + vector : (scalarOnly.contains(profile) ? [controls[0]] : [])
+            for (other, foreign) in DeckFEXOptions.automatic where other != profile {
+                precondition(DeckFEXOptions.defaults(profile: profile, series: foreign.series).isEmpty)
+            }
             precondition(DeckFEXOptions.defaults(profile:profile, series:nil).isEmpty)
             precondition(DeckFEXOptions.defaults(profile:profile, series:"other").isEmpty)
             let rows = DeckOptionGuide.translationEntries(profile:profile, series:rule?.series)
@@ -72,6 +76,9 @@ private extension DeckOptionGuide {
                 let researchScalar = scalar && profile.hasPrefix("research-")
                 let english = page.display(row, technical: false, in: .english)
                 precondition(english.title == row.title && english.key == row.key)
+                let manual = scalar && ["research-wow64-absolute", "research-scalar-mask", "research-integer"].contains(profile)
+                precondition(display.note.contains("开启 SIMD") == manual)
+                precondition(english.note.contains("With SIMD on") == manual)
                 precondition(english.note.contains("across blocks") == researchScalar)
                 precondition(page.matches(row, term: english.note))
                 precondition(page.matches(row, term: "initial translation may take longer") == researchScalar)

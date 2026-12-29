@@ -9,7 +9,8 @@ enum DeckTuneLive {
 
     // Main-thread launch hooks only. The launch entry includes the temporary
     // FX plan, while Library.begin receives the original library entry.
-    private static var pending: (entry: LibraryEntry, plan: DeckTuneStore.Preparation, text: String?)?
+    private static var pending: (entry: LibraryEntry, plan: DeckTuneStore.Preparation, text: String?,
+                                 researchFiles: String?)?
     static var preparationID: UUID? { pending?.plan.run.id }
 
     static func preparedOverlay(_ id: UUID?) -> (entry: LibraryEntry, text: String)? {
@@ -43,8 +44,23 @@ enum DeckTuneLive {
         }
     }
 
-    static func stage(_ plan: DeckTuneStore.Preparation?, for entry: LibraryEntry, text: String? = nil) {
-        pending = plan.map { (entry, $0, $0.run.applied.isEmpty ? nil : text) }
+    // Watch both sides of an asynchronous handoff, including sessions with
+    // no overlay. Keep missing keys distinct from explicit empty values.
+    private static func researchFiles(_ path: String, savedFEX: MadeiraConfig.FEXOverrides? = nil) -> String? {
+        let keys = DeckFEXOptions.configurationKeys
+        guard !keys.isEmpty else { return nil }
+        let global = MadeiraConfig.url.flatMap { try? Data(contentsOf: $0) } ?? Data()
+        let game = savedFEX ?? MadeiraConfig.FEXOverrides(Data(GameProfile(windowsPath: path).text.utf8), keys: keys)
+        return digest([MadeiraConfig.FEXOverrides(global, keys: keys), game].map { source in
+            let values = source.finalValues
+            return digest(values.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] })
+        })
+    }
+
+    static func stage(_ plan: DeckTuneStore.Preparation?, for entry: LibraryEntry, text: String? = nil,
+                      savedFEX: MadeiraConfig.FEXOverrides? = nil) {
+        pending = plan.map { (entry, $0, $0.run.applied.isEmpty ? nil : text,
+                              researchFiles(entry.windowsPath, savedFEX: savedFEX)) }
     }
 
     static func cancelPreparation(path: String, id: UUID?) {
@@ -61,6 +77,9 @@ enum DeckTuneLive {
         // A config edit while waiting for the asynchronous Dock handoff
         // need not change the performance sidecar or the temporary file.
         func stillCurrent() -> Bool {
+            // Even an ordinary performance overlay can inherit research
+            // settings. Do not score it against a changed saved profile.
+            if let expected = launch.researchFiles, researchFiles(entry.windowsPath) != expected { return false }
             guard let request = launch.plan.run.fex else { return true }
             // A fresh library entry can have changed during Dock handoff.
             // Preserve transient FX choices unless an FEX assignment changed.
@@ -76,7 +95,11 @@ enum DeckTuneLive {
             return checked.run.profile == launch.plan.run.profile
         }
         if allow, matches, !overlay || stillExported(launch.text), stillCurrent() {
-            do { return try launch.plan.begin() }
+            do {
+                var run = try launch.plan.begin()
+                run.researchFiles = launch.researchFiles
+                return run
+            }
             catch { LogStore.shared.log("[autotune] performance record changed or could not be saved", level: .error) }
         }
         // A changed revision or failed save must also withdraw the actual
@@ -93,7 +116,7 @@ enum DeckTuneLive {
 
     /// Use applyGame's writer, including the separator and both filenames.
     static func launchConfig(_ profile: String, at url: URL, launch: String?) -> String {
-        guard let launch = MadeiraConfig.launchText(launch, fexKeys: DeckFEXOptions.defaultKeys),
+        guard let launch = MadeiraConfig.launchText(launch, fexKeys: DeckFEXOptions.configurationKeys),
               !MadeiraConfig.parse(launch).isEmpty else { return profile }
         return MadeiraConfig.mergedGame(launch, profile: profile, url: url)
     }
@@ -244,7 +267,7 @@ enum DeckTuneLive {
         let path = entry.windowsPath
         guard eligible(entry), let file = store(path), !AutoTune.analysisPending(path) else { return nil }
         let process = ProcessInfo.processInfo
-        let global = MadeiraConfig.all()
+        let global = MadeiraConfig.all(fexKeys: DeckFEXOptions.configurationKeys)
         let identity = fingerprint(entry, configuration: AutoTune.fingerprint(entry), kept: state.kept, global: global)
         // Include the recommended file even when a compatibility rule may
         // raise a listed value. Performance experiments never do so.
@@ -283,6 +306,13 @@ enum DeckTuneLive {
     static func finish(_ ticket: DeckTuneRun?, path: String, sample: DeckTuneSample?,
                        report: AutoTuneReport, compatible: Bool, counts: ArraySlice<Int>) -> DeckTuneEvent? {
         guard var run = ticket, let file = store(path), AutoTune.enabled, AutoTune.isOn(path) else { return nil }
+        // An edit can also arrive between begin and the launch writer.
+        // Ignore a stale measurement but still roll back failures and vetoes.
+        if compatible, report.played, run.rejectedByPlayer != true,
+           let expected = run.researchFiles, researchFiles(path) != expected {
+            cancel(run, path: path)
+            return nil
+        }
         let verified = run.check(counts)
         do {
             let event = try file.finish(run, sample: sample, played: report.played, compatible: compatible,

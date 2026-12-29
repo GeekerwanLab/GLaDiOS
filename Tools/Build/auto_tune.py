@@ -73,9 +73,11 @@ def integrate(replace, section, read):
     }
 
 ''' + anchor)
+    # A last-minute profile repair with no entry must not insert a header
+    # in front of an overlay that already fits the native reader's limit.
     section("MadeiraConfig", '                let merged = (text.hasSuffix(',
             '                try FileManager.default.createDirectory',
-            '                let merged = mergedGame(text, profile: profileText, url: profileURL)\n')
+            '                let merged = pairs.isEmpty ? profileText : mergedGame(text, profile: profileText, url: profileURL)\n')
     replace("MadeiraConfig", r'try (merged.hasSuffix("\n") ? merged : merged + "\n").write(to: u,',
             'try merged.write(to: u,')
 
@@ -119,7 +121,9 @@ def integrate(replace, section, read):
         var performance = measure ? DeckTuneLive.prepare(entry, state: s, blockedKeys: blocked) : nil
         var lines = compatibility + (performance?.run.lines ?? [])
         if lines.isEmpty { DeckTuneLive.stage(performance, for: entry) }""")
-    patch("        var own = profile.text", "        var own = MadeiraConfig.profileBody(profile.text)")
+    patch("        var own = profile.text", """        var own = MadeiraConfig.profileBody(profile.text)
+        let keys = DeckFEXOptions.configurationKeys
+        let savedFEX = keys.isEmpty ? nil : MadeiraConfig.FEXOverrides(Data(own.utf8), keys: keys)""")
     patch("        let raised = Set(lines.filter { line in", "        let raised = Set(compatibility.filter { line in")
     # Swift treats CRLF as a single Character. Splitting by LF Character
     # could drop every following setting along with a raised recommendation.
@@ -132,7 +136,8 @@ def integrate(replace, section, read):
             if !own.isEmpty {
                 text += "# the game's own file (\(profile.url?.lastPathComponent ?? "")), after the lines above so it wins\n" + own
             }
-            return text.hasSuffix("\n") ? text : text + "\n"
+            let result = text.hasSuffix("\n") ? text : text + "\n"
+            return savedFEX?.repairing(result) ?? result
         }
         var text = render(lines)
         if performance?.run.applied.isEmpty == false,
@@ -146,7 +151,7 @@ def integrate(replace, section, read):
         do {
             try text.write(to: launch, atomically: true, encoding: .utf8)
             guard setenv("MADEIRA_CFG_GAME", launch.path, 1) == 0 else { return [:] }
-            DeckTuneLive.stage(performance, for: entry, text: text)
+            DeckTuneLive.stage(performance, for: entry, text: text, savedFEX: savedFEX)
 ''')
     patch("        guard enabled, eligible(entry), !dockWithoutEntry, isOn(entry.windowsPath), let url = markerURL else { return }",
           """        let url = enabled && eligible(entry) && !dockWithoutEntry && isOn(entry.windowsPath) ? markerURL : nil

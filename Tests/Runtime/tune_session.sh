@@ -48,6 +48,23 @@ profiles="$home/Library/Application Support/GameConfigs"
 mkdir -p "$profiles"
 HOME="$home" CFFIXED_USER_HOME="$home" MADEIRA_DOCS_DIR="$profiles" "$temp/trial" "$profiles" inherited
 
+# Repeat the limit and handoff cases with the actual research profile.
+home="$temp/research"
+profiles="$home/Library/Application Support/GameConfigs"
+contents="$temp/Probe.app/Contents"
+mkdir -p "$profiles" "$contents/MacOS"
+cp "$temp/trial" "$contents/MacOS/trial"
+python3 -B - "$contents/Info.plist" <<'PY'
+import plistlib, sys
+from pathlib import Path
+sys.path.insert(0, str(Path('Tools/Build').resolve()))
+from translator import RESEARCH_SHA256
+Path(sys.argv[1]).write_bytes(plistlib.dumps(dict(CFBundleExecutable="trial",
+    CFBundleIdentifier="org.gladios.tests.profile", GLaDiOSFEXProfile="research-integer",
+    GLaDiOSFEXSeries=RESEARCH_SHA256["integer"])))
+PY
+HOME="$home" CFFIXED_USER_HOME="$home" MADEIRA_DOCS_DIR="$profiles" "$contents/MacOS/trial" "$profiles" research
+
 # The same native ring as the HUD, two independent readers. Only the test
 # clock, the menu and system services are substitutes.
 for unit in BCDFrameRing BCDPauseGate; do

@@ -68,7 +68,10 @@ enum DeckFEXOptions {
     static let automatic: [String: (series: String, controls: Set<Control>)] = [
         "research-scalar": ("4bc5ac134dadffa367aea6ee4e9a2a49658d60d45f779041a1d7ef79c4a766a4", [.scalar]),
         "research-scalar-rip": ("1abb4540946f7cd0e2cb1d23e164bce6bab6e29e7c837f2b515ed512c9c87e42", [.scalar]),
-        "research-vector": ("5a9cf216fc90035a5a1cbe631eaf31dd8a8fb1469d98632aac01930439c9c263", [.scalar, .movmskps, .blendMask])
+        "research-vector": ("5a9cf216fc90035a5a1cbe631eaf31dd8a8fb1469d98632aac01930439c9c263", [.scalar, .movmskps, .blendMask]),
+        "research-wow64-absolute": ("fc387b79a4415d5020b205266e367ab2a0d25dc303230b83db009657f09f32d0", [.scalar]),
+        "research-scalar-mask": ("6fb84013fa63c60fb30b9da69584d2eb0d4b68ec81199b997ef82ee49139fcad", [.scalar]),
+        "research-integer": ("22a136495f9f0237310d967f1ea758ba3c72312dd8747847f77e7156e738bf8f", [.scalar])
     ]
 
     static func defaults(profile: String?, series: String?) -> Set<Control> {
@@ -76,10 +79,29 @@ enum DeckFEXOptions {
         return rule.controls
     }
 
+    // The original three research builds keep their existing combinations.
+    static func manualScalarWithSIMD(_ profile: String?) -> Bool {
+        guard let profile, let group = profiles[profile]?.group else { return false }
+        switch group {
+        case .absolute, .scalarMask, .integer: return true
+        default: return false
+        }
+    }
+
+    private static let bundledProfile = Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String
     static let bundledDefaults = defaults(
-        profile: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String,
+        profile: bundledProfile,
         series: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXSeries") as? String)
     static let defaultKeys = Set(bundledDefaults.map { "env." + $0.name })
+
+    // SIMD can block a scalar default. A scalar default can make an
+    // explicit mask eligible. Preserve both settings without enabling them.
+    static let configurationKeys: Set<String> = {
+        guard bundledDefaults.contains(.scalar), manualScalarWithSIMD(bundledProfile) else { return defaultKeys }
+        var keys = defaultKeys.union(["env." + Control.simd.name])
+        if bundledProfile == "research-scalar-mask" { keys.insert("env." + Control.scalarMask.name) }
+        return keys
+    }()
 
     // Wine has already exported global and game settings, including empty
     // values and late repairs. Never turn an explicit value into a default.
@@ -105,7 +127,12 @@ enum DeckFEXOptions {
             $0.trimmingCharacters(in: .whitespaces).uppercased()
         }
         let occupied = Set(env.keys.map { $0.uppercased() }).union(locked)
+        // Older SIMD configurations can lose drawing performance with both
+        // folds enabled. Keep manual combinations and failed-launch zeros.
+        let keepSIMD = value == "1" && manualScalarWithSIMD(bundledProfile)
+            && env.contains { $0.key.uppercased() == Control.simd.name && $0.value == "1" }
         for control in bundledDefaults where !occupied.contains(control.name) {
+            if control == .scalar && keepSIMD { continue }
             _ = setenv(control.name, value, 0)
         }
     }

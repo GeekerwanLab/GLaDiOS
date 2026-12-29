@@ -84,7 +84,7 @@ struct LogStore {
     static func session(_ fps: Int, expects: [DeckTuneOption], crash: Bool = false, gpuError: Bool = false, rejected: Bool = false,
                         receipts: Bool = true, record: LibraryEntry = entry, loseLog: Bool = false,
                         profile: String = own, fex: DeckTuneFEX.Request? = nil,
-                        module: String = "") throws -> DeckTuneSearch {
+                        module: String = "", afterBegin: (() throws -> Void)? = nil) throws -> DeckTuneSearch {
         unsetenv("MADEIRA_CFG_GAME")
         let layer = AutoTune.exportLayer(for: record)
         if fexBuild?.hasPrefix("research-") == true || fexBuild == "standard-apple-m1" {
@@ -110,6 +110,7 @@ struct LogStore {
         }
         let original = try Data(contentsOf: GameProfile(windowsPath: path).url!)
         precondition(original == Data(profile.utf8))
+        try afterBegin?()
         AutoTune.deckSample(DeckTuneSample(source: .session, seconds: 60, frames: UInt64(fps * 60),
                                            p99: 1200 / Double(fps), worst: 120, stalls: 0, stallSeconds: 0,
                                            generated: 0, cap: 60, thermal: 0, lowPower: false), rejected: rejected)
@@ -251,6 +252,11 @@ struct LogStore {
         try launchLimits()
         try Data(own.utf8).write(to: GameProfile(windowsPath: path).url!)
         try preflight()
+        if CommandLine.arguments.last == "research" {
+            precondition(DeckFEXOptions.configurationKeys.contains("env.GLADIOS_FEX_SIMD"))
+            try changedResearchInputs()
+            return
+        }
         try lostLogs()
         try fexExperiments()
         var state = try session(40, expects: [])

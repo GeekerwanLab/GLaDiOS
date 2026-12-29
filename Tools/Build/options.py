@@ -76,19 +76,24 @@ def integrate(read,files,replace,section,pairs):
     # Keep the standalone reader buildable without any Deck types.
     files['MadeiraConfig'] = read('MadeiraConfig') + '\n' + (ROOT / 'Runtime/Launch/DeckFEXOverrides.swift').read_text()
     replace('MadeiraConfig', 'static func applyGame(_ text: String?) throws',
-            'static func applyGame(_ text: String?, profileTail: String? = nil, onFailure: () -> Void = {}) throws')
+            'static func applyGame(_ text: String?, savedFEX: FEXOverrides? = nil, onFailure: () -> Void = {}) throws')
     replace('MadeiraConfig', '        let profileURL = bcdProfileURL()', '''        let profileURL = bcdProfileURL()
         if profileURL == nil, let path = getenv("MADEIRA_CFG_GAME"), path.pointee != 0 { onFailure() }''')
     replace('MadeiraConfig', 'guard let u = gameURL else { return [:] }',
             'guard let u = gameURL else { onFailure(); return [:] }')
     replace('MadeiraConfig', '            let profileText = (try? String(contentsOf: profileURL, encoding: .utf8)) ?? ""',
             r'''            let profileText: String
+            var repaired = false
             do {
                 let raw = try String(contentsOf: profileURL, encoding: .utf8)
-                profileText = raw + (profileTail.map { "\n" + $0 + "\n" } ?? "")
+                let updated = savedFEX?.repairing(raw)
+                repaired = updated != nil
+                profileText = updated ?? raw
             } catch { onFailure(); profileText = "" }''')
     replace('MadeiraConfig', 'if pairs.isEmpty || text == nil {',
-            'if (pairs.isEmpty || text == nil) && profileTail == nil {')
+            'if (pairs.isEmpty || text == nil) && !repaired {')
+    replace('MadeiraConfig', 'if !profilePairs.isEmpty { setenv("MADEIRA_CFG_GAME",',
+            'if !profilePairs.isEmpty || (savedFEX != nil && !profileText.isEmpty) { setenv("MADEIRA_CFG_GAME",')
     # Dock drops two layout settings during one-time installs. Preserve a
     # game override after a non-LF separator on the same physical line.
     replace('DockInstallers', r'''        var kept = text.components(separatedBy: "\n").filter { line in
@@ -98,7 +103,7 @@ def integrate(read,files,replace,section,pairs):
         }''', r'''        var kept = text.components(separatedBy: "\n").compactMap { line -> String? in
             guard layout, installSessionDroppedKeys.contains(key(line)) else { return line }
             dropped.append(key(line))
-            return MadeiraConfig.FEXOverrides(Data(line.utf8), keys: DeckFEXOptions.defaultKeys).launch
+            return MadeiraConfig.FEXOverrides(Data(line.utf8), keys: DeckFEXOptions.configurationKeys).launch
         }''')
     replace('MadeiraConfig', 'static func all() -> [String: String] {',
             'static func all(fexKeys: Set<String> = []) -> [String: String] {')
@@ -380,9 +385,9 @@ def integrate(read,files,replace,section,pairs):
     replace(live, '''        guard stored != values[key] else { return }
         MadeiraConfig.set(key, stored)
         values = MadeiraConfig.all()''', '''        guard stored != values[key] else { return }
-        guard MadeiraConfig.set(key, stored, fexKeys: DeckFEXOptions.defaultKeys) else { return }
-        values = MadeiraConfig.all(fexKeys: DeckFEXOptions.defaultKeys)''')
+        guard MadeiraConfig.set(key, stored, fexKeys: DeckFEXOptions.configurationKeys) else { return }
+        values = MadeiraConfig.all(fexKeys: DeckFEXOptions.configurationKeys)''')
     for prefix in ('@Published private(set) var values = ', 'func refresh() { values = '):
-        replace(live, prefix + 'MadeiraConfig.all()', prefix + 'MadeiraConfig.all(fexKeys: DeckFEXOptions.defaultKeys)')
+        replace(live, prefix + 'MadeiraConfig.all()', prefix + 'MadeiraConfig.all(fexKeys: DeckFEXOptions.configurationKeys)')
     replace(live, 'MadeiraConfig.resetOverrides(keeping: RuntimeMemorySyncSettings.featuredKeys)',
-            'MadeiraConfig.resetOverrides(keeping: RuntimeMemorySyncSettings.featuredKeys, fexKeys: DeckFEXOptions.defaultKeys)')
+            'MadeiraConfig.resetOverrides(keeping: RuntimeMemorySyncSettings.featuredKeys, fexKeys: DeckFEXOptions.configurationKeys)')

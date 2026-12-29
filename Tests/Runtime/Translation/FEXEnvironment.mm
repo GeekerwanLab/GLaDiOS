@@ -133,13 +133,12 @@ int main() {
         assert(ec({.SupportsAFP=true}) == (requests & ~1u));
         assert(wow({.SupportsAFP=true}) == (requests & ~1u));
         endSession();
-        if (requests == (1u | 128u | 256u)) {
-            // Every scalar, MOVMSKPS and BLENDV override can be missing,
-            // explicitly off or explicitly on in either settings file.
+        // For three settings, exercise every missing/off/on state at each layer.
+        auto checkOverrides = [](unsigned second, unsigned third) {
             struct Overrides {
                 unsigned keys{}, enabled{};
-                explicit Overrides(unsigned state) {
-                    for (unsigned bit : {1u, 128u, 256u}) {
+                Overrides(unsigned state, unsigned second, unsigned third) {
+                    for (unsigned bit : {1u, second, third}) {
                         if (state % 3 != 0) keys |= bit;
                         if (state % 3 == 2) enabled |= bit;
                         state /= 3;
@@ -148,23 +147,59 @@ int main() {
                 unsigned apply(unsigned inherited) const { return (inherited & ~keys) | enabled; }
             };
             for (unsigned i = 0; i < 27; ++i) {
-                const Overrides global(i);
+                const Overrides global(i, second, third);
                 writeSettings("bcd.cfg", global.enabled, global.keys);
                 for (unsigned j = 0; j < 27; ++j) {
-                    const Overrides game(j);
+                    const Overrides game(j, second, third);
                     writeSettings("game.cfg", game.enabled, game.keys);
                     setenv("MADEIRA_CFG_GAME", "game.cfg", 1);
                     loadSettings();
-                    const unsigned selected = game.apply(global.apply(requests));
-                    assert(ec() == selected && wow() == selected);
-                    assert(ec({.SupportsAFP=true}) == (selected & ~1u));
-                    assert(wow({.SupportsAFP=true}) == (selected & ~1u));
+                    unsigned selected = game.apply(global.apply(requests));
+                    if (manualWithSIMD && (selected & 4u) && !((global.keys | game.keys) & 1u)) {
+                        selected &= ~1u;
+                        assert(!getenv("GLADIOS_FEX_SCALAR"));
+                    }
+                    // AFP rejects scalar and dependent mask requests. The 32-bit
+                    // address option must remain invisible to the 64-bit module.
+                    assert(ec() == expected(selected, supportedEC));
+                    assert(wow() == expected(selected, supportedWoW));
+                    assert(ec({.SupportsAFP=true}) == expected(selected, supportedEC, true));
+                    assert(wow({.SupportsAFP=true}) == expected(selected, supportedWoW, true));
                     unsetenv("MADEIRA_CFG_GAME");
                     endSession();
                 }
             }
             assert(!remove("game.cfg") && !remove("bcd.cfg"));
+        };
+        if (requests == (1u | 128u | 256u)) {
+            checkOverrides(128u, 256u);
             puts("PASS 729 scalar and vector settings combinations with and without AFP");
+        } else if (requests == 1u) {
+            // The final SIMD value matters. Writing an explicit scalar always wins.
+            for (auto value : {"1", "0", "", "01", "off"}) {
+                setenv("GLADIOS_FEX_SIMD", value, 1);
+                loadSettings();
+                const bool simd = !strcmp(value, "1");
+                const unsigned selected = (simd ? 4u : 0u) | ((simd && manualWithSIMD) ? 0u : 1u);
+                assert(ec() == selected && wow() == selected);
+                assert(!!getenv("GLADIOS_FEX_SCALAR") == !!(selected & 1u));
+                endSession();
+            }
+            unsetenv("GLADIOS_FEX_SIMD");
+            setenv("gladios_fex_simd", "1", 1);
+            loadSettings();
+            assert(!!getenv("GLADIOS_FEX_SCALAR") == !manualWithSIMD);
+            endSession();
+            unsetenv("gladios_fex_simd");
+            loadSettings();
+            assert(ec() == 1u && wow() == 1u);
+            endSession();
+            for (unsigned other : {64u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u}) {
+                if ((supportedEC | supportedWoW) & other) {
+                    checkOverrides(4u, other);
+                    printf("PASS 729 scalar, SIMD and override bit %u combinations with and without AFP\n", other);
+                }
+            }
         }
         assert(!mkdir("bcd.cfg", 0700));
         loadSettings();
