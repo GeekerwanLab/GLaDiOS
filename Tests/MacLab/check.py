@@ -123,12 +123,35 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                   "-Wno-deprecated-declarations", "translation/AppKit/AppKit.m", "translation/AppKit/DeckViews.m"]
         subprocess.run(appkit, cwd=source, check=True)
         prepare.configure_bg3(source)
+        # Use the prepared image and cursor implementations, with no AppKit
+        # dependency and no system pointer or screen access on the host.
+        cursors = source / "cursor-fixture"
+        cursors.mkdir()
+        for name in ("Images.h", "Images.m", "DeckCursors.inc"):
+            (cursors / name).write_bytes((source / "translation/AppKit" / name).read_bytes())
+        for name in ("AKSupport.h", "ImageHints.h"):
+            (cursors / name).touch()
+        link("-fobjc-arc", "-Icursor-fixture", "-framework", "Foundation", "-framework", "CoreGraphics",
+             ROOT / "Tests/MacLab/Cursors.m", "-o", "cursors")
+        execute("cursors")
+
         subprocess.run(appkit, cwd=source, check=True)
         subprocess.run(common + ["-fobjc-arc", "-Itranslation/Metal", "-framework", "Foundation",
                        "-framework", "Metal", "translation/Metal/LibraryContainer.m",
                        str(ROOT / "Tests/MacLab/ShaderFiles.m"), "-Wl,-export_dynamic", "-o", "shaders"],
                        cwd=source, check=True)
         execute("shaders")
+        icon_source = (source / "translation/AppKit/DeckCocoa.m").read_text()
+        # Exercise the resource path only, independent of named system images
+        # and the return type of the enclosing AppKit class method.
+        category = icon_source.index("@implementation NSImage (DeckImages)")
+        selector = icon_source.index(")imageNamed:(NSString *)name {", category, icon_source.index("@end", category))
+        end = icon_source.index("\n}", selector)
+        start = icon_source.index("    const char *path = AKGuestBundlePath();", selector, end)
+        (source / "IconResource.inc").write_text(icon_source[start:end] + "\n")
+        link("-fobjc-arc", "-I.", "-Itranslation/AppKit", "-framework", "AppKit", "-framework", "ImageIO",
+             "-lz", ROOT / "Tests/MacLab/IconFamilies.m", "-o", "icons")
+        execute("icons")
         subprocess.run(common + ["-fobjc-arc", "-framework", "Foundation", "-framework", "Metal",
                        str(ROOT / "Tests/MacLab/SharedBuffers.m"), "-o", "buffers"], cwd=source, check=True)
         execute("buffers")
@@ -150,16 +173,89 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
         execute("pipes")
         views = (source / "translation/AppKit/DeckViews.m").read_text()
         (source / "ViewLogic.inc").write_text(views.removeprefix('#import "DeckViews.h"'))
-        subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "CoreGraphics",
+        story = (source / "translation/AppKit/Storyboards.m").read_text()
+        (source / "TagReader.inc").write_text(story[story.index("@interface AKNibReader"):
+                                                   story.index("// AppKit classes whose iOS namesakes")])
+        start = story.index('    long long flags = [nib number:@"NSvFlags"')
+        (source / "TagRestore.inc").write_text(story[start:story.index("    NSUInteger cell =", start)])
+        image = (source / "translation/AppKit/DeckCocoa.m").read_text()
+        start = image.index("@interface NSImageView :")
+        (source / "ImageControl.inc").write_text(image[start:image.index("@interface NSAnimationContext", start)])
+        subprocess.run(common + ["-fobjc-arc", "-I.", "-Itranslation/AppKit", "-framework", "Foundation",
+                       "-framework", "CoreGraphics", "translation/AppKit/NibArchive.m",
                        str(ROOT / "Tests/MacLab/WindowViews.m"), "-o", "views"], cwd=source, check=True)
         execute("views")
+        # Use the real generated event statements. A worker must observe each
+        # show/hide before any subsequent main-thread query can refresh it.
+        kit = (source / "translation/AppKit/AppKit.m").read_text().splitlines()
+
+        def statement(prefix):
+            line, = [line.strip() for line in kit if line.strip().startswith(prefix)]
+            return line
+
+        retire = kit.index("    NSMutableArray *windows=(NSMutableArray *)NSApp.windows;",
+                           kit.index("+ (void)ak_retireProcess:(size_t)slot {"))
+        hidden = kit.index("        " + statement("window->_uiWindow.hidden=YES;"), retire)
+        (source / "VisibilityWindow.inc").write_text("\n".join((
+            statement("- (NSUInteger)occlusionState {"),
+            "- (void)show { " + statement("[_uiWindow makeKeyAndVisible];") + " }",
+            "- (void)order { " + statement("_uiWindow.hidden=NO;") + " }",
+            "- (void)hide { " + statement("_uiWindow.hidden = YES;") + " }",
+            "+ (void)retire:(size_t)slot {", *kit[retire:hidden + 1], "    }", "}",
+        )))
+        (source / "VisibilityMain.inc").write_text(statement("- (NSWindow *)mainWindow {") + "\n" +
+            "- (instancetype)init { if ((self = [super init])) { _windows = [NSMutableArray new]; " +
+            statement("DeckObserveVisibility(self);") + " } return self; }\n")
+        subprocess.run(common + ["-fobjc-arc", "-I.", "-Itranslation/AppKit", "-framework", "Foundation",
+                       str(ROOT / "Tests/MacLab/WindowVisibility.m"), "-o", "window-visibility"],
+                       cwd=source, check=True)
+        execute("window-visibility")
         subprocess.run(common + ["-fobjc-arc", "-I.", "-Itranslation/AppKit", "-framework", "Foundation",
                        "-framework", "CoreGraphics", str(ROOT / "Tests/MacLab/DesktopImports.m"),
                        "-o", "desktop-imports"], cwd=source, check=True)
         execute("desktop-imports")
+        subprocess.run(common + ["-fobjc-arc", "-Itranslation/AppKit", "-Itranslation/AKSupport",
+                       "-framework", "Foundation", "-framework", "CoreGraphics", "-framework", "ImageIO",
+                       "translation/AppKit/Images.m", str(ROOT / "Tests/MacLab/Bitmap.m"), "-o", "bitmap"],
+                       cwd=source, check=True)
+        execute("bitmap")
         cocoa = (source / "translation/AppKit/DeckCocoa.m").read_text()
+        # Drive the actual Swift submission, Objective-C bridge and pinned
+        # nested run loop. Only the UI, game delegate and process end are fakes.
+        inputs = (prepare.LAB / "DeckInput.h").read_text()
+        protocol = inputs[inputs.index("@protocol DeckWaitingApplication"):].split("@end", 1)[0]
+        (source / "Waiting.h").write_text('#import <Foundation/Foundation.h>\n' + protocol + """@end
+void WaitingBegin(int);
+void WaitingInvalidate(int);
+int WaitingRequests(void);
+int WaitingEnds(void);
+""")
+        application = (source / "translation/AppKit/AppKit.m").read_text()
+        start = application.index("- (void)terminate:(id)sender {")
+        (source / "WaitingTermination.inc").write_text(application[start:application.index("- (void)postEvent:", start)])
+        start = cocoa.index("@interface DeckWaitingGame ")
+        (source / "WaitingBridge.inc").write_text(cocoa[start:cocoa.index("@implementation NSApplication (DeckModalWindows)", start)])
+        launch = (ROOT / "App/Integration/DeckMacLaunch.swift").read_text()
+        start = launch.index("    private var canRequestQuit:")
+        methods = launch[start:launch.index("    #if DECK_MAC_PREVIEW", start)]
+        start = launch.index("    private func submitWaitingQuit()")
+        methods += launch[start:launch.index("    private func dismissQuitAlert", start)]
+        harness = (ROOT / "Tests/MacLab/WaitingQuit.swift").read_text()
+        (source / "Waiting.swift").write_text(harness.replace(
+            "    // Insert the actual launch eligibility and submission methods here.", methods))
+        link("-fobjc-arc", "-I.", "-c", ROOT / "Tests/MacLab/WaitingQuit.m", "-o", "waiting.o")
+        subprocess.run(["xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-swift-version", "6",
+                        "-import-objc-header", "Waiting.h", "Waiting.swift", "waiting.o", "-o", "waiting"],
+                       cwd=source, check=True)
+        for mode in (0, 1, 2, 3, 4, 5):
+            subprocess.run(["./waiting", str(mode)], cwd=source, check=True, timeout=6)
         (source / "PlayerMenu.inc").write_text(cocoa[cocoa.index("static BOOL playerMenu("):
                                                      cocoa.index("int DeckApplicationMain(")])
+        (source / "Workspace.inc").write_text(cocoa[cocoa.index("@interface NSWorkspaceOpenConfiguration "):
+                                                    cocoa.index("@interface NSPasteboard ")])
+        subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation",
+                       str(ROOT / "Tests/MacLab/Workspace.m"), "-o", "workspace"], cwd=source, check=True)
+        execute("workspace")
         entry = (prepare.LAB / "DeckRuntime.m").read_text()
         (source / "LaunchIssue.inc").write_text(entry[entry.index("static char missingImport["):
                                                       entry.index("static BOOL hades;")])
@@ -171,6 +267,18 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                        str(ROOT / "Tests/MacLab/MetalStartup.m"), "-o", "akMetal.dylib"], cwd=source, check=True)
         viewport = (prepare.LAB / "Adapters/DeckViewport.inc").read_text()
         (source / "DirectTouch.inc").write_text(viewport[:viewport.index("- (void)layoutTouchControlsIn:")])
+        # Run the actual application and view paths together, substituting
+        # a counter for the final process exit.
+        kit = (source / "translation/AppKit/AppKit.m").read_text()
+        start = kit.index("- (void)terminate:(id)sender {")
+        (source / "FeedbackTermination.inc").write_text(kit[start:kit.index("- (void)postEvent:", start)])
+        start = kit.index("- (BOOL)deckCanRequestQuit {")
+        (source / "FeedbackView.inc").write_text(kit[start:kit.index("- (void)layoutTouchControlsIn:", start)])
+        start = views.index("BOOL DeckModalTouch(")
+        (source / "FeedbackModal.inc").write_text(views[start:views.index("BOOL DeckHandlePointer(", start)])
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/QuitFeedback.m",
+             "-o", "quit-feedback")
+        execute("quit-feedback")
         for test in ("DirectTouch", "PlayerStartup", "PowerPort", "ManagedEntry", "ManagedNative", "SteamStatus", "MonoImports", "ModLog", "MonoLibraries", "ManagedHost", "MetalStartup", "Readback", "DesktopSession", "DesktopDevices", "CppOperators", "AudioFrames", "ImageList"):
             subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation",
                            str(ROOT / f"Tests/MacLab/{test}.m"), "-o", test], cwd=source, check=True)
@@ -192,6 +300,20 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
         prepare.sources(WORK / "archives", product_src, distribution=True)
         product.configure(product_src)
         native_guest = (product_src / "runtime/NativeGuest.m").read_text()
+
+        # Compile the product's actual retry sites with the pinned resolver.
+        def section(start, stop):
+            pos = native_guest.index(start)
+            return native_guest[pos:native_guest.index(stop, pos)]
+
+        (product_src / "CaseReads.inc").write_text(
+            section("static bool case_variant(const char *path,", "static void case_found(") +
+            section("static int guest_open(const char *path, int flags, ...) {", "static int guest_stat(const char *path,") +
+            section("static int guest_access(const char *path,", "// A guest imports fopen") +
+            section("static FILE *traced_fopen(", "static int fopen_flags("))
+        subprocess.run(common + ["-I.", "runtime/GuestPaths.c", str(ROOT / "Tests/MacLab/CaseReads.c"),
+                       "-o", "case-reads"], cwd=product_src, check=True)
+        subprocess.run(["./case-reads"], cwd=product_src, check=True, timeout=10)
         # Preserve valid in-bundle links and ensure optional absence is
         # handled before either the host path resolver or its symbol hooks.
         opening = native_guest[native_guest.index("static void open_dependencies("):]
@@ -202,6 +324,21 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                 < resolver.index("return weak;") < resolver.index("hook(name)"))
         assert "if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-guest.base), &cleared)) goto done;" in native_guest
         assert "if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-base+library_offset[k][i])," in native_guest
+        # Execute the configured named-library lookup on actual arm64
+        # linker output. Inspect the iOS fixture as data only, never dlopen it.
+        start = resolver.index("    bool named=binder")
+        end = resolver.index("    if (!pointer && !absent) pointer=dlsym(RTLD_DEFAULT,name);", start)
+        (source / "NamedHost.inc").write_text(resolver[start:end])
+        (source / "vtable.c").write_text('extern const char empty[] __asm__("__objc_empty_vtable");\n'
+                                         'const void *fields[] = {(void *)42, empty, (void *)73};\n')
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", "runtime/GuestMemory.c", "runtime/GuestImage.c",
+             "runtime/GuestFixups.c", ROOT / "Tests/MacLab/ObjCVTable.m", "-o", "vtable")
+        for sdk, target, mode in (("macosx", "arm64-apple-macos11.0", "no_fixup_chains"),
+                                  ("macosx", "arm64-apple-macos14.0", "fixup_chains"),
+                                  ("iphoneos", "arm64-apple-ios18.0", "fixup_chains")):
+            subprocess.run(["xcrun", "--sdk", sdk, "clang", "-target", target, "-dynamiclib", "-Wl,-" + mode,
+                            "vtable.c", "-lobjc", "-o", "field.dylib"], cwd=source, check=True)
+            execute("vtable", mode)
         assert "generic && !DeckZeroFill" not in native_guest
         assert "if (generic) DeckMacRuntimeIssue(3" not in native_guest
         subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios18.0",

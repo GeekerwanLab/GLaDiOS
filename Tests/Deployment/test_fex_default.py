@@ -150,20 +150,70 @@ class DefaultBuildTests(unittest.TestCase):
             with patch.object(fex.DefaultBuild, 'series_sha256', digest), self.assertRaisesRegex(ValueError, 'recipes'):
                 fex.DefaultBuild()
 
+    def test_wide_lto_extends_the_verified_arm64ec_recipe_only(self):
+        normal = fex.LTOBuild()
+        wide = fex.WideLTOBuild()
+        self.assertNotIn(wide.profile, fex.options.fex_profiles()[1])
+        self.assertEqual(len({self.plan.series_sha256, normal.series_sha256, wide.series_sha256,
+                              fex.DefaultBuild().series_sha256}), 4)
+        self.assertEqual(wide.targets, normal.targets)
+        self.assertEqual(wide.counts, normal.counts)
+        self.assertEqual(wide.sources, normal.sources)
+        self.assertTrue(wide.script.startswith(normal.script))
+        self.assertEqual(wide.link_targets['wow64'], normal.link_targets['wow64'])
+        self.assertEqual(wide.link_targets['arm64ec']['count'], 53)
+        self.assertNotEqual(wide.link_targets['arm64ec']['module'], normal.link_targets['arm64ec']['module'])
+        self.assertEqual(normal.link_targets['arm64ec']['count'], 2)
+        origin = Path(fex.__file__).with_name('FEX')
+        shutil.copytree(origin, self.root / 'FEX')
+        with patch.object(fex, '__file__', str(self.root / 'translator.py')):
+            for name in ('wide.json', 'wide.cmake'):
+                path = self.root / 'FEX' / name
+                original = path.read_bytes()
+                path.write_bytes(original + b' ')
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'SHA-256'):
+                    fex.WideLTOBuild()
+                self.assertEqual(fex.LTOBuild().script, normal.script)
+                self.assertEqual(fex.DefaultBuild().targets['wow64'], normal.link_targets['wow64'])
+                path.unlink()
+                path.symlink_to(origin / name)
+                with self.assertRaisesRegex(ValueError, 'regular file'):
+                    fex.WideLTOBuild()
+                path.unlink()
+                path.write_bytes(original)
+            path = self.root / 'FEX' / 'wide.json'
+            wrong = json.loads(path.read_bytes())
+            wrong['base'] = self.plan.series_sha256
+            path.write_text(json.dumps(wrong))
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            with patch.object(fex.WideLTOBuild, 'extension_sha256', digest), self.assertRaisesRegex(ValueError, 'configuration'):
+                fex.WideLTOBuild()
+
     def test_default_rejects_a_wrong_wow64_selection_even_with_57_bitcode_objects(self):
+        plan = fex.DefaultBuild()
+        self.check_subset(plan, 'wow64', plan.recipes['wow64'].link_targets['wow64'], [
+            'Interface/Core/DiskCache.cpp', 'Interface/Core/Interpreter/Fallbacks/InterpreterFallbacks.cpp',
+            'Utils/FPState.cpp'])
+
+    def test_wide_lto_rejects_replacing_any_native_arm64ec_unit(self):
+        plan = fex.WideLTOBuild()
+        self.check_subset(plan, 'arm64ec', plan.link_targets['arm64ec'], [
+            'Common/JitSymbols.cpp', 'Interface/Core/DiskCache.cpp', 'Interface/Core/Core.cpp',
+            'Interface/Core/Interpreter/Fallbacks/InterpreterFallbacks.cpp',
+            'Utils/FPState.cpp', 'Utils/LongJump.cpp', 'Utils/Telemetry.cpp'])
+
+    def check_subset(self, plan, kind, target, native):
         build = self.root / 'out'
-        kind = 'wow64'
         rows = self.commands(build, kind)
         root = build.parent / 'FEX/FEXCore/Source'
-        data = b'linked 32-bit module'
-        default = fex.DefaultBuild()
-        target = default.recipes[kind].link_targets[kind]
-        names = sorted(Path(row['file']).relative_to(root).as_posix() for row in rows[:57])
+        data = b'linked test module'
+        count = len(rows) - len(native)
+        self.assertEqual(count, target['count'])
+        names = sorted(Path(row['file']).relative_to(root).as_posix() for row in rows[:count])
         target['sources'] = hashlib.sha256(('\n'.join(names) + '\n').encode()).hexdigest()
         target['module'] = hashlib.sha256(data).hexdigest()
-        rows[57]['file'] = str(root / 'Interface/Core/DiskCache.cpp')
-        rows[58]['file'] = str(root / 'Interface/Core/Interpreter/Fallbacks/InterpreterFallbacks.cpp')
-        rows[59]['file'] = str(root / 'Utils/FPState.cpp')
+        for row, filename in zip(rows[count:], native):
+            row['file'] = str(root / filename)
 
         def stage(indices):
             table = []
@@ -178,14 +228,14 @@ class DefaultBuildTests(unittest.TestCase):
                 table.append(dict(row, command=cmd))
             (build / 'compile_commands.json').write_text(json.dumps(table))
 
-        stage(range(57))
-        default.check(build, kind, data)
+        stage(range(count))
+        plan.check(build, kind, data)
         with self.assertRaisesRegex(ValueError, 'LTO translator'):
-            default.check(build, kind, b'plain module')
-        for other in range(57, 60):
-            stage([*range(56), other])
+            plan.check(build, kind, b'plain module')
+        for other in range(count, len(rows)):
+            stage([*range(count - 1), other])
             with self.subTest(other=other), self.assertRaisesRegex(ValueError, 'LTO sources'):
-                default.check(build, kind, data)
+                plan.check(build, kind, data)
 
     def lto_commands(self, build):
         build.mkdir()

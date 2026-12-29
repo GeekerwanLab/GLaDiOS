@@ -132,7 +132,66 @@ private final class MacView: UIView, DeckInputTarget {
         input.reserveSessionSlot(touchControls: false)
     }
 
+    private func testPictureHost() throws {
+        guard let game = window, let scene = game.windowScene,
+              let root = game.rootViewController?.view else { throw Failure(line: #line) }
+        let input = UIView(frame: root.bounds)
+        root.addSubview(input)
+        let host = UIView(frame: game.bounds), desktop = UIView(frame: game.bounds)
+        host.isUserInteractionEnabled = false
+        desktop.isUserInteractionEnabled = false
+        let overlay = UIWindow(windowScene: scene), display = UIWindow(windowScene: scene)
+        let keyboard = UIWindow(windowScene: scene)
+        keyboard.rootViewController = UIViewController()
+        keyboard.windowLevel = .normal + 102
+        overlay.rootViewController = UIViewController()
+        overlay.windowLevel = .normal + 101
+        display.rootViewController = UIViewController()
+        defer {
+            test_compositor(nil)
+            DeckPictureHost.place(host, in: nil, above: nil)
+            input.removeFromSuperview()
+            keyboard.isHidden = true
+            overlay.isHidden = true
+            display.isHidden = true
+            game.makeKeyAndVisible()
+        }
+        func inOrder() -> Bool {
+            guard let picture = game.subviews.firstIndex(of: host),
+                  let surface = game.subviews.firstIndex(of: desktop) else { return false }
+            let point = CGPoint(x: game.bounds.midX, y: game.bounds.midY)
+            return picture < surface && game.hitTest(point, with: nil) === input
+        }
+
+        // Without a binding, a temporary key window takes the desktop.
+        overlay.makeKeyAndVisible()
+        test_compositor(desktop)
+        try check(desktop.superview === overlay)
+        DeckPictureHost.place(host, in: game, above: input)
+        try check(overlay.isKeyWindow && inOrder())
+        test_compositor(nil)
+        test_compositor(desktop)
+        DeckPictureHost.place(host, in: game, above: input)
+        try check(inOrder())
+
+        // A TV handoff must return to the game even with the keyboard up.
+        keyboard.makeKeyAndVisible()
+        DeckPictureHost.place(host, in: display, above: input)
+        try check(host.superview === display && desktop.superview === display)
+        DeckPictureHost.place(host, in: game, above: input)
+        try check(keyboard.isKeyWindow && inOrder())
+
+        // The desktop can already be in the right window before Metal.
+        game.makeKeyAndVisible()
+        DeckPictureHost.place(host, in: nil, above: nil)
+        try check(host.superview == nil && desktop.superview === game)
+        DeckPictureHost.place(host, in: game, above: input)
+        try check(inOrder())
+        log("PASS controls and keyboard focus, display handoff and early desktop ordering")
+    }
+
     private func run() async throws {
+        try testPictureHost()
         let config = GCVirtualController.Configuration()
         config.isHidden = true
         config.elements = [GCInputButtonA, GCInputButtonB, GCInputLeftThumbstick, GCInputRightTrigger]

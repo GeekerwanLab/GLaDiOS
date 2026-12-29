@@ -361,6 +361,18 @@ def integrate(read, files, replace, section):
             syncSharedLayoutToGames(from: baseline, layoutID: id, to: controls, newLayoutID: id)
         }''')
     content = "ContentView"
+    # The screen with the game owns both surfaces, even while a different
+    # window handles controls or text input.
+    replace(content, """        if host.superview !== home {
+            host.removeFromSuperview()
+            home.addSubview(host)
+        }""", "        DeckPictureHost.place(host, in: home, above: self)")
+    section("BCDTVOutputLive", "        if let tv {\n            if host.superview !== tv {",
+            "        BCDTVOutput.shared.showsPicture = host.superview",
+            """        let input = MetalBackedView.keyboardTarget
+        pictureOnTV = tv != nil
+        DeckPictureHost.place(host, in: tv ?? input?.window, above: input)
+""")
     # Resolve the layout directly, not from whether the controller happens
     # to be suspended for a menu, auto-hide, rotation or an editor transition.
     section(content, "/// Touches on the game view outside the on-screen controls",

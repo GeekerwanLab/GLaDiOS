@@ -4,6 +4,25 @@
 - (NSWindow *)modalWindow;
 @end
 
+// AppKit checks the receiver first, then each subtree in subview order.
+// NSControl has its own writable tag. An ordinary NSView always reports -1.
+@implementation NSView (DeckViewTags)
+- (NSInteger)tag { return -1; }
+- (NSView *)viewWithTag:(NSInteger)tag {
+    NSMutableArray<NSView *> *pending = [NSMutableArray arrayWithObject:self];
+    NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    while (pending.count) {
+        NSView *view = pending.lastObject;
+        [pending removeLastObject];
+        if ([seen containsObject:view]) continue;
+        [seen addObject:view];
+        if (view.tag == tag) return view;
+        for (NSView *child in view.subviews.reverseObjectEnumerator) [pending addObject:child];
+    }
+    return nil;
+}
+@end
+
 // Each view chooses its own Y axis. A child's frame belongs to its parent.
 // UIKit layers use a top-left origin, while AppKit windows use bottom-left.
 CGRect DeckLayerFrame(NSView *view) {

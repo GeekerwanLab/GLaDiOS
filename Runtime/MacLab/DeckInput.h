@@ -33,6 +33,14 @@ NS_SWIFT_UI_ACTOR
 - (void)drainTimes:(void (NS_NOESCAPE ^)(double *times, NSInteger count))consume;
 @end
 
+// No input target exists before the first window. Only the loaded Mac
+// application can tell whether its delegate accepts a quit request.
+NS_SWIFT_UI_ACTOR
+@protocol DeckWaitingApplication <NSObject>
++ (BOOL)canAskToQuit;
++ (void)askToQuit;
+@end
+
 NS_SWIFT_UI_ACTOR
 @protocol DeckSessionBridge <NSObject>
 @property(class, nonatomic, readonly) BOOL usesPlayerMenu;

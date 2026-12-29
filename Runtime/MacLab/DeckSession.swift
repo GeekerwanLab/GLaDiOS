@@ -104,6 +104,7 @@ private final class DeckMacSurface: UIView {
     let keyboard = DeckKeyboard()
     private var roster = DeckPadRoster<GCController, GCExtendedGamepad>()
     private var profileTimer: Timer?
+    private var clearQuitMessage: Task<Void, Never>?
     private var padObservers: [NSObjectProtocol] = []
     #if IDECK_MAC_LAB
     private var observesPad: Bool { DeckMacSession.mapsGamepad }
@@ -134,6 +135,10 @@ private final class DeckMacSurface: UIView {
             nc.addObserver(self, selector: #selector(closing),
                            name: Notification.Name("GLaDiOSMacWindowWillClose"), object: window)
             nc.addObserver(self, selector: #selector(serviceChanged), name: DeckMacSession.serviceChanged, object: nil)
+            if let target = model.touch.target {
+                nc.addObserver(self, selector: #selector(quitDeclined(_:)),
+                               name: Notification.Name("GLaDiOSMacQuitDeclined"), object: target)
+            }
             serviceChanged()
             if !window.isHidden { DeckMacSession.presented() }
             nc.addObserver(self, selector: #selector(presented), name: UIWindow.didBecomeVisibleNotification, object: window)
@@ -183,7 +188,25 @@ private final class DeckMacSurface: UIView {
         #endif
     }
 
+    @objc private func quitDeclined(_ note: Notification) {
+        guard let target = model.touch.target, note.object as? UIView === target,
+              let window, window === target.window, window.isKeyWindow, !window.isHidden,
+              UIApplication.shared.applicationState == .active else { return }
+        let message = deckText("游戏取消了退出请求，请在游戏内保存并退出。",
+                               "The game declined to quit. Save and exit in the game.")
+        clearQuitMessage?.cancel()
+        model.quitMessage = message
+        UIAccessibility.post(notification: .announcement, argument: message)
+        clearQuitMessage = Task { @MainActor [weak model] in
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { model?.quitMessage = nil }
+        }
+    }
+
     private func stopMapping() {
+        clearQuitMessage?.cancel()
+        clearQuitMessage = nil
+        if model.quitMessage != nil { model.quitMessage = nil }
         #if !IDECK_MAC_LAB
         model.overlay.suspend()
         #endif
@@ -320,6 +343,7 @@ enum DeckLayoutKind: String, CaseIterable {
     @Published var selected: UUID?
     @Published var visible: Bool
     @Published var serviceNote: String?
+    @Published fileprivate var quitMessage: String?
     @Published var editing = false
     @Published var tuning: Tuning?
     private(set) var kind: DeckLayoutKind
@@ -577,6 +601,20 @@ private struct DeckMacControls: View {
                 #else
                 playBar(bounds)
                 #endif
+                if let message = model.quitMessage, !overlayOwnsInput {
+                    Text(message)
+                        .font(.callout.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 16)
+                        .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 14))
+                        .frame(maxWidth: 490)
+                        .padding(.horizontal, max(18, max(model.insets.leading, model.insets.trailing)))
+                        .position(x: bounds.midX, y: bounds.height * 0.68)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("mac.quit.declined")
+                }
             }
         }
         .frame(width: bounds.width, height: bounds.height)

@@ -108,7 +108,11 @@ import XCTest
         start(scenario, portrait: true, system: system, rotate: true)
         let log = button("start.log", en ? "Live log" : "实时日志")
         let deadline = Date().addingTimeInterval(6)
-        while app.frame.width <= app.frame.height && Date() < deadline {
+        // The scene can report landscape while UIKit is still animating
+        // its controls. Wait for the log to accept taps in that orientation.
+        while Date() < deadline {
+            let frame = app.frame
+            if frame.width > frame.height && log.isHittable { break }
             Thread.sleep(forTimeInterval: 0.1)
         }
         let screen = app.frame
@@ -121,7 +125,8 @@ import XCTest
         let logFrame = log.frame
         let sideways = window.height > window.width && logFrame.height > logFrame.width
         let bounds = sideways ? window : screen
-        XCTAssertTrue(bounds.contains(log.frame) && log.isHittable, "Log button \(log.frame) outside \(bounds)")
+        XCTAssertTrue(bounds.contains(logFrame), "Log button \(logFrame) outside \(bounds)")
+        XCTAssertTrue(log.isHittable, "Log button still cannot receive a tap after rotation")
         XCTAssertTrue(stage.exists && bounds.contains(stage.frame))
         let back = failed ? button("start.library", en ? "Back to Library" : "返回游戏库") : nil
         if let back { XCTAssertTrue(bounds.contains(back.frame) && back.isHittable) }
@@ -264,6 +269,67 @@ import XCTest
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 2))
     }
 
+    func testWaitingForFirstWindow() {
+        start("delayed")
+        button("start.cancel", "请求退出游戏").tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 4))
+        app.alerts.buttons["继续等待"].tap()
+        button("start.log", "实时日志").tap()
+        button("start.log", "隐藏日志").tap()
+        button("start.cancel", "请求退出游戏").tap()
+        XCTAssertTrue(app.alerts.buttons["请求退出"].waitForExistence(timeout: 4))
+        app.alerts.buttons["请求退出"].tap()
+        button("start.library", "返回游戏库").tap()
+        returned()
+    }
+
+    func testWaitingAfterLandscapeLock() {
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        defer { app.terminate(); device.orientation = .portrait }
+        start("turnWaiting", portrait: true)
+        let quit = button("start.cancel", "请求退出游戏")
+        func checkControls() {
+            XCTAssertGreaterThan(app.frame.width, app.frame.height)
+            let log = button("start.log", "实时日志")
+            XCTAssertTrue(app.frame.contains(log.frame) && app.frame.contains(quit.frame))
+            XCTAssertTrue(log.isHittable && quit.isHittable)
+            XCTAssertFalse(log.frame.intersects(quit.frame))
+            log.tap()
+            XCTAssertTrue(app.staticTexts["暂无日志"].waitForExistence(timeout: 3))
+            button("start.log", "隐藏日志").tap()
+        }
+        let landscape = app.windows.matching(NSPredicate(format: "identifier IN %@", ["mac.wait.right", "mac.wait.left"])).firstMatch
+        XCTAssertTrue(landscape.waitForExistence(timeout: 5))
+        checkControls()
+        snapshot("autoLandscape")
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(app.windows["mac.wait.right"].waitForExistence(timeout: 5))
+        checkControls()
+        device.orientation = .landscapeRight
+        XCTAssertTrue(app.windows["mac.wait.left"].waitForExistence(timeout: 5))
+        checkControls()
+        snapshot("otherLandscape")
+        quit.tap()
+        XCTAssertTrue(app.alerts.buttons["继续等待"].waitForExistence(timeout: 3))
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(app.windows["mac.wait.right"].waitForExistence(timeout: 5))
+        app.alerts.buttons["继续等待"].tap()
+        button("start.cancel", "请求退出游戏").tap()
+        app.alerts.buttons["请求退出"].tap()
+        XCTAssertTrue(app.windows["mac.wait.sent"].waitForExistence(timeout: 5))
+        XCTAssertTrue(quit.waitForNonExistence(timeout: 3))
+        button("start.log", "实时日志").tap()
+        XCTAssertFalse(quit.exists || app.alerts.firstMatch.exists)
+    }
+
+    func testWaitingWithoutQuitDelegate() {
+        start("noDelegate", system: "en")
+        _ = button("start.log", "Live log")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Still waiting")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["start.cancel"].exists)
+    }
+
     func testMenuIsNotEscape() {
         start("flow")
         guest()
@@ -362,7 +428,31 @@ import XCTest
         tap("menu.row.quit")
         tap("menu.confirm.quit")
         guest("Esc 0 · Tap 0 · Quit 1")
+        XCTAssertFalse(app.staticTexts["mac.quit.declined"].exists)
     }
+
+    private func checkDeclinedQuit(system: String) {
+        start("declineQuit", system: system)
+        guest()
+        tap("session.bar.menu")
+        tap("menu.row.quit")
+        tap("menu.confirm.quit")
+        let note = app.staticTexts["mac.quit.declined"]
+        XCTAssertTrue(note.waitForExistence(timeout: 3))
+        let expected = system == "en" ? "The game declined to quit" : "游戏取消了退出请求"
+        XCTAssertTrue(note.label.contains(expected), note.label)
+        snapshot("declined-" + system)
+        let frame = note.frame
+        XCTAssertTrue(app.frame.contains(frame))
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY)).tap()
+        guest("Esc 0 · Tap 1 · Quit 1")
+        XCTAssertTrue(note.waitForNonExistence(timeout: 7))
+        guest("Esc 0 · Tap 1 · Quit 1")
+    }
+
+    func testDeclinedQuitChinese() { checkDeclinedQuit(system: "zh-Hans") }
+    func testDeclinedQuitEnglish() { checkDeclinedQuit(system: "en") }
 
     func testControllerCanRestoreHiddenBar() {
         start("controller", portrait: true)

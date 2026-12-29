@@ -5,6 +5,12 @@
 import UIKit
 import GameController
 
+@MainActor @objc(DeckWaitingGame) final class DeckWaitingPreview: NSObject, DeckWaitingApplication {
+    static var onRequest: (() -> Void)?
+    static func canAskToQuit() -> Bool { onRequest != nil }
+    static func askToQuit() { onRequest?() }
+}
+
 /// No desktop game, JIT, library write or network request. Keep a separate
 /// visible game window and count any input that escapes the overlay.
 @MainActor enum DeckMacPreview {
@@ -27,7 +33,8 @@ import GameController
                 .first(where: { $0.activationState == .foregroundActive }) else { return }
             let original = scene.keyWindow
             let before = UIApplication.shared.isIdleTimerDisabled
-            let settled = scenario == "flow" || scenario == "cancel"
+            let turning = scenario == "turnWaiting"
+            let settled = scenario == "flow" || scenario == "cancel" || turning
             if settled {
                 let sheet = UIViewController()
                 sheet.modalPresentationStyle = .fullScreen
@@ -61,6 +68,45 @@ import GameController
                 cover.advance(step, step == .loading ? DeckMacLaunch.waitingForWindow : "")
                 precondition(curtain === scene.keyWindow && cover.active)
                 if scenario == "jit" && step == .preparing { return }
+                if turning && step == .launching {
+                    precondition(scene.interfaceOrientation == .portrait)
+                    BCDOrientationLock.shared.begin(.landscape, playing: true)
+                }
+            }
+            if turning {
+                // Simulate a delegate that defers the request and keeps
+                // advertising quit support, even when re-entered.
+                var sent = false
+                DeckWaitingPreview.onRequest = {
+                    precondition(!sent)
+                    sent = true
+                    curtain?.accessibilityIdentifier = "mac.wait.sent"
+                    cover.command("back")
+                }
+                cover.previewLongWait()
+                while cover.active && !sent {
+                    if let curtain, curtain.bounds.size == scene.coordinateSpace.bounds.size,
+                       curtain.rootViewController?.view.frame == curtain.bounds,
+                       curtain.rootViewController?.transitionCoordinator == nil {
+                        switch scene.interfaceOrientation {
+                        case .landscapeLeft: curtain.accessibilityIdentifier = "mac.wait.left"
+                        case .landscapeRight: curtain.accessibilityIdentifier = "mac.wait.right"
+                        default: break
+                        }
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                return
+            }
+            if scenario == "delayed" || scenario == "noDelegate" {
+                if scenario == "delayed" {
+                    DeckWaitingPreview.onRequest = {
+                        DeckWaitingPreview.onRequest = nil
+                        precondition(cover.showFailure(deckText("已收到退出请求", "Quit request received"), dismiss: {}))
+                    }
+                }
+                cover.previewLongWait()
+                return
             }
             if scenario == "failure" {
                 cover.stopped(deckText("正在等待运行环境返回。", "Waiting for the runtime to return."))
@@ -73,6 +119,7 @@ import GameController
             precondition(curtain === scene.keyWindow && cover.active)
             let target = DeckMacSampleView()
             target.canQuit = scenario != "noquit"
+            target.declineQuit = scenario == "declineQuit"
             let controller = UIViewController()
             controller.view = UIView(frame: scene.coordinateSpace.bounds)
             target.frame = controller.view.bounds
@@ -131,6 +178,7 @@ private final class DeckMacSampleView: UIView, DeckInputTarget {
     private let trace = UILabel()
     private var escape = 0, taps = 0, quits = 0, wheel = 0
     var canQuit = true
+    var declineQuit = false
 
     func update() {
         if trace.superview == nil {
@@ -150,7 +198,13 @@ private final class DeckMacSampleView: UIView, DeckInputTarget {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { taps += 1; update() }
     func canRequestQuit() -> Bool { canQuit && window?.isKeyWindow == true }
-    func requestQuit() { quits += 1; update() }
+    func requestQuit() {
+        quits += 1
+        update()
+        // A reply for some other view must never reach this overlay.
+        let sender = declineQuit ? self : UIView()
+        NotificationCenter.default.post(name: Notification.Name("GLaDiOSMacQuitDeclined"), object: sender)
+    }
     func setControllerActive(_ active: Bool) {}
     // Leave this receiver open so the trace catches any clicks leaking
     // through the controller overlay. TouchInput also tests the guest gate.

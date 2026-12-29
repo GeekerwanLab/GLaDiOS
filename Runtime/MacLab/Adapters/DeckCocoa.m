@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "DeckInput.h"
+#include "DeckCursors.inc"
 
 NSString *const NSApplicationDidBecomeActiveNotification = @"NSApplicationDidBecomeActiveNotification";
 NSString *const NSImageNameStatusAvailable = @"NSStatusAvailable";
@@ -39,6 +40,8 @@ static char titlebarTransparent;
 }
 @end
 
+#include "DeckICNS.inc"
+
 @implementation NSImage (DeckImages)
 + (instancetype)imageNamed:(NSString *)name {
     const char *path = AKGuestBundlePath();
@@ -46,6 +49,15 @@ static char titlebarTransparent;
     NSString *directory = [@(path) stringByAppendingPathComponent:@"Contents/Resources"];
     NSString *stem = name.stringByDeletingPathExtension;
     NSString *extension = name.pathExtension.lowercaseString;
+    if ([extension isEqual:@"icns"]) {
+        CGSize points;
+        CGImageRef pixels = DeckCreateIcon(DeckIconData(path, name), &points);
+        if (pixels) {
+            id icon = [[self alloc] initWithCGImage:pixels size:points];
+            CGImageRelease(pixels);
+            return icon;
+        }
+    }
     if (!extension.length) extension = @"png";
     if (![@[@"png", @"jpg", @"jpeg", @"gif"] containsObject:extension]) return nil;
     for (NSString *suffix in @[@"@3x", @"@2x", @""]) {
@@ -59,6 +71,8 @@ static char titlebarTransparent;
     return nil;
 }
 @end
+
+#include "DeckBitmap.inc"
 
 // AppKit coalesces layout requests until the next pass through the run loop.
 static char layoutPending;
@@ -197,6 +211,15 @@ static BOOL playerMenu(NSApplication *app) {
     return app.delegate == delegate;
 }
 
+// The caller may recover and try again. Report only a numeric outcome,
+// never the nib name, game class or path.
+static BOOL DeckApplicationMenuReady(Class<DeckSessionBridge> bridge, NSApplication *app, BOOL loaded) {
+    BOOL connected = loaded && app.delegate != nil;
+    if ([bridge respondsToSelector:@selector(runtimeIssue:code:)])
+        [bridge runtimeIssue:12 code:(connected ? 0 : 1)];
+    return connected;
+}
+
 int DeckApplicationMain(void) {
     const char *path = AKGuestBundlePath();
     if (!path || !NSThread.isMainThread) return EXIT_FAILURE;
@@ -216,7 +239,7 @@ int DeckApplicationMain(void) {
     BOOL player = [name isEqual:@"PlayerApplication"] && [nib isEqual:@"MainMenu"] &&
                   [bridge respondsToSelector:@selector(usesPlayerMenu)] && [bridge usesPlayerMenu];
     BOOL loaded = player ? playerMenu(app) : [bundle loadNibNamed:nib owner:app topLevelObjects:NULL];
-    if (!loaded || !app.delegate) {
+    if (!DeckApplicationMenuReady(bridge, app, loaded)) {
         AKLog(@"Main nib did not connect the application delegate for %@", name);
         return EXIT_FAILURE;
     }
@@ -240,6 +263,19 @@ OSStatus LSSetDefaultHandlerForURLScheme(CFStringRef scheme, CFStringRef bundle)
 @end
 
 static DeckModal *modal;
+
+@interface DeckWaitingGame : NSObject <DeckWaitingApplication>
+@end
+@implementation DeckWaitingGame
++ (BOOL)canAskToQuit {
+    if (!NSThread.isMainThread || !NSApp.running || modal || NSApp.keyWindow || NSApp.mainWindow) return NO;
+    return [NSApp.delegate respondsToSelector:@selector(applicationShouldTerminate:)];
+}
++ (void)askToQuit {
+    if ([self canAskToQuit]) [NSApp terminate:nil];
+}
+@end
+
 @implementation NSApplication (DeckModalWindows)
 - (NSWindow *)modalWindow { return modal.window; }
 - (NSInteger)runModalForWindow:(NSWindow *)window {
@@ -325,6 +361,8 @@ static DeckModal *modal;
 - (BOOL)isVoiceOverEnabled { return UIAccessibilityIsVoiceOverRunning(); }
 - (BOOL)openURL:(NSURL *)url { return NO; }
 - (BOOL)openFile:(NSString *)path { return NO; }
+// Keep host applications invisible to both legacy and modern lookups.
+- (NSString *)fullPathForApplication:(NSString *)name { return nil; }
 - (NSURL *)URLForApplicationToOpenURL:(NSURL *)url { return nil; }
 - (NSURL *)URLForApplicationWithBundleIdentifier:(NSString *)name { return nil; }
 - (void)openApplicationAtURL:(NSURL *)url configuration:(NSWorkspaceOpenConfiguration *)config
@@ -384,11 +422,20 @@ static DeckModal *modal;
 
 // Keep images in their AppKit layer order. A separate UIImageView above
 // every custom layer would cover the launcher's own buttons.
-@interface NSImageView : NSView
+@interface NSImageView : NSControl
 @property(nonatomic, strong) NSImage *image;
 @property(nonatomic) NSUInteger imageScaling;
 @end
 @implementation NSImageView
+// NSView already positions the image layer. Do not mount AKNativeView's
+// separate UIKit view above it, where it would intercept touches.
+- (void)ak_place {}
+- (id)objectValue { return self.image; }
+- (void)setObjectValue:(id)value {
+    if (value && ![value isKindOfClass:NSImage.class])
+        [NSException raise:NSInvalidArgumentException format:@"NSImageView expects an NSImage"];
+    self.image = value;
+}
 - (void)updateImage {
     self.wantsLayer = YES;
     CGImageRef pixels = [_image CGImageForProposedRect:NULL context:nil hints:nil];

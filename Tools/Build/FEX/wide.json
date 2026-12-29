@@ -1,0 +1,9 @@
+{
+  "base": "c394b5d0efaa65afe77e69e4666afd0bd35694c2e89e1ffcfd3abc580fa48205",
+  "cmake": "ed82745d0b5af0a857706aadb8d06ef3e6be3f6201e1a33fcae3f1aa0026381d",
+  "arm64ec": {
+    "count": 53,
+    "sources": "1093097e363521e3976d74717cd49fbdc349cf28e2db17e5469b2a54c77f0e55",
+    "module": "3d1b9806c085effa414f9166d0418f502a077905f6f6862e4be1d68c68e5ab55"
+  }
+}

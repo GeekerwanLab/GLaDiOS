@@ -368,6 +368,8 @@ def main():
                      help='Keep the original iv Windows translators instead of the optimized 1023 build.')
     fex.add_argument('--fex-lto', action='store_true',
                      help='Use selective link-time optimization for both targets (default: WoW64 only).')
+    fex.add_argument('--fex-wide-lto', action='store_true',
+                     help='Test full LTO on 53 ARM64EC and 57 WoW64 translator units.')
     fex.add_argument('--no-fex-lto', action='store_true',
                      help='Keep scheduling and profile feedback but disable link-time optimization for both targets.')
     fex.add_argument('--fex-link-lifetime', type=Path, metavar='CHECKOUT',
@@ -409,6 +411,8 @@ def main():
     kit = translator.research_kit(parser, args)
     if args.fex_lto:
         kit = translator.LTOBuild()
+    elif args.fex_wide_lto:
+        kit = translator.WideLTOBuild()
     elif args.no_fex_lto:
         kit = translator.ProfiledBuild()
     elif args.fex_link_lifetime:

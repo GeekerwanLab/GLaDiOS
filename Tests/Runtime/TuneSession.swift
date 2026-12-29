@@ -81,10 +81,13 @@ struct LogStore {
         precondition(!busy(), "timed out waiting for the session marker")
     }
 
+    enum ResearchRead { case normal, missing, globalEdit, gameEdit, changedThenRestored }
+
     static func session(_ fps: Int, expects: [DeckTuneOption], crash: Bool = false, gpuError: Bool = false, rejected: Bool = false,
                         receipts: Bool = true, record: LibraryEntry = entry, loseLog: Bool = false,
                         profile: String = own, fex: DeckTuneFEX.Request? = nil,
-                        module: String = "") throws -> DeckTuneSearch {
+                        module: String = "", read: ResearchRead = .normal,
+                        afterBegin: (() throws -> Void)? = nil) throws -> DeckTuneSearch {
         unsetenv("MADEIRA_CFG_GAME")
         let layer = AutoTune.exportLayer(for: record)
         if fexBuild?.hasPrefix("research-") == true || fexBuild == "standard-apple-m1" {
@@ -110,6 +113,25 @@ struct LogStore {
         }
         let original = try Data(contentsOf: GameProfile(windowsPath: path).url!)
         precondition(original == Data(profile.utf8))
+        try afterBegin?()
+        if AutoTune.deckRun?.researchFiles != nil, read != .missing {
+            let global = (try? String(contentsOf: MadeiraConfig.url!, encoding: .utf8)) ?? ""
+            let selected = getenv("MADEIRA_CFG_GAME").map { URL(fileURLWithPath: String(cString: $0)) }
+            let game = try String(contentsOf: selected ?? GameProfile(windowsPath: path).url!, encoding: .utf8)
+            let edit = "\n# transient\renv.gladios_fex_simd = 1\n"
+            func observe(_ first: String, _ last: String) {
+                var env = DeckFEXOptions.tuningEnvironment
+                for body in [first, last] {
+                    let lines = MadeiraConfig.FEXOverrides(Data(body.utf8), keys: DeckFEXOptions.tuningKeys)
+                    for line in lines.settings { env[String(line.key.dropFirst(4))] = line.value }
+                }
+                for control in DeckFEXOptions.missingDefaults("1", env: env) { env[control.name] = "1" }
+                DeckFEXOptions.trialReader.observe(env)
+            }
+            observe((read == .globalEdit || read == .changedThenRestored) ? global + edit : global,
+                    read == .gameEdit ? game + edit : game)
+            if read == .changedThenRestored { observe(global, game) }
+        }
         AutoTune.deckSample(DeckTuneSample(source: .session, seconds: 60, frames: UInt64(fps * 60),
                                            p99: 1200 / Double(fps), worst: 120, stalls: 0, stallSeconds: 0,
                                            generated: 0, cap: 60, thermal: 0, lowPower: false), rejected: rejected)
@@ -234,6 +256,11 @@ struct LogStore {
         repairApproval()
         defaults.setVolatileDomain([AutoTune.globalKey: true, AutoTuneAsk.key: false], forName: UserDefaults.argumentDomain)
         precondition(AutoTune.enabled)
+        if CommandLine.arguments.last == "research-restart" {
+            DeckFEXOptions.captureInheritedEnvironment()
+            try researchRestart(CommandLine.arguments[2])
+            return
+        }
         for name in ProcessInfo.processInfo.environment.keys where DeckFEXOptions.keys.contains("env." + name.uppercased()) {
             unsetenv(name)
         }
@@ -251,6 +278,11 @@ struct LogStore {
         try launchLimits()
         try Data(own.utf8).write(to: GameProfile(windowsPath: path).url!)
         try preflight()
+        if CommandLine.arguments.last == "research" {
+            precondition(DeckFEXOptions.configurationKeys.contains("env.GLADIOS_FEX_SIMD"))
+            try changedResearchInputs()
+            return
+        }
         try lostLogs()
         try fexExperiments()
         var state = try session(40, expects: [])

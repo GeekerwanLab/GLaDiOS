@@ -90,6 +90,10 @@ struct LogStore {
             let settings = GameProfile.parse(session.config ?? "")
             precondition(settings["bcd-fx-plan"] == "772,504,1158,756,2316,1512")
             precondition(settings["bcd-fx-backend"] == mode && session.resolution == "1158x756")
+            let launch = DeckPoolLayout.settings(session.config, steamID:entry.steamAppID, active:file,
+                                                 global:nil, dockGame:entry.steamAppID)
+            let expectsPSV = entry.steamAppID == 4115450 && (mode == "xess" || mode == "dual")
+            precondition(GameProfile.parse(launch ?? "")["xess-psv"] == (expectsPSV ? "1" : nil))
             precondition(session.reportNVIDIA == (["dual","ngx"].contains(mode) ? true : entry.reportNVIDIA))
             precondition(session.arguments == entry.arguments + (["dual","ngx"].contains(mode) && [.unreal, .unrealDual].contains(component) ? " -ngxenable" : ""))
             let after = try DeckFXFile.load(file)
@@ -154,6 +158,34 @@ struct LogStore {
         var other = pbz
         other.steamAppID = 123
         try verify(other, selected) // Same files, normal DLSS priority
+        // The Steam PBZ profile can pin the NVIDIA adapter without asking
+        // for NGX. XeSS must leave that identity and the user's file alone.
+        let card = "gpu-card = nvidia\n"
+        try card.write(to:file,atomically:true,encoding:.utf8)
+        try verify(pbz, steam, "xess", .xess)
+        try verify(first, selected, "xess", .xess)
+        precondition(Live.session(other, option:selected) == other)
+        precondition(Live.session(direct) == direct)
+        precondition(Live.session(pbz, option:select(2)) == pbz)
+        var noXeSS = selected
+        noXeSS.arguments = "-NoXeSS"
+        precondition(Live.session(pbz, option:noXeSS) == pbz)
+        try FileManager.default.removeItem(at:xess)
+        precondition(Live.session(pbz, option:selected) == pbz)
+        try image(xess, dll:true, x64:false)
+        precondition(Live.session(pbz, option:selected) == pbz)
+        try image(xess, dll:true)
+        for extra in ["gpu-card = amd", "gpu-card = nvidia-gtx1060", "env.MADEIRA_GPU_VENDOR = 0x1002",
+                      "metalfx-upscale = 1.3", "bcd-fx-backend = native", "bcd-fx-mode = off"] {
+            try (card + extra + "\n").write(to:file,atomically:true,encoding:.utf8)
+            precondition(Live.session(pbz, option:selected) == pbz, extra)
+        }
+        try (card + "bcd-fx-mode = auto\nbcd-fx-source = ngx\n").write(to:file,atomically:true,encoding:.utf8)
+        try verify(pbz, selected, "xess", .xess)
+        try (card + "bcd-fx-mode = speed\nbcd-fx-source = native\n").write(to:file,atomically:true,encoding:.utf8)
+        try verify(pbz, selected, "native", .xess)
+        try (card + "bcd-fx-mode = speed\nbcd-fx-source = ngx\n").write(to:file,atomically:true,encoding:.utf8)
+        try verify(pbz, selected, "ngx", .xess)
         try "bcd-fx-mode = speed\n".write(to:file,atomically:true,encoding:.utf8)
         try verify(customSize, selected)
         try verify(first, selected)
