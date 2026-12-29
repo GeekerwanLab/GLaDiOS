@@ -172,6 +172,10 @@ data = data[:a]+'''        let resolution = DeckResolutionPicker.setting(
         let size = resolution.value == DeckDisplayPolicy.followPanel ? ResolutionChoices.defaultValue : resolution.value
 '''+data[b:]
 data = data.replace('headline: resolution.value.replacingOccurrences', 'headline: size.replacingOccurrences')
+# The sample is a game, not the Windows desktop.
+a = data.index('                choice("orientation",')
+b = data.index('                fps,', a)
+data = data[:a]+data[b:]
 a = data.index('                toggle("framegen",')
 b = data.index('            ], headline: size.', a)
 data = data[:a]+data[b:]

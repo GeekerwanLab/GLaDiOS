@@ -118,6 +118,11 @@ struct DeckPlayLive: View {
                     event["window"] = [bounds.width, bounds.height]
                     event["orientation"] = scene.interfaceOrientation.rawValue
                     event["lock"] = BCDOrientationLock.shared.choice.rawValue
+                    // UIApplication reports the Info.plist fallback. Query the installed
+                    // delegate for this session. A missing callback must fail the test.
+                    let app = UIApplication.shared
+                    event["defaultMask"] = app.supportedInterfaceOrientations(for: scene.keyWindow).rawValue
+                    event["mask"] = app.delegate?.application?(app, supportedInterfaceOrientationsFor: scene.keyWindow).rawValue ?? 0
                 }
                 events.append(event)
                 try? JSONSerialization.data(withJSONObject: events).write(to: file, options: .atomic)
@@ -128,13 +133,19 @@ struct DeckPlayLive: View {
             for action in input.split(separator: ",").map(String.init) {
                 if let key = keys[action] { model.commands.send(key) }
                 else if action.hasPrefix("orientation=") {
-                    // The preview has no LibraryModel. Use the session's actual rule and UIKit lock.
+                    // Exercise the real session policy with legacy saved words, including "off".
                     let word = String(action.dropFirst("orientation=".count))
                     let choice = BCDOrientationRules.effective(global: nil, game: word)
-                    BCDOrientationLock.shared.apply(choice)
+                    BCDOrientationLock.shared.begin(choice, playing: true)
                 }
-                else if action == "request-portrait" {
-                    UIApplication.shared.bcdAppScenes.first?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+                else if action == "end-game" { BCDOrientationLock.shared.end() }
+                else if action.hasPrefix("request-") {
+                    let mask: UIInterfaceOrientationMask = switch action {
+                    case "request-left": .landscapeLeft
+                    case "request-right": .landscapeRight
+                    default: .portrait
+                    }
+                    UIApplication.shared.bcdAppScenes.first?.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
                 }
                 else if action.hasPrefix("focus=") {
                     let id = String(action.dropFirst(6))

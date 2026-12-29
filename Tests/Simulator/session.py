@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--device", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--screens", action="store_true")
+    parser.add_argument("--orientation-only", action="store_true")
     parser.add_argument("--system-language", choices=("zh-Hans","en"), default="zh-Hans")
     args = parser.parse_args()
     device = args.device
@@ -53,23 +54,29 @@ def main():
         verify(events[-1]["active"], (name, "controller lost"))
         return events
 
-    # Exercise both landscape sides explicitly. The shipping default is
-    # unlocked, and unlocking alone never asks UIKit to rotate back.
-    turns = walk("orientation", "orientation=landscape wait request-portrait wait "
-                 "orientation=landscape-camera-left wait orientation=landscape-camera-right wait "
-                 "orientation=landscape wait orientation=off request-portrait wait", "display", portrait=True)
-    initial, playing, rejected, left, right, either, released = [
+    # Request both sides through UIKit, independently of the legacy preferences.
+    turns = walk("orientation", "orientation=off wait request-portrait wait "
+                 "orientation=landscape-camera-left wait request-left wait request-right wait "
+                 "orientation=landscape-camera-right wait orientation=landscape wait "
+                 "end-game wait request-portrait wait", "display", portrait=True)
+    initial, playing, rejected, saved_left, left, right, saved_right, either, ended, released = [
         e for e in turns if e["key"] in {"initial", "wait"}]
     for event in (initial, released):
         width, height = event["window"]
         verify(event["lock"] == "off" and width < height, ("free portrait window", event))
-    for event in (playing, rejected, left, right, either):
+    for event in (initial, ended, released):
+        verify(event["mask"] == event["defaultMask"] and event["mask"] & (1 << 1),
+               ("restore the app's portrait-capable mask", event))
+    for event in (playing, rejected, saved_left, left, right, saved_right, either):
         width, height = event["window"]
-        verify(width > height, ("landscape game window", event))
-    verify(playing["lock"] == rejected["lock"] == "landscape", "landscape lock must resist portrait")
-    verify(left["orientation"] != right["orientation"], "fixed sides must face opposite ways")
-    verify(either["lock"] == "landscape" and either["orientation"] == right["orientation"],
-           "allowing both sides must not flip a stationary landscape window")
+        verify(width > height and event["lock"] == "landscape" and event["mask"] == (1 << 3 | 1 << 4),
+               ("both landscape sides only", event))
+    verify(left["orientation"] == 4 and right["orientation"] == 3, "both sides must be reachable")
+    verify(saved_left["orientation"] == rejected["orientation"] == playing["orientation"] and
+           saved_right["orientation"] == either["orientation"] == right["orientation"],
+           "a saved side must not flip a stationary landscape window")
+    if args.orientation_only:
+        return
 
     bar = walk("bar", "focus=menu.row.deckBar a wait a wait")
     state = [e["playBar"] for e in bar if e["key"] in {"initial", "wait"}]

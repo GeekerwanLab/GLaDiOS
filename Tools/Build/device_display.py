@@ -1,15 +1,148 @@
 """Wire the same monitor policy into the picker, new entries and the Steam desktop."""
+
+
+def integrate_orientation(replace, section):
+    orientation = 'BCDOrientation'
+    # Preserve the old values for desktops, tools and installers. A game
+    # always allows both landscape sides, including after a settings change.
+    section(orientation, '// The screen orientation of a game session', '/// What a session does', '')
+    replace(orientation, 'enum BCDOrientationRules {', '''enum BCDOrientationRules {
+    // A Dock game without a saved profile uses a temporary desktop entry.
+    // Local installers and tools have neither a Dock game nor a play record.
+    static func isGame(desktop: Bool, remember: Bool, dock: Bool, installsOnly: Bool) -> Bool {
+        dock ? !installsOnly : !desktop && remember
+    }
+
+    static func sessionChoice(_ saved: BCDOrientationChoice, playing: Bool) -> BCDOrientationChoice {
+        playing ? .landscape : saved
+    }
+''')
+    section(orientation, '    /// Puts `new', '        guard new != choice else {', '''    private(set) var playing = false
+    private var gameScenes: Set<ObjectIdentifier>?
+
+    func begin(_ choice: BCDOrientationChoice, playing: Bool) {
+        if playing && !self.choice.locked { gameScenes = [] }
+        self.playing = playing
+        apply(choice)
+    }
+
+    func end(restoring previous: BCDOrientationChoice = .free) {
+        playing = false
+        gameScenes = nil
+        apply(previous)
+    }
+
+    // The delegate keeps both sides available throughout a game.
+    private var target: UIInterfaceOrientationMask? {
+        let held = UIDevice.current.orientation
+        return playing && held.isLandscape ? held.interfaceMask : choice.mask
+    }
+
+    // On iPad, skipping the first geometry request when entering a game
+    // already in landscape can leave the menu stuck in portrait after exit.
+    // Count each scene only once it becomes active, including late activation.
+    private func requestMask(_ mask: UIInterfaceOrientationMask, for scene: UIWindowScene,
+                             fits: Bool) -> UIInterfaceOrientationMask? {
+        guard playing, gameScenes?.insert(ObjectIdentifier(scene)).inserted == true else {
+            return fits ? nil : mask
+        }
+        if fits && mask == .landscape {
+            // No horizontal device reading. Keep this scene on its current side.
+            return scene.interfaceOrientation == .landscapeLeft ? .landscapeLeft : .landscapeRight
+        }
+        return mask
+    }
+
+    func apply(_ requested: BCDOrientationChoice) {
+        let new = BCDOrientationRules.sessionChoice(requested, playing: playing)
+''')
+    section(orientation, '            if let mask = new.mask ??',
+            '                scene.requestGeometryUpdate(', '''            if new.locked && scene.activationState != .foregroundActive { continue }
+            if let desired = target ?? (old.locked ? device.orientation.interfaceMask : nil) {
+                let fits = new.locked && BCDOrientationRules.allows(mask: desired.rawValue, interfaceRaw: scene.interfaceOrientation.rawValue)
+                guard let mask = requestMask(desired, for: scene, fits: fits) else { continue }
+''')
+    replace(orientation, '    private var activeObserver: NSObjectProtocol?', '''    private var activeObserver: NSObjectProtocol?
+    private var turnObserver: NSObjectProtocol?''')
+    replace(orientation, 'forName: UIApplication.didBecomeActiveNotification',
+            'forName: UIScene.didActivateNotification')
+    replace(orientation, '            MainActor.assumeIsolated { self?.reassert(reason: "activate") }', '''            MainActor.assumeIsolated { self?.reassert(reason: "activate") }
+        }
+        turnObserver = NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification,
+                                                              object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if self?.playing == true { self?.reassert(reason: "turn") }
+            }''')
+    replace(orientation, '        activeObserver = nil', '''        activeObserver = nil
+        if let observer = turnObserver { NotificationCenter.default.removeObserver(observer) }
+        turnObserver = nil''')
+    replace(orientation, 'guard choice.locked, let mask = choice.mask else',
+            'guard choice.locked, let mask = target else')
+    replace(orientation, '            guard !fits else { continue }',
+            '''            guard scene.activationState == .foregroundActive,
+                  let mask = requestMask(mask, for: scene, fits: fits) else { continue }''')
+    replace(orientation, '        BCDOrientationLock.shared.supported\n',
+            '''        if window?.windowScene?.session.role == .windowExternalDisplayNonInteractive { return bcdDeclaredOrientations }
+        return BCDOrientationLock.shared.supported
+''')
+
+    live = 'BCDOrientationLive'
+    section(live, '// Off, the default,', '    static let key =', '''enum BCDOrientationLive {
+''')
+    section(live, '    /// What Settings says for every game.', '    static var global:', '')
+    section(live, '    /// A library session starts:', '\n}', '''    private static func onMain(_ body: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread { MainActor.assumeIsolated(body) }
+        else { DispatchQueue.main.async { body() } }
+    }
+
+    static func sessionBegan(_ entry: LibraryEntry, remember: Bool, dock: Bool) {
+        onMain {
+            let playing = BCDOrientationRules.isGame(desktop: entry.desktop == true, remember: remember,
+                                                     dock: dock, installsOnly: dock && DockInstallers.installsOnly)
+            let lock = BCDOrientationLock.shared
+            lock.onLog = { LogStore.shared.log($0) }
+            lock.begin(choice(for: entry), playing: playing)
+        }
+    }
+
+    static func sessionEnded() {
+        onMain { BCDOrientationLock.shared.end() }
+    }''')
+    section('Library', '        BCDOrientationLive.sessionBegan(entry)', '\n',
+            '        BCDOrientationLive.sessionBegan(entry, remember: remember, dock: dock != nil)')
+    section('BCDSessionFeelLive', '        orientationAtStart = BCDOrientationLive.choice(for: entry)', '\n',
+            '        orientationAtStart = BCDOrientationLock.shared.choice')
+
+    # Retain the setting only where it still has an effect. Never rewrite
+    # saved game preferences merely by opening the page or saving a layout.
+    replace('BCDGamePageLive', '        let fx = BCDLocalFXLive.controls(entry, profile)',
+            '''        if entry.desktop != true { settings.removeAll { $0.id == "orientation" } }
+        let fx = BCDLocalFXLive.controls(entry, profile)''')
+    section('BCDGamePageLive', 'note: "How the screen turns while this game runs.', '\n',
+            'note: deckText("选择 Windows 桌面的屏幕方向。", "Choose the screen orientation for the Windows desktop.")),')
+    replace('BCDMenuMore', '        let zoom = BCDMagnifierState.nearestZoom(BCDMagnifierCurrent.state.zoom)',
+            '''        if BCDOrientationLock.shared.playing { rows.removeAll { $0.id == "mm.turn" || $0.id == "mm.flip" } }
+        let zoom = BCDMagnifierState.nearestZoom(BCDMagnifierCurrent.state.zoom)''')
+    replace('BCDMenuMore', 'if let choice = BCDOrientationChoice(rawValue: value) {',
+            'if model.current != nil, let choice = BCDOrientationChoice(rawValue: value) {')
+    replace('BCDMenuMore', 'private static func flipScreen() {',
+            'private static func flipScreen() {\n        guard model.current != nil else { return }')
+    title = 'Desktop and tool orientation'
+    note = 'Applies to the Windows desktop, tools and installers. Games always stay in landscape and turn as you switch sides.'
+    section('BCDSettingsSections', 'footer: "A game\'s own choices, on its page, come first:', '\n',
+            '''footer: deckText("游戏详情页的分辨率、帧率上限（默认为 60）和 MetalFX 设置优先。",
+                                              "Each game’s resolution, frame rate limit (60 by default) and MetalFX settings take priority.")) {''')
+    section('BCDSettingsSections', 'BCDSettingsID.control(.graphics, "orientation"), title:', '                                    choices:',
+            f'''BCDSettingsID.control(.graphics, "orientation"), title: deckText("桌面和工具的屏幕方向", "{title}"),
+                                    note: deckText("仅用于 Windows 桌面、工具和安装程序。游戏始终横屏，左右转动设备时画面会随之转向。", "{note}"),
+''')
+    replace('ConfigCatalog.generated', 'title: "Screen orientation during a game"', f'title: "{title}"')
+    section('ConfigCatalog.generated', 'note: "Unset: the screen follows the way the device', 'choices: [("", "Follow the device")',
+            f'note: "{note}", ')
+
+
 def integrate(replace, section):
-    # Changing a fixed camera side to either side need not rotate the
-    # session. Re-requesting both sides on a stationary iPad can flip it.
-    request = '            if let mask = new.mask ?? (old.locked ? device.orientation.interfaceMask : nil) {'
-    replace('BCDOrientation', request, '''            if old.locked, new == .landscape, scene.interfaceOrientation.isLandscape {
-                let held = device.orientation
-                if !held.isLandscape || held.interfaceMask?.rawValue == 1 << scene.interfaceOrientation.rawValue {
-                    continue
-                }
-            }
-''' + request)
+    integrate_orientation(replace, section)
 
     guest = 'GuestDisplay'
     replace(guest, 'import Foundation\n', 'import Foundation\n#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n')

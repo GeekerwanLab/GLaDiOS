@@ -14,6 +14,30 @@ import Foundation
         }
         let zh = DeckLanguage.isChinese
         expect(DeckLanguage.current.rawValue == CommandLine.arguments.last, "Language override was ignored")
+        let sessions = [
+            // Desktop, records play, Dock game, installs only, game orientation.
+            (false, true, false, false, true),   // Local game
+            (false, true, true, false, true),    // Saved Steam game
+            (true, false, true, false, true),    // Temporary Dock desktop hosting a game
+            (true, true, false, false, false),   // Windows desktop
+            (false, false, false, false, false), // Installer or tool
+            (false, true, true, true, false),
+            (true, false, true, true, false)
+        ]
+        let preferences: [String?] = [nil, "", "off", "landscape", "landscape-camera-left", "landscape-camera-right", "unknown"]
+        for (desktop, remember, dock, installsOnly, game) in sessions {
+            let playing = BCDOrientationRules.isGame(desktop: desktop, remember: remember, dock: dock, installsOnly: installsOnly)
+            expect(playing == game, "Only games require landscape")
+            for global in preferences {
+                for local in preferences {
+                    let saved = BCDOrientationRules.effective(global: global, game: local)
+                    let expected = BCDOrientationChoice(rawValue: local ?? "") ?? BCDOrientationChoice(setting: global)
+                    let actual = BCDOrientationRules.sessionChoice(saved, playing: playing)
+                    expect(actual == (game ? .landscape : expected), "Legacy orientation scope")
+                }
+            }
+        }
+        expect(BCDOrientationChoice.free.label == (zh ? "跟随设备" : "Follow the device"), "Desktop orientation label")
         let clients = BCDDockComponents.builds
         expect(clients.map(\.id) == [202601, 202609, 202611], "Keep the Steam client IDs stable")
         expect(clients.map(\.short) == (zh ? ["2026.01", "2026.09", "2026.11"] : ["Jan 2026", "Sep 2026", "Nov 2026"]),

@@ -57,7 +57,7 @@ def main():
         binary=root/"Check"
         subprocess.run(["xcrun","swiftc","-swift-version","5","-parse-as-library",ROOT/"Core/DeckLanguage.swift",
             ROOT/"Core/DeckPalette.swift",
-            *(b/("BCD"+file+".swift") for file in ("ReadinessCore","GraphicsScan","ThemeCore","Theme","BackgroundCPU","PadAuto")),
+            *(b/("BCD"+file+".swift") for file in ("ReadinessCore","GraphicsScan","ThemeCore","Theme","BackgroundCPU","PadAuto","Orientation")),
             b/"BCDWorkshop.swift",question,part,controls,words,clients,formats,make_interface(root),
             ROOT/"Tests/Runtime/DisplayChecks.swift","-o",binary],check=True)
         for zone in ("Asia/Shanghai","America/Los_Angeles","Pacific/Auckland"):
