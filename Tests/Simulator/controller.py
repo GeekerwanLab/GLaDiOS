@@ -33,6 +33,7 @@ def menus(add):
     options("compatibility",7,"a wait a wait b wait b wait","folder.compatibility",portrait=True)
     add("options-tuning-reopen","current","b a wait a",tab="game-wc3-tuning",gap=80)
     options("config",7,"a wait "+"down "*5+"a wait b wait","config")
+    options("config-check",7,"a wait "+"down "*5+"a wait down wait a wait wait wait a wait up wait b wait","config")
     options("files",8,"a wait","group.saveplace")
     options("management",9,"a wait","group.library")
     options("recommended",5,"a wait","latest")
@@ -220,6 +221,14 @@ def check_menu(name,report,ids):
         verify("reset" in targets(PANEL),actions)
     elif name=="options-config":
         verify("game.panel.save" in ids,ids)
+    elif name=="options-config-check":
+        steps=[s for s in report["steps"] if s["id"]=="game.panel.config.check" and s["key"]=="wait"]
+        verify("game.panel.save" in ids and len(steps)==5,ids)
+        before,opened,closed=(steps[i] for i in (0,3,4))
+        visible(report,step=opened)
+        verify(opened["frame"][3]>before["frame"][3]==closed["frame"][3],steps)
+        returned=[s for s in report["steps"] if s["key"]=="up"]
+        verify(len(returned)==1 and returned[0]["id"]=="game.panel.save",ids)
     elif name=="tune-panel":
         verify({"performance.source.scene","performance.history","performance.share","performance.kept",
                 "performance.options","performance.enable"} <= targets(PANEL), actions)
