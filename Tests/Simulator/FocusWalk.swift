@@ -81,6 +81,11 @@ import SwiftUI
                 case "rb":focus.press(.rightShoulder)
                 case "menu":focus.press(.menu)
                 case "touch":focus.touched()
+                case "resume-sample" where settings.bool(forKey: "DeckInterruptedDownloads"):
+                    // Simulate a backend update while the controller is still on this job.
+                    if let i = store.downloads.firstIndex(where: { $0.id == "steam.8" }) {
+                        store.downloads[i].paused = false
+                    }
                 case "wait":try? await Task.sleep(for:.milliseconds(500))
                 default:break
                 }

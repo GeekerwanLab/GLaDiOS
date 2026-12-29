@@ -13,6 +13,8 @@ extension DeckQuery {
 /// in .main and escapes its own prefix, so it is independent of queue order.
 enum DeckTransferFocus {
     static let shortcut = "downloads.attention"
+    static let filter = "downloads.filter"
+    static let clear = "downloads.clear"
     static let library = "downloads.library"
     static let storage = "downloads.storage"
     static let cancel = ".cancel"
@@ -20,7 +22,7 @@ enum DeckTransferFocus {
     static func row(_ id: String) -> String {
         let key = "downloads." + id
         if id.hasSuffix(cancel) || id.hasPrefix("row.") || id.hasPrefix("duplicate.") ||
-            key == shortcut || key == library || key == storage {
+            key == shortcut || key == library || key == storage || key == filter || key == clear {
             return "downloads.row." + id + ".main"
         }
         return key
@@ -134,15 +136,16 @@ enum DeckTransferFocus {
             }
         case .downloads:
             let jobs = store.downloads.map { DeckTransferFocus.row($0.id) }.filter(focus.hasControl)
-            let canJump = focus.hasControl(DeckTransferFocus.shortcut)
-            if id == DeckTransferFocus.shortcut {
+            let leading = [DeckTransferFocus.clear, DeckTransferFocus.shortcut].first(where: focus.hasControl)
+            if id == leading || id == DeckTransferFocus.filter {
                 if direction == .up { return header() }
-                if direction == .right || !canJump { return go(DeckTransferFocus.storage) }
-                if direction == .down { return go(jobs.first) }
+                if direction == .down { return go(jobs.first) || bottom() }
+                if direction == (id == leading ? .right : .left) { return go(DeckTransferFocus.storage) }
                 return true
             }
             if id == DeckTransferFocus.storage {
-                if direction == .left && canJump { return go(DeckTransferFocus.shortcut) }
+                if direction == .left, let leading { return go(leading) }
+                if direction == .right, focus.hasControl(DeckTransferFocus.filter) { return go(DeckTransferFocus.filter) }
                 if direction == .up {return header("settings")}
                 if direction == .down {
                     if store.downloads.isEmpty { return go(DeckTransferFocus.library) }
@@ -156,7 +159,7 @@ enum DeckTransferFocus {
             if let index = jobs.firstIndex(of: DeckTransferFocus.primary(id)) {
                 switch direction {
                 case .left:
-                    if id == jobs[index] && canJump { return go(DeckTransferFocus.shortcut) }
+                    if id == jobs[index], let leading { return go(leading) }
                     return go(jobs[index])
                 case .right:return go(jobs[index] + DeckTransferFocus.cancel)
                 case .up:return go(index>0 ? jobs[index-1] : DeckTransferFocus.storage)

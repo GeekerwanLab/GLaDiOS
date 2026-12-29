@@ -19,6 +19,38 @@ private extension Array where Element == BCDDownload {
     }
 }
 
+enum DeckTransferFilter: String, CaseIterable {
+    case all, failed, paused, active
+
+    var title: String {
+        switch self {
+        case .all: deckText("全部下载", "All Downloads")
+        case .failed: deckText("失败", "Failed")
+        case .paused: deckText("已暂停", "Paused")
+        case .active: deckText("进行中或排队中", "Active or Queued")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .all: "tray.full"
+        case .failed: "exclamationmark.circle"
+        case .paused: "pause.circle"
+        case .active: "arrow.down.circle"
+        }
+    }
+
+    // Zero speed can mean waiting or finishing. Match the row's action, never its rate.
+    func includes(_ job: BCDDownload) -> Bool {
+        if self == .all { return true }
+        switch BCDDownloadButton(paused: job.paused, failed: job.failed != nil) {
+        case .tryAgain: return self == .failed
+        case .resume: return self == .paused
+        case .pause: return self == .active
+        }
+    }
+}
+
 struct DeckTransferList {
     struct Row: Identifiable {
         let job: BCDDownload
@@ -26,30 +58,41 @@ struct DeckTransferList {
         let ambiguous: Bool
     }
 
+    let filter: DeckTransferFilter
+    let showsFilter: Bool
     let rows: [Row]
     let controls: [String]
     let targets: [String]
     private let failed, paused: Int
     var canJump: Bool { !targets.isEmpty }
 
-    // An empty list shows Library. A nonempty list of ambiguous jobs only
-    // has Storage, even though both lists have zero actionable rows.
     var focusOrder: [String] {
+        // Never move A onto a different job when the selected row leaves the filter.
+        if filter != .all { return [DeckTransferFocus.clear, DeckTransferFocus.filter] + controls }
         if rows.isEmpty { return [DeckTransferFocus.library] }
-        if controls.isEmpty { return [DeckTransferFocus.storage] }
-        return canJump ? controls + [DeckTransferFocus.shortcut] : controls
+        var order = controls.isEmpty ? [DeckTransferFocus.storage] : controls
+        if showsFilter { order.append(DeckTransferFocus.filter) }
+        if canJump { order.append(DeckTransferFocus.shortcut) }
+        return order
     }
 
-    init(_ jobs: [BCDDownload]) {
+    init(_ jobs: [BCDDownload], filter selected: DeckTransferFilter = .all) {
+        let filter = jobs.isEmpty ? DeckTransferFilter.all : selected
+        self.filter = filter
+        showsFilter = jobs.count > 1 || filter != .all
+        // Duplicates across different statuses still share the same backend ID.
         var seen = Set<String>(), duplicates = Set<String>()
         for job in jobs {
             if !seen.insert(job.id).inserted { duplicates.insert(job.id) }
         }
         var errors = [String](), holds = [String]()
         var failed = 0, paused = 0
-        rows = jobs.enumerated().map { index, job in
+        rows = jobs.enumerated().compactMap { index, job in
+            guard filter.includes(job) else { return nil }
             let ambiguous = duplicates.contains(job.id)
             let key = ambiguous ? "downloads.duplicate.\(index)" : DeckTransferFocus.row(job.id)
+            let row = Row(job: job, id: key, ambiguous: ambiguous)
+            guard filter == .all else { return row }
             switch BCDDownloadButton(paused: job.paused, failed: job.failed != nil) {
             case .tryAgain:
                 failed += 1
@@ -59,7 +102,7 @@ struct DeckTransferList {
                 if !ambiguous { holds.append(key) }
             case .pause: break
             }
-            return Row(job: job, id: key, ambiguous: ambiguous)
+            return row
         }
         controls = rows.compactMap { $0.ambiguous ? nil : $0.id }
         targets = jobs.count > 1 ? errors + holds : []
@@ -74,6 +117,7 @@ struct DeckTransferList {
     }
 
     var summary: String? {
+        if filter != .all { return "\(filter.title) · \(rows.count)" }
         guard rows.count > 1 else { return nil }
         switch (failed, paused) {
         case (0, 0): return nil
@@ -113,13 +157,19 @@ struct DeckTransfers: View {
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.bcdMenu) private var menu
+    @State private var filter = DeckTransferFilter.all
     @State private var meter = DeckBandwidth()
     @State private var lastJump: String?
     @State private var reveal: String?
     @AccessibilityFocusState private var reading: String?
 
     var body: some View {
-        let list = DeckTransferList(store.downloads)
+        let list = DeckTransferList(store.downloads, filter: filter)
+        // Registered actions and confirmations can outlive both the row and its filter.
+        let visible: (BCDDownload) -> Bool = { [weak nav, selection = $filter] job in
+            nav?.tab == .downloads && nav?.coversShell == false && selection.wrappedValue.includes(job)
+        }
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment:.leading,spacing:m.compact ? 13 : 22) {
@@ -128,11 +178,22 @@ struct DeckTransfers: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         DeckIcon(symbol:"internaldrive",label:deckText("存储空间", "Storage"),size:44,outlined:true) { nav.open(.storage) }
                             .bcdFocusable(DeckTransferFocus.storage) { nav.open(.storage) }.id(DeckTransferFocus.storage)
+                        if list.showsFilter {
+                            DeckIcon(symbol: "line.3.horizontal.decrease.circle", label: filterTitle,
+                                     selected: list.filter != .all, outlined: true, action: chooseFilter)
+                                .accessibilityValue(Text(verbatim: list.filter.title))
+                                .bcdFocusable(DeckTransferFocus.filter, action: chooseFilter).id(DeckTransferFocus.filter)
+                        }
                     }
                     if !store.downloads.isEmpty {
-                        graph
+                        if list.filter == .all { graph }
+                        if list.rows.isEmpty {
+                            DeckBlank(title: deckText("没有符合条件的下载任务", "No matching downloads"),
+                                      note: deckText("清除筛选即可查看全部下载任务。", "Clear the filter to see all downloads."),
+                                      symbol: "line.3.horizontal.decrease.circle")
+                        }
                         ForEach(list.rows) { row in
-                            DeckTransferRow(job: row.job, key: row.id, ambiguous: row.ambiguous)
+                            DeckTransferRow(job: row.job, key: row.id, ambiguous: row.ambiguous, visible: visible)
                                 .overlay {
                                     if !focus.controllerActive, row.id == lastJump {
                                         RoundedRectangle(cornerRadius: 14).strokeBorder(DeckInk.active, lineWidth: 2)
@@ -150,7 +211,7 @@ struct DeckTransfers: View {
                                 .bcdFocusable(DeckTransferFocus.library) { nav.library(hub) }.id(DeckTransferFocus.library)
                         }.padding(.vertical,m.compact ? 6 : 23)
                     }
-                    if !store.finishedToday.isEmpty {
+                    if list.filter == .all, !store.finishedToday.isEmpty {
                         let dates = DeckDateLabels.interface(fallback: locale)
                         DeckHeading(text:deckText("今天完成", "Completed Today"),count:store.finishedToday.count)
                         ForEach(store.finishedToday) { job in
@@ -180,15 +241,49 @@ struct DeckTransfers: View {
             }
         }
         .onChange(of: list.focusOrder) { _, order in
-            guard focus.ownsRoot("downloads."), let id = focus.focused, id.hasPrefix("downloads."),
-                  id != DeckTransferFocus.storage, !order.contains(DeckTransferFocus.primary(id)) else { return }
-            focus.focused = order.first
+            recoverFocus(order)
+        }
+        .onChange(of: focus.layerOpen) { _, open in
+            if !open { recoverFocus(list.focusOrder) }
         }
         .onChange(of:store.downloads,initial:true) { _,jobs in
+            if jobs.isEmpty { filter = .all }
             meter.push(jobs.rate,at:Int(ProcessInfo.processInfo.systemUptime))
         }
         .onChange(of: list.targets) { _, targets in
             if let lastJump, !targets.contains(lastJump) { self.lastJump = nil }
+        }
+    }
+
+    private func recoverFocus(_ order: [String]) {
+        guard focus.ownsRoot("downloads."), nav.tab == .downloads, !nav.coversShell else { return }
+        if let id = focus.focused {
+            guard id.hasPrefix("downloads."), id != DeckTransferFocus.storage,
+                  !order.contains(DeckTransferFocus.primary(id)) else { return }
+        } else if !focus.controllerActive { return }
+        focus.focused = order.first
+    }
+
+    private var filterTitle: String { deckText("筛选下载任务", "Filter Downloads") }
+
+    private func chooseFilter() {
+        guard nav.tab == .downloads, !nav.coversShell, focus.ownsRoot("downloads."),
+              store.downloads.count > 1 || filter != .all else { return }
+        let options = DeckTransferFilter.allCases.map { choice in
+            BCDMenuItem(id: "queue." + choice.rawValue, title: choice.title, symbol: choice.symbol,
+                        checked: choice == filter, run: { select(choice) })
+        }
+        menu?.show(BCDMenuContent(title: filterTitle, items: options))
+    }
+
+    private func select(_ choice: DeckTransferFilter) {
+        guard nav.tab == .downloads, !nav.coversShell, focus.ownsRoot("downloads."),
+              !store.downloads.isEmpty, filter != choice else { return }
+        filter = choice
+        lastJump = nil
+        reveal = nil
+        if focus.controllerActive {
+            focus.focused = choice == .all ? DeckTransferFocus.storage : DeckTransferFocus.filter
         }
     }
 
@@ -206,11 +301,14 @@ struct DeckTransfers: View {
                                                     : AnyLayout(HStackLayout(spacing: 14))
             layout {
                 title
-                if list.canJump {
-                    Button { jump() } label: {
+                if list.canJump || list.filter != .all {
+                    let clear = list.filter != .all
+                    let key = clear ? DeckTransferFocus.clear : DeckTransferFocus.shortcut
+                    let action: () -> Void = clear ? { select(.all) } : jump
+                    Button(action: action) {
                         HStack(spacing: 6) {
                             Text(verbatim: summary).fixedSize(horizontal: false, vertical: true)
-                            Image(systemName: "arrow.down").accessibilityHidden(true)
+                            Image(systemName: clear ? "xmark" : "arrow.down").accessibilityHidden(true)
                         }
                         .font(.subheadline.weight(.medium).monospacedDigit()).foregroundStyle(DeckInk.active)
                         .padding(.horizontal, 12).padding(.vertical, 7)
@@ -218,9 +316,11 @@ struct DeckTransfers: View {
                         .frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(DeckPress())
-                    .accessibilityHint(Text(verbatim: deckText("前往下一项失败或暂停的下载。", "Go to the next failed or paused download.")))
-                    .bcdFocusable(DeckTransferFocus.shortcut) { jump() }
-                    .id(DeckTransferFocus.shortcut)
+                    .accessibilityLabel(Text(verbatim: clear ? deckText("清除筛选，\(summary)", "Clear filter, \(summary)") : summary))
+                    .accessibilityHint(Text(verbatim: clear
+                        ? deckText("显示全部下载任务。", "Show all downloads.")
+                        : deckText("前往下一项失败或暂停的下载。", "Go to the next failed or paused download.")))
+                    .bcdFocusable(key, action: action).id(key)
                 } else {
                     Text(verbatim: summary).font(.subheadline.monospacedDigit()).foregroundStyle(DeckInk.muted)
                 }
@@ -233,7 +333,7 @@ struct DeckTransfers: View {
     private func jump() {
         // The controller can retain the action from an earlier render.
         guard nav.tab == .downloads, !nav.coversShell, focus.ownsRoot("downloads."),
-              let target = DeckTransferList(store.downloads).next(after: lastJump) else { return }
+              filter == .all, let target = DeckTransferList(store.downloads).next(after: lastJump) else { return }
         lastJump = target
         if focus.controllerActive { focus.focused = target }
         else { reveal = target }
@@ -317,6 +417,7 @@ private struct DeckTransferRow: View {
     @Environment(\.deck) private var m
     let key: String
     let ambiguous: Bool
+    let visible: (BCDDownload) -> Bool
     private var command: BCDDownloadButton { .init(paused:job.paused,failed:job.failed != nil) }
     private var actionTitle: String { job.failed != nil ? deckText("重试", "Try Again") : job.paused ? deckText("继续", "Resume") : deckText("暂停", "Pause") }
     private var eta: String? {
@@ -368,28 +469,28 @@ private struct DeckTransferRow: View {
     }
     private func ask() {
         guard let menu,
-              let job = store.downloads.current(self.job),
+              let job = store.downloads.current(self.job), visible(job),
               let request = DeckTransferQueue.StopRequest(job) else { return }
         menu.confirm(.init(title:deckText("停止下载「\(job.title)」？", "Stop downloading “\(job.title)”?"),
                             message:deckText("新装会清除已下载内容，更新会保留原版本。", "Stopping a new installation removes downloaded files. For updates, the previous version is kept."),
-                            confirm:deckText("停止下载", "Stop Download"),destructive:true,defaultCancel:true)) { [weak store] in
+                            confirm:deckText("停止下载", "Stop Download"),destructive:true,defaultCancel:true)) { [weak store, visible] in
             guard let store, request.isCurrent,
-                  store.downloads.current(job) != nil else { return }
+                  let live = store.downloads.current(job), visible(live) else { return }
             store.actions?.cancelDownload(job.id)
         }
     }
     private func toggle() {
         // A registered controller action outlives progress and state changes.
         // Resolve the row at the press, then keep that snapshot for confirmation.
-        guard let job = store.downloads.current(self.job) else { return }
+        guard let job = store.downloads.current(self.job), visible(job) else { return }
         let button = BCDDownloadButton(paused: job.paused, failed: job.failed != nil)
         guard button.resumes else { store.actions?.pauseDownload(job.id); return }
         guard DeckTransferQueue.canResume(job) else { return }
         guard store.windowsRunning else { store.actions?.resumeDownload(job.id); return }
         guard !store.windowsStarting, !store.windowsClosing else { return }
         menu?.confirm(.init(title:deckText("停止 Windows 并继续下载？", "Stop Windows and resume downloads?"),message:deckText("所有 Windows 程序都将关闭，未保存的更改会丢失。", "All Windows programs will close. Unsaved changes will be lost."),
-                             confirm:deckText("停止 Windows", "Stop Windows"),destructive:true,defaultCancel:true)) { [weak store] in
-            guard let store, let live = store.downloads.current(job),
+                             confirm:deckText("停止 Windows", "Stop Windows"),destructive:true,defaultCancel:true)) { [weak store, visible] in
+            guard let store, let live = store.downloads.current(job), visible(live),
                   live.paused == job.paused, live.failed == job.failed, DeckTransferQueue.canResume(job),
                   !store.windowsStarting, !store.windowsClosing, let actions = store.actions else { return }
             let wasRunning = store.windowsRunning

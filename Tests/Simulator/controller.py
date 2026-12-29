@@ -132,6 +132,13 @@ def menus(add):
     for portrait, suffix in ((False,"wide"),(True,"portrait")):
         add("download-jump-"+suffix,"downloads.storage","left a wait left a wait","downloads",
             "-DeckInterruptedDownloads YES","downloads.steam.8",portrait=portrait,gap=350)
+    for choice, moves, end in (("failed", 1, "steam.57"), ("paused", 2, "steam.8"), ("active", 3, "steam.1")):
+        add("download-filter-"+choice,"downloads.storage","right a wait "+"down "*moves+"a wait down wait",
+            "downloads","-DeckInterruptedDownloads YES","downloads."+end,portrait=choice!="paused",gap=350)
+    add("download-filter-clear","downloads.storage","right a wait down a wait down left a wait left a wait",
+        "downloads","-DeckInterruptedDownloads YES","downloads.steam.57",gap=350)
+    add("download-filter-empty","downloads.storage","right a wait down down a wait down wait resume-sample wait",
+        "downloads","-DeckInterruptedDownloads YES","downloads.clear",portrait=True,gap=350)
     add("download-cancel","downloads.storage","down right a wait b wait","downloads")
     add("directory","settings.list.memory","rb rb rb rb lb",section="memory",end="settings.list.logs")
     add("directory-vpn","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery ｖｐｎ",end="settings.list.jit")
@@ -320,6 +327,24 @@ def check_menu(name,report,ids):
         verify([s["id"] for s in stops] == ["downloads.steam.57","downloads.steam.8"],ids)
         for step in stops:
             visible(report,step=step)
+    elif name.startswith("download-filter-"):
+        scope = name.removeprefix("download-filter-")
+        chosen = {"empty":"paused","clear":"failed"}.get(scope,scope)
+        verify("menu.item.queue."+chosen in ids and ids[1]=="downloads.filter",ids)
+        rows = {key for key in actions if key.startswith("downloads.steam.") and not key.endswith(".cancel")}
+        expected = {"downloads.steam."+str(i) for i in range(1,61)}
+        if scope=="clear":
+            verify("downloads.clear" in ids and "downloads.attention" in actions and "downloads.clear" not in actions,ids)
+        else:
+            verify("downloads.clear" in actions and "downloads.attention" not in actions,actions)
+            if scope=="active": expected -= {"downloads.steam.8","downloads.steam.57"}
+            elif scope=="empty":
+                verify("downloads.steam.8" in ids and "downloads.library" not in actions,ids)
+                expected = set()
+            else: expected = {"downloads.steam.8" if scope=="paused" else "downloads.steam.57"}
+        verify(rows==expected,rows ^ expected)
+        verify({key for key in actions if key.startswith("downloads.steam.") and key.endswith(".cancel")} ==
+               {row+".cancel" for row in rows}, actions)
     elif name=="download-cancel":
         verify(ids[2].endswith(".cancel") and ids[3]=="menu.ask.no" and ids[-1]==ids[2],ids)
     elif name=="directory":
