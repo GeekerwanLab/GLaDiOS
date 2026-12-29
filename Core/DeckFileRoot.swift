@@ -120,6 +120,12 @@ struct DeckFileStamp: Codable, Equatable, Sendable {
         nanos = directory ? 0 : status.st_mtimespec.tv_nsec
     }
 
+    // Browsing only. A provider without stable IDs still supports navigation by path.
+    func matchesFolder(_ expected: Self, persistentIDs: @autoclosure () -> Bool?) -> Bool {
+        guard directory, expected.directory, device == expected.device else { return false }
+        return inode == expected.inode || inode == 0 || expected.inode == 0 || persistentIDs() == false
+    }
+
     static func read(_ fd: Int32) throws -> Self {
         var value = stat()
         guard fstat(fd, &value) == 0 else { throw DeckFileError.system }
@@ -297,8 +303,17 @@ struct DeckFileRoot: Sendable {
         try list(path, forDisplay: true)
     }
 
-    func list(_ path: DeckFilePath, forDisplay: Bool) throws -> DeckFileListing {
+    func list(_ path: DeckFilePath, forDisplay: Bool, expecting folder: DeckFileStamp? = nil) throws -> DeckFileListing {
         try withFolder(path) { dir in
+            // Check the handle used for enumeration, not a separate lookup by name.
+            if let folder {
+                let actual = try DeckFileStamp.read(dir)
+                guard actual.matchesFolder(folder, persistentIDs: try? url.resourceValues(
+                    forKeys: [.volumeSupportsPersistentIDsKey]).volumeSupportsPersistentIDs) else {
+                    try Task.checkCancellation()
+                    throw DeckFileError.changed
+                }
+            }
             var items = [DeckFileItem]()
             var skipped = 0
             for name in try Self.names(dir, cancellable: true) {

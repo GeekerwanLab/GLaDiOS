@@ -101,7 +101,8 @@ import Combine
                 self.cancelReturn()
                 self.stageID = nil
                 self.completion = nil
-                if self.root == nil || kind == .writeRefresh {
+                if self.root == nil || kind == .writeRefresh ||
+                    (kind == .listing && error as? DeckFileError == .changed) {
                     self.problem = DeckFileError.text(error)
                 } else if error is CancellationError { self.feedback = deckText("已取消", "Canceled") }
                 else { self.notice = DeckFileError.text(error) }
@@ -128,15 +129,16 @@ import Combine
         let location: DeckFileRoot
         do {
             location = try DeckGameFiles.open(game)
-            if let root, !root.matches(location) && !to.isRoot { throw DeckFileError.changed }
+            if let root, !root.matches(location), !to.isRoot || leaving != nil { throw DeckFileError.changed }
         } catch {
             problem = DeckFileError.text(error)
             return
         }
+        let expected = entering?.stamp ?? (leaving == nil ? nil : folders.dropLast().last?.stamp)
         if leaving?.path == path { returning = leaving?.path }
         // Once a write succeeds, finish publishing its listing and receipt together.
         work(deckText("正在读取文件", "Reading files…"), kind: afterCommit ? .writeRefresh : .listing, {
-            let listing = try location.list(to)
+            let listing = try location.list(to, forDisplay: true, expecting: expected)
             try Task.checkCancellation()
             let receipt = Result { try DeckFilePlan.latest(location) }
             try Task.checkCancellation()
