@@ -136,6 +136,42 @@ struct Session:View {
         let single = deckText("1 项", "1 item")
         count(single, single)
         print("completed",DeckGameFiles.opens)
+
+        // Same names at different depths must return independently. A cancelled
+        // read does not consume a level, and a replacement is not the old row.
+        let nested = child.appendingPathComponent("child")
+        try fm.createDirectory(at: nested, withIntermediateDirectories: false)
+        let probe = DeckFileModel(hostGame)
+        probe.load()
+        drain { !probe.busy }
+        let outer = probe.filter.rows.first { $0.name == "child" }!
+        probe.enter(outer)
+        drain { !probe.busy }
+        let inner = probe.filter.rows.first { $0.name == "child" }!
+        probe.enter(inner)
+        drain { !probe.busy }
+        probe.up()
+        probe.stop()
+        drain { !probe.busy }
+        precondition(probe.path == inner.path && probe.returnTarget == nil)
+        probe.up()
+        drain { !probe.busy }
+        precondition(probe.returnTarget == inner.path)
+        probe.cancelReturn()
+        probe.load(probe.path)
+        drain { !probe.busy }
+        precondition(probe.returnTarget == nil)
+        probe.up()
+        drain { !probe.busy }
+        precondition(probe.returnTarget == outer.path)
+        probe.enter(outer)
+        drain { !probe.busy }
+        try fm.moveItem(at: child, to: base.appendingPathComponent("moved"))
+        try fm.createDirectory(at: child, withIntermediateDirectories: false)
+        probe.up()
+        drain { !probe.busy }
+        precondition(probe.path.isRoot && probe.returnTarget == nil)
+        precondition(probe.filter.rows.first { $0.name == "child" }!.stamp != outer.stamp)
     }
     private static func tryData(_ url:URL)->Data? {try? Data(contentsOf:url)}
 }
