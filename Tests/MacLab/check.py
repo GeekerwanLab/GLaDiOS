@@ -150,7 +150,13 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
         execute("pipes")
         views = (source / "translation/AppKit/DeckViews.m").read_text()
         (source / "ViewLogic.inc").write_text(views.removeprefix('#import "DeckViews.h"'))
-        subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "CoreGraphics",
+        story = (source / "translation/AppKit/Storyboards.m").read_text()
+        (source / "TagReader.inc").write_text(story[story.index("@interface AKNibReader"):
+                                                   story.index("// AppKit classes whose iOS namesakes")])
+        start = story.index('    long long flags = [nib number:@"NSvFlags"')
+        (source / "TagRestore.inc").write_text(story[start:story.index("    NSUInteger cell =", start)])
+        subprocess.run(common + ["-fobjc-arc", "-I.", "-Itranslation/AppKit", "-framework", "Foundation",
+                       "-framework", "CoreGraphics", "translation/AppKit/NibArchive.m",
                        str(ROOT / "Tests/MacLab/WindowViews.m"), "-o", "views"], cwd=source, check=True)
         execute("views")
         subprocess.run(common + ["-fobjc-arc", "-I.", "-Itranslation/AppKit", "-framework", "Foundation",
