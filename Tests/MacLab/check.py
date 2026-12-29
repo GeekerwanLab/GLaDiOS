@@ -158,6 +158,35 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                        "-o", "desktop-imports"], cwd=source, check=True)
         execute("desktop-imports")
         cocoa = (source / "translation/AppKit/DeckCocoa.m").read_text()
+        # Drive the actual Swift submission, Objective-C bridge and pinned
+        # nested run loop. Only the UI, game delegate and process end are fakes.
+        inputs = (prepare.LAB / "DeckInput.h").read_text()
+        protocol = inputs[inputs.index("@protocol DeckWaitingApplication"):].split("@end", 1)[0]
+        (source / "Waiting.h").write_text('#import <Foundation/Foundation.h>\n' + protocol + """@end
+void WaitingBegin(int);
+void WaitingInvalidate(int);
+int WaitingRequests(void);
+int WaitingEnds(void);
+""")
+        application = (source / "translation/AppKit/AppKit.m").read_text()
+        start = application.index("- (void)terminate:(id)sender {")
+        (source / "WaitingTermination.inc").write_text(application[start:application.index("- (void)postEvent:", start)])
+        start = cocoa.index("@interface DeckWaitingGame ")
+        (source / "WaitingBridge.inc").write_text(cocoa[start:cocoa.index("@implementation NSApplication (DeckModalWindows)", start)])
+        launch = (ROOT / "App/Integration/DeckMacLaunch.swift").read_text()
+        start = launch.index("    private var canRequestQuit:")
+        methods = launch[start:launch.index("    #if DECK_MAC_PREVIEW", start)]
+        start = launch.index("    private func submitWaitingQuit()")
+        methods += launch[start:launch.index("    private func dismissQuitAlert", start)]
+        harness = (ROOT / "Tests/MacLab/WaitingQuit.swift").read_text()
+        (source / "Waiting.swift").write_text(harness.replace(
+            "    // Insert the actual launch eligibility and submission methods here.", methods))
+        link("-fobjc-arc", "-I.", "-c", ROOT / "Tests/MacLab/WaitingQuit.m", "-o", "waiting.o")
+        subprocess.run(["xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-swift-version", "6",
+                        "-import-objc-header", "Waiting.h", "Waiting.swift", "waiting.o", "-o", "waiting"],
+                       cwd=source, check=True)
+        for mode in (0, 1, 2, 3, 4, 5):
+            subprocess.run(["./waiting", str(mode)], cwd=source, check=True, timeout=6)
         (source / "PlayerMenu.inc").write_text(cocoa[cocoa.index("static BOOL playerMenu("):
                                                      cocoa.index("int DeckApplicationMain(")])
         (source / "Workspace.inc").write_text(cocoa[cocoa.index("@interface NSWorkspaceOpenConfiguration "):

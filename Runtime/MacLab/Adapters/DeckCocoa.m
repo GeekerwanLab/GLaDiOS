@@ -240,6 +240,19 @@ OSStatus LSSetDefaultHandlerForURLScheme(CFStringRef scheme, CFStringRef bundle)
 @end
 
 static DeckModal *modal;
+
+@interface DeckWaitingGame : NSObject <DeckWaitingApplication>
+@end
+@implementation DeckWaitingGame
++ (BOOL)canAskToQuit {
+    if (!NSThread.isMainThread || !NSApp.running || modal || NSApp.keyWindow || NSApp.mainWindow) return NO;
+    return [NSApp.delegate respondsToSelector:@selector(applicationShouldTerminate:)];
+}
++ (void)askToQuit {
+    if ([self canAskToQuit]) [NSApp terminate:nil];
+}
+@end
+
 @implementation NSApplication (DeckModalWindows)
 - (NSWindow *)modalWindow { return modal.window; }
 - (NSInteger)runModalForWindow:(NSWindow *)window {
