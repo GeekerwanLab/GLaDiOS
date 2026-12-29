@@ -293,6 +293,8 @@ private struct DeckMacLaunchView: View {
     var body: some View {
         GeometryReader { geo in
             BCDStartingScreen(feed: feed, insets: BCDSessionInsets.of(geo), act: act)
+                // Pass rotation through to the nested launch layout even when the insets stay the same.
+                .frame(width: geo.size.width, height: geo.size.height)
                 // Reflow synchronously when notes appear. A progress-line
                 // animation must not slide across the new status text.
                 .transaction { $0.disablesAnimations = true }
