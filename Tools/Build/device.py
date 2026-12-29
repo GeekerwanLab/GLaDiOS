@@ -362,6 +362,8 @@ def main():
     fex = parser.add_mutually_exclusive_group()
     fex.add_argument('--template-fex', action='store_true',
                      help='Keep the original iv Windows translators instead of the optimized 1023 build.')
+    fex.add_argument('--fex-lto', action='store_true',
+                     help='Use link-time optimization for selected Windows translator sources.')
     fex.add_argument('--fex-link-lifetime', type=Path, metavar='CHECKOUT',
                      help='Test releasing block link pages at final teardown with the pinned local kit.')
     fex.add_argument('--standard-fex', type=Path, metavar='CHECKOUT',
@@ -399,7 +401,9 @@ def main():
     if args.fex_apple_tune and args.standard_fex is None:
         parser.error('--fex-apple-tune requires --standard-fex CHECKOUT')
     kit = translator.research_kit(parser, args)
-    if args.fex_link_lifetime:
+    if args.fex_lto:
+        kit = translator.LTOBuild()
+    elif args.fex_link_lifetime:
         kit = translator.LinkLifetimeKit(args.fex_link_lifetime)
     elif args.standard_fex:
         kit = translator.SourceKit(args.standard_fex, standard=True, apple_tune=args.fex_apple_tune)

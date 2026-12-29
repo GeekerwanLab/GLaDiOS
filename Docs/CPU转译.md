@@ -3,11 +3,12 @@
 
 # Windows CPU 转译器的构建与验证
 
-**普通构建默认优化 Windows 转译器。** 用已校验的 1023 源码重建 ARM64EC 和 WoW64，采用 Apple M1 指令排程，并仅在五个编译单元使用分支反馈。不需要个人仓库、额外下载或手动开启。重建会增加打包时间和临时空间。使用 `--template-fex` 可原样保留 iv 转译器。
+**普通构建默认优化 Windows 转译器。** 用已校验的 1023 源码重建 ARM64EC 和 WoW64，采用 Apple M1 指令排程，并仅在五个编译单元使用分支反馈。主转译器不需要另备检出或应用内设置。配套构建还会自动核验并按需下载 [Steam 版《荒野大镖客 2》的专用输入](RDR2.md)。重建会增加打包时间和临时空间。使用 `--template-fex` 可原样保留 iv 转译器。
 
 | 选择 | 读取的输入 | 指令优化 | 代码缓存 |
 | --- | --- | --- | --- |
 | 省略 FEX 参数 | 1023 原始源码与[编译配置](../Tools/Build/FEX/build.json) | 构建时优化，不提供研究开关 | 原版 |
+| `--fex-lto` | 普通版加[分目标的链接优化](../Tools/Build/FEX/lto.json) | 构建时选择，不提供研究开关 | 原版 |
 | `--template-fex` | 原 iv 模板 | 隐藏这些设置 | 原版 |
 | `--fex-link-lifetime CHECKOUT` | 原始 1023 与[块链接页回收清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/f1e64bf5b7815bd1a5eb8ec9cd0da82039dbefa4/GLaDiOS/1023/research/block-links-lifetime/series.json) | 普通编译配置，另测最终回收，不提供指令开关 | 原版 |
 | `--standard-fex CHECKOUT` | [标准候选清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/series.json) | 默认关闭，可独立开启 | 保留原版文件名、版本与失效逻辑 |
@@ -20,7 +21,7 @@
 | `--research-fex CHECKOUT --variant vector` | 本地向量研究输入 | 默认尝试标量、MOVMSKPS 与 BLENDV 掩码，其余关闭 | 与标准候选相同 |
 | `--research-fex CHECKOUT --variant wow64-absolute` | 本地 32 位寻址研究输入 | 七项默认关闭 | 与标准候选相同 |
 
-[更换转译器源码的旧提案](https://github.com/GeekerwanLab/GLaDiOS/pull/95)保留为草稿。低电量真机复验中，标准候选在不同输入上出现相反的冷转译结果，暂不将该下游源码设为默认。个人下游的[标准候选归档](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/3)与应用原审查提交 `6290717` 使用相同的转译器输入，清单 SHA-256 为 `ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6`。历史测量只适用于原受测版本。将候选改为默认值前，须由维护者按[组织贡献规范第 4 节](https://github.com/GeekerwanLab/.github/blob/main/CONTRIBUTING.md#4-cross-repository-change-workflow)完成依赖评审和合入、带校验和的版本发布、主应用依赖锁和声明更新，再重新验收。本次接入不自动下载个人仓库，也不修改发行依赖或上游项目。
+[更换转译器源码的旧提案](https://github.com/GeekerwanLab/GLaDiOS/pull/95)保留为草稿。低电量真机复验中，标准候选在不同输入上出现相反的冷转译结果，暂不将该下游源码设为默认。个人下游的[标准候选归档](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/pull/3)与应用原审查提交 `6290717` 使用相同的转译器输入，清单 SHA-256 为 `ddba1fbc3fa494ca18cb7cebc5b65e287771d827f1d1805f15901944688b73f6`。历史测量只适用于原受测版本。将候选改为默认值前，须由维护者按[组织贡献规范第 4 节](https://github.com/GeekerwanLab/.github/blob/main/CONTRIBUTING.md#4-cross-repository-change-workflow)完成依赖评审和合入、带校验和的版本发布、主应用依赖锁和声明更新，再重新验收。本地标准候选仍需显式指定检出，与普通构建为指定游戏加载的独立输入分开。
 
 ## 普通构建与回退
 
@@ -34,6 +35,20 @@ python3 -B Tools/Build/device.py --build fexiv02 --template-fex
 两种架构各有 60 个核心编译单元使用 `-mtune=apple-m1`，保留现有目标 CPU、ARMv8-A 和 CRC。只给译码、寄存器分配、标志消除、指令分派和 ARM64 发射五个单元增加 [Clang 分支计数](../Tools/Build/FEX/README.md)。构建器校验计数、编译选项、模块摘要、Wine 标记和导入导出，再写入临时应用。校验失败会停止，使用新构建号与 `--template-fex` 可直接回退。
 
 本配置只改变转译器本身的编译方式。应用不会采集游戏数据，不改变客体代码缓存的格式或失效规则。旧版 IPA 仍使用原来打包的转译器。要试用新的客体指令改写或逐游戏手选，需要另选对应的源码构建。
+
+### 按目标试用链接时优化
+
+给 `device.py` 加上 `--fex-lto` 可单独试用。对照时保持同一个提交、缓存和其余参数，另选构建号。省略 `--fex-lto` 即回到上面的普通构建。
+
+普通构建按[配套运行时的规则](RDR2.md)额外打包 Steam 版《荒野大镖客 2》的专用模块。与其他显式转译器试验一样，`--fex-lto` 不附带第二套 DLL，不适合用该游戏比较两套编译选项。
+
+~~~sh
+python3 -B Tools/Build/device.py --build fexlto01 --fex-lto
+~~~
+
+保留普通版的 M1 排程、五个反馈单元和目标指令集，仅在选定的核心编译单元上启用完整 LTO。ARM64EC 选择寄存器分配和 IR 属性查询两个单元。WoW64 选择 57 个，保留磁盘缓存、解释器回退和浮点状态三个单元的原生对象。两个 Windows 模块的编译选项、位码来源与成品摘要分别检查。见[适用范围与验证](../Tools/Build/FEX/README.md#链接时优化)。
+
+这项试验旨在缩短首次转译时间。部分已编译入口的再次查找可能变慢，打包耗时和内存需求也可能增加。不能依据首编结果推算游戏帧率。与其他 FEX 构建参数互斥。
 
 ### 共享表关闭时回收块链接页
 
@@ -193,7 +208,7 @@ python3 -B Tests/Runtime/Translation/check.py --research-fex "$RESEARCH_FEX" --v
 
 构建器检查补丁的目标文件、模板 DLL 摘要、架构、Wine 内置标志、混合架构元数据和导入导出。两个目标都通过后才写入临时应用目录。封包阶段核对三份模块的 SHA-256。安装模板、引擎缓存、`engine.lock.json`、签名身份与依赖版本保持原样。
 
-在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 区分 `optimized`、`block-links-lifetime`、`standard`、`standard-apple-m1`、`experimental` 和各个 `research-*` 构建，`GLaDiOSFEXSeries` 记录所用清单的 SHA-256。普通构建使用编译配置清单的 SHA-256。回收试验使用独立清单和成品摘要。两种标准候选的清单摘要相同。`--template-fex` 不写这两个字段。
+在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 区分 `optimized`、`optimized-lto`、`block-links-lifetime`、`standard`、`standard-apple-m1`、`experimental` 和各个 `research-*` 构建，`GLaDiOSFEXSeries` 记录所用清单的 SHA-256。普通构建使用编译配置清单的 SHA-256。链接和回收试验各有独立清单和成品摘要。两种标准候选的清单摘要相同。`--template-fex` 不写这两个字段。
 
 ## 运行时开关
 

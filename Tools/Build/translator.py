@@ -238,7 +238,8 @@ class DefaultBuild:
         expected = [['-fprofile-instr-use=' + str(root / 'cold.profdata'),
                      '-Werror=profile-instr-out-of-date', '-Werror=profile-instr-unprofiled']
                     for root in roots]
-        for row in check_apple_tune(build, kind, count=60):
+        commands = check_apple_tune(build, kind, count=60)
+        for row in commands:
             args = shlex.split(row['command'])
             flags = [flag for flag in args if flag.startswith(('-fprofile-', '-fcs-profile-', '-Werror=profile-instr-'))]
             if not flags:
@@ -250,11 +251,70 @@ class DefaultBuild:
             selected.add(source)
         if selected != self.sources:
             raise ValueError(f'Missing profiled FEX sources for {kind}')
+        return commands, roots
 
     def check(self, build, kind, data):
         self.check_commands(build, kind)
         if hashlib.sha256(data).hexdigest() != self.targets[kind]['module']:
             raise ValueError(f'Unexpected optimized translator for {kind}. Use --template-fex for the original build.')
+
+
+class LTOBuild(DefaultBuild):
+    """Use full LTO only for the verified subset of each 1023 Windows target."""
+
+    profile = 'optimized-lto'
+    recipe_sha256 = 'c394b5d0efaa65afe77e69e4666afd0bd35694c2e89e1ffcfd3abc580fa48205'
+
+    def __init__(self):
+        super().__init__()
+        directory = Path(__file__).with_name('FEX')
+        plan = json.loads(SourceKit._read(directory / 'lto.json', self.recipe_sha256))
+        if plan['base'] != self.series_sha256:
+            raise ValueError('LTO requires the verified 1023 compiler configuration')
+        self.script += b'\n' + SourceKit._read(directory / 'lto.cmake', plan['cmake'])
+        self.link_targets = plan['targets']
+        self.series_sha256 = self.recipe_sha256
+
+    def check(self, build, kind, data):
+        target = self.link_targets[kind]
+        commands, roots = self.check_commands(build, kind)
+        prefixes = [str(root.parent / 'FEX/FEXCore/Source') + '/' for root in roots]
+
+        def source_name(path):
+            for prefix in prefixes:
+                if path.startswith(prefix):
+                    name = path[len(prefix):]
+                    if all(part not in ('', '.', '..') for part in name.split('/')):
+                        return name
+            raise ValueError(f'Unexpected LTO source path for {kind}: {path}')
+
+        sources = set()
+        for row in commands:
+            args = shlex.split(row['command'])
+            flags = [arg for arg in args if arg.startswith(('-flto', '-fthinlto', '-fno-lto'))]
+            obj = Path(row['output'])
+            if 'FEXCore_object.dir' not in obj.parts:
+                if flags:
+                    raise ValueError('Unexpected LTO outside FEXCore_object')
+                continue
+            if obj.is_absolute() or '..' in obj.parts or obj.as_posix() != row['output']:
+                raise ValueError('Unexpected FEX object path')
+            source = source_name(row['file'])
+            if args[-4:-1] != ['-o', row['output'], '-c'] or source_name(args[-1]) != source:
+                raise ValueError(f'Unexpected FEX compile command for {kind}: {obj.name}')
+            with (build / obj).open('rb') as stream:
+                bitcode = stream.read(4) == b'BC\xc0\xde'
+            if flags != (['-flto=full'] if bitcode else []):
+                raise ValueError(f'Unexpected LTO mode for {kind}: {obj.name}')
+            if bitcode:
+                if source in sources:
+                    raise ValueError(f'Duplicate LTO source for {kind}: {source}')
+                sources.add(source)
+        names = ('\n'.join(sorted(sources)) + '\n').encode()
+        if len(sources) != target['count'] or hashlib.sha256(names).hexdigest() != target['sources']:
+            raise ValueError(f'Unexpected LTO sources for {kind}')
+        if hashlib.sha256(data).hexdigest() != target['module']:
+            raise ValueError(f'Unexpected LTO translator for {kind}')
 
 
 class LinkLifetimeKit(SourceKit):

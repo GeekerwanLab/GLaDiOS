@@ -1,0 +1,16 @@
+{
+  "base": "1759470bd87987f48e385a82399250a6f7d5f3a76a7aad0afb5140b5ea0d5e0f",
+  "cmake": "e2660256184ae3573a0efa1bdd2d04bbfe3ea31d8e4b9f6eeb00469c12a5ff5d",
+  "targets": {
+    "arm64ec": {
+      "count": 2,
+      "sources": "782a7e7b3adf32a22c7fd8e59c7d3d58d3442d3a081295594a98c4dcfec48377",
+      "module": "205671e68b4fe5e8c9d1f5ecc1ecd801a17b28be78630f1107af34c0d68469ca"
+    },
+    "wow64": {
+      "count": 57,
+      "sources": "71582eb63b078875c9cd560ce6d836e6df6fe1f92c85c8a601a0108c2f9190d1",
+      "module": "77ca2993f62b6380238ad30c301877cc2c68307bfe638a6efe49d80b3232df7d"
+    }
+  }
+}
