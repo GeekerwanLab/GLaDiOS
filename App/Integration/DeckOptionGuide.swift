@@ -16,6 +16,7 @@ final class DeckOptionGuide {
         return try? PropertyListDecoder().decode(Catalog.self,from:data)
     }()
     private var index: [String:Data] = [:]
+    private var choiceIndex: [String:Data] = [:]
 
     private static let scalarReview = "FEX scalar arithmetic across blocks (experimental)"
     private static func scalarTitle(in language: DeckLanguage) -> String {
@@ -50,12 +51,27 @@ final class DeckOptionGuide {
     func entries(_ catalog: [BCDConfigEntry], matching term: Data,
                  overrides: [String: String]? = nil) -> [BCDConfigEntry] {
         func included(_ entry: BCDConfigEntry) -> Bool {
-            if let overrides, overrides[entry.key] == nil { return false }
-            return matches(entry, term: term)
+            let selected = overrides?[entry.key]
+            if overrides != nil && selected == nil { return false }
+            if matches(entry, term: term) { return true }
+            guard entry.kind == .choice else { return false }
+            return entry.choices.contains { choice in
+                (selected == nil || selected == choice.value) && matchesLabel(choice.label, term: term)
+            }
         }
         let original = term.isEmpty && overrides == nil ? catalog : catalog.filter(included)
         guard !Self.translation.isEmpty else { return original }
         return original + Self.translation.filter(included)
+    }
+
+    // Only catalog menu labels are indexed. Recheck the selection on each
+    // query so a changed choice or reset cannot leave a stale match.
+    private func matchesLabel(_ label: String, term: Data) -> Bool {
+        if let cached = choiceIndex[label] { return cached.range(of: term) != nil }
+        let aliases = [label, catalog?.labels[label]].compactMap { $0 }.map(BCDSettingsText.scrub)
+        let indexed = Self.searchKey(aliases.joined(separator: "\n"))
+        choiceIndex[label] = indexed
+        return indexed.range(of: term) != nil
     }
 
     static var overridesTitle: String { deckText("仅看已设置", "Show Overrides Only") }

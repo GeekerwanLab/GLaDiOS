@@ -10,6 +10,10 @@ import os
 import Synchronization
 
 // check.sh appends the restored loader and decoder to this file.
+enum UIApplication {
+    static let didReceiveMemoryWarningNotification = Notification.Name("UIApplicationDidReceiveMemoryWarningNotification")
+}
+
 final class UIImage: Sendable {
     let cgImage: CGImage?
     init(cgImage: CGImage) { self.cgImage = cgImage }
@@ -65,6 +69,7 @@ enum BCDArtFiles {
 
     static let widths = Mutex<[Int]>([])
     static let probes = Mutex<[[URL]]>([])
+    static let previewGate = Mutex<DispatchSemaphore?>(nil)
     static let wide: Data = {
         let canvas = CGContext(data: nil, width: 2048, height: 512, bitsPerComponent: 8, bytesPerRow: 0,
                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
@@ -76,17 +81,20 @@ enum BCDArtFiles {
     }()
     static func previewData(_ urls: [URL]) -> Data? {
         precondition(!Thread.isMainThread)
+        if let gate = previewGate.withLock({ $0 }) {
+            precondition(gate.wait(timeout: .now() + 10) == .success)
+        }
         probes.withLock { $0.append(urls) }
         return urls.first?.lastPathComponent == "wide" ? wide : png
     }
     static let gate = Mutex<DispatchSemaphore?>(nil)
     static func decode(_ data: Data, pixels: CGSize, fit: BCDArt.Fit, shape: CGFloat?, preview: Bool = false) -> (image: CGImage, full: Bool)? {
         precondition(!Thread.isMainThread)
-        widths.withLock { $0.append(Int(pixels.width)) }
         let pause = gate.withLock { current in
             defer { current = nil }
             return current
         }
+        widths.withLock { $0.append(Int(pixels.width)) }
         if let pause { precondition(pause.wait(timeout: .now() + 10) == .success) }
         return ArtworkDecoder.decode(data, pixels: pixels, fit: fit, shape: shape, preview: preview)
     }
@@ -128,6 +136,64 @@ extension BCDArt {
             }
             precondition((cached([cover], glow: true) == nil) == memory.evict)
             check(1, [side])
+        }
+
+        // The library can receive a warning before the first game starts.
+        // Only the cache should let go. Visible and in-flight cards still work.
+        do {
+            purge()
+            let first = load(48)
+            await IO.reply(cover)
+            let visible = await first.value!
+            precondition(cached([cover], glow: false)?.image === visible.image)
+            let next = load(64, [header])
+            await subscribed(1)
+            NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+            precondition(cached([cover], glow: false) == nil && visible.image.size.height == 48)
+            await IO.reply(header)
+            let shown = await next.value
+            precondition(shown?.image.size.height == 64)
+            check(2, [48,64])
+        }
+
+        // A card and a hero can repeat the same URL in different lists.
+        // Read it once, decode each size, and cancel only after both leave.
+        for remaining in 0...2 {
+            purge()
+            let url = URL(string: "https://example.invalid/shared")!
+            let first = load(48, [url, url])
+            await subscribed(1)
+            let owner = fetching[url]!.task!
+            let other = load(96, [url, url, url])
+            while fetching[url]?.readers.count != 1 && IO.calls == 1 { await Task.yield() }
+            precondition(IO.calls == 1)
+            if remaining < 2 {
+                first.cancel()
+                _ = await first.value
+                precondition(!owner.isCancelled)
+            }
+            if remaining == 0 {
+                other.cancel()
+                _ = await other.value
+                precondition(owner.isCancelled && fetching.isEmpty)
+                let fresh = load(64, [url])
+                while IO.calls < 2 { await Task.yield() }
+                await IO.reply(url) // The cancelled read returns after remount.
+                await owner.value
+                precondition(fetching[url] != nil)
+                await IO.reply(url)
+                let image = await fresh.value
+                precondition(image?.image.size.height == 64)
+                check(2, [64])
+            } else {
+                await IO.reply(url)
+                let small = await first.value, large = await other.value
+                precondition(small?.image.size.height == (remaining == 2 ? 48 : nil))
+                precondition(large?.image.size.height == 96)
+                IO.widths.withLock { $0.sort() }
+                check(1, remaining == 2 ? [48, 96] : [96])
+            }
+            precondition(fetching.isEmpty)
         }
 
         // A delayed preferred source permits one shared provisional image.
@@ -172,10 +238,11 @@ extension BCDArt {
             while IO.pending.count < 2 { await Task.yield() }
             await IO.reply(remote, nil, absent: true)
             await IO.reply(remote)
+            // Finish the new load before releasing the old preview reader.
+            let result = await fresh.value
             pause.signal()
             await flight.previewTask!.value
             await flight.task!.value
-            let result = await fresh.value
             precondition(result != nil && previews.count == 3 && missing.candidates(sources) == [remote, header])
             check(2, [96, 96])
         }
@@ -261,6 +328,10 @@ extension BCDArt {
             let warm = load(96, prior)
             await IO.reply(legacy)
             let existing = await warm.value!.image
+            // Start without a visual subscriber so the preview timer cannot
+            // deliver the warm image before the synchronous join under test.
+            let seed = load(96, enriched)
+            await subscribed(1)
             var firstPreviews = 0, joinedPreviews = 0
             let size = CGSize(width: 96, height: 96)
             let first = Task {
@@ -269,6 +340,9 @@ extension BCDArt {
                     firstPreviews += 1
                 }
             }
+            await subscribed(2)
+            precondition(running.values.first!.previewTask == nil)
+            seed.cancel()
             await subscribed(1)
             precondition(firstPreviews == 0)
             if cancelFirst { first.cancel() }
@@ -278,6 +352,8 @@ extension BCDArt {
                 joinedPreviews += 1
             }
             await reply.value
+            let discarded = await seed.value
+            precondition(discarded == nil)
             let previous = await first.value
             precondition(firstPreviews == (cancelFirst ? 0 : 1) && joinedPreviews == 1)
             precondition(joined != nil && joined?.image !== existing)
@@ -334,6 +410,10 @@ extension BCDArt {
         // A fast 404 hands the file to the regular worker. Holding that
         // decode beyond the preview delay must not start a second copy.
         purge()
+        // If the preview timer fires early, hold its disk read until the
+        // regular worker has cancelled it and entered the decoder.
+        let readPermit = DispatchSemaphore(value: 0)
+        IO.previewGate.withLock { $0 = readPermit }
         let holdFallback = DispatchSemaphore(value: 0)
         IO.gate.withLock { $0 = holdFallback }
         let direct = tile()
@@ -342,7 +422,9 @@ extension BCDArt {
         await IO.reply(remote, nil, absent: true)
         await IO.reply(header)
         while IO.widths.withLock({ $0.isEmpty }) { await Task.yield() }
+        readPermit.signal()
         await directFlight.previewTask!.value
+        IO.previewGate.withLock { $0 = nil }
         precondition(directFlight.previewTask!.isCancelled && previews.count == 4)
         holdFallback.signal()
         let fallbackTile = await direct.value
@@ -628,6 +710,32 @@ extension BCDArt {
             precondition(final?.image.size == (remove ? nil : restored?.image.size))
             precondition(cached([other], glow: false)?.image.size == final?.image.size)
             check(2, remove ? [48,48] : [48,48,48])
+        }
+
+        // Leaving cancels a tile's preview, but a second list still needs
+        // the download. Remounting the tile must get a new preview.
+        do {
+            purge()
+            previews.removeAll()
+            let original = tile()
+            await subscribed(1)
+            let shared = fetching[remote]!
+            await shared.previewTask!.value
+            let peer = load(64, [remote])
+            while shared.readers.isEmpty && IO.calls == 1 { await Task.yield() }
+            precondition(IO.calls == 1)
+            original.cancel()
+            _ = await original.value
+            precondition(shared.preview == nil && previews.count == 1)
+            let again = tile()
+            while shared.waiters.isEmpty { await Task.yield() }
+            await shared.previewTask!.value
+            precondition(previews.count == 2)
+            await IO.reply(remote)
+            let restoredTile = await again.value, restoredPeer = await peer.value
+            precondition(restoredTile != nil && restoredPeer != nil)
+            IO.widths.withLock { $0.sort() }
+            check(1, [64, 96, 96, 96])
         }
     }
 }

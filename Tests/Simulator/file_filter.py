@@ -85,8 +85,13 @@ def main():
         folder = root / "AAA_Directory"
         folder.mkdir()
         cleanup.callback(folder.rmdir)
+        # Keep 4,097 entries, including enough folders for a return well off screen.
+        for i in range(1001, 1513):
+            mod = root / f"Mod{i}-模组"
+            mod.mkdir()
+            cleanup.callback(mod.rmdir)
         for file in [folder / "NestedOnly.dat", root / "ZZ_Needle42.dat",
-                     *(root / f"Item{i:05}.dat" for i in range(4095))]:
+                     *(root / f"Item{i:05}.dat" for i in range(4095 - 512))]:
             file.touch(exist_ok=False)
             cleanup.callback(file.unlink)
         # Keep these in the existing 4,097 entries and make the metadata

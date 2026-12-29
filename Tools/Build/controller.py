@@ -3,6 +3,18 @@
 def integrate(read,files,replace,section):
     unit="BCDFocus"
     def patch(a,b):replace(unit,a,b)
+    # Keep the retiring layer on top until SwiftUI actually removes it. Queued
+    # presses must not reach either its old controls or the page underneath.
+    patch('    private struct Layer {', '''    private struct Layer {
+        var closing = false''')
+    patch('    func closeLayer(_ prefix: String) {','''    func endInput(in prefix: String) {
+        if let index = layers.lastIndex(where: { $0.prefix == prefix }) { layers[index].closing = true }
+    }
+
+    func closeLayer(_ prefix: String) {''')
+    for method in ('press(_ button: BCDButton)', 'move(_ direction: BCDMove)'):
+        start = '    func ' + method + ' {\n        guard enabled'
+        patch(start + ' else { return }', start + ', layers.last?.closing != true else { return }')
     # Views with matching ids can coexist briefly when switching portrait /
     # landscape. An outgoing view must never overwrite its successor's frame.
     patch('    static let space = "bcd.focus"','    nonisolated static let space = "bcd.focus"')

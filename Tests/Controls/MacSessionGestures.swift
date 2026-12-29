@@ -6,15 +6,19 @@ import XCTest
 @MainActor final class MacSessionGestures: XCTestCase {
     private let app = XCUIApplication(bundleIdentifier: "local.ideck.preview")
 
-    private func start(_ scenario: String, portrait: Bool = false, system: String = "zh-Hans") {
+    private func start(_ scenario: String, portrait: Bool = false, system: String = "zh-Hans", rotate: Bool = false) {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
                                "-BCDOrientation", portrait ? "portrait" : "landscape",
                                "-DeckMacSample", scenario, "-DeckNoPad", scenario == "hud" ? "NO" : "YES"]
         // A guest does not inherit the presentation of the library window.
         app.launchArguments += ["-bcd.interface.arcade.dark", "NO"]
+        if rotate {
+            XCUIDevice.shared.orientation = .portrait
+            app.launchArguments += ["-BCDOrientationLock", "landscape"]
+        }
         app.launch()
-        XCUIDevice.shared.orientation = portrait ? .portrait : .landscapeLeft
+        if !rotate { XCUIDevice.shared.orientation = portrait ? .portrait : .landscapeLeft }
     }
 
     private func tap(_ id: String) {
@@ -96,6 +100,62 @@ import XCTest
         button("start.cancel", "Cancel Launch").tap()
         returned()
     }
+
+    // The preview applies the in-game landscape lock two seconds after launch.
+    // A landscape window can still contain a portrait-sized progress view.
+    private func checkTurn(_ scenario: String, system: String) {
+        let en = system == "en", failed = scenario == "failure"
+        start(scenario, portrait: true, system: system, rotate: true)
+        let log = button("start.log", en ? "Live log" : "实时日志")
+        let deadline = Date().addingTimeInterval(6)
+        while app.frame.width <= app.frame.height && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        let screen = app.frame
+        XCTAssertGreaterThan(screen.width, screen.height)
+        let title = failed ? (en ? "Launch Stopped" : "启动中断") : (en ? "Enabling JIT" : "正在启用 JIT")
+        let stage = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        // On iPad a portrait-held device can report the window and its elements
+        // in portrait coordinates even though the app has switched to landscape.
+        let window = app.windows.firstMatch.frame
+        let logFrame = log.frame
+        let sideways = window.height > window.width && logFrame.height > logFrame.width
+        let bounds = sideways ? window : screen
+        XCTAssertTrue(bounds.contains(log.frame) && log.isHittable, "Log button \(log.frame) outside \(bounds)")
+        XCTAssertTrue(stage.exists && bounds.contains(stage.frame))
+        let back = failed ? button("start.library", en ? "Back to Library" : "返回游戏库") : nil
+        if let back { XCTAssertTrue(bounds.contains(back.frame) && back.isHittable) }
+        log.tap()
+        let hide = button("start.log", en ? "Hide log" : "隐藏日志")
+        let empty = app.staticTexts[en ? "No log entries yet." : "暂无日志"]
+        XCTAssertTrue(empty.waitForExistence(timeout: 3))
+        XCTAssertTrue(bounds.contains(empty.frame) && bounds.contains(stage.frame))
+        // Check the two columns in the same coordinates as the controls.
+        // An extra device rotation here would mask the original launch bug.
+        if sideways {
+            XCTAssertGreaterThan(stage.frame.height, stage.frame.width)
+            XCTAssertGreaterThan(empty.frame.minY, stage.frame.maxY)
+        } else {
+            XCTAssertGreaterThan(empty.frame.minX, stage.frame.maxX)
+        }
+        XCTAssertTrue(bounds.contains(hide.frame) && hide.isHittable)
+        XCTAssertFalse(app.buttons["start.cancel"].exists)
+        if let back {
+            XCTAssertTrue(bounds.contains(back.frame) && back.isHittable)
+            XCTAssertFalse(back.frame.intersects(hide.frame))
+            back.tap()
+            returned()
+        } else {
+            XCTAssertFalse(app.buttons["start.library"].exists)
+            hide.tap()
+            XCTAssertTrue(empty.waitForNonExistence(timeout: 3))
+        }
+    }
+
+    func testJITEnglishTurn() { checkTurn("jit", system: "en") }
+    func testJITChineseTurn() { checkTurn("jit", system: "zh-Hans") }
+    func testFailureEnglishTurn() { checkTurn("failure", system: "en") }
+    func testFailureChineseTurn() { checkTurn("failure", system: "zh-Hans") }
 
     func testEnglishLaunchAndReturn() {
         start("resources", system: "en")

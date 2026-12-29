@@ -75,9 +75,7 @@ import UIKit
         info.tip = deckText("轻点悬浮栏的菜单键，或按 Back + Start。隐藏后可在顶部双指按住半秒。",
                             "Tap Menu or press Back + Start. If the bar is hidden, hold two fingers at the top for half a second.")
         feed = BCDStartingFeed(info)
-        let host = DeckMacLaunchHost(rootView: DeckMacLaunchView(feed: feed, size: scene.coordinateSpace.bounds.size) {
-            [weak self] in self?.act($0)
-        })
+        let host = UIHostingController(rootView: DeckMacLaunchView(feed: feed) { [weak self] in self?.act($0) })
         host.view.backgroundColor = UIColor(DeckInk.base)
         cover.rootViewController = host
         // Keep the real presentation owner key while the detail sheet
@@ -369,33 +367,20 @@ import UIKit
     }
 }
 
-// The secondary window can rotate while SwiftUI keeps the original
-// portrait proposal. Invalidate that layout when UIKit resizes the host.
-// Keep the same controller, shared progress feed and any quit alert.
-private final class DeckMacLaunchHost: UIHostingController<DeckMacLaunchView> {
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        let size = view.bounds.size
-        guard size.width > 0, size.height > 0, size != rootView.size else { return }
-        rootView.size = size
-    }
-}
-
 private struct DeckMacLaunchView: View {
     let feed: BCDStartingFeed
-    var size: CGSize
     let act: (BCDStartingAction) -> Void
 
     var body: some View {
         GeometryReader { geo in
             BCDStartingScreen(feed: feed, insets: BCDSessionInsets.of(geo), act: act)
+                // Pass rotation through to the nested launch layout even when the insets stay the same.
+                .frame(width: geo.size.width, height: geo.size.height)
                 // Reflow synchronously when notes appear. A progress-line
                 // animation must not slide across the new status text.
                 .transaction { $0.disablesAnimations = true }
                 .accessibilityIdentifier("mac.launch")
         }
-        .id(size)
-        .frame(width: size.width, height: size.height)
         .ignoresSafeArea()
         .environment(\.locale, DeckLanguage.current.locale)
         .deckDarkPresentation()

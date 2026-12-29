@@ -148,10 +148,25 @@ struct DeckFilePanel: View {
             fileList.onChange(of: editingFilter) { _, focused in
                 // The editor is an overlay, so List cannot scroll it clear of
                 // the keyboard when Dynamic Type pushes the header down.
+                if focused { files.cancelReturn() }
                 if focused, typeSize.isAccessibilitySize {
                     list.scrollTo("game.files.listing", anchor: .top)
                 }
             }
+            .onChange(of: files.returnTarget) { _, target in
+                guard let target, target == files.returnTarget else { return }
+                files.cancelReturn()
+                // Leave room for the two-line pinned header above the software keyboard.
+                list.scrollTo(target, anchor: typeSize.isAccessibilitySize ? .bottom : .center)
+            }
+            .onChange(of: files.filter.query) { _, query in
+                if !query.isEmpty { files.cancelReturn() }
+            }
+            .onChange(of: files.filter.order) { files.cancelReturn() }
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting { files.cancelReturn() }
+            }
+            .onDisappear { files.cancelReturn() }
         }
     }
 
@@ -385,7 +400,7 @@ struct DeckFilePanel: View {
         let items = filter.snapshot.items
         return Section {
             if !files.path.isRoot {
-                Button { files.load(files.path.parent) } label: { Label(deckText("上一级", "Up One Level"), systemImage: "arrow.turn.up.left") }
+                Button { files.up() } label: { Label(deckText("上一级", "Up One Level"), systemImage: "arrow.turn.up.left") }
                     .disabled(files.busy)
             }
             if items.isEmpty && !files.busy {
@@ -481,7 +496,7 @@ struct DeckFilePanel: View {
     private func row(_ item: DeckFileItem) -> some View {
         HStack(spacing: 12) {
             Button {
-                if item.folder { files.load(item.path) }
+                if item.folder { files.enter(item) }
                 else if item.ext == "exe" { run(item) }
                 else if item.patch { delta = .init(single: item) }
                 else if item.archive { extract(item) }
