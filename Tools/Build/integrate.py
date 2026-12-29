@@ -768,14 +768,23 @@ replace("BCDSetupView",'''        } else if !JITShortcutFile.supported || !local
 replace("BCDLiveStore", "system.freeExternalBytes = target.flatMap { externalFree[$0.name] }",
         "system.freeExternalBytes = externalSpace(target)")
 replace("BCDLiveStore", "        if let target { measureExternal(target.name, MadeiraDock.drive.appendingPathComponent(target.library)) }\n", "")
+replace("BCDLiveStore", "        storageKey = key", '''        // Refresh a known mount for a changed download or installation, not for progress ticks.
+        if key != storageKey, let volume = externalVolume {
+            if store.system.freeExternalBytes != nil { store.system.freeExternalBytes = nil }
+            if measuringExternal != nil { remeasureExternal = true }
+            else { _ = externalSpace((volume.name, volume.library)) }
+        }
+        storageKey = key''')
 section("BCDLiveStore", "    /// The external drives' free room", '    private var storageKey =', '''    private struct ExternalVolume: Equatable {
         let id: UUID
         let root: URL
         let name: String
+        let library: String
     }
 
     private var externalVolume: ExternalVolume?
     private var measuringExternal: UUID?
+    private var remeasureExternal = false
 
     private func externalSpace(_ target: (name: String, library: String)?) -> Int64? {
         let drives = ExternalDrives.shared
@@ -783,12 +792,14 @@ section("BCDLiveStore", "    /// The external drives' free room", '    private v
               let root = drives.mounted[id] else {
             externalVolume = nil
             measuringExternal = nil
+            remeasureExternal = false
             return nil
         }
-        let volume = ExternalVolume(id: id, root: root, name: target.name)
+        let volume = ExternalVolume(id: id, root: root, name: target.name, library: target.library)
         let same = externalVolume == volume
         if same && measuringExternal != nil { return store.system.freeExternalBytes }
         externalVolume = volume
+        remeasureExternal = false
         let request = UUID()
         measuringExternal = request
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -800,6 +811,11 @@ section("BCDLiveStore", "    /// The external drives' free room", '    private v
             DispatchQueue.main.async { [weak self] in
                 guard let self, measuringExternal == request else { return }
                 measuringExternal = nil
+                // Several installs may have finished during this read. Discard it and ask once more.
+                if remeasureExternal {
+                    _ = externalSpace(target)
+                    return
+                }
                 let current = ExternalDrives.shared.mounted[id] == root ? free : nil
                 if store.system.freeExternalBytes != current { store.system.freeExternalBytes = current }
             }
