@@ -343,8 +343,44 @@ struct DeckCatalog: Sendable {
         }
     }
 
+    // The full recent order is also used to populate the home shelves.
+    // Sort only the dated rows. Each undated group already has its exact
+    // tie-break order in the title index, including IDs for equal titles.
+    private func recentIndices(inTitleOrder titles: [Int]) -> [Int]? {
+        // Count during the sentinel check. With mostly dated games the
+        // smaller sort can cost more than the original, plus two extra scans.
+        var dated = 0
+        for i in records.indices {
+            guard let date = records[i].played else { continue }
+            guard date > .distantPast else { return nil }
+            dated += 1
+        }
+        if dated > records.count / 2 {
+            var all = Array(records.indices)
+            sort(&all, by: .recent)
+            return all
+        }
+        var indices: [Int] = []
+        indices.reserveCapacity(records.count)
+        if dated > 0 {
+            for i in records.indices where records[i].played != nil { indices.append(i) }
+            sort(&indices, by: .recent)
+        }
+        for installed in [true, false] {
+            for i in titles where records[i].played == nil && records[i].availability.installed == installed {
+                indices.append(i)
+            }
+        }
+        return indices
+    }
+
     private mutating func sortedIndices(by key: DeckOrder) -> [Int] {
         if let ready = sorted[key] { return ready.indices }
+        if key == .recent, let titles = sorted[.title]?.indices,
+           let indices = recentIndices(inTitleOrder: titles) {
+            sorted[key] = (indices, true)
+            return indices
+        }
         var indices = Array(records.indices)
         sort(&indices, by: key)
         // When a real value equals the fallback for nil, the comparison can skip
