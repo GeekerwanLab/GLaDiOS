@@ -44,6 +44,18 @@ struct TouchPadSurface: View {
 }
 #endif
 
+extension UIGestureRecognizer {
+    // Mac controls share the game window. Its two-finger shortcut reserves
+    // the initial contacts until it knows whether to reopen the menu.
+    var deckReservesMenuTouches: Bool {
+        #if !IDECK_MAC_LAB && (!IDECK_PREVIEW || DECK_MAC_PREVIEW)
+        self is DeckMenuHold && delaysTouchesBegan
+        #else
+        false
+        #endif
+    }
+}
+
 /// The test area in the menu uses this same responder with a local-only sink.
 struct DeckPadSurface: UIViewRepresentable {
     let control: UUID
@@ -122,7 +134,7 @@ final class DeckPadView: UIView {
         // SwiftUI's enclosing edit gestures must not delay a live control.
         var ancestor = superview
         while let view = ancestor, !(view is UIWindow) {
-            for gesture in view.gestureRecognizers ?? [] {
+            for gesture in view.gestureRecognizers ?? [] where !gesture.deckReservesMenuTouches {
                 gesture.delaysTouchesBegan = false
                 gesture.delaysTouchesEnded = false
                 gesture.cancelsTouchesInView = false

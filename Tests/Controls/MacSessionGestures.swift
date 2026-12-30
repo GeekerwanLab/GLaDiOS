@@ -10,7 +10,7 @@ import XCTest
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
                                "-BCDOrientation", portrait ? "portrait" : "landscape",
-                               "-DeckMacSample", scenario, "-DeckNoPad", ["hud", "profiles"].contains(scenario) ? "NO" : "YES"]
+                               "-DeckMacSample", scenario, "-DeckNoPad", ["hud", "profiles", "recovery", "recoveryKeys"].contains(scenario) ? "NO" : "YES"]
         // A guest does not inherit the presentation of the library window.
         app.launchArguments += ["-bcd.interface.arcade.dark", "NO"]
         if rotate {
@@ -470,6 +470,31 @@ import XCTest
         XCTAssertTrue(app.buttons["session.bar.menu"].waitForExistence(timeout: 3))
         guest()
     }
+
+    private func recoverBar(_ scenario: String) {
+        // Mount the chosen controls before opening the menu. Switching
+        // layouts while hidden would not exercise the key view's setup.
+        start(scenario, system: "en")
+        guest()
+        tap("session.bar.menu")
+        tap("menu.tab.controls")
+        tap("menu.row.pad")
+        tap("menu.row.deckBar")
+        tap("menu.close")
+        XCTAssertTrue(app.buttons["menu.close"].waitForNonExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["session.bar.menu"].exists)
+        let picture = app.staticTexts["mac.trace"]
+        // A slow, tiny rotation keeps both fingers within long-press slop.
+        picture.rotate(0.035, withVelocity: 0.032)
+        tap("menu.row.resume")
+        guest()
+        // An ordinary tap in that same spot must still reach the game.
+        picture.tap()
+        guest("Esc 0 · Tap 1 · Quit 0")
+    }
+
+    func testHiddenBarAfterController() { recoverBar("recovery") }
+    func testHiddenBarAfterKeyboard() { recoverBar("recoveryKeys") }
 
     func testHiddenBarKeepsClientNoticeWithoutBlockingTheGame() {
         start("notice")

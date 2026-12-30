@@ -130,6 +130,11 @@ def layer(code):
     func floatingPadSurface(control: UUID, name: String, diameter: CGFloat, follow: Bool,
                             changed: @escaping (CGSize, Bool) -> Void, landed: @escaping (CGSize?) -> Void) -> AnyView
 """)
+    # Keep keyboard layouts from undoing the same reservation as a pad.
+    ancestor = "for g in s.gestureRecognizers ?? [] {"
+    if code.count(ancestor) != 1:
+        raise ValueError("Unexpected key surface gesture handling")
+    code = code.replace(ancestor, "for g in s.gestureRecognizers ?? [] where !g.deckReservesMenuTouches {")
     default = '.foregroundStyle(Color.white.opacity(0.95 * opacity))'
     if code.count(default) != 1:
         raise ValueError("Unexpected stick label")

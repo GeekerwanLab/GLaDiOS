@@ -247,12 +247,14 @@ class MacLabTests(unittest.TestCase):
                   "            if editing, let arranging {}\n        }\n    }\n}\n"
                   "@MainActor protocol BCDTouchInput: AnyObject {\n    func send(_ event: BCDTouchEvent)\n}\n"
                   "@MainActor protocol BCDTouchArranging: AnyObject {}\n"
+                  "for g in s.gestureRecognizers ?? [] { g.delaysTouchesBegan = false }\n"
                   "Text(name).foregroundStyle(Color.white.opacity(0.95 * opacity))\n"
                   "// MARK: - The bar over a game outside the library\nstruct SecondBar {}\n")
         output = controls.extract("BCDTouchControls", source)
         self.assertIn("// notice", output)
         self.assertIn("struct BCDTouchLayer", output)
         self.assertIn("DeckPadAreas.presented", output)
+        self.assertIn("where !g.deckReservesMenuTouches", output)
         self.assertIn("diameter: CGFloat, follow: Bool", output)
         self.assertNotIn("struct SecondBar", output)
         self.assertEqual(output.count("AnyObject, Sendable"), 2)

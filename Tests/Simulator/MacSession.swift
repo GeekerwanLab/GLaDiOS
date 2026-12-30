@@ -118,6 +118,7 @@ import GameController
             try? await Task.sleep(for: .milliseconds(delay))
             precondition(curtain === scene.keyWindow && cover.active)
             let target = DeckMacSampleView()
+            target.topTarget = scenario == "recovery" || scenario == "recoveryKeys"
             target.canQuit = scenario != "noquit"
             target.declineQuit = scenario == "declineQuit"
             let controller = UIViewController()
@@ -129,7 +130,7 @@ import GameController
             let key = "GLaDiOS.mac.pad.v1.\(id)."
             defaults.removeObject(forKey: "GLaDiOS.pointer.v1.mac.\(id)")
             defaults.set(!defaults.bool(forKey: "DeckNoPad"), forKey: key + "visible")
-            defaults.set("controller", forKey: key + "style")
+            defaults.set(scenario == "recoveryKeys" ? "keyboard" : "controller", forKey: key + "style")
             defaults.removeObject(forKey: "GLaDiOS.mac.hud.v1.\(id)")
             defaults.set(true, forKey: "iDeck.playBar.folded")
             DeckMacPad.setBar(scenario != "notice" && scenario != "hidden" && scenario != "controller", for: id)
@@ -177,6 +178,7 @@ import GameController
 private final class DeckMacSampleView: UIView, DeckInputTarget {
     private let trace = UILabel()
     private var escape = 0, taps = 0, quits = 0, wheel = 0
+    var topTarget = false
     var canQuit = true
     var declineQuit = false
 
@@ -194,6 +196,16 @@ private final class DeckMacSampleView: UIView, DeckInputTarget {
         if wheel != 0 { trace.text?.append(" · Wheel \(wheel)") }
         trace.frame = bounds
         trace.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        if topTarget { setNeedsLayout() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Put both XCTest fingers inside the 72-point recovery strip,
+        // clear of the system controls above the safe area.
+        if topTarget {
+            trace.frame = CGRect(x: bounds.midX - 105, y: safeAreaInsets.top + 14, width: 210, height: 44)
+        }
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { taps += 1; update() }
