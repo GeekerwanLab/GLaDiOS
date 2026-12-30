@@ -103,6 +103,7 @@ def menus(add):
     add("tune-enable","game.tune",panel+"a wait down right a down right a wait",
         flags=tune_flags+"tuningEmpty",end=tune+"source.scene",portrait=True)
     add("tune-ask","game.tune",panel+"down "*8+"a wait",flags=tune_flags+"tuningAsk",end=tune+"approve")
+    add("tune-replaced","game.tune",panel,flags=tune_flags+"tuningReplaced",end=tune+"enable",portrait=True)
     add("tune-pause","game.tune",panel+"down "*7+"a wait a wait",flags=tune_flags+"tuning",end=tune+"hold")
     add("tune-undo","game.tune",panel+"down "*6+"a wait",flags=tune_flags+"tuning",end=tune+"hold")
     add("tune-confirm","game.tune",panel+"down down right a wait down a wait",
@@ -392,6 +393,11 @@ def check_menu(name,report,ids):
         verify(opened["frame"][3]>before["frame"][3]==closed["frame"][3],steps)
         returned=[s for s in report["steps"] if s["key"]=="up"]
         verify(len(returned)==1 and returned[0]["id"]=="game.panel.save",ids)
+    elif name=="tune-replaced":
+        shown=targets(PANEL+"performance.")
+        verify({"enable","history","hold","restart"} <= shown,shown)
+        verify(not {"approve","skip","options","kept","undo"}.intersection(shown),shown)
+        verify(report["steps"][-1]["tuning"][3:]==["-","search","1"],report["steps"][-1])
     elif name=="tune-panel":
         verify({"performance.source.scene","performance.history","performance.share","performance.kept",
                 "performance.options","performance.enable"} <= targets(PANEL), actions)

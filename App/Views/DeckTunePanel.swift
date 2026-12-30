@@ -92,7 +92,9 @@ struct DeckTunePanel: View {
                 toggle: state.enabled) { apply(.toggle) }
             if let event = state.latest {
                 DeckTuneCard(event: event)
-                if event.sample == nil || ((event.trial != nil || event.fex != nil) && event.result != .skipped) {
+                // Keep the previous result in history without inviting a test
+                // that cannot be approved for the newly installed translator.
+                if !needsBaseline, event.sample == nil || ((event.trial != nil || event.fex != nil) && event.result != .skipped) {
                     note(event.sample == nil ? event.title + " · " + event.displayReason : event.displayReason)
                 }
             }

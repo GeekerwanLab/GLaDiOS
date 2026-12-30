@@ -23,6 +23,7 @@ import Foundation
         search.enabled = true
         var profile = DeckTuneProfile(fingerprint: "preview", resolution: "1280x720", bits: bits,
                                       processors: 6, api: "D3D12", keys: ["sched-hints"], cpuOverride: false)
+        if scenario == "tuningReplaced" { profile.translatorIdentity = "previous" }
         profile.observedDX12 = true
         for i in 0..<3 {
             let run = search.prepare(profile, ask: false, repair: false)
@@ -38,7 +39,8 @@ import Foundation
     static var tuning: BCDGameTuning {
         BCDGameTuning(on: true, status: deckText("上次运行无需兼容性修复。", "The last session needed no compatibility fixes."),
                       canUndo: state.latest != nil,
-                      performance: state, asksPerformance: scenario == "tuningAsk")
+                      performance: state, performanceTranslator: scenario == "tuningReplaced" ? "current" : nil,
+                      asksPerformance: scenario == "tuningAsk" || scenario == "tuningReplaced")
     }
 
     static var snapshot: [String]? {
