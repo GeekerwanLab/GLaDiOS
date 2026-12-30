@@ -205,8 +205,9 @@ enum DeckFEXOptions {
     private static var launchNames: Set<String> {
         let aliases = ProcessInfo.processInfo.environment.keys.filter { sessionNames.contains($0.uppercased()) }
         var result = sessionNames.union(aliases)
-        // Wine exports the session copy after this snapshot. Restore the
-        // four launch-only values at the same boundaries as FEX overrides.
+        // Wine exports the session copy after this snapshot. A small RDR2
+        // desktop may need the extended mode table even without the FEX kit.
+        result.insert("MADEIRA_EXTENDED_MODES")
         if Bundle.main.object(forInfoDictionaryKey: "GLaDiOSRDR2FEXSeries") != nil {
             result.formUnion(["MADEIRA_POOL_HEAD_RESERVE_MB", "MADEIRA_BG_QOS_DELAY_S",
                               "MADEIRA_ARENA_GUARD", "MADEIRA_DOCK_END_AFTER_CLEAN_EXIT"])

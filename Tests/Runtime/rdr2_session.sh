@@ -16,6 +16,12 @@ native, tmp = map(Path, sys.argv[1:])
 # The app generator emits an XML project and localized session messages.
 # Check its actual Sources phase and the restored entry points.
 app = native / 'app/Madeira'
+startup = (app / 'MadeiraApp.swift').read_text()
+assert startup.index('StikJITHelper.stageSocialClubSpace()') < startup.index('bootstrap.init()')
+jit = (app / 'StikJITHelper.swift').read_text()
+hold = jit[jit.index('    static let scLayout2Alias:'):jit.index('    // 0 treats JIT as ready')]
+(tmp / 'SocialClub.swift').write_text('import Foundation\nenum StikJITHelper {\n' + hold + '}\n'
+                                    + Path('Tests/Runtime/SocialClubSpace.swift').read_text())
 objects = plistlib.loads((app.parent / 'Madeira.xcodeproj/project.pbxproj').read_bytes())['objects']
 target, = [o for o in objects.values() if o['isa'] == 'PBXNativeTarget' and o['name'] == 'Madeira']
 phase, = [objects[k] for k in target['buildPhases'] if objects[k]['isa'] == 'PBXSourcesBuildPhase']
@@ -61,6 +67,9 @@ for name in ('DeckPartnerPlan', 'DeckFEXOptions'):
     src = src.replace(key + ' as? String', 'Trial.series').replace(key, 'Trial.series')
     (tmp / (name + '.swift')).write_text(src)
 PY
+xcrun swiftc -parse-as-library "$tmp/SocialClub.swift" -o "$tmp/social-club"
+mkdir -p "$tmp/social-home/Documents"
+HOME="$tmp/social-home" CFFIXED_USER_HOME="$tmp/social-home" "$tmp/social-club" "$tmp/social-home"
 xcrun swiftc -parse-as-library -import-objc-header "$native/build/madeira_cfg.h" \
   Core/DeckLanguage.swift "$tmp"/{DeckPartnerPlan,DeckFEXOptions,Screen,Profile}.swift \
   "$native/app/Madeira"/{MadeiraConfig,DockGameEnd,GameRecommendationsList}.swift \

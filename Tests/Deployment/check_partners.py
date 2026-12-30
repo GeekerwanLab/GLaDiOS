@@ -41,8 +41,9 @@ assert "dockEA: DeckPartnerPlan.usesEA(options, app: game.id, selected: launchOp
 assert 'if dockLaunch.dock, let dockGame {' in view
 assert "dockEA ? BCDLauncherSpec.eaApp.launcherOnlyConfig : []" in view
 prepare = view.index("DeckPartnerPlan.prepareSession(app: dockGame, ea: dockEA, launcher: launcher,")
+assert "let displayPixels = DeckDisplayPolicy.game(profile?.resolution).map { $0.w * $0.h }" in view[prepare - 120:prepare]
+assert "tuned: dockTuned, installing: keepInstallScript, displayPixels: displayPixels," in " ".join(view[prepare:prepare + 320].split())
 session = view[prepare:view.index('logStore.log("[game-libraries] applied session settings")', prepare)]
-assert "tuned: dockTuned, installing: keepInstallScript," in session
 assert "originalAllowsReserve: {" in session and "guard gameConfigReady else { return false }" in session
 assert "DeckPartnerPlan.allowEAReturnReserve(entry: profile.gameConfigText," in session
 assert "profileURL: GameProfile(windowsPath: profile.windowsPath).url" in session
