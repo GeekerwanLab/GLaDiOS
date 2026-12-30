@@ -650,7 +650,11 @@ private struct DeckMacControls: View {
         let obstacles = model.visible ? DeckPlayLayout.controls(model.items, scale: model.scale, area: bounds) : []
         let bar = DeckPlayBar(viewport: model.area, insets: model.insets, visible: model.visible,
                               showsLayouts: true, menuSendsEscape: escape == nil,
-                              quickSwitch: model.pointer.profile.style != .standard && model.items.contains { $0.action.isPad },
+                              // A press starting in the center can drift to the
+                              // edge of its button before it becomes a bar drag.
+                              minimumDragDistance: DeckPlayLayout.button / 2,
+                              quickSwitch: (!DeckMacSession.clientPrompt || model.pointer.profile.style != .standard)
+                                  && model.items.contains { $0.action.isPad },
                               escape: escape, obstacles: obstacles,
                               report: { model.bar = $0 }, keyboard: {
                                   model.touch.pointer.cancel()

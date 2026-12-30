@@ -10,7 +10,7 @@ import XCTest
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
                                "-BCDOrientation", portrait ? "portrait" : "landscape",
-                               "-DeckMacSample", scenario, "-DeckNoPad", ["hud", "profiles", "recovery", "recoveryKeys"].contains(scenario) ? "NO" : "YES"]
+                               "-DeckMacSample", scenario, "-DeckNoPad", ["hud", "profiles", "recovery", "recoveryKeys", "direct"].contains(scenario) ? "NO" : "YES"]
         // A guest does not inherit the presentation of the library window.
         app.launchArguments += ["-bcd.interface.arcade.dark", "NO"]
         if rotate {
@@ -330,6 +330,57 @@ import XCTest
         XCTAssertFalse(app.buttons["start.cancel"].exists)
     }
 
+    func testFloatingBarDistinguishesPressFromDrag() {
+        start("play")
+        guest()
+        let menu = app.buttons["session.bar.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 4))
+        let original = menu.frame
+        let sign: CGFloat = original.midX > app.frame.midX ? -1 : 1
+        func move(_ button: XCUIElement, _ distance: CGFloat) {
+            let frame = button.frame
+            let point = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
+            point.press(forDuration: 0.03, thenDragTo: point.withOffset(CGVector(dx: distance, dy: 0)),
+                        withVelocity: 90, thenHoldForDuration: 0.01)
+        }
+        func settled(at expected: CGFloat) {
+            // The release animation can still be restoring the button scale.
+            let deadline = Date(timeIntervalSinceNow: 2)
+            while abs(menu.frame.midX - expected) > 2 && Date() < deadline {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.04))
+            }
+            XCTAssertEqual(menu.frame.midX, expected, accuracy: 2)
+        }
+        // The endpoint remains well inside this button. The same gesture
+        // over a longer distance should move the bar without invoking it.
+        move(menu, sign * 12)
+        XCTAssertTrue(app.buttons["menu.row.resume"].waitForExistence(timeout: 3))
+        tap("menu.close")
+        XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        XCTAssertEqual(menu.frame.midX, original.midX, accuracy: 1)
+        move(menu, sign * 60)
+        XCTAssertFalse(app.buttons["menu.row.resume"].exists)
+        settled(at: original.midX + sign * 60)
+        move(menu, -sign * 60)
+        settled(at: original.midX)
+        guest()
+    }
+
+    func testFloatingBarExpandsWithControllerVisible() {
+        start("profiles")
+        guest()
+        let fold = app.buttons["session.bar.fold"]
+        XCTAssertTrue(fold.waitForExistence(timeout: 4))
+        let point = fold.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        point.press(forDuration: 0.03, thenDragTo: point.withOffset(CGVector(dx: 12, dy: 0)),
+                    withVelocity: 90, thenHoldForDuration: 0.01)
+        XCTAssertTrue(app.buttons["session.bar.keyboard"].waitForExistence(timeout: 3))
+        tap("session.bar.menu")
+        tap("menu.close")
+        guest()
+    }
+
     func testMenuIsNotEscape() {
         start("flow")
         guest()
@@ -346,6 +397,38 @@ import XCTest
         tap("session.bar.escape")
         guest("Esc 2 · Tap 0 · Quit 0")
     }
+    private func directSwitch(_ locale: String) {
+        let en = locale == "en"
+        start("direct", system: locale)
+        guest()
+        let pad = button("session.bar.pad", en ? "Switch to Touch" : "切到触控")
+        let fold = app.buttons["session.bar.fold"]
+        let menu = app.buttons["session.bar.menu"]
+        XCTAssertTrue(pad.isHittable && fold.isHittable && menu.isHittable)
+        XCTAssertFalse(app.buttons["session.bar.edit"].exists)
+        let spot = app.coordinate(withNormalizedOffset: CGVector(dx: 0.176, dy: 0.336))
+        spot.tap()
+        guest()
+        snapshot("controllerSwitch" + locale)
+        pad.tap()
+        button("session.bar.pad", en ? "Switch to Controller" : "切回虚拟手柄")
+        guest()
+        spot.tap()
+        guest("Esc 0 · Tap 1 · Quit 0")
+        pad.tap()
+        button("session.bar.pad", en ? "Switch to Touch" : "切到触控")
+        spot.tap()
+        guest("Esc 0 · Tap 1 · Quit 0")
+        fold.tap()
+        XCTAssertTrue(app.buttons["session.bar.edit"].waitForExistence(timeout: 3))
+        fold.tap()
+        XCTAssertTrue(app.buttons["session.bar.edit"].waitForNonExistence(timeout: 3))
+        menu.tap()
+        tap("menu.row.resume")
+        guest("Esc 0 · Tap 1 · Quit 0")
+    }
+    func testDirectSwitchEN() { directSwitch("en") }
+    func testDirectSwitchZH() { directSwitch("zh-Hans") }
 
     func testControlAndHUD() {
         start("steam", portrait: true)
