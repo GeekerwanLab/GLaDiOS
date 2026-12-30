@@ -122,6 +122,14 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                   "-fsyntax-only", "-fobjc-arc", "-Itranslation/AppKit", "-Itranslation/AKSupport",
                   "-Wno-deprecated-declarations", "translation/AppKit/AppKit.m", "translation/AppKit/DeckViews.m"]
         subprocess.run(appkit, cwd=source, check=True)
+        app = (source / "translation/AppKit/AppKit.m").read_text()
+        launch = app.index("- (void)ak_notify:(NSString *)name sel:(SEL)sel {")
+        stop = app.index("- (void)stop:(id)sender {", launch)
+        (source / "ApplicationRun.inc").write_text(
+            app[launch:app.index("- (void)ak_drain {", launch)] + app[stop:app.index("\n", stop)])
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/ApplicationRun.m",
+             "-o", "application-run")
+        execute("application-run")
         prepare.configure_bg3(source)
         # Use the prepared image and cursor implementations, with no AppKit
         # dependency and no system pointer or screen access on the host.

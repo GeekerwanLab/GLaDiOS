@@ -128,6 +128,12 @@ __attribute__((constructor)) static void deckMonitor(void) {
     a = code.index("- (void)installTouchControls {")
     b = code.index("- (UIView *)hitTest:", a)
     change(main, code[a:b], (LAB / "Adapters/DeckViewport.inc").read_text() + "\n")
+    # AppKit's run starts before the launch callbacks. Keep input queued
+    # until they return, and respect stop: sent by a delegate or observer.
+    change(main, "    [self finishLaunching];\n    _running = YES; _inRun = YES;", '''    _running = YES;
+    @try { [self finishLaunching]; }
+    @catch (id error) { _running = NO; @throw; }
+    _inRun = YES;''')
     # Consume the originating view's callback before entering guest code.
     # A second terminate: while waiting for a reply must not claim it too.
     change(main, "    _terminating=YES;", """    _terminating=YES;
