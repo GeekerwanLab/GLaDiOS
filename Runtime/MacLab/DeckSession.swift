@@ -382,8 +382,10 @@ enum DeckLayoutKind: String, CaseIterable {
         pointer = DeckPointerPreferences(defaults: preferences)
         pointer.select(game.map { "mac." + String($0) } ?? "lab")
         prefix = game.map { "GLaDiOS.mac.pad.v1." + String($0) + "." } ?? "iDeck.pad."
+        // Slay the Spire 2 uses pointer taps for menus and cards. A full
+        // virtual controller would consume them, even between the buttons.
         visible = preferences.object(forKey: prefix + "visible") as? Bool ??
-            preferences.object(forKey: "iDeck.pad.visible") as? Bool ?? true
+            preferences.object(forKey: "iDeck.pad.visible") as? Bool ?? (game != 2868840)
         let saved = preferences.string(forKey: prefix + "style")
         let legacy = preferences.string(forKey: "iDeck.pad.style")
         // The DELTARUNE demo expects arrow keys and Z/X/C. An explicit

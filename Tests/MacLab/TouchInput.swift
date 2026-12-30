@@ -284,6 +284,23 @@ private final class InputFinger: UITouch {
         defer { defaults.removePersistentDomain(forName: name) }
         let size = CGSize(width: 874, height: 402)
         let screen = ControlPresetScreen(width: size.width, height: size.height, left: 0, right: 0, top: 0, bottom: 0)
+        // A fresh local card game must receive the first tap without a trip
+        // through the controller menu. Do not write over a player's choice.
+        let cards = DeckMacLayout(game: 2868840, preferences: defaults)
+        cards.resize(size, .zero)
+        precondition(!cards.visible && !cards.touch.hasController && cards.offersTouchSwitch)
+        let visible = "GLaDiOS.mac.pad.v1.2868840.visible"
+        precondition(defaults.object(forKey: visible) == nil)
+        precondition(DeckMacLayout(game: 111, preferences: defaults).visible)
+        cards.setVisible(true)
+        precondition(cards.touch.hasController && DeckMacLayout(game: 2868840, preferences: defaults).visible)
+        defaults.removeObject(forKey: visible)
+        defaults.set(true, forKey: "iDeck.pad.visible")
+        precondition(DeckMacLayout(game: 2868840, preferences: defaults).visible)
+        cards.setVisible(false)
+        precondition(!DeckMacLayout(game: 2868840, preferences: defaults).visible)
+        defaults.removeObject(forKey: visible)
+        defaults.removeObject(forKey: "iDeck.pad.visible")
         let demo = DeckMacLayout(game: 1690940, preferences: defaults)
         demo.resize(size, .zero)
         precondition(demo.kind == .arrows && demo.visible)
