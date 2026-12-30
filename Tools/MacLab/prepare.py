@@ -741,6 +741,9 @@ def configure_bg3(source: Path) -> None:
     change(main, anchor, anchor + '\n    DeckObserveInput(e);')
     change(main, '        _active=NO; [self ak_notify:', '        DeckObserveInput(nil);\n        _active=NO; [self ak_notify:')
     shutil.copy(LAB / "Adapters/DeckCursors.inc", kit)
+    with (kit / "ldflags").open("a") as flags:
+        flags.write(" -framework OpenGLES\n")
+    shutil.copy(LAB / "Adapters/DeckRunnerGL.inc", kit)
     for name in ("DeckCocoa.m", "DeckMacDisplay.m", "DeckMacWebView.m", "DeckPasteboardItem.inc",
                  "DeckDesktopEvents.m", "DeckDesktopGL.m", "DeckDisplayLink.m", "DeckDesktopOptions.m", "DeckDesktopAccessibility.m"):
         shutil.copy(LAB / "Adapters" / name, kit)

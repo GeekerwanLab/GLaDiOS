@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Only Metal is supported. Desktop OpenGL and its legacy video-texture
-// path are absent. Explicit failures let the player enumerate that fact.
+// The desktop CGL and legacy video-texture APIs remain unavailable.
+// DeckRunnerGL implements a limited NSOpenGLContext path separately.
 #import <CoreVideo/CVReturn.h>
 #import <CoreFoundation/CoreFoundation.h>
 #include <stdint.h>
-#import "DeckLaunchEvent.h"
+#import "AppKit.h"
+#include "DeckRunnerGL.inc"
+
 enum { deckBadPixelFormat = 10002, deckBadContext = 10004, deckBadRenderer = 10003 };
 int CGLChoosePixelFormat(const int32_t *attrs, void **out, int32_t *count) {
     if (out) *out = NULL;

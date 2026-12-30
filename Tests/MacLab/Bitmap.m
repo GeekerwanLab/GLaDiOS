@@ -63,11 +63,14 @@ int main(void) {
         for (NSString *type in @[@"public.tiff", @"public.png", @"public.jpeg", @"com.compuserve.gif", @"com.microsoft.bmp"]) {
             NSData *full = encode(rep, (__bridge CFStringRef)type);
             assert([NSBitmapImageRep imageRepWithData:full]);
+            NSBitmapImageRep *decoded = [[NSBitmapImageRep alloc] initWithData:full];
+            assert(decoded.pixelsWide == 3 && decoded.pixelsHigh == 2 && decoded.bitmapData);
             NSMutableData *padded = [full mutableCopy];
             [padded appendBytes:"\0\0\xff\xff" length:4];
             assert([NSBitmapImageRep imageRepWithData:padded]);
             NSData *truncated = [full subdataWithRange:NSMakeRange(0, full.length - 1)];
             assert(![NSBitmapImageRep imageRepWithData:truncated]);
+            assert(![[NSBitmapImageRep alloc] initWithData:truncated]);
         }
 
         // Mutating the original plane must affect only subsequent snapshots.

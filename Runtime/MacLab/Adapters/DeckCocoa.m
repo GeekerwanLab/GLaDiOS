@@ -35,6 +35,8 @@ static char titlebarTransparent;
 @end
 
 @implementation NSColor (DeckColor)
++ (instancetype)darkGrayColor { return [self colorWithCalibratedWhite:1.0 / 3 alpha:1]; }
++ (instancetype)textColor { return [self blackColor]; }
 + (instancetype)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
     return [self colorWithSRGBRed:red green:green blue:blue alpha:alpha];
 }
@@ -183,6 +185,37 @@ __attribute__((visibility("default"))) BOOL DeckLabClick(NSString *action) {
 - (BOOL)loadNibNamed:(NSString *)name owner:(id)owner topLevelObjects:(NSArray *__autoreleasing *)out;
 @end
 
+// The runner uses a keyed desktop archive. Build its game window and
+// connect only the known object outlets, without decoding arbitrary classes.
+extern BOOL DeckUsesRunnerGL(void);
+static BOOL runnerMenu(NSApplication *app) {
+    Class cls = NSClassFromString(@"Mac_RunnerAppDelegate");
+    Class glClass = NSClassFromString(@"YYGLView");
+    if (![cls isSubclassOfClass:NSObject.class] || ![glClass isSubclassOfClass:NSView.class] ||
+        ![cls instancesRespondToSelector:@selector(applicationDidFinishLaunching:)]) return NO;
+    for (NSString *key in @[@"window", @"view", @"glView"]) {
+        Ivar ivar = class_getInstanceVariable(cls, key.UTF8String);
+        if (!ivar || ivar_getTypeEncoding(ivar)[0] != '@') return NO;
+    }
+    id delegate = [cls new];
+    NSRect frame = CGRectMake(0, 0, 966, 620);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame styleMask:15 backing:2 defer:NO];
+    NSView *content = window.contentView;
+    NSView *gl = [[glClass alloc] initWithFrame:frame];
+    if (!delegate || !window || !content || !gl) return NO;
+    gl.autoresizingMask = 2 | 16;
+    [content addSubview:gl];
+    [delegate setValue:window forKey:@"window"];
+    [delegate setValue:content forKey:@"view"];
+    [delegate setValue:gl forKey:@"glView"];
+    objc_setAssociatedObject(app, &runnerMenu, @[delegate, window], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    window.delegate = delegate;
+    app.delegate = delegate;
+    [window makeFirstResponder:gl];
+    [window makeKeyAndOrderFront:nil];
+    return app.delegate == delegate;
+}
+
 // Some versions of the Unity desktop player ship a keyed MainMenu
 // archive. The Swift verifier recognized the menu using the Steam bytes.
 // Supply only its three fixed outlets, never a general-purpose unarchiver.
@@ -238,7 +271,9 @@ int DeckApplicationMain(void) {
     Class<DeckSessionBridge> bridge = (Class)NSClassFromString(@"DeckMacSession");
     BOOL player = [name isEqual:@"PlayerApplication"] && [nib isEqual:@"MainMenu"] &&
                   [bridge respondsToSelector:@selector(usesPlayerMenu)] && [bridge usesPlayerMenu];
-    BOOL loaded = player ? playerMenu(app) : [bundle loadNibNamed:nib owner:app topLevelObjects:NULL];
+    BOOL runner = DeckUsesRunnerGL() && [name isEqual:@"YYApplication"] && [nib isEqual:@"MainMenu"];
+    BOOL loaded = runner ? runnerMenu(app) : player ? playerMenu(app) :
+        [bundle loadNibNamed:nib owner:app topLevelObjects:NULL];
     if (!DeckApplicationMenuReady(bridge, app, loaded)) {
         AKLog(@"Main nib did not connect the application delegate for %@", name);
         return EXIT_FAILURE;
