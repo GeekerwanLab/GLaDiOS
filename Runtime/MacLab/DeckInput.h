@@ -18,6 +18,9 @@ NS_SWIFT_UI_ACTOR
 - (void)touchScrollBy:(CGPoint)delta NS_SWIFT_NAME(scroll(_:));
 - (void)touchMoveBy:(CGPoint)delta NS_SWIFT_NAME(move(_:));
 - (void)touchInsertText:(NSString *)text;
+@optional
+// A controller owns fingers only. A menu also owns the physical mouse.
+- (void)deckPauseMouse:(BOOL)paused NS_SWIFT_NAME(setMousePaused(_:));
 @end
 
 // Presentation timestamps for the focused game layer only. A separate

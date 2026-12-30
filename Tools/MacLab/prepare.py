@@ -230,11 +230,20 @@ __attribute__((constructor)) static void deckMonitor(void) {
            "        // GLaDiOS places controls on the parent, outside the guest transform.")
     change(main, "    AKTouchControls *_touchControls;", """    AKTouchControls *_touchControls;
     BOOL _deckControllerActive;
+    _Atomic(unsigned) _deckMouseEpoch;
+    unsigned _deckRawButtons, _deckPointerButtons;
+    __weak UITouch *_deckPointers[2];
     __weak UITouch *_deckFinger;
     NSTimer *_deckPressTimer;
     CGPoint _deckPressAt;""")
     press = "    [self postMouse:r ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown at:_last button:r];"
-    change(main, press, "    if (!r && [self deckSchedulePress:t.anyObject]) return;\n" + press)
+    change(main, press, """    if (!r && [self deckSchedulePress:t.anyObject]) return;
+    if (t.anyObject.type == UITouchTypeIndirectPointer) {
+        if ((_deckMouseEpoch & 1) || !self.window.isKeyWindow || !self.nsWindow) return;
+        _deckPointers[r] = t.anyObject;
+        _deckPointerButtons |= 1u << r;
+    }
+""" + press)
     # Unity may close the window from the key-down callback itself. UIKit
     # then resigns key status synchronously, after Unity has dropped its
     # input state. Do not re-enter that window with a synthetic key-up.
@@ -243,8 +252,37 @@ __attribute__((constructor)) static void deckMonitor(void) {
         postNotificationName:@"GLaDiOSMacWindowWillClose" object:_uiWindow];
 ''' + closing)
     start = "- (BOOL)handleTrackpadTouches:(NSSet<UITouch *> *)touches event:(UIEvent *)event {"
-    change(main, start, start + "\n    if ([self deckConsumesContact:touches]) return YES;")
+    change(main, start, start + """
+    if (AKTouchesAreIndirect(touches)) {
+        if (touches.count == 1) return [self deckConsumesPointer:touches.anyObject];
+        for (UITouch *touch in touches) [self deckConsumesPointer:touch];
+        return YES;
+    }
+    if ([self deckConsumesContact:touches]) return YES;""")
+    change(main, "- (BOOL)wantsPointerLock { return ", "- (BOOL)wantsPointerLock { return !(_deckMouseEpoch & 1) && ")
+    change(main, "    _cursorLayer.hidden=!(_softwareCursor", "    _cursorLayer.hidden=(_deckMouseEpoch & 1) || !(_softwareCursor")
+    hover = "- (void)moveHoverTo:(CGPoint)point inside:(BOOL)inside {"
+    change(main, hover, hover + "\n    if (_deckMouseEpoch & 1) return;")
+    # Keep the pinned mouse queue and its low-latency cursor. Balance
+    # pending movement even when the menu discards a queued callback.
     code = main.read_text()
+    a = code.index("    void (^onMain)(dispatch_block_t)")
+    b = code.index("    mouse.mouseInput.mouseMovedHandler", a)
+    change(main, code[a:b], """    __weak AKHostView *weakSelf = self;
+    void (^onMain)(dispatch_block_t) = ^(dispatch_block_t action) {
+        [weakSelf deckMouseAction:action queued:own motion:CGPointZero];
+    };
+""")
+    a = code.index("        if(own) [weakSelf rawMouseDrawnX:")
+    b = code.index("            if(!view.window.isKeyWindow", a)
+    change(main, code[a:b], """        [weakSelf deckMouseAction:^{
+            AKHostView *view=weakSelf; if(!view)return;
+""")
+    motion = "            [view rawMouseMovedX:dx y:dy];"
+    change(main, motion + "\n        });", motion + "\n        } queued:own motion:CGPointMake(dx, dy)];")
+    a = code.index("- (void)rawButton:(NSInteger)button pressed:")
+    b = code.index("- (void)postMouse:", a)
+    change(main, code[a:b], (LAB / "Adapters/DeckPhysicalMouse.inc").read_text() + "\n")
     a = code.index("- (void)installTouchControls {")
     b = code.index("- (UIView *)hitTest:", a)
     change(main, code[a:b], (LAB / "Adapters/DeckViewport.inc").read_text() + "\n")
