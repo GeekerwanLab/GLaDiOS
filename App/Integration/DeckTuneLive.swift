@@ -178,7 +178,8 @@ enum DeckTuneLive {
 
     static func store(_ path: String) -> DeckTuneStore? {
         GameProfile(windowsPath: path).url.map {
-            DeckTuneStore(url: $0.deletingPathExtension().appendingPathExtension("performance.json"))
+            DeckTuneStore(url: $0.deletingPathExtension().appendingPathExtension("performance.json"),
+                          translatorIdentity: translatorIdentity)
         }
     }
 
@@ -282,6 +283,7 @@ enum DeckTuneLive {
         return DeckTuneFEX.Context(build: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String,
                                    series: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXSeries") as? String,
                                    bits: entry.bits, keys: keys.union(DeckFEXOptions.inheritedKeys.intersection(manualKeys)),
+                                   translatorIdentity: translatorIdentity,
                                    snapshot: snapshot(entry, state, profile: profile))
         #endif
     }
@@ -297,14 +299,18 @@ enum DeckTuneLive {
         String(LibraryPrefs.stableHash(values.map { "\($0.utf8.count)#" + $0 }.joined()), radix: 16)
     }
 
+    static let translatorIdentity = digest([
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+        Bundle.main.object(forInfoDictionaryKey: "IDeckBuild") as? String ?? ""
+    ] + DeckFEXOptions.tuningContext)
+
     private static func fingerprint(_ entry: LibraryEntry, configuration: String,
                                     kept: [String], global: [String: String]) -> String {
         let process = ProcessInfo.processInfo
         // The launch entry already contains this session's FX and Steam
         // choices. Persist only a digest, never arguments or arbitrary values.
         let context = [
-            Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
-            Bundle.main.object(forInfoDictionaryKey: "IDeckBuild") as? String ?? "",
+            translatorIdentity,
             String(process.physicalMemory),
             process.operatingSystemVersionString, configuration,
             entry.launchWindowsPath, entry.programArguments, entry.launchMode ?? "",
@@ -317,6 +323,7 @@ enum DeckTuneLive {
             kept.sorted().joined(separator: "\n"),
             global.keys.sorted().map { $0 + "=" + (global[$0] ?? "") }.joined(separator: "\n")
         ]
+        // Bind both ordinary measurements and manual experiment backgrounds.
         return digest(context)
     }
 
@@ -343,9 +350,10 @@ enum DeckTuneLive {
         keys.formUnion(global.keys)
         keys.formUnion(MadeiraConfig.parse(savedText).keys)
         keys.formUnion(state.layerLines.map(AutoTuneRules.key))
-        let profile = DeckTuneProfile(fingerprint: identity, resolution: entry.resolution,
+        var profile = DeckTuneProfile(fingerprint: identity, resolution: entry.resolution,
                                       bits: entry.bits, processors: process.processorCount, api: entry.graphicsAPI,
                                       keys: keys, cpuOverride: entry.cpuCount != nil)
+        profile.translatorIdentity = translatorIdentity
         let repair = waitingForRepair(state)
         var blocked: String?
         if process.isLowPowerModeEnabled { blocked = DeckTuneReason.lowPowerAtLaunch.archived }

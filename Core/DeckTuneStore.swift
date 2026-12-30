@@ -12,6 +12,12 @@ struct DeckTuneStore {
     private static let lock = NSLock()
     private static let limit = 192 * 1024
     let url: URL
+    private let translatorIdentity: String?
+
+    init(url: URL, translatorIdentity: String? = nil) {
+        self.url = url
+        self.translatorIdentity = translatorIdentity
+    }
 
     private func read() throws -> DeckTuneSearch {
         // Never use cached URLResourceValues after atomic replacement. Check
@@ -51,6 +57,13 @@ struct DeckTuneStore {
         try Self.lock.withLock {
             var state = try read()
             guard state.revision == revision else { throw Failure.changed }
+            // Recheck the disk record under the same lock as the write. A
+            // controller callback can outlive the menu that offered a test.
+            switch action {
+            case .select, .skip, .startFEX, .approveFEX:
+                guard !state.needsBaseline(for: translatorIdentity) else { throw Failure.changed }
+            default: break
+            }
             if state.activeRun != nil {
                 // Always permit opting out, even if analysis was interrupted.
                 guard action == .toggle && state.enabled else { throw Failure.changed }

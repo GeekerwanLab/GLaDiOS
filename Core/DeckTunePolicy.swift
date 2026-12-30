@@ -115,6 +115,9 @@ struct DeckTuneProfile: Codable, Equatable {
     let processors: Int
     let detected: API
     let protected: Set<DeckTuneOption>
+    // A saved entry in the menu may still lack temporary launch overrides.
+    // Compare its translator separately from the full launch fingerprint.
+    var translatorIdentity: String?
     var observedDX12 = false
     var dxmt9 = false
     var appleFeatures = false
