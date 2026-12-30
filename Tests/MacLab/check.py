@@ -325,6 +325,20 @@ int WaitingEnds(void);
                        str(ROOT / "Tests/MacLab/MetalStartup.m"), "-o", "akMetal.dylib"], cwd=source, check=True)
         viewport = (prepare.LAB / "Adapters/DeckViewport.inc").read_text()
         (source / "DirectTouch.inc").write_text(viewport[:viewport.index("- (void)layoutTouchControlsIn:")])
+        mouse = application.index("- (void)installMouse:")
+        handlers = application[mouse:application.index("// On the mouse's own queue:", mouse)]
+        gate = application.index("- (void)deckMouseAction:")
+        fields = application.index("    _Atomic(unsigned) _deckMouseEpoch;")
+        (source / "PhysicalMouseState.inc").write_text(
+            application[fields:application.index("    __weak UITouch *_deckFinger;", fields)])
+        start = application.index("static BOOL AKTouchesAreIndirect(")
+        contacts = application[start:application.index("// UIKit's modifiers", start)]
+        (source / "PhysicalMouse.inc").write_text(
+            handlers + application[gate:application.index("- (void)postMouse:", gate)] + contacts)
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "CoreGraphics",
+             ROOT / "Tests/MacLab/PhysicalMouse.m", "-o", "physical-mouse")
+        execute("physical-mouse")
+        execute("physical-mouse", "main")
         # Run the actual application and view paths together, substituting
         # a counter for the final process exit.
         kit = (source / "translation/AppKit/AppKit.m").read_text()

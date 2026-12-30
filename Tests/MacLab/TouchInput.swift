@@ -23,6 +23,8 @@ private final class InputFinger: UITouch {
     var onKeyDown: (() -> Void)?
     var onPoint: (() -> Void)?
     private(set) var controllerActive = false
+    private(set) var mousePauses = [Bool]()
+    func setMousePaused(_ paused: Bool) { mousePauses.append(paused) }
     func canRequestQuit() -> Bool { false }
     func requestQuit() { preconditionFailure("unexpected quit") }
     func setControllerActive(_ active: Bool) { controllerActive = active }
@@ -126,6 +128,7 @@ private final class InputFinger: UITouch {
         let stick = BCDTouchItem(id: UUID(), x: 0.5, y: 0.3, scale: 1, action: .pad("LS"), padLink: nil)
         input.configure([stick])
         input.follow(pad)
+        precondition(probe.mousePauses == [true, false])
         input.touch(owner: UUID(), control: stick.id, value: TouchPadAction.sample("LS", x: 1))
         input.interrupt()
         probe.expect(["key 2 true", "key 2 false"])
