@@ -42,6 +42,12 @@ xcrun swiftc -parse-as-library -import-objc-header "$app/../../build/madeira_cfg
     "$temp"/{AutoTune,MadeiraConfig,DeckTuneLive,Partner}.swift \
     App/Integration/{DeckFEXOptions,DeckTuneEvidence,DeckTuneSteam}.swift Tests/Runtime/{TuneSession,TuneLaunch,TuneFEX}.swift -o "$temp/trial"
 HOME="$temp" CFFIXED_USER_HOME="$temp" MADEIRA_DOCS_DIR="$profiles" "$temp/trial" "$profiles"
+# Use a separate home. No writer, analysis worker or launch overlay is active.
+read_home="$temp/profile-reads"
+read_profiles="$read_home/Library/Application Support/GameConfigs"
+mkdir -p "$read_profiles"
+env -i HOME="$read_home" CFFIXED_USER_HOME="$read_home" MADEIRA_DOCS_DIR="$read_profiles" \
+    "$temp/trial" "$read_profiles" profile-reads
 # Get an independent startup snapshot for the inherited-settings fixture.
 home="$temp/launcher"
 profiles="$home/Library/Application Support/GameConfigs"
