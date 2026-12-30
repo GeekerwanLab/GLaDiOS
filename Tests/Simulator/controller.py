@@ -17,33 +17,88 @@ PANEL = "game.panel.row."
 def menus(add):
     """Walk actual entry points, including the return from each nested screen."""
     game = "-DeckOpenID "+GAME
-    def options(name, steps, keys, end, portrait=False):
-        add("options-"+name,"game.main","x wait "+"down "*steps+keys,flags=game,
+    tab = {"quick": "", "settings": "rb wait ", "manage": "lb wait "}
+    def options(name, page, steps, keys, end, portrait=False):
+        add("options-"+name,"game.main","x wait "+tab[page]+"down "*steps+keys,flags=game,
             end=PANEL+end,portrait=portrait)
 
     add("card","home.recent."+GAME,"x wait",end="menu.item.play")
-    add("hero-details","home.recent."+GAME,"right wait up right a wait x wait",
+    add("hero-details","home.recent."+GAME,"right wait up right a wait x wait rb wait",
         flags="-DeckFactSample menus",end=PANEL+"group.display")
     add("card-return","home.recent."+GAME,"x wait down down a wait b wait",end="home.recent."+GAME)
     add("organize","game.organize","a wait down",flags=game,end="ideck.collection.name")
     add("files","game.main","down",flags=game,end="game.files")
     add("files-portrait","game.files","noop",flags=game,end="game.files",portrait=True)
     add("organize-return","game.organize","a wait b wait",flags=game,end="game.organize")
-    options("input",6,"a wait a wait b wait b wait","folder.input")
-    options("compatibility",7,"a wait a wait b wait b wait","folder.compatibility",portrait=True)
+    options("quick","quick",0,"noop","quick.resolution",portrait=True)
+    options("fps","quick",1,"a wait down a wait","quick.fps",portrait=True)
+    options("fps-sync","quick",1,"a wait down a wait rb wait a wait down a wait b wait","fps",portrait=True)
+    options("fps-back","quick",1,"a wait b wait","quick.fps")
+    options("toggle","quick",4,"a wait a wait","quick.touch")
+    add("options-cloud-off","game.main","x wait "+"down "*6+"a wait",
+        flags=game+" -DeckFactSample cloud-off",end=PANEL+"cloudon",portrait=True)
+    cloudStatus = "x wait lb wait a wait "+"down "*5+"a wait"
+    add("options-cloud-unsupported","game.main",cloudStatus,
+        flags=game+" -DeckFactSample cloud-unsupported",end="game.panel.back",portrait=True)
+    add("options-cloud-return","game.main",cloudStatus+" b wait",
+        flags=game+" -DeckFactSample cloud-unsupported",end=PANEL+"cloud",portrait=True)
+    add("options-limited","game.main","x wait down a wait",flags=game+" -DeckFactSample limited-options",
+        end=PANEL+"quick.touch",portrait=True)
+    def game_search(name, query, keys, end, portrait=False, sample=None):
+        flags = game + " -DeckGameQuery " + query
+        if sample:
+            flags += " -DeckFactSample " + sample
+        add("options-find-"+name,"game.main","x wait y wait "+keys,flags=flags,
+            end=end,portrait=portrait)
+    game_search("fps","ＦＰＳ","down a wait b wait",PANEL+"find.fps",portrait=True)
+    game_search("repair","修复","down a wait",PANEL+"repair")
+    game_search("remove","卸载","down a wait",PANEL+"remove",portrait=True)
+    game_search("remove-back","Uninstall","down a wait b wait",PANEL+"find.remove")
+    add("options-find-same-tab","game.main","x wait lb wait y wait down a wait b wait b wait b wait",
+        flags=game+" -DeckGameQuery Uninstall", end="game.main", portrait=True)
+    game_search("folder","存档与文件","down a wait",PANEL+"group.saveplace",portrait=True)
+    game_search("arrow","存档与文件","down a wait left wait a wait",PANEL+"find.folder.files",portrait=True)
+    game_search("rename","改名","down a wait","game.panel.save",portrait=True)
+    game_search("presets","预设","down a wait",PANEL+"latest",portrait=True)
+    game_search("overlay","悬浮窗","down a wait b wait",PANEL+"find.deckBar",sample="detail-options")
+    game_search("early-pad","预留玩家","down a wait","game.panel.choice.0",sample="detail-options")
+    game_search("nested","滤镜与实时调节","down a wait",PANEL+"presentfx",sample="detail-options")
+    game_search("performance","性能探索","down a wait",PANEL+"performance.enable",sample="tuning")
+    game_search("performance-back","性能探索","down a wait b wait",PANEL+"find.tuning.performance",sample="tuning")
+    game_search("performance-absent","性能探索","noop","game.panel.lookup")
+    game_search("locked","resolution","down a wait a wait",PANEL+"resolution",sample="limited-options")
+    game_search("unavailable","FPS","noop","game.panel.lookup",sample="limited-options")
+    game_search("no-lut","LUT","noop","game.panel.lookup")
+    game_search("back","FPS","down a wait b wait b wait",PANEL+"quick.resolution")
+    game_search("empty","missingoption","noop","game.panel.lookup",portrait=True)
+    add("options-find-return","game.main","x wait rb wait down y wait b wait",
+        flags=game+" -DeckGameQuery 手柄",end=PANEL+"group.controls")
+    for group, child in (("display","effects"),("controls","controller")):
+        start = "x wait rb wait " + ("down " if group=="controls" else "") + "a wait "
+        add("options-deep-"+group,"game.main",start+"down "*10+"a wait a wait b wait b wait",
+            flags=game+" -DeckFactSample detail-options",end=PANEL+"deck.options."+child,portrait=group=="display")
+    options("cycle","quick",6,"rb wait rb wait rb wait","quick.resolution")
+    options("settings","settings",0,"noop","group.display",portrait=True)
+    options("manage","manage",0,"noop","folder.files",portrait=True)
+    options("display","settings",0,"a wait a wait b wait b wait","group.display")
+    options("input","settings",4,"a wait a wait b wait b wait","folder.input")
+    options("input-arrow","settings",4,"a wait a wait left wait a wait","group.aim",portrait=True)
+    options("compatibility","settings",5,"a wait a wait b wait b wait","folder.compatibility",portrait=True)
     add("options-tuning-reopen","current","b a wait a",tab="game-wc3-tuning",gap=80)
-    options("config",7,"a wait "+"down "*5+"a wait b wait","config")
-    options("config-check",7,"a wait "+"down "*5+"a wait down wait a wait wait wait a wait up wait b wait","config")
-    options("files",8,"a wait","group.saveplace")
-    options("management",9,"a wait","group.library")
-    options("recommended",5,"a wait","latest")
+    options("config-check","settings",5,"a wait "+"down "*5+"a wait down wait a wait wait wait a wait up wait b wait","config")
+    options("config","settings",5,"a wait "+"down "*5+"a wait b wait","config")
+    options("files","manage",0,"a wait","group.saveplace")
+    options("management","manage",1,"a wait","group.library")
+    options("support","manage",2,"a wait","group.help")
+    options("recommended","settings",6,"a wait","latest")
+    options("preset-cancel","settings",6,"a wait down a wait b wait","reset",portrait=True)
     tune_flags = game + " -DeckFactSample "
     panel = "a wait down a wait "
     tune = PANEL + "performance."
     add("tune-detail","game.tune","a wait",flags=tune_flags+"tuning",end=PANEL+"tuning",portrait=True)
     add("tune-panel","game.tune",panel,flags=tune_flags+"tuning",end=tune+"enable",portrait=True)
     add("tune-return","game.tune",panel+"b wait b wait",flags=tune_flags+"tuning",end="game.tune")
-    add("tune-options","game.main","x wait "+"down "*7+"a wait "+"down "*5+panel+"b wait b wait",
+    add("tune-options","game.main","x wait rb wait "+"down "*5+"a wait "+"down "*5+panel+"b wait b wait",
         flags=tune_flags+"tuning",end=PANEL+"tuning")
     add("tune-enable","game.tune",panel+"a wait down right a down right a wait",
         flags=tune_flags+"tuningEmpty",end=tune+"source.scene",portrait=True)
@@ -65,26 +120,26 @@ def menus(add):
         flags=tune_flags+"tuningFEX32",end=tune+"enable")
     add("tune-search","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 自动优化",end="settings.list.logs")
     add("tune-search-en","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery Auto-Tune",end="settings.list.logs")
-    confirm="x wait "+"down "*10+"a wait"
+    confirm="x wait lb wait "+"down "*3+"a wait"
     add("options-confirm","game.main",confirm,flags=game,end="game.ask.no",portrait=True)
     # Keep values readable on paper and the title visible on the dark confirmation card.
     paper=game+" -bcd.interface.edition YES -bcd.interface.arcade.dark NO -bcd.appearance.useEditionPalette YES"
-    add("options-paper","game.main","x wait "+"down "*4+"wait",flags=paper,end=PANEL+"cloud",portrait=True)
+    add("options-paper","game.main","x wait "+"down "*6+"wait",flags=paper,end=PANEL+"cloud",portrait=True)
     add("options-confirm-paper","game.main",confirm,flags=paper,end="game.ask.no")
-    options("remove",10,"a wait b wait","remove")
-    add("folder-close","game.main","x wait "+"down "*6+"a wait b wait b wait",flags=game,end="game.main")
-    def extended(name,steps,keys,end):
-        add("extended-"+name,"game.main","x wait "+"down "*steps+keys,
+    options("remove","manage",3,"a wait b wait","remove")
+    add("folder-close","game.main","x wait rb wait "+"down "*4+"a wait b wait b wait",flags=game,end="game.main")
+    def extended(name,steps,keys,end,page="settings"):
+        add("extended-"+name,"game.main","x wait "+tab[page]+"down "*steps+keys,
             flags=game+" -DeckFactSample menus",end=PANEL+end)
     extended("common",0,"noop","group.display")
     extended("launch",3,"a wait","group.launch")
     extended("return",3,"a wait down a wait b wait b wait","folder.launch")
-    extended("compatibility",7,"a wait","group.direct3d")
+    extended("compatibility",5,"a wait","group.direct3d")
     components="a wait down down a wait down a wait b wait"
-    extended("components",7,components,"setup.components")
-    extended("windows-return",7,components+" b wait b wait","folder.compatibility")
-    extended("saves",8,"a wait","group.saveplace")
-    extended("management",9,"a wait","group.library")
+    extended("components",5,components,"setup.components")
+    extended("windows-return",5,components+" b wait b wait","folder.compatibility")
+    extended("saves",0,"a wait","group.saveplace","manage")
+    extended("management",1,"a wait","group.library","manage")
 
     add("quick-pair","current","a wait wait",flags="-DeckQuick YES -DeckJITOff YES -DeckUnpaired YES",end="settings.list.jit")
     add("quick-return","home.continue."+GAME,"up "+"right "*5+"a wait b wait",end="deck.header.quick")
@@ -141,13 +196,53 @@ def menus(add):
     add("download-filter-empty","downloads.storage","right a wait down down a wait down wait resume-sample wait",
         "downloads","-DeckInterruptedDownloads YES","downloads.clear",portrait=True,gap=350)
     add("download-cancel","downloads.storage","down right a wait b wait","downloads")
-    add("directory","settings.list.memory","rb rb rb rb lb",section="memory",end="settings.list.logs")
+    add("directory","settings.list.memory","rb rb rb lb",section="memory",end="settings.list.logs")
+    add("directory-first","current","noop",flags="-DeckSettings YES",end="settings.list.graphics",portrait=True)
+    add("directory-more","current","rb wait",flags="-DeckSettings YES",end="settings.list.recommended",portrait=True)
+    add("directory-support","current","lb wait",flags="-DeckSettings YES",end="settings.list.logs",portrait=True)
+    add("directory-help","current","b wait",flags="-DeckSettings YES -DeckDirectoryQuery 日志与诊断",end="settings.list.logs",portrait=True)
+    add("directory-runtime","current","b wait",flags="-DeckSettings YES -DeckDirectoryQuery C++",end="settings.list.vcruntime")
+    add("directory-jit","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery JIT",end="settings.list.jit")
+    add("directory-tuning","current","a wait",flags="-DeckSettings YES -DeckDirectoryQuery Auto-Tune",
+        end="settings.logs.autotune",portrait=True)
+    for case, query, target in (("overlay","悬浮窗","controls.deckBar"),("menu","in-game","controls.deckBar"),
+                                ("touch","触控","controls.touch"),("opacity","opacity","controls.opacity"),
+                                ("controller","controller","controls.controller-screen"),("controllers","controllers","controls.controller-screen"),
+                                ("gamepad","手柄","controls.controller-screen"),("virtual","虚拟手柄","controls.touch"),
+                                ("edit","编辑布局","controls.edit"),("backup","存档备份","storage.backup"),
+                                ("restore","restore","storage.restore"),("export","导出日志","logs.export"),
+                                ("photos","screenshots","logs.shotphotos"),("live","实时日志","logs.live"),
+                                ("metalfx","MetalFX","graphics.metalfx"),("running","后台","memory.background-game")):
+        add("directory-"+case,"current","a wait",flags="-DeckSettings YES -DeckDirectoryQuery "+query,
+            end="settings."+target, portrait=case in ("overlay","backup","photos","edit","running"))
+    add("directory-overrides","current","a wait",flags="-DeckSettings YES -DeckDirectoryQuery 仅看已设置",
+        end="settings.all.overrides")
+    add("directory-fps","current","a wait",flags="-DeckSettings YES -DeckDirectoryQuery FPS",
+        end="settings.graphics.frame-cap",portrait=True)
+    add("directory-effects","current","a wait down wait",flags="-DeckSettings YES -DeckDirectoryQuery LUT",
+        end="settings.graphics.postfx-preset")
+    add("directory-effects-portrait","current","a wait down wait",flags="-DeckSettings YES -DeckDirectoryQuery 滤镜",
+        end="settings.graphics.postfx-preset",portrait=True)
+    for topic, page, first in (("rendering","graphics","d3d9"),("effects","graphics","postfx-preset"),
+                               ("lossless","graphics","lossless-download"),("pointer","controls","pointer"),
+                               ("controller","controls","controller-api"),("mouse","controls","mouse-speed"),
+                               ("allocation","memory","pool"),("logAccess","logs","live-keep-key"),
+                               ("diagnostics","logs","extended"),("layouts","controls","new-layout")):
+        prefix = "settings."+page+"."
+        add("expand-"+topic,prefix+"expand."+topic,"a wait down wait",section=page,
+            end=prefix+first,portrait=topic in ("controller","pointer","effects"))
+    add("collapse-effects","settings.graphics.expand.effects","a wait down up a wait down wait",section="graphics",
+        end="settings.graphics.expand.lossless")
     add("directory-vpn","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery ｖｐｎ",end="settings.list.jit")
     add("directory-zh","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 内存与性能",end="settings.list.memory")
     add("directory-en","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery Performance",end="settings.list.memory")
     add("directory-bar","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 悬浮栏",end="settings.list.controls")
     add("directory-pointer","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery RTS",end="settings.list.controls")
     add("directory-novel","current","noop",flags="-DeckSettings YES -DeckDirectoryQuery 视觉小说",end="settings.list.controls")
+    add("directory-pointer-open","current","a wait",flags="-DeckSettings YES -DeckDirectoryQuery RTS",
+        end="settings.controls.expand.pointer",portrait=True)
+    add("directory-novel-open","current","a wait",flags="-DeckSettings YES -DeckDirectoryQuery 视觉小说",
+        end="settings.controls.expand.pointer",portrait=True)
     add("directory-empty","settings.directory.search","down wait",flags="-DeckSettings YES -DeckDirectoryQuery developer",
         end="settings.directory.advanced")
     add("directory-advanced","settings.directory.search","down a wait",flags="-DeckSettings YES -DeckDirectoryQuery DXVK",
@@ -160,8 +255,11 @@ def menus(add):
         section="developer",end="controllers.players.0.assign",portrait=True)
     add("directory-players-wide","settings.list.developer",readout+"down "*13+"wait up wait",
         section="developer",end="controllers.players.reset")
-    add("directory-return","settings.list.accounts","rb a wait b wait",flags="-DeckSettings YES",
+    add("directory-return","settings.list.graphics","rb a wait b wait",flags="-DeckSettings YES",
         end="settings.list.recommended",portrait=True)
+    for portrait, suffix in ((False, "wide"), (True, "portrait")):
+        add("directory-language-back-"+suffix,"settings.directory.search","up wait b wait",
+            flags="-DeckSettings YES -DeckDirectoryQuery dxvk",end="settings.list.graphics",portrait=portrait)
     add("directory-clear","current","b wait",flags="-DeckSettings YES -DeckDirectoryQuery 帧率",
         end="settings.list.graphics")
 
@@ -169,6 +267,12 @@ def check_menu(name,report,ids):
     actions=set(report["actions"])
     def targets(prefix):
         return {key[len(prefix):] for key in actions if key.startswith(prefix)}
+
+    if name.startswith(("options-", "extended-")) or name=="game-options":
+        writes = report["steps"][-1]["gameWrites"]
+        expected = {"options-fps":["fps=0"], "options-fps-sync":["fps=0"],
+                    "options-toggle":["touch=1","touch=0"]}.get(name, [])
+        verify(writes==expected,(name,"unexpected writes",writes))
 
     if name=="quick":
         rows=targets("deck.quick.")
@@ -186,10 +290,63 @@ def check_menu(name,report,ids):
         verify("group.start" in rows and "folder.launch" not in rows,rows)
     elif name=="organize":
         verify("ideck.collection.favorite" not in actions,actions)
-    elif name=="game-options":
+    elif name in ("game-options","options-quick","options-cycle","options-toggle","options-fps","options-fps-back"):
         rows=targets(PANEL)
-        verify(rows=={"group.display","group.controls","group.start","group.sound","cloud","recommended",
-                      "folder.input","folder.compatibility","folder.files","folder.management","remove"},rows)
+        verify(rows=={"quick.resolution","quick.fps","quick.framegen","quick.hud",
+                      "quick.touch","quick.sound.volume","cloud"},rows)
+        if name.startswith("options-fps"):
+            verify(any(key.startswith("game.panel.choice.") for key in ids),ids)
+        if name=="options-cycle":
+            verify(PANEL+"group.display" in ids and PANEL+"folder.files" in ids,ids)
+    elif name=="options-fps-sync":
+        # The choice made from Quick must also be selected in Display.
+        verify("game.panel.choice.2" in ids and ids.count("game.panel.choice.3")>=2,ids)
+        verify("game.panel.choice.3" in ids[ids.index(PANEL+"fps")+1:],ids)
+    elif name=="options-limited":
+        verify(targets(PANEL)=={"quick.resolution","quick.touch","cloud"},actions)
+    elif name=="options-cloud-return":
+        verify("game.panel.back" in ids and {PANEL+"backup",PANEL+"cloud"} <= set(actions),ids)
+    elif name.startswith("options-cloud-"):
+        verify(PANEL+"cloud" in ids and PANEL+"sync" not in actions,ids)
+        verify((PANEL+"cloudon" in actions) == name.endswith("-off"),actions)
+    elif name=="options-input-arrow":
+        verify("game.panel.back" in ids and ids.count(PANEL+"group.aim")>=2,ids)
+    elif name.startswith("options-find-"):
+        verify("game.panel.lookup" in ids and "game.ask.no" not in ids,ids)
+        if name in ("options-find-fps","options-find-back"):
+            verify("game.panel.choice.2" in ids and ids.count(PANEL+"find.fps")>=2,ids)
+        if name.startswith("options-find-performance"):
+            initial = report["steps"][0].get("tuning")
+            verify((initial is None) == name.endswith("-absent"), ids)
+            verify(initial == report["steps"][-1].get("tuning"), ids)
+        if name=="options-find-performance-back": verify(PANEL+"performance.enable" in ids,ids)
+        if name in ("options-find-empty","options-find-unavailable","options-find-no-lut","options-find-performance-absent"):
+            verify(not targets(PANEL),actions)
+        if name=="options-find-folder": verify(PANEL+"find.folder.files" in ids,ids)
+        if name=="options-find-nested": verify(PANEL+"find.deck.options.effects" in ids,ids)
+        if name=="options-find-remove-back": verify(PANEL+"remove" in ids and ids.count(PANEL+"find.remove")>=2,ids)
+        if name=="options-find-same-tab":
+            verify(PANEL+"remove" in ids and ids.count(PANEL+"find.remove")>=2 and ids[-1]=="game.main",ids)
+        if name=="options-find-arrow":
+            verify("game.panel.back" in ids and ids.count(PANEL+"find.folder.files")>=2,ids)
+        if name=="options-find-rename": verify(PANEL+"find.title" in ids,ids)
+        if name=="options-find-presets": verify(PANEL+"find.recommended" in ids,ids)
+        if name=="options-find-early-pad": verify(PANEL+"find.deckEarlyPad" in ids,ids)
+        if name=="options-find-locked": verify(not any(key.startswith("game.panel.choice.") for key in ids),ids)
+    elif name.startswith("options-deep-"):
+        display = name=="options-deep-display"
+        folded = "presentfx" if display else "env.MADEIRA_PAD_MODE"
+        verify(ids.count(PANEL+folded)>=2 and PANEL+folded not in actions and "game.panel.choice.0" in ids,ids)
+        expected = {"resolution","fps","framegen","deck.options.upscaling"} if display else {
+            "touch","controller","hud","deck.options.touchLayout"}
+        verify(expected <= targets(PANEL),actions)
+    elif name in ("options-settings","options-display"):
+        verify(targets(PANEL)=={"group.display","group.controls","group.start","group.sound",
+                                "folder.input","folder.compatibility","recommended"},actions)
+        if name=="options-display":
+            verify(ids.count(PANEL+"resolution")>=2 and any("choice." in key for key in ids),ids)
+    elif name=="options-manage":
+        verify(targets(PANEL)=={"folder.files","folder.management","folder.support","remove"},actions)
     elif name=="options-input":
         verify(PANEL+"group.aim" in ids and PANEL+"aim-zone" in ids,ids)
     elif name=="options-compatibility":
@@ -202,9 +359,11 @@ def check_menu(name,report,ids):
     elif name=="options-files":
         verify({"backup","restore","repair","mods"} <= targets(PANEL),actions)
     elif name=="options-management":
-        verify({"compatibility-reports","report","shortcut","group.help"} <= targets(PANEL),actions)
+        verify({"shortcut","group.library"} <= targets(PANEL) and "report" not in targets(PANEL),actions)
+    elif name=="options-support":
+        verify({"compatibility-reports","report","group.help"} == targets(PANEL),actions)
     elif name=="extended-common":
-        verify("folder.launch" in targets(PANEL) and len(targets(PANEL))==11,actions)
+        verify("folder.launch" in targets(PANEL) and len(targets(PANEL))==7,actions)
     elif name=="extended-launch":
         verify(targets(PANEL)=={"group.launch","group.start"},actions)
     elif name=="extended-return":
@@ -218,9 +377,11 @@ def check_menu(name,report,ids):
     elif name=="extended-saves":
         verify({"group.savebackups","backup","restore"} <= targets(PANEL),actions)
     elif name=="extended-management":
-        verify({"group.dlc","group.version","group.help"} <= targets(PANEL),actions)
+        verify({"group.dlc","group.version"} <= targets(PANEL) and "group.help" not in targets(PANEL),actions)
     elif name=="options-recommended":
         verify("reset" in targets(PANEL),actions)
+    elif name=="options-preset-cancel":
+        verify(PANEL+"latest" in ids and "game.ask.no" in ids and "game.ask.yes" not in ids,ids)
     elif name=="options-config":
         verify("game.panel.save" in ids,ids)
     elif name=="options-config-check":
@@ -358,15 +519,29 @@ def check_menu(name,report,ids):
                {row+".cancel" for row in rows}, actions)
     elif name=="download-cancel":
         verify(ids[2].endswith(".cancel") and ids[3]=="menu.ask.no" and ids[-1]==ids[2],ids)
-    elif name=="directory":
-        verify(ids[1:5]==["settings.list."+k for k in ("recommended","appearance","logs","accounts")],ids)
-        verify(targets("settings.list.")==set(PAGES)-{"developer"},actions)
+    elif name in ("directory","directory-support","directory-help"):
+        if name=="directory":
+            verify(ids[1:5]==["settings.list."+k for k in ("recommended","logs","graphics","logs")],ids)
+        verify(targets("settings.list.")=={"logs","feedback","about","updates"},actions)
+    elif name=="directory-first":
+        verify(targets("settings.list.")=={"graphics","controls","memory","jit","accounts","storage"},actions)
+    elif name in ("directory-more","directory-runtime"):
+        verify(targets("settings.list.")=={"recommended","appearance","dock","dotnet","vcruntime","gecko","all"},actions)
     elif name in ("directory-vpn","directory-bar"):
         verify(targets("settings.list.")=={ids[-1].split(".")[-1]},actions)
     elif name=="directory-empty":
         verify(not targets("settings.list."),actions)
+    elif name.startswith("directory-language-back-"):
+        verify("settings.directory.language" in ids and "settings.list.graphics" in actions and
+               "settings.directory.advanced" not in actions, ids)
     elif name=="directory-clear":
         verify(ids[0]=="settings.list.graphics" and "settings.list.accounts" in actions,ids)
+    elif name.startswith("expand-"):
+        verify(ids[-1] not in report["initial"] and ids[-1] in actions,(ids,actions))
+    elif name=="collapse-effects":
+        verify("settings.graphics.postfx-preset" in ids and "settings.graphics.postfx-preset" not in actions,ids)
+    elif name.startswith("directory-effects"):
+        verify("settings.graphics.expand.effects" in ids and "settings.graphics.d3d9" not in actions,ids)
     elif name=="directory-search":
         verify("settings.directory.search" in ids,ids)
     elif name=="directory-readout":
@@ -414,7 +589,7 @@ def check_advanced(name,report,ids):
     visible(report,35,step=stop)
     verify(inactive==["touch"] and stop["id"]==touch["id"]==wake["id"]==rows[-1],"controller handoff")
     verify([s["id"] for s in path if s["key"]=="up"]==list(reversed(rows[:-1])),ids)
-    verify(ids[-5:]==["settings.list.all","settings.list.logs"]+["settings.logs.live"]*3,ids)
+    verify(ids[-5:]==["settings.list.all","settings.list.logs"]+["settings.logs.export"]*3,ids)
 
 def check_recommended(name,report,ids):
     prefix="settings.recommended."
@@ -501,11 +676,11 @@ def main():
     add("install-drive","game.main","down wait down wait",
         flags="-DeckOpenID "+GAME+" -DeckFactSample download -DeckSpaceSample low",
         portrait=True,gap=415)
-    add("game-options","game.main","x wait "+"down "*11,flags="-DeckOpenID "+GAME)
+    add("game-options","game.main","x wait "+"down "*7,flags="-DeckOpenID "+GAME,end=PANEL+"cloud")
     add("cpu","settings.memory.background-sound","up up up down down left",section="memory",end="settings.list.memory")
     add("edit","settings.memory.background-cpu","a right b left",section="memory",end="settings.list.memory")
     add("storage","settings.list.storage","right down down",section="storage",end="settings.storage.external-add")
-    add("sidebar","settings.list.memory","down "*18,section="memory",end="settings.list.about")
+    add("sidebar","settings.list.memory","down "*18,section="memory",end="settings.list.storage")
     add("advanced","settings.list.all","right "+"down "*33,section="all")
     add("portrait","current","right "+"down "*13,section="jit",portrait=True)
     prompts={"auto":("","连接并开启 JIT"),"manual":("-DeckManual YES","连接 VPN 并开启 JIT"),
@@ -525,7 +700,7 @@ def main():
     add("memory-granted","home.recent."+GAME,"down",end="home.library",
         flags="-DeckMemoryStartup YES -DeckMemoryProfile granted")
     # Walk from the default directory row so the controller scrolls Memory into view.
-    memory_rows=["settings.list."+key for key in ("accounts","storage","controls","graphics","memory")]
+    memory_rows=["settings.list."+key for key in ("graphics","controls","memory")]
     open_memory="down "*(len(memory_rows)-1)+"wait right wait a wait "
     add("memory-guide","current",open_memory+"down a wait",
         flags="-DeckSettings YES -DeckMemoryProfile missing",end="ideck.memory.mac",portrait=True)
@@ -545,7 +720,7 @@ def main():
             add("page-"+page,"settings.list."+page,"right "+"down "*10,section=page)
         # Hold at the controller's repeat rate, hand off to touch, wake and change pages.
         add("advanced-return","settings.list.all","right "+"down "*33+"wait touch down "+"up "*33+
-            "b down right wait",section="all",gap=120)
+            "b rb right wait",section="all",gap=120)
         add("advanced-overrides","settings.list.all","right down down a wait down wait up a wait down",
             section="all",end="settings.all.reset-defaults",gap=255)
         # With a saved value equal to its default, Y removes the last match.
@@ -678,7 +853,9 @@ def main():
                 verify(drive["id"]=="game.other.0",ids)
                 visible(report,step=drive)
             elif name=="game-options":
-                verify(last.startswith("game.panel.") and len(set(ids))>=9,ids)
+                order=["quick.resolution","quick.fps","quick.framegen","quick.hud",
+                       "quick.touch","quick.sound.volume","cloud"]
+                verify(list(dict.fromkeys(ids))==[seed]+[PANEL+k for k in order],ids)
             elif name in prompts:
                 verify(path[0]["prompt"]==prompts[name][1],path[0])
             if section and (name.startswith(("page-","start-","end-","vertical-")) or name=="portrait"):

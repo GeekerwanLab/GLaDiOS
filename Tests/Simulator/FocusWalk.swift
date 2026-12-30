@@ -5,8 +5,10 @@ import SwiftUI
 
 @MainActor enum DeckFocusWalk {
     static var cpuWrites=[String]()
+    static var gameWrites=[String]()
     private struct Step:Encodable {
         var cpuWrites:[String]
+        var gameWrites:[String]
         var key:String
         var id:String
         var active:Bool
@@ -55,7 +57,7 @@ import SwiftUI
                     let insets=window.safeAreaInsets
                     log.shellWidth=Int((window.bounds.width-insets.left-insets.right).rounded())
                 }
-                log.steps.append(.init(cpuWrites:cpuWrites,key:key,id:now,active:focus.controllerActive,editing:focus.deckAdjusting != nil,
+                log.steps.append(.init(cpuWrites:cpuWrites,gameWrites:gameWrites,key:key,id:now,active:focus.controllerActive,editing:focus.deckAdjusting != nil,
                     playBar:DeckPlayVisibility.global,filesOpen:DeckFileInbox.shared.open,
                     favorites:store.deck.collections.favorites.count,
                     language:DeckLanguage.current.rawValue,preference:DeckLanguage.preference.rawValue,prompt:DeckJITNetwork.shared.quickPrompt.title,

@@ -39,6 +39,12 @@ def row_source(src):
     for name in ['struct BCDGameChoice:', 'struct BCDGameChip:', 'enum BCDGameScreen:', 'struct BCDGameSetting:',
                  'struct BCDGameSettingGroup:', 'struct BCDGameRow:']:
         s+=whole(src,name)
+    tabs=(ROOT / "App/Views/DeckOptionTabs.swift").read_text()
+    s+=whole(src,"struct BCDGameSection:")
+    s+=whole(src,"struct BCDGameSwitch:")
+    s+=whole((ROOT / "App/Views/DeckKit.swift").read_text(),"struct DeckPress:")
+    s+=whole(tabs,"struct DeckGameRowFocus:")
+    s+=whole(tabs,"struct DeckGameDirectory:")
     s+='struct BCDGameTuning { var on:Bool; var status:String? }\n'
     s+='struct BCDGameDetails {\n    var groups:[BCDGameSettingGroup]\n    var tuning:BCDGameTuning?\n'
     s+=span(src,'    func setting(_ id: String) -> (group:', '\n}')+'\n}\n'
@@ -55,6 +61,10 @@ enum Change {case set(String,String), setTuning(Bool)}
     ])],tuning:BCDGameTuning(on:false))
     var configDraft:String?
     var messages=[String:String]()
+    struct Link { let target: Rows.BCDGameOptionsPage }
+    var deckSearchReturn: Link?
+    var deckSearchQuery = ""
+    var deckSearchEditing: Bool?
     @Published var enabled=true
     var writes=[String]()
     var requests=0
@@ -77,7 +87,10 @@ enum Change {case set(String,String), setTuning(Bool)}
 struct Rows:View {
     @ObservedObject var model:Sample
     @EnvironmentObject private var focus:BCDFocus
-    enum BCDGameOptionsPage { case main, tuning, config }
+    enum BCDGameOptionsPage {
+        static var main: Self { .root }
+        case root, search, tuning, config
+    }
     @State private var options:BCDGameOptionsPage? = .tuning
     private func keepConfigDraft() { preconditionFailure() }
 '''
@@ -128,6 +141,20 @@ struct Rows:View {
     return s
 
 
+def search_source(app):
+    # Exercise the same action as a managed Steam install. The store supplies
+    # the target code, independently of the interface and installed language.
+    settings = (ROOT / "App/Views/DeckSettings.swift").read_text()
+    steam = (app / "SwiftSteam/Library/SteamAppInfo.swift").read_text()
+    live = (app / "BCDGamePageLive.swift").read_text()
+    return (whole(settings, "private enum DeckBarSearch {") + whole(settings, "enum DeckGameAliases {")
+            + "enum SteamLanguage {\n" + span(steam, "    static var all: [(code: String, name: String)]",
+                                              "    /// The setting:") + "}\n"
+            + "func download(_ wanted: String) -> BCDGameSetting {\n    var settings = [BCDGameSetting]()\n"
+            + span(live, 'settings.append(BCDGameSetting(id: "langdownload"', '\n            }')
+            + "\n    return settings[0]\n}\n")
+
+
 def check(trace):
     expected = [
         "twice-zero zero=1,zero=0 game.panel.row.zero",
@@ -141,6 +168,11 @@ def check(trace):
         "reenabled-action action game.panel.row.action",
         "rebuilt-button-action one=0,one=1 game.panel.row.one",
         "reopened open,tuning=1,open,tuning=0 game.panel.row.tuning",
+        "directory-unlock second game.panel.row.deleteGameFiles",
+        "directory-lock first,third game.panel.row.deleteGameFiles",
+        "directory-new-action updated game.panel.row.deleteGameFiles",
+        "directory-late-owner new-owner,new-owner game.panel.row.deleteGameFiles",
+        "detail-new-action sign-in game.panel.row.sync",
     ]
     if trace.splitlines() != expected:
         raise AssertionError(trace)
@@ -152,9 +184,9 @@ def run(app):
         focus, rows, probe = (temp / name for name in ("Focus.swift", "Rows.swift", "probe"))
         ink = whole((ROOT / "App/Views/DeckKit.swift").read_text(), "enum DeckInk {")
         focus.write_text(focus_source((app / "BCDFocus.swift").read_text()) + ink)
-        rows.write_text(row_source((app / "BCDGamePage.swift").read_text()))
+        rows.write_text(row_source((app / "BCDGamePage.swift").read_text()) + search_source(app))
         subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-O", "-j", "1", "-num-threads", "1",
-                        "-whole-module-optimization", focus, rows, ROOT / "Core/DeckFocusLayout.swift",
+                        "-whole-module-optimization", focus, rows, ROOT / "Core/DeckFocusLayout.swift", ROOT / "Core/DeckMenu.swift",
                         ROOT / "Core/DeckLanguage.swift", ROOT / "Core/DeckPalette.swift",
                         Path(__file__).with_name("GameRows.swift"), "-o", probe], check=True)
         for language, title in (("en", "Initially off"), ("zh-Hans", "初始关闭")):

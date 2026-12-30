@@ -58,7 +58,9 @@ enum BCDTab: String { case home,library,store,downloads }
     var focusChanges=0
     func showCard(_ id:String) { menu=id }
 }
+enum BCDStyle { static let lavender = Color.orange }
 extension EnvironmentValues {
+    @Entry var deckSearchTarget: String? = nil
     @Entry var deck=DeckMetrics()
     @Entry var bcdMenu:Events? = nil
 }

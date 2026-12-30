@@ -196,11 +196,12 @@ import XCTest
         button("session.bar.menu", "Game Menu").tap()
         button("menu.row.resume", "Resume Game")
         button("menu.row.escape", "Send Esc")
+        button("menu.row.keyboard", "Show Keyboard")
         snapshot("gameEN")
         button("menu.tab.controls", "Controls").tap()
         button("menu.row.deckBar", "Show Floating Bar")
         let layout = button("menu.row.layout", "Choose Layout")
-        XCTAssertTrue(app.staticTexts["Change this under Controls on the game page."].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Change this in Game Options › Settings › Controls."].waitForExistence(timeout: 3))
         snapshot("controlsEN")
         layout.tap()
         button("menu.row.controller", "Full Controller")
@@ -225,6 +226,26 @@ import XCTest
         XCTAssertTrue(hud.label.contains("Cool"), hud.label)
         snapshot("hudEN")
     }
+
+    private func chooseLayoutWithProfileOpen(_ system: String) {
+        start("steam", portrait: true, system: system)
+        guest()
+        tap("session.bar.menu")
+        tap("menu.tab.controls")
+        tap("menu.row.layout")
+        tap("session.pointer.settings")
+        XCTAssertTrue(app.buttons["session.pointer.novel"].waitForExistence(timeout: 4))
+        let choice = app.buttons["menu.row.arrows"]
+        if !choice.isHittable { app.swipeDown() }
+        choice.tap()
+        XCTAssertTrue(app.buttons["menu.row.layout"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["menu.back"].exists)
+        tap("menu.close")
+        guest()
+    }
+
+    func testLayoutWithProfileOpenChinese() { chooseLayoutWithProfileOpen("zh-Hans") }
+    func testLayoutWithProfileOpenEnglish() { chooseLayoutWithProfileOpen("en") }
 
     func testCancelBeforeJIT() {
         start("cancel")
@@ -321,6 +342,7 @@ import XCTest
         tap("menu.row.escape")
         guest("Esc 1 · Tap 0 · Quit 0")
         tap("session.bar.fold")
+        snapshot("expandedBar")
         tap("session.bar.escape")
         guest("Esc 2 · Tap 0 · Quit 0")
     }
@@ -436,7 +458,13 @@ import XCTest
         start("controller", portrait: true)
         guest()
         XCTAssertFalse(app.buttons["session.bar.menu"].exists)
+        let restore = button("menu.row.deckBar", "显示游戏悬浮栏")
+        snapshot("restoreBar")
+        restore.tap()
+        XCTAssertTrue(restore.waitForNonExistence(timeout: 3))
         tap("menu.tab.controls")
+        // The regular switch remains available after the shortcut disappears.
+        tap("menu.row.deckBar")
         tap("menu.row.deckBar")
         tap("menu.close")
         XCTAssertTrue(app.buttons["session.bar.menu"].waitForExistence(timeout: 3))
@@ -493,6 +521,25 @@ import XCTest
         guest()
     }
 
+    // A sliver of the practice area is already hittable on small screens.
+    // Scroll outside its gesture surface until the entire drag fits.
+    private func revealPracticeArea(_ trial: XCUIElement) {
+        let list = app.scrollViews.containing(.any, identifier: "session.pointer.trial").firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 4))
+        for _ in 0..<5 {
+            let bounds = list.frame.intersection(app.frame).insetBy(dx: 0, dy: 8)
+            let frame = trial.frame
+            let start = frame.minY + 0.76 * frame.height
+            if start <= bounds.maxY && start - 48 >= bounds.minY && trial.isHittable { return }
+            let up = frame.midY > bounds.midY
+            let amount = min(bounds.height * 0.6, abs(frame.midY - bounds.midY) + 10)
+            let edge = list.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: up ? 0.83 : 0.17))
+            edge.press(forDuration: 0.08, thenDragTo: edge.withOffset(CGVector(dx: 0, dy: up ? -amount : amount)),
+                       withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
+        XCTFail("Practice area is clipped. Area \(trial.frame), list \(list.frame)")
+    }
+
     private func checkTouchProfiles(system: String, fromGrid: Bool) {
         let english = system == "en"
         start("profiles", portrait: !fromGrid, system: system)
@@ -510,7 +557,7 @@ import XCTest
         XCTAssertFalse(app.switches["session.pointer.keep"].exists)
         let trial = app.descendants(matching: .any)["session.pointer.trial"].firstMatch
         XCTAssertTrue(trial.waitForExistence(timeout: 5))
-        if !trial.isHittable { app.swipeUp() }
+        revealPracticeArea(trial)
         let startPoint = trial.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.76))
         startPoint.press(forDuration: 0.07, thenDragTo: startPoint.withOffset(CGVector(dx: 0, dy: -48)))
         XCTAssertEqual(trial.value as? String, english ? "Wheel Up" : "滚轮向上")

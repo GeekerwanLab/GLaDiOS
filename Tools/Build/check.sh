@@ -81,6 +81,21 @@ sed '/^struct BCDDownload:/,$d' "$app/BCDStore.swift" > "$tmp/GridModel.swift"
 xcrun swiftc Core/DeckLanguage.swift -swift-version 6 -O -parse-as-library Core/{DeckCatalog,DeckCollections}.swift \
     App/Integration/DeckHub.swift "$tests/LibraryRefresh.swift" "$tmp"/{GridModel,GridCheck}.swift -o "$tmp/library-grid"
 "$tmp/library-grid"
+# Use the engine's real value types and per-device frame choices, without its
+# SwiftUI palette or any calls to the renderer, live logs or file system.
+{
+    echo 'import Foundation'
+    sed -n '/^enum BCDSessionTab:/,/^}/p; /^enum BCDSessionTone:/,/^    case normal,/p' "$app/BCDSession.swift"
+    echo '}'
+    sed -n '/^struct BCDChoice:/,/^    func close()$/p' "$app/BCDSession.swift"
+    echo '}'
+    echo 'extension MenuFixture {'
+    sed -n '/^    var deckRateSection: BCDMenuSection {/,/^    }$/p' "$app/BCDSessionLive.swift"
+    echo '}'
+} > "$tmp/MenuModel.swift"
+xcrun swiftc -swift-version 6 -parse-as-library Core/DeckLanguage.swift App/Integration/DeckSessionDirectory.swift \
+    "$tmp/MenuModel.swift" "$tests/SessionDirectory.swift" -o "$tmp/session-directory"
+"$tmp/session-directory"
 xcrun clang -std=c11 -O2 -Wall -Werror -I"$app" "$tests/StartMenuBrand.c" -o "$tmp/start-menu-brand"
 "$tmp/start-menu-brand" "$tmp/start-menu-fixture"
 xcrun clang -std=c11 -fshort-wchar -O2 -Wall -Wextra -Werror "$tests/ToolHost.c" -o "$tmp/tool-host"

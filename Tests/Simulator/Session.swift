@@ -159,9 +159,15 @@ struct DeckPlayLive: View {
                     }
                     UIApplication.shared.bcdAppScenes.first?.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
                 }
+                else if action.hasPrefix("touch=") {
+                    // Invoke the control without first moving the controller ring to it.
+                    focus.touched()
+                    focus.activate(String(action.dropFirst("touch=".count)))
+                }
                 else if action.hasPrefix("focus=") {
                     let id = String(action.dropFirst(6))
-                    if focus.hasControl(id) { focus.preview(focused: id) }
+                    if id.isEmpty { focus.preview(focused: nil) }
+                    else if focus.hasControl(id) { focus.preview(focused: id) }
                 }
                 try? await Task.sleep(for: .milliseconds(action == "wait" ? 450 : gap))
                 record(action)

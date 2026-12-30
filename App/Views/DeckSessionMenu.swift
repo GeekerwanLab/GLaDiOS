@@ -6,6 +6,14 @@
 import SwiftUI
 import UIKit
 
+/// Touch layouts and touch profiles can be expanded independently.
+struct DeckTouchLayoutExpanded: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
 /// Both the library and desktop supply their actual session model. The menu
 /// never pauses, ends or mutates a game just because a panel was presented.
 struct BCDInGameMenu: View {
@@ -18,6 +26,9 @@ struct BCDInGameMenu: View {
     @State private var tab: BCDSessionTab
     @State private var pages: [String]
     @State private var anchors: [String] = []
+    @State private var returnAnchor: String?
+    @State private var touchProfileExpanded = false
+    @State private var touchLayoutExpanded = false
     @State private var asking: BCDMenuRow?
     @State private var share: Export?
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -37,14 +48,15 @@ struct BCDInGameMenu: View {
     private var topLevel: Bool { pages.isEmpty && asking == nil }
     private var tabsShown: Bool { topLevel && source.tabs.count > 1 }
     private var trail: [String] { [tab.id] + pages + [asking?.id ?? ""] }
+    private var directory: DeckSessionDirectory { DeckSessionDirectory(source: source, tab: tab) }
     private var sections: [BCDMenuSection] {
-        if let id = pages.last { return source.page(id)?.sections ?? [] }
-        return source.sections(tab)
+        if let id = pages.last { return directory.page(id)?.sections ?? [] }
+        return directory.sections()
     }
     private var rows: [BCDMenuRow] { sections.flatMap(\.rows) }
     private var motion: Animation? { reduce ? nil : .easeOut(duration: 0.18) }
     private static var tabs: [BCDSessionTab: (String, String)] { [
-        .game: (deckText("游戏", "Game"), "gamecontroller.fill"), .display: (deckText("显示", "Display"), "display"),
+        .game: (deckText("推荐", "Quick"), "star.fill"), .display: (deckText("显示", "Display"), "display"),
         .controls: (deckText("操控", "Controls"), "dpad.fill"), .tools: (deckText("工具", "Tools"), "wrench.and.screwdriver.fill")
     ] }
 
@@ -67,10 +79,11 @@ struct BCDInGameMenu: View {
                 }
                 VStack(spacing: 0) {
                     header(compact: short, narrow: width - left < 395)
-                    if tabsShown { tabs(narrow: width - left < 410) }
+                    let narrowTabs = width - left < 410
+                    if tabsShown { tabs(narrow: narrowTabs) }
                     Rectangle().fill(DeckInk.line).frame(height: 1)
                     content
-                    if focus.controllerActive { hints(compact: short) }
+                    if focus.controllerActive { hints(compact: short, narrowTabs: narrowTabs) }
                 }
                 .padding(.leading, left)
                 .padding(.top, bottom || sheet ? 0 : insets.top)
@@ -101,9 +114,21 @@ struct BCDInGameMenu: View {
             restore()
             source.pageShown(pages.last)
         }
-        .onChange(of: pages) { _, path in source.pageShown(path.last) }
+        .onChange(of: pages) { _, path in
+            source.pageShown(path.last.flatMap { DeckSessionFolder.find($0) == nil ? $0 : nil })
+        }
         .onChange(of: focus.focused) { _, key in
             if key != focus.deckAdjusting { focus.deckAdjusting = nil }
+        }
+        .onPreferenceChange(DeckTouchProfileExpanded.self) { expanded in
+            touchProfileExpanded = expanded
+            // A tap opens the disclosure without moving the controller ring.
+            // Keep its next Back local without switching away from touch.
+            if expanded && !focus.controllerActive { focus.focused = "menu.touch.pointer" }
+        }
+        .onPreferenceChange(DeckTouchLayoutExpanded.self) { expanded in
+            touchLayoutExpanded = expanded
+            if expanded && !focus.controllerActive { focus.focused = "menu.touch.layout" }
         }
         .onReceive(model.commands, perform: command)
         .onDisappear {
@@ -157,7 +182,7 @@ struct BCDInGameMenu: View {
 
     private var title: String {
         if asking != nil { return deckText("确认操作", "Confirm Action") }
-        if let id = pages.last { return source.page(id)?.title ?? source.title }
+        if let id = pages.last { return DeckSessionFolder.find(id)?.title ?? source.page(id)?.title ?? source.title }
         return source.title
     }
 
@@ -218,13 +243,26 @@ struct BCDInGameMenu: View {
     }
 
     private var content: some View {
+        ScrollViewReader { proxy in
+            listing.onAppear {
+                if let anchor = returnAnchor {
+                    proxy.scrollTo(anchor, anchor: .center)
+                    returnAnchor = nil
+                }
+            }
+        }
+        .id(trail)
+    }
+
+    private var listing: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 13) {
                 if let row = asking, let question = row.confirm {
                     confirm(row, question)
                 } else if let id = pages.last {
-                    if let page = source.page(id) {
-                        ForEach(page.sections) { section($0) }
+                    if let page = directory.page(id) {
+                        let reading = Self.notesOnly(page.sections.flatMap(\.rows))
+                        ForEach(page.sections) { section($0, reading: reading) }
                         if page.kind == .log {
                             BCDLogLines(lines: source.logLines(), size: 10)
                                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -236,7 +274,7 @@ struct BCDInGameMenu: View {
                     }
                 } else {
                     if tab == .game || tab == .display { DeckMediaLive() }
-                    ForEach(source.sections(tab)) { section($0) }
+                    ForEach(sections) { section($0) }
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 16)
@@ -244,10 +282,18 @@ struct BCDInGameMenu: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.automatic)
-        .id(trail)
     }
 
-    private func section(_ value: BCDMenuSection) -> some View {
+    // Keep explanations out of the way on interactive pages. On a pure
+    // help page, the controller needs scroll targets of its own.
+    private static func notesOnly(_ rows: [BCDMenuRow]) -> Bool {
+        !rows.isEmpty && rows.allSatisfy {
+            if case .note = $0.kind { return true }
+            return false
+        }
+    }
+
+    private func section(_ value: BCDMenuSection, reading: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             if let heading = value.title, !heading.isEmpty {
                 HStack(spacing: 10) {
@@ -256,11 +302,13 @@ struct BCDInGameMenu: View {
                     Rectangle().fill(DeckInk.line).frame(height: 1)
                 }.padding(.horizontal, 5).padding(.vertical, 4)
             }
-            ForEach(value.rows) { row($0) }
+            ForEach(value.rows) { item in
+                row(item, reading: reading).id("menu.row." + item.id)
+            }
         }
     }
 
-    @ViewBuilder private func row(_ item: BCDMenuRow) -> some View {
+    @ViewBuilder private func row(_ item: BCDMenuRow, reading: Bool) -> some View {
         let key = "menu.row." + item.id
         switch item.kind {
         case .note(let tone):
@@ -274,6 +322,8 @@ struct BCDInGameMenu: View {
             }
             .font(.system(size: 13)).foregroundStyle(tone == .soft ? DeckInk.muted : tone.color)
             .padding(.horizontal, 10).padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .bcdFocusable("menu.read." + item.id, enabled: reading, cornerRadius: 8) {}
         case .custom(let part):
             if let draw = model.custom[part] { draw().padding(14).background(tile(key)) }
         case .choice(let values, let picked):
@@ -316,6 +366,11 @@ struct BCDInGameMenu: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(item.title).font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(item.isPrimary ? DeckInk.onAccent : danger ? DeckInk.danger : DeckInk.shell)
+            if case .page(_, let value?) = item.kind, !value.isEmpty {
+                // Share the full title column even for long layout names.
+                Text(value).font(.system(size: 14, weight: .medium)).foregroundStyle(DeckInk.active)
+                    .accessibilityHidden(true)
+            }
             if let detail = item.detail, !detail.isEmpty {
                 Text(detail).font(.system(size: 13)).foregroundStyle(item.isPrimary ? DeckInk.onAccent : DeckInk.muted)
             }
@@ -366,12 +421,7 @@ struct BCDInGameMenu: View {
 
     @ViewBuilder private func trailing(_ item: BCDMenuRow) -> some View {
         switch item.kind {
-        case .page(_, let value):
-            if let value, !value.isEmpty {
-                Text(value).font(.subheadline).foregroundStyle(DeckInk.muted)
-                    .lineLimit(2).multilineTextAlignment(.trailing).layoutPriority(-1)
-            }
-            chevron
+        case .page: chevron
         case .pick(let selected):
             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(selected ? DeckInk.active : DeckInk.dim)
@@ -483,13 +533,15 @@ private extension BCDInGameMenu {
         case .pick:
             guard let id = pages.last else { return }
             run { source.choose(id, row.id) }
-            back()
+            finishPage()
         case .page(let id, _):
             anchors.append("menu.row." + row.id)
             pages.append(id)
             restore()
         case .action: run { source.act(row.id) }
-        case .toggle(let on): run { source.toggle(row.id, !on) }
+        case .toggle(let on):
+            run { source.toggle(row.id, !on) }
+            if tab == .game && row.id == "deckBar" { restore() }
         case .share(let files): share = Export(files: files)
         default: break
         }
@@ -510,7 +562,16 @@ private extension BCDInGameMenu {
         }
         asking = nil
         run { source.answer(row.id, answer) }
-        if case .pick = row.kind { back() } else { restore() }
+        if case .pick = row.kind { finishPage() } else { restore() }
+    }
+
+    // A touch or a rebuild can leave focus outside the open disclosure.
+    // Back still belongs to its picker and then to the disclosure itself.
+    private var inTouchProfile: Bool {
+        if touchProfileExpanded { return true }
+        // A removed row can briefly retain focus during a menu rebuild.
+        guard let id = focus.focused, id.hasPrefix("menu.touch.pointer.") else { return false }
+        return focus.hasControl(id)
     }
 
     func back() {
@@ -521,7 +582,18 @@ private extension BCDInGameMenu {
             focus.focused = "menu.touch.layout"
             return
         }
-        if let key = focus.focused, key.hasPrefix("menu.touch.pointer.") {
+        // The layout list and the profile can both be open. Keep Back
+        // local to the focused list, including after cancelling a change.
+        let layout = "menu.touch.layout"
+        let children = focus.visibleControls(layout + ".")
+        let layoutOpen = !children.isEmpty || (touchLayoutExpanded && focus.hasControl(layout))
+        let layoutFocus = focus.focused == layout || children.contains(focus.focused ?? "")
+        if layoutOpen && (layoutFocus || !inTouchProfile) {
+            focus.activate(layout)
+            focus.focused = layout
+            return
+        }
+        if inTouchProfile {
             // Back out of an action picker before leaving the profile or menu.
             for gesture in DeckPointerGesture.allCases {
                 let row = "menu.touch.pointer." + gesture.rawValue
@@ -535,18 +607,20 @@ private extension BCDInGameMenu {
             focus.focused = "menu.touch.pointer"
             return
         }
-        if !focus.visibleControls("menu.touch.layout.").isEmpty {
-            focus.activate("menu.touch.layout")
-            focus.focused = "menu.touch.layout"
-            return
-        }
         if let question = asking {
             asking = nil
             restore("menu.row." + question.id)
         } else if !pages.isEmpty {
-            pages.removeLast()
-            restore(anchors.popLast())
+            finishPage()
         } else { source.close() }
+    }
+
+    // Completing a choice leaves its page even if a disclosure on the
+    // same page is still expanded (for example, Mac touch profiles).
+    func finishPage() {
+        guard !pages.isEmpty else { return }
+        pages.removeLast()
+        restore(anchors.popLast())
     }
 
     func select(_ next: BCDSessionTab) {
@@ -568,7 +642,9 @@ private extension BCDInGameMenu {
             focus.focused = "menu.confirm.cancel"
             return
         }
-        let targets = rows.compactMap { item -> String? in
+        let items = rows
+        let reading = !pages.isEmpty && Self.notesOnly(items)
+        let targets = items.compactMap { item -> String? in
             guard item.enabled else { return nil }
             let id = "menu.row." + item.id
             switch item.kind {
@@ -578,11 +654,15 @@ private extension BCDInGameMenu {
             case .multi(let options, _): return options.first.map { id + "." + $0.id }
             case .custom(let part):
                 return part == "touch" && model.custom[part] != nil ? "menu.touch.visible" : nil
-            case .note: return nil
+            case .note: return reading ? "menu.read." + item.id : nil
             default: return item.canPress ? id : nil
             }
         }
-        focus.focused = anchor.flatMap { targets.contains($0) ? $0 : nil } ?? targets.first ?? "menu.close"
+        let previous = anchor.flatMap { targets.contains($0) ? $0 : nil }
+        // A controller scrolls with its focus ring. A touch back action has
+        // no ring, so restore the originating row in the rebuilt scroll view.
+        returnAnchor = focus.controllerActive ? nil : previous
+        focus.focused = previous ?? targets.first ?? (pages.isEmpty ? "menu.close" : "menu.back")
     }
 
     func startEditing(_ key: String) {
@@ -668,7 +748,7 @@ private extension BCDInGameMenu {
         }
         var frames: [String: CGRect] = [:]
         for id in focus.visibleControls("menu.") where id.hasPrefix("menu.row.") ||
-            id.hasPrefix("menu.touch.") || id.hasPrefix("menu.confirm.") {
+            id.hasPrefix("menu.read.") || id.hasPrefix("menu.touch.") || id.hasPrefix("menu.confirm.") {
             frames[id] = focus.frame(of: id)
         }
         if focus.hasControl("menu.touch.confirm.cancel") {
@@ -682,18 +762,25 @@ private extension BCDInGameMenu {
         }
     }
 
-    func hints(compact: Bool) -> some View {
+    func hints(compact: Bool, narrowTabs: Bool) -> some View {
         HStack(spacing: 16) {
             if focus.deckAdjusting != nil {
                 hint("↔", deckText("调整", "Adjust"))
                 hint("A", deckText("完成", "Done"))
                 hint("B", deckText("返回", "Back"))
+            } else if focus.focused?.hasPrefix("menu.read.") == true {
+                hint("↕", deckText("滚动阅读", "Scroll"))
+                Spacer(minLength: 0)
+                hint("B", deckText("返回", "Back"))
             } else {
-                if tabsShown { hint(compact ? "LB  RB" : "↕", compact ? deckText("切换", "Switch") : deckText("导航", "Navigate")) }
+                if tabsShown {
+                    hint(narrowTabs ? "LB  RB" : "↕", narrowTabs ? deckText("切换标签", "Tabs") : deckText("导航", "Navigate"))
+                }
                 Spacer(minLength: 0)
                 hint("A", deckText("选择", "Select"))
-                let nested = !pages.isEmpty || focus.focused?.hasPrefix("menu.touch.pointer.") == true
-                hint("B", asking != nil ? deckText("取消", "Cancel") : nested ? deckText("返回", "Back") : deckText("返回游戏", "Resume Game"))
+                let confirming = asking != nil || focus.hasControl("menu.touch.confirm.cancel")
+                let nested = !pages.isEmpty || inTouchProfile || touchLayoutExpanded
+                hint("B", confirming ? deckText("取消", "Cancel") : nested ? deckText("返回", "Back") : deckText("返回游戏", "Resume Game"))
             }
         }
         .font(.system(size: 13, weight: .medium))
@@ -734,6 +821,7 @@ private extension BCDMenuRow {
         }
     }
     var spokenState: String {
+        if case .page(_, let value) = kind { return value ?? "" }
         if case .toggle(let on) = kind { return on ? deckText("已开启", "Enabled") : deckText("已关闭", "Off") }
         return ""
     }

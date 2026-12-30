@@ -313,8 +313,8 @@ struct DeckFXPanel: View {
                                : plan.gameNote(path:draft.source,wukong:context.wukong))
                 .font(.callout).fixedSize(horizontal:false,vertical:true)
             if draft.bridged {
-                Text(deckText("请关闭游戏内的帧生成。如需插帧，可在 GLaDiOS 的「显示 › 帧生成」中单独选择 MetalFX。",
-                        "Turn off frame generation in the game. To use MetalFX frame generation, select it in GLaDiOS under Display › Frame Generation."))
+                Text(deckText("请关闭游戏内的帧生成。如需插帧，可在「游戏选项 › 推荐 › 帧生成」中选择 MetalFX。",
+                        "Turn off frame generation in the game. To use MetalFX frame generation, open Game Options and select Frame Generation on the first tab."))
                     .font(.footnote).foregroundStyle(DeckInk.muted).fixedSize(horizontal:false,vertical:true)
             }
             if plan.middle != plan.output {

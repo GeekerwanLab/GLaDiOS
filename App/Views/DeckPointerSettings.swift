@@ -5,8 +5,8 @@ import SwiftUI
 
 extension DeckPointerStyle {
     static var disabledHint: String {
-        deckText("触控已停用。请在「操控」中将「隐藏手柄后触摸模拟鼠标」设为「始终」。",
-                 "Touch as mouse is off. In Controls, set “Use Touch as Mouse When Controller Is Hidden” to Always.")
+        deckText("触控已停用。请在「操控 › 手势与触控外观」中将「隐藏手柄后触摸模拟鼠标」设为「始终」。",
+                 "Touch as mouse is off. In Controls › Gestures & Touch Appearance, set “Use Touch as Mouse When Controller Is Hidden” to Always.")
     }
 
     static var settingsHint: String {
@@ -164,6 +164,13 @@ extension DeckPointerProfile {
 }
 
 #if !IDECK_MAC_LAB
+struct DeckTouchProfileExpanded: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
 struct DeckPointerDisclosure: View {
     let prefix: String?
     let controller: Bool
@@ -188,6 +195,7 @@ struct DeckPointerDisclosure: View {
             .accessibilityIdentifier("session.pointer.settings")
             .accessibilityHint(deckText("设置点按、框选、镜头和翻页手势。", "Set tap, selection, camera and reading gestures."))
             .bcdTouchFocus(prefix, "pointer") { expanded.toggle() }
+            .preference(key: DeckTouchProfileExpanded.self, value: expanded)
             if expanded {
                 DeckPointerSettings(preferences: preferences, prefix: prefix, controller: controller,
                                     allowed: allowed, windows: windows, hidePad: hidePad)

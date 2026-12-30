@@ -132,7 +132,7 @@ Invoke-GLaDiOSDeployment install --bundle $Bundle --source $Local --sha256 $Plan
 
 ## 安装验收
 
-1. 由本人打开 GLaDiOS。在 Windows 运行 `Invoke-GLaDiOSDeployment probe`。核对唯一目标、构建、安装通道和主程序实际授权。没有电脑也可以在「设置 › 关于 GLaDiOS › 安装自检」检查扩展、内存授权和推荐分辨率。
+1. 由本人打开 GLaDiOS。在 Windows 运行 `Invoke-GLaDiOSDeployment probe`。核对唯一目标、构建、安装通道和主程序实际授权。没有电脑也可以在「设置 › 支持 › 关于 GLaDiOS › 安装自检」检查扩展、内存授权和推荐分辨率。
 2. 推荐用 USB 回读正在运行的新版 GLaDiOS。先运行下方命令，看到提示后再让用户点一次「安装自检」。90 秒内只接受本次新结果，不接受已存在的缓存，不需要重开。图形助手未生成 JSON 时去掉 `--prepared-report $Prepared`，改为人工核对构建。开发签名则把该参数换成 `--signed-report $Signed`。多份安装要明确选择原标识。
 
 ```powershell

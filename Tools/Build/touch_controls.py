@@ -251,7 +251,7 @@ def integrate(read, files, replace, section):
                 BCDTouchSliderRow(title: "Opacity", value: state.opacity,''')
     group = '            BCDSettingsGroup(title: "Pointer", footer: pointerNote) {'
     replace("BCDSettingsSections", group, group + '''
-                BCDSettingsNotice(text: DeckPointerStyle.settingsHint, symbol: "hand.tap", color: DeckInk.muted)''')
+                BCDSettingsNotice(text: DeckPointerStyle.settingsHint, symbol: "hand.tap", color: BCDStyle.textSoft)''')
     # A failed save leaves the in-memory presets newer than the file.
     replace("TouchControlPresets", "    private(set) var readOnly = false", """    private(set) var readOnly = false
     private var pendingWrite = false

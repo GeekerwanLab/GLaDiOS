@@ -50,6 +50,12 @@ extension EnvironmentValues {
     func leaveDetail() {
 $leave    }
     $request
+    func openDirectoryResult(_ term: String) {
+        let query = ""
+$open        optionFilter.fromDirectory = true
+        optionFilter.query = term
+    }
+    var pressOverrides: (() -> Void)!, pressGuide: (() -> Void)!
     var appeared = 0, left = 0, mounts = 0
     var input: Binding<String>!
     var scope: Binding<Bool>!, notes: Binding<Bool>!
@@ -70,6 +76,13 @@ struct Search: View {
         let term = query, shown = [String](), unlisted = [String]()
 $header        }
         $events
+        // Mirror BCDSettingsControl: A keeps its registered action until
+        // the control remounts or its value token changes.
+        .onChange(of: overridesOnly, initial: true) {
+            let next = !overridesOnly
+            model.pressOverrides = { setOverridesOnly(next) }
+        }
+        .onAppear { model.pressGuide = { toggleNotes() } }
         .onDisappear { model.left += 1 }
     }
 }
@@ -86,7 +99,7 @@ $header        }
             func page(_ visible: Bool) -> some View {
                 model.mode = wide ? .split : .stacked
                 $bind
-                let detail = Search($arguments)
+                let detail = $detail
                 return Group {
                     if wide {
                         Group { if visible { detail } else { Text("Other") } }.id(visible)
@@ -227,6 +240,37 @@ $header        }
             model.input.wrappedValue = "D3D"
             turn("D3D", settingsOnly: false, technical: false)
             precondition(model.allQuery.isEmpty)
+            model.retainsDetail = true
+            model.leaveDetail()
+            expect("native detail retains direct edits", "D3D")
+            model.optionFilter.fromDirectory = true
+            model.input.wrappedValue = "dxvk"
+            if wide {
+                model.leaveDetail()
+                expect("fallback remains in visible split detail", "dxvk")
+            }
+            reopen()
+            expect("directory search ends on exit", "")
+            precondition(!model.optionFilter.fromDirectory && model.allQuery.isEmpty)
+            if wide {
+                // A second sidebar search can open the same detail without
+                // changing its section ID, switch value or guide button.
+                for term in ["dxvk", "d3d12"] {
+                    model.openDirectoryResult(term)
+                    host.rootView = page(true)
+                    expect("repeat directory search", term)
+                }
+                model.pressOverrides()
+                model.pressGuide()
+                render()
+                let filter = model.optionFilter
+                if !filter.overridesOnly || !filter.technicalNotes {
+                    failed = true
+                    print("Stale controller actions after repeated directory search", filter.overridesOnly, filter.technicalNotes)
+                }
+            }
+            model.pressOverrides = nil
+            model.pressGuide = nil
             model.toggle = nil
             model.notes = nil
             model.scope = nil
@@ -242,9 +286,11 @@ $header        }
 """).substitute(
     request=span(settings, "@Published var allQuery", "\n"),
     selection=span(settings, "@Observable final class OptionFilter", "    /// Upright phone:"),
-    leave=span(settings, "        if !retainsDetail && mode == .stacked && selected == .all", "        if retainsDetail {"),
+    leave=span(settings, "        if mode == .stacked && selected == .all", "        if retainsDetail {"),
     bind=span(settings, "@Bindable var filter = ", "\n"),
-    arguments=span(settings, "query: $filter.query", "))"),
+    open=span(settings, "        optionFilter = OptionFilter()\n        allQuery = query", "        enter(.all, first: nil)"),
+    detail=span(settings, "AnyView(BCDAllSettings(backend: backend, query:", "\n    }")
+        .replace("BCDAllSettings(backend: backend, ", "Search("),
     state=span(page, "@Binding var query", "    @State private var guide"),
     notes="$technicalNotes",
     scope="Binding(get: { overridesOnly }, set: { setOverridesOnly($0) })",

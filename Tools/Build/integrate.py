@@ -329,6 +329,8 @@ replace("Library",'Text("BCD").font(.body.weight(.semibold))',
 replace("BCDSettings",'    @Published var allQuery = ""','''    @Published var allQuery = ""
     @Published var deckQuery = ""
     @Published var deckSearchRequest = 0''')
+replace("BCDSettings","selected = section ?? BCDSettingsSection.allCases[0]",
+        "selected = section ?? DeckSettingsTab.recommended.groups.first?.items.first ?? .graphics")
 replace("BCDSettings","        BCDSettingsSection.allCases.filter { $0 != .developer || developerShown }",
         r"        directoryGroups.flatMap(\.items)")
 replace("BCDSettings","        if section == .developer { developerShown = true }",
@@ -341,15 +343,37 @@ replace("BCDSettings","        if section == .developer { developerShown = true 
         #endif''')
 replace("BCDSettings","    private func enter(_ section: BCDSettingsSection, first: String?) {",
         """    private func enter(_ section: BCDSettingsSection, first: String?) {
-        if !deckQuery.isEmpty && !visibleSections.contains(section) { deckQuery="" }""")
+        if !deckQuery.isEmpty && !visibleSections.contains(section) { deckQuery="" }
+        let first = section == selected ? directoryMatch(in: navigationOrder) ?? first : first""")
+replace("BCDSettings",'''                Spacer(minLength: 12)
+                doneButton
+            }
+            .padding(.horizontal, layout.gutter)''',
+        '''                Spacer(minLength: 12)
+                DeckSettingsLanguage().frame(maxWidth: 220)
+                doneButton
+            }
+            .padding(.horizontal, layout.gutter)''')
 section("BCDSettings","    private var sidebar: some View {","    // MARK: Upright: the list, then a section over it",
-        """    private var sidebar: some View { DeckSettingsDirectory(compact:false) }
+        """    private var sidebar: some View { DeckSettingsDirectory(compact:false, showsLanguage:false) }
 
 """)
 section("BCDSettings","    private var portraitList: some View {","    // MARK: Bars and buttons",
         """    private var portraitList: some View { DeckSettingsDirectory(compact:true) }
 
 """)
+# Keep the native split view and its persistent detail. Use the same
+# directory on both sides of a fold, including search, tabs and language.
+section("BCDSettings","    private func sidebar(mode: BCDSettingsNavigator.Mode) -> some View {",
+        "    private func detail(mode: BCDSettingsNavigator.Mode) -> some View {",
+        '''    private func sidebar(mode: BCDSettingsNavigator.Mode) -> some View {
+        DeckSettingsDirectory(compact: mode == .stacked)
+            .background { BCDBackdrop() }
+            .navigationTitle("Settings")
+            .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
+    }
+
+''')
 # A landscape phone's 228-point sidebar cannot fit the language control
 # and a readable directory at accessibility sizes. Reuse the drill-down
 # navigation, including its controller return path, for those sizes.
@@ -372,19 +396,8 @@ replace("BCDSettings","        .bcdEdgeBack(when: { model.canGoBackFromEdge }, p
         """        .statusBarHidden(true)
         .bcdEdgeBack(when: { model.canGoBackFromEdge }, perform: model.backFromEdge)
         .accessibilityAction(.escape) { model.back() }""")
-replace("BCDSettings","                BCDSettingsDetail(section: model.selected)\n            }\n        }\n    }\n\n    private var sidebar:",
-        '''                if model.visibleSections.isEmpty {
-                    DeckBlank(title:"未找到相关页面",note:"可尝试其他关键词，或在高级设置中搜索运行环境选项。",symbol:"magnifyingglass",
-                              symbolInk:BCDStyle.lavender, secondaryInk:BCDStyle.textSoft)
-                        .frame(maxWidth:.infinity,maxHeight:.infinity)
-                } else {
-                    BCDSettingsDetail(section:model.selected)
-                }
-            }
-        }
-    }
-
-    private var sidebar:''')
+# The sidebar handles empty search results. Leave the open detail mounted
+# even while the current query has no matches (for example, during sign-in).
 replace("BCDSettings","            .accessibilityHidden(model.confirm != nil)\n            if let question = model.confirm {\n",
         "            .accessibilityHidden(model.confirm != nil || model.reading != nil || model.controllersShown)\n            if let question = model.confirm {\n")
 replace("BCDSettings","            .padding(.horizontal, 10).frame(height: 36)",
@@ -1141,6 +1154,8 @@ import mac_games
 mac_games.integrate(replace, read)
 import touch_controls
 touch_controls.integrate(read, files, replace, section)
+menus.settings_details(read, replace)
+menus.session_help(read, replace)
 import game_files
 game_files.integrate(replace)
 # A local Play can change both globals and then fail before library.begin.

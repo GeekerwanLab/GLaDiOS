@@ -273,16 +273,23 @@ struct DeckRoot: View {
     }
 }
 
-/// Prefer full-size hints. A narrow screen can fit the same controls on
-/// one line by tightening the gaps and using a smaller label.
+/// Keep the names of actions readable on narrow phones. The two shoulder
+/// buttons can share a legend while retaining separate VoiceOver labels.
 struct DeckHintStrip: View {
     let hints: [BCDHint]
     var leading = false
+    var switchingGroups = false
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             buttons(compact: false).fixedSize(horizontal: true, vertical: false)
-            buttons(compact: true)
+            if let previous = hints.first(where: { $0.button == .leftShoulder }),
+               let next = hints.first(where: { $0.button == .rightShoulder }) {
+                buttons(compact: true).fixedSize(horizontal: true, vertical: false)
+                paired(previous, next)
+            } else {
+                buttons(compact: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: leading ? .leading : .trailing)
     }
@@ -290,6 +297,31 @@ struct DeckHintStrip: View {
     private func buttons(compact: Bool) -> some View {
         HStack(spacing: compact ? 9 : 20) {
             ForEach(hints) { BCDHintView(hint: $0, compact: compact) }
+        }
+    }
+
+    private func paired(_ previous: BCDHint, _ next: BCDHint) -> some View {
+        HStack(spacing: 9) {
+            ForEach(hints) { hint in
+                if hint.button == .leftShoulder {
+                    HStack(spacing: 4) {
+                        Text(verbatim: deckText("LB 或 RB", "LB / RB"))
+                            .font(.system(size: 10, weight: .heavy, design: .rounded))
+                            .foregroundStyle(BCDStyle.ground)
+                            .padding(.horizontal, 7).frame(minHeight: 24)
+                            .background(BCDStyle.text, in: Capsule())
+                        Text(switchingGroups ? deckText("切换分组", "Groups") : deckText("切换标签", "Tabs"))
+                            .font(BCDStyle.label(12)).foregroundStyle(BCDStyle.text)
+                    }
+                    .fixedSize()
+                    .accessibilityRepresentation {
+                        BCDHintView(hint: previous)
+                        BCDHintView(hint: next)
+                    }
+                } else if hint.button != .rightShoulder {
+                    BCDHintView(hint: hint, compact: true)
+                }
+            }
         }
     }
 }

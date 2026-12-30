@@ -17,6 +17,13 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app",type=Path,help="Assembled app/Madeira directory")
     b=parser.parse_args().app.resolve()
+    # The preview drops this desktop row separately. Check the assembled
+    # live source too, in case a later overlay removes the guard.
+    live = (b / "BCDGamePageLive.swift").read_text()
+    start = live.index('BCDGameSetting(id: "orientation"')
+    end = live.index('return BCDGameSettingGroup(id: "display"', start)
+    if 'if entry.desktop != true { settings.removeAll { $0.id == "orientation" } }' not in live[start:end]:
+        raise AssertionError("The desktop orientation control must not appear in Game Options")
     with tempfile.TemporaryDirectory() as folder:
         root=Path(folder)
         # The production type continues into the download model. Only include

@@ -12,7 +12,7 @@ GLaDiOS 原名 iDeck。两种显示名都可能是原安装。先用同版工具
 - **只问 JIT、配对或 VPN**　直接读[本机 JIT 设置与排障](references/jit.md)，跳过取包、签名和安装。按当前提示指导，保留原配对和 VPN。没有内置 VPN 时，国区可用 AmneziaWG，其他有供应的商店也可用 WireGuard。先核对助手选择，再验证连接和 JIT。用户同意只读诊断时可用 `scripts/jit_check.py --usb`。
 - **Windows PC** 先读 [Windows 部署与自签](references/windows.md)，按其中的 PowerShell 命令操作。优先使用 `auto`。Windows 不运行下文的 Xcode 命令。
 - **Mac** 继续下文。两端使用同一通用 IPA。先核实用户要保留的原安装，切勿把安装者的签名资料写入技能、仓库或公共包。
-- **只有设备** 可以在新版「设置 › 关于 GLaDiOS › 安装自检」查看安装状态。它不会签名、启动游戏或开启 VPN。
+- **只有设备** 可以在新版「设置 › 支持 › 关于 GLaDiOS › 安装自检」查看安装状态。它不会签名、启动游戏或开启 VPN。
 
 两端均区分主应用和助手的最低系统要求。`helpersMeetOS=false` 时先说明限制，不承诺可在本机附加 JIT，不修改系统版本要求。密码、验证码、证书私钥、配对码和系统确认始终交给用户本人。缺少签名材料时只说明本机所需条件。
 
@@ -80,7 +80,7 @@ python3 -B scripts/deploy.py auto --repair-memory --source "$ARCHIVE" --sha256 "
 
 按 `next` 处理。确认游戏和下载已退出、备份可恢复、获准覆盖后加 `--upgrade --stage <新私有目录> --install`。原团队已有匹配授权就复用。只有需要 Xcode 签发或更新时才在本人授权后加 `--provision`。修复只适用于同一构建和原身份，保留原 VPN 通道及权限，不接受 `--allow-reduced`。非本工具管理的标识，缺少匹配授权时沿用原签名工具。不要卸载或改用其他账号。
 
-若 `runtime.memoryLimit=false`，看 `memoryAction`。`runtime.profileMemoryLimit=true` 提示描述文件允许，优先检查签名工具丢失权限。`false` 提示描述文件缺少授权。字段缺失时分别检查两处。无法自动读取时，在「设置 › 关于 GLaDiOS › 安装自检」核对权限及两个助手。未获授权或无法回读时如实说明，不盲目重装。
+若 `runtime.memoryLimit=false`，看 `memoryAction`。`runtime.profileMemoryLimit=true` 提示描述文件允许，优先检查签名工具丢失权限。`false` 提示描述文件缺少授权。字段缺失时分别检查两处。无法自动读取时，在「设置 › 支持 › 关于 GLaDiOS › 安装自检」核对权限及两个助手。未获授权或无法回读时如实说明，不盲目重装。
 
 ## 找到目标和可用条件
 
@@ -147,7 +147,7 @@ python3 -B scripts/deploy.py verify --bundle "$BUNDLE" --signed-report "$STAGE/s
 
 安装结果中的 `commandCompleted` 只表示命令执行完成。若 `installed` 为 `null`，旧版与新版可能共用相同版本号，或 Xcode 无法提供构建号。先执行回读，切勿据此盲目重装。单独检查已有安装时，可省略 `--signed-report`。
 
-如果用户已打开新版 GLaDiOS，或无法通过开发服务启动，可用已配对的 USB 环境执行 `verify --manual`。命令提示后请用户在应用「设置 › 关于 GLaDiOS」点一次「安装自检」。这仅回读新生成的本机缓存，不关闭应用。`helpersPresent=true` 表示两个必要扩展都在应用包内。旧版缺少该字段时明确标注未验证。
+如果用户已打开新版 GLaDiOS，或无法通过开发服务启动，可用已配对的 USB 环境执行 `verify --manual`。命令提示后请用户在应用「设置 › 支持 › 关于 GLaDiOS」点一次「安装自检」。这仅回读新生成的本机缓存，不关闭应用。`helpersPresent=true` 表示两个必要扩展都在应用包内。旧版缺少该字段时明确标注未验证。
 
 从本次冷启动读回 `runtime`，核对 `build` 对应签名输出的版本，`transport` 和两个内存授权没有变化。一次性校验值可防止使用旧报告。设备已在运行时不会强退。旧版本可能没有回执。升级后再核对本机存档摘要、游戏库与配对状态，不要以安装工具的退出码替代验收。
 

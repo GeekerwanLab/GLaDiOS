@@ -34,7 +34,7 @@
   "\"Off\"": "\"关闭\"",
   "\"One frame between two\"": "\"每两帧之间插入 1 帧\"",
   "\"Up to three\"": "\"最多插入 3 帧\"",
-  "\"An experiment. iOS's own video frame interpolation makes one or three pictures between every two frames the game draws, from the two pictures alone: it needs no help from the game and nothing but iOS 26. Whether this device takes the game's resolution, and how long a pair takes, is what the test in Settings (Graphics, Experimental) finds out; try a small resolution first. It switches on Live upscaling and frame generation for this game, turns MetalFX frame generation off, and a frame-rate limit then holds the game's own frames with the extra ones on top. Extra frames add a little delay. A Vulkan game on KosmicKrisp (vulkan = kosmickrisp) gets the frames from the driver itself, without Live upscaling. With Lossless Scaling frame generation on, in any game, Lossless Scaling makes the frames and this stays off.\"": "\"使用系统视频插帧，在游戏相邻两帧间生成 1 帧或 3 帧，无需游戏支持。需要 iOS 26 或更高版本。建议先在「设置 › 图形与显示 › 实验性功能」中测试支持的分辨率和耗时，再从较低分辨率开始尝试。启用后会打开此游戏的「实时超分与帧生成」，关闭 MetalFX 帧生成。帧率上限只限制原始帧，额外生成的帧会略微增加延迟。使用 KosmicKrisp 的 Vulkan 游戏由驱动直接插帧，无需开启实时超分。若已开启 Lossless Scaling 帧生成，则优先使用该功能，Apple 插帧会停用。\"",
+  "\"An experiment. iOS's own video frame interpolation makes one or three pictures between every two frames the game draws, from the two pictures alone: it needs no help from the game and nothing but iOS 26. Whether this device takes the game's resolution, and how long a pair takes, is what the test in Settings (Graphics, Experimental) finds out; try a small resolution first. It switches on Live upscaling and frame generation for this game, turns MetalFX frame generation off, and a frame-rate limit then holds the game's own frames with the extra ones on top. Extra frames add a little delay. A Vulkan game on KosmicKrisp (vulkan = kosmickrisp) gets the frames from the driver itself, without Live upscaling. With Lossless Scaling frame generation on, in any game, Lossless Scaling makes the frames and this stays off.\"": "\"使用系统视频插帧，在游戏相邻两帧间生成 1 帧或 3 帧，无需游戏支持。需要 iOS 26 或更高版本。建议先在「设置 › 推荐 › 图形与显示 › 兼容性与实验功能」中测试支持的分辨率和耗时，再从较低分辨率开始尝试。启用后会打开此游戏的「实时超分与帧生成」，关闭 MetalFX 帧生成。帧率上限只限制原始帧，额外生成的帧会略微增加延迟。使用 KosmicKrisp 的 Vulkan 游戏由驱动直接插帧，无需开启实时超分。若已开启 Lossless Scaling 帧生成，则优先使用该功能，Apple 插帧会停用。\"",
   "\"it needs iOS 26\"": "\"需要 iOS 26 或更高版本\"",
   "\"Lossless Scaling frame generation runs in this session\"": "\"本次已启用 Lossless Scaling 帧生成\"",
   "\"Live upscaling and frame generation (\\(presentKey) = 1) is off for it\"": "\"本游戏未启用实时超分与帧生成（\\(presentKey) = 1）\"",
@@ -76,21 +76,21 @@
  },
  "MemoryRights": {
   "\"This install lacks the increased memory limit, the usual cause of crashes on it. \"": "\"此安装没有提高内存上限的权限，游戏可能会因此退出。\"",
-  "\"Add it with GetMoreRam, or sign BCD with a paid developer account, before sending a log.\"": "\"发送日志前，请先在「设置 › 关于 GLaDiOS › 安装自检」核对内存授权。\"",
+  "\"Add it with GetMoreRam, or sign BCD with a paid developer account, before sending a log.\"": "\"发送日志前，请先在「设置 › 支持 › 关于 GLaDiOS › 安装自检」核对内存授权。\"",
   "\"This install lacks the increased memory limit, so iOS closes large games early; \"": "\"此安装没有提高内存上限的权限，系统可能提前结束大型游戏。\"",
   "\"small games can still run. Add it with GetMoreRam (with SideStore or LiveContainer), or sign BCD with \"": "\"小型游戏通常仍可运行。普通 Apple 账号也可尝试申请。\"",
-  "\"a paid developer account. BCD's README explains how.\"": "\"请用原账号和标识重新签名，再到「设置 › 关于 GLaDiOS › 安装自检」核对授权。\"",
+  "\"a paid developer account. BCD's README explains how.\"": "\"请用原账号和标识重新签名，再到「设置 › 支持 › 关于 GLaDiOS › 安装自检」核对授权。\"",
   "\"This install lacks the increased memory limit, the usual reason a game stops this early. \"": "\"此安装没有提高内存上限的权限，这是游戏在启动初期退出的常见原因。\"",
   "\"Add it with GetMoreRam (with SideStore or LiveContainer), or sign BCD with a paid developer account.\"": "\"请让签名工具为主程序申请提高内存上限，续签后在「安装自检」核对授权。\"",
   "\"Memory limit\"": "\"内存上限\"",
   "\"The last start stopped early\"": "\"上次启动提前结束\"",
   "\"JIT can't turn on\"": "\"无法开启 JIT\"",
   "\"Last time BCD stopped before its JIT memory was ready for the game. \"": "\"上次游戏启动时，GLaDiOS 在 JIT 内存准备就绪前就已退出。\"",
-  "\"Check Settings › JIT, then try starting the game again. If it happens again, send a log from Settings › Logs so the last completed step can be checked.\"": "\"请先检查「设置 › JIT 与 VPN」，然后重新启动游戏。若再次出现，可在「设置 › 日志与诊断」中查看上次启动的最后一步。\""
+  "\"Check Settings › JIT, then try starting the game again. If it happens again, send a log from Settings › Logs so the last completed step can be checked.\"": "\"请先检查「设置 › JIT 与 VPN」，然后重新启动游戏。若再次出现，可在「设置 › 支持 › 日志与诊断」中查看上次启动的最后一步。\""
  },
  "SteamRuntime": {
   "\"The Steam client files in BCD's Windows folder (build \\(sha.prefix(12))) are not a build BCD Dock supports; running Steam on the Desktop can \"": "\"当前 Windows 目录中的 Steam 客户端（版本 \\(sha.prefix(12))）不受 GLaDiOS Dock 支持。运行 Windows 桌面版 Steam 可能会覆盖这些文件。\"",
-  "\"replace them. Open Settings > BCD Dock and choose Replace client components, then play again.\"": "\"请在「设置 › Steam 客户端」中选择「替换客户端组件」，然后重试。\""
+  "\"replace them. Open Settings > BCD Dock and choose Replace client components, then play again.\"": "\"请在「设置 › 更多 › Steam 客户端」中选择「替换客户端组件」，然后重试。\""
  },
  "StikJITHelper": {
   "\" This launch can't be repeated in the same run: quit BCD (swipe it away in the app \"": "\"请先从应用切换器中向上轻扫，完全退出 GLaDiOS，\"",
@@ -153,7 +153,7 @@
   "\"A downloaded piece didn't match its checksum.\"": "\"下载的数据块未通过校验。\"",
   "\"Steam won't let this account download the game's files. Make sure the game is on this account.\"": "\"Steam 未授权此账号下载游戏文件，请确认此账号拥有该游戏。\"",
   "\"This download needs %.1f GB, but only %.1f GB is free on this device.\"": "\"下载需要 %.1f GB，设备仅剩 %.1f GB 可用。\"",
-  "\"The \\(branch) version needs a beta code that Steam accepts. Enter it in the game's Options › Version, or pick another version.\"": "\"版本 \\(branch) 需要 Steam 测试码。请在游戏的「选项 → 版本」中输入有效测试码，或选择其他版本。\"",
+  "\"The \\(branch) version needs a beta code that Steam accepts. Enter it in the game's Options › Version, or pick another version.\"": "\"版本 \\(branch) 需要 Steam 测试码。请在「游戏选项」中搜索「版本」，输入有效测试码或选择其他版本。\"",
   "\"Steam's download servers would not hand out this game's file list (HTTP \\(status)), even after BCD asked Steam for new \"": "\"已重新请求下载许可，Steam 服务器仍未提供游戏文件列表（HTTP \\(status)）。\"",
   "\"download permission. Wait a few minutes and tap Try again; what's already downloaded stays. If it keeps happening, check \"": "\"请等待几分钟后点「重试」，已下载的内容会保留。若仍然失败，\"",
   "\"that the game still shows in your Steam library, then send the log.\"": "\"请检查游戏是否仍在 Steam 库中，并查看日志。\""
@@ -441,8 +441,8 @@
   "\"\\(m.file) needs \\(name) (NVIDIA's low-latency library, a small file that is part of the game), which is not \"": "\"\\(m.file) 需要 \\(name)，它是游戏自带的 NVIDIA 低延迟库。\"",
   "\"in the game's folder. This copy of the game is incomplete: add the missing file (or install the game again) and try again.\"": "\"当前游戏文件夹中缺少此文件，请补齐或重新安装游戏后再试。\"",
   "\"\\(m.file) wants \\(name) (Microsoft's MFC). Download the Visual C++ runtime in Settings first.\"": "\"\\(m.file) 需要 \\(name)（微软 MFC）。请先在设置中下载 Visual C++ 运行库。\"",
-  "\"\\(m.file) is a 32-bit program that wants \\(name) (Microsoft's MFC). Download the 32-bit MFC in Settings › Visual C++ runtime first.\"": "\"\\(m.file) 是 32 位程序，需要 \\(name)（微软 MFC）。请前往「设置 › Visual C++」下载 32 位 MFC。\"",
-  "\"\\(m.file) is a .NET program. Download Wine Mono in Settings › .NET Framework first.\"": "\"\\(m.file) 是 .NET 程序。请先在「设置 › .NET 环境」下载 Wine Mono。\"",
+  "\"\\(m.file) is a 32-bit program that wants \\(name) (Microsoft's MFC). Download the 32-bit MFC in Settings › Visual C++ runtime first.\"": "\"\\(m.file) 是 32 位程序，需要 \\(name)（微软 MFC）。请前往「设置 › 更多 › Visual C++」下载 32 位 MFC。\"",
+  "\"\\(m.file) is a .NET program. Download Wine Mono in Settings › .NET Framework first.\"": "\"\\(m.file) 是 .NET 程序。请先在「设置 › 更多 › .NET 环境」下载 Wine Mono。\"",
   "\"\\(m.file) needs a Glide runtime (\\(name)) that is not in the game's folder. Start the game's other program \"": "\"\\(m.file) 需要 Glide 运行库（\\(name)），游戏文件夹中缺少此文件。\"",
   "\"(Direct3D or software), or put a Glide wrapper beside it.\"": "\"请使用游戏的 Direct3D 或软件渲染版本，或在同一目录放入 Glide 兼容组件。\"",
   "\"\\(m.file) is a 32-bit game, and 32-bit games need a 4 GB block of address space that this install does not have. \"": "\"\\(m.file) 是 32 位游戏，需要连续的 4 GB 地址空间。当前安装无法提供这段空间。\"",
@@ -591,14 +591,14 @@
   "\"its shaders as it goes, and some games stay slow. A Direct3D game gains nothing. From the next start.\"": "\"游戏运行时还需编译着色器，部分游戏仍可能较慢。此选项对 Direct3D 游戏没有帮助。下次启动游戏时生效。\"",
   "\"OpenGL games\"": "\"使用 OpenGL 的游戏\"",
   "\"Per game\"": "\"逐个游戏设置\"",
-  "\"A game that draws with OpenGL has its own switch: open the game, then Options, Direct3D, OpenGL. It stays off until Desktop OpenGL or OpenGL ES is chosen there, or a recommended list or auto-tune chooses it for that game.\"": "\"打开对应的游戏，前往「游戏选项 › 兼容性与调优 › Direct3D › OpenGL」选择桌面版 OpenGL 或 OpenGL ES。此功能默认关闭，推荐配置或自动调优也可以为个别游戏开启。\""
+  "\"A game that draws with OpenGL has its own switch: open the game, then Options, Direct3D, OpenGL. It stays off until Desktop OpenGL or OpenGL ES is chosen there, or a recommended list or auto-tune chooses it for that game.\"": "\"打开对应的游戏，前往「游戏选项 › 设置 › 兼容性与调优 › Direct3D › OpenGL」选择桌面版 OpenGL 或 OpenGL ES。此功能默认关闭，推荐配置或自动调优也可以为个别游戏开启。\""
  },
  "BCDLossless": {
   "\"2× (one frame added)\"": "\"2 倍（插入 1 帧）\"",
   "\"3× (two added)\"": "\"3 倍（插入 2 帧）\"",
   "\"4× (three added)\"": "\"4 倍（插入 3 帧）\"",
   "\"Lossless Scaling frame generation (experimental)\"": "\"Lossless Scaling 帧生成（实验性）\"",
-  "\"Your own copy of Lossless Scaling makes one to three pictures between every two frames the game draws: it needs no help from the game, and it works on the picture before MetalFX enlarges it. For Direct3D 11 and 12 games, and for Vulkan games on KosmicKrisp (Vulkan set to KosmicKrisp), where BCD translates its shaders to Metal when the game starts. Set it up once in Settings, under Graphics: BCD checks the purchase with Steam and downloads the program with your account. Extra frames cost GPU time and add a little delay; the frame-rate limit then counts every frame shown (in a Vulkan game it holds the game's own frames and the extra ones come on top). Apple frame interpolation stays off while this is on. A 64-bit game runs on BCD's own build of the Direct3D 11 library while this is on; a Direct3D 12 game uses that library for the extra frames only.\"": "\"使用你已购买的 Lossless Scaling，在相邻两帧之间额外生成 1 至 3 帧。无需游戏支持，在 MetalFX 放大画面前执行。支持 Direct3D 11、Direct3D 12 和使用 KosmicKrisp 的 Vulkan 游戏。Vulkan 游戏会在启动时将相关着色器转换为 Metal。请先在「设置 › 图形与显示」完成一次配置，GLaDiOS 将通过 Steam 验证购买记录并下载程序。帧生成会占用 GPU 资源并略微增加延迟。帧率上限通常包含生成帧，Vulkan 游戏只限制原始帧。启用后 Apple 插帧会停用。64 位游戏使用 GLaDiOS 提供的 Direct3D 11 运行库，Direct3D 12 游戏只在生成额外帧时用到它。\"",
+  "\"Your own copy of Lossless Scaling makes one to three pictures between every two frames the game draws: it needs no help from the game, and it works on the picture before MetalFX enlarges it. For Direct3D 11 and 12 games, and for Vulkan games on KosmicKrisp (Vulkan set to KosmicKrisp), where BCD translates its shaders to Metal when the game starts. Set it up once in Settings, under Graphics: BCD checks the purchase with Steam and downloads the program with your account. Extra frames cost GPU time and add a little delay; the frame-rate limit then counts every frame shown (in a Vulkan game it holds the game's own frames and the extra ones come on top). Apple frame interpolation stays off while this is on. A 64-bit game runs on BCD's own build of the Direct3D 11 library while this is on; a Direct3D 12 game uses that library for the extra frames only.\"": "\"使用你已购买的 Lossless Scaling，在相邻两帧之间额外生成 1 至 3 帧。无需游戏支持，在 MetalFX 放大画面前执行。支持 Direct3D 11、Direct3D 12 和使用 KosmicKrisp 的 Vulkan 游戏。Vulkan 游戏会在启动时将相关着色器转换为 Metal。请先在「设置 › 推荐 › 图形与显示 › Lossless Scaling 插帧」完成一次配置，GLaDiOS 将通过 Steam 验证购买记录并下载程序。帧生成会占用 GPU 资源并略微增加延迟。帧率上限通常包含生成帧，Vulkan 游戏只限制原始帧。启用后 Apple 插帧会停用。64 位游戏使用 GLaDiOS 提供的 Direct3D 11 运行库，Direct3D 12 游戏只在生成额外帧时用到它。\"",
   "\"For frame generation with your own copy of Lossless Scaling, a program sold on Steam. Nothing of it is in BCD: BCD asks Steam whether your account owns it, downloads it with your account, and keeps its file sealed on this device. The purchase is checked again every week. A game uses it when its page says so, under Display.\"": "\"可使用你在 Steam 购买的 Lossless Scaling 生成中间帧。GLaDiOS 不附带该软件，会通过你的 Steam 账户验证购买记录并下载所需文件，文件仅加密保存在本机。每周重新验证一次。完成后可在游戏详情的「显示」中为每款游戏单独开启。\"",
   "\"Making \\(st[\"generated\"] ?? \"?\") extra frames a second. The game draws \\(st[\"game\"] ?? \"?\") FPS; the passes take \\(st[\"cost\"] ?? \"?\") ms of the game's thread per frame; the motion search works on \\(st[\"flow\"] ?? \"?\") of a \\(st[\"size\"] ?? \"?\") picture.\"": "\"每秒生成 \\(st[\"generated\"] ?? \"?\") 个额外帧，游戏原始帧率为 \\(st[\"game\"] ?? \"?\") FPS。每帧占用游戏线程 \\(st[\"cost\"] ?? \"?\") 毫秒。运动搜索比例为 \\(st[\"flow\"] ?? \"?\")，画面尺寸为 \\(st[\"size\"] ?? \"?\")。\"",
   "\"On, but no frames are being made now: the game draws \\(st[\"game\"] ?? \"?\") FPS and the screen (\\(st[\"screen\"] ?? \"?\") Hz) cannot show more than the game already gives it.\"": "\"已开启。游戏当前帧率为 \\(st[\"game\"] ?? \"?\") FPS，屏幕刷新率为 \\(st[\"screen\"] ?? \"?\") Hz，暂时不需要额外生成帧。\"",
@@ -614,7 +614,7 @@
   "\"Its record on this device cannot be read. Set it up again.\"": "\"无法读取本机的验证记录。请重新设置。\"",
   "\"Frame generation\"": "\"帧生成\"",
   "\"Your copy of Lossless Scaling makes one to three pictures between every two frames the game draws. It costs GPU time and adds a little delay. The frame-rate limit counts every frame shown while it is on.\"": "\"使用你已购买的 Lossless Scaling，在相邻两帧之间插入 1 至 3 帧。会占用 GPU 资源并略微增加延迟。开启时，帧率上限会计入额外生成的帧。\"",
-  "\"Set Lossless Scaling up first, in Settings under Graphics.\"": "\"请先在「设置 › 图形与显示」配置 Lossless Scaling。\"",
+  "\"Set Lossless Scaling up first, in Settings under Graphics.\"": "\"请先在「设置 › 推荐 › 图形与显示 › Lossless Scaling 插帧」中完成配置。\"",
   "\"It applies the next time this game starts.\"": "\"下次启动本游戏时生效。\"",
   "\"Lighter passes\"": "\"性能模式\"",
   "\"Lossless Scaling's performance layout: fewer and smaller intermediate pictures, clearly less GPU work, a slightly softer result. Changing it rebuilds the passes: a short hitch.\"": "\"使用更少、更小的中间图像来降低 GPU 负载，画面会略微变软。切换时需要重新构建处理流程，可能短暂卡顿。\"",
@@ -796,7 +796,7 @@
   "\"Unsupported aspect ratio catalog schema version \\(doc.schemaVersion).\"": "\"不支持宽高比模组目录的格式版本 \\(doc.schemaVersion)。\"",
   "\"Target display resolution must be positive.\"": "\"目标显示分辨率必须大于零。\"",
   "\"Mod INI file exceeds the 256 KiB safety limit.\"": "\"模组 INI 文件超过 256 KiB 的安全限制。\"",
-  "\"This mod needs \\(conflicts.joined(separator: \", \")) set to native-first, which is currently switched off in Options › Components. Re-enable it there first.\"": "\"此模组要求优先使用原生版 \\(conflicts.joined(separator: \", \"))。请先在「游戏选项 › 组件」中重新开启。\""
+  "\"This mod needs \\(conflicts.joined(separator: \", \")) set to native-first, which is currently switched off in Options › Components. Re-enable it there first.\"": "\"此模组要求优先使用原生版 \\(conflicts.joined(separator: \", \"))。请先在「游戏选项 › 设置 › 兼容性与调优 › Windows › 组件」中重新开启。\""
  },
  "BCDMods/BCDAspectRatioModsLive": {
   "\"Close the game and Steam for Windows, and wait for Steam downloads and file operations to finish.\"": "\"请关闭游戏和 Windows 版 Steam，等待 Steam 下载及文件操作结束。\"",

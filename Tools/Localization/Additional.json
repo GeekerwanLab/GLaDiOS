@@ -113,7 +113,7 @@
   "\"Turning JIT on and starting the game are two steps, and the start was missed while JIT was being turned on. Nothing is wrong: tap Play once more.\"": "\"JIT 已开启，但游戏没有随之启动。请再点一次「开始游戏」。\"",
   "\"Windows games are made for another kind of processor. BCD translates their code while they run, and iOS lets an app make new code only while JIT is on for it. It is turned on by BCD's built-in helper or by StikDebug, whichever you set up in Settings › JIT, once each time BCD starts. Turn it on, then tap Play again.\"": "\"GLaDiOS 需要开启 JIT 才能在设备上实时转译 Windows 游戏代码。每次重新打开 GLaDiOS 后都需要启用一次。请在「设置 › JIT 与 VPN」中配置内置助手或 StikDebug，然后再点「开始游戏」。\"",
   "\"Windows limits how long a program's path and its launch arguments may be together. Shorten the arguments in Game details, or move the game to a folder with a shorter path.\"": "\"程序路径和启动参数的总长度超过 Windows 限制。请在游戏详情中缩短参数，或将游戏移至路径较短的文件夹。\"",
-  "\"iOS gives every app a memory limit. An app signed with the increased memory limit may use much more, and most Windows games need it. A free Apple account does not add it by itself: GetMoreRam can add it with SideStore or LiveContainer, and a paid developer account adds it when you sign BCD. Without it iOS closes larger games early, whatever their settings.\"": "\"iOS 限制每个应用可用的内存。许多 Windows 游戏需要签名中的「提高内存上限」权限。普通 Apple 账号也可以尝试申请，请在「设置 › 关于 GLaDiOS › 安装自检」核对实际授权和当前应用的内存上限。内存不足时，系统可能会提前结束大型游戏。\""
+  "\"iOS gives every app a memory limit. An app signed with the increased memory limit may use much more, and most Windows games need it. A free Apple account does not add it by itself: GetMoreRam can add it with SideStore or LiveContainer, and a paid developer account adds it when you sign BCD. Without it iOS closes larger games early, whatever their settings.\"": "\"iOS 限制每个应用可用的内存。许多 Windows 游戏需要签名中的「提高内存上限」权限。普通 Apple 账号也可以尝试申请，请在「设置 › 支持 › 关于 GLaDiOS › 安装自检」核对实际授权和当前应用的内存上限。内存不足时，系统可能会提前结束大型游戏。\""
  },
  "BCDExtraKeysLive": {
   "\"Hide the key bar\"": "\"隐藏按键栏\""
@@ -138,7 +138,7 @@
  },
  "BCDGameDLC": {
   "\"You own \\(what) for \\(title)\\(names.isEmpty ? \"\" : \": \\(names)\")\\(more). Steam installs owned DLC with the game; \"": "\"你已拥有《\\(title)》的 \\(what)\\(names.isEmpty ? \"\" : \"（\\(names)）\")\\(more)。Steam 会随游戏安装已拥有的 DLC。\"",
-  "\"you choose which of them BCD installs with it. You can add or remove DLC later in Options › DLC.\"": "\"你可以选择需要一起安装的 DLC，之后也能在「选项 › DLC」中增删。\""
+  "\"you choose which of them BCD installs with it. You can add or remove DLC later in Options › DLC.\"": "\"你可以选择需要一起安装的 DLC，之后也能在「游戏选项 › 管理 › 游戏库与版本 › DLC」中增删。\""
  },
  "BCDGamePage": {
   "\"Compares every file with \\(game?.store == .ea ? \"EA's current build\" : \"Steam\") and downloads what's missing or changed.\"": "\"与 \\(game?.store == .ea ? \"EA 当前版本\" : \"Steam\") 逐一比对所有文件，重新下载缺少或有变动的文件。\"",

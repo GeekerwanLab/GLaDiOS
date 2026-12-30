@@ -13,9 +13,7 @@ def integrate(read, files, replace, section):
     # catalog match. The backend does not open the vault or fetch anything.
     replace('BCDGamePage', '                BCDGameRowView(row: row(setting))',
             '''                BCDGameRowView(row: row(setting))
-                if group.id == "display", setting.id == "resolution",
-                   BCDAchievementRoute(game) != nil,
-                   BCDAspectRatioSource.backend?.hasAspectFix(for: game) == true {
+                if group.id == "display", setting.id == "resolution", DeckGameOptions.offersAspectFix(for: game) {
                     BCDGameRowView(row: BCDGameRow(
                         id: "aspect-fix", title: "画幅修复", symbol: "aspectratio",
                         detail: "若分辨率已匹配屏幕仍有黑边，可查看这款游戏的画幅模组。安装前请核对兼容性。",

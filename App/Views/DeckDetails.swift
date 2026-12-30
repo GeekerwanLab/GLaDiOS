@@ -433,7 +433,7 @@ struct DeckDetails: View {
                         .accessibilityHint(deckText("只切换版本，点安装后才会下载", "Changing versions won’t download anything until you tap Install."))
                     }
                 }
-                Text(deckText("也可在「游戏选项 › 下载 › 游戏版本」更改。", "You can also change this in Game Options › Download › Game Version.")).font(.footnote)
+                Text(deckText("也可在「游戏选项 › 推荐 › 下载 › 游戏版本」更改。", "You can also select Download › Game Version on the first tab in Game Options.")).font(.footnote)
                     .foregroundStyle(DeckInk.muted).fixedSize(horizontal:false,vertical:true)
             }
         }
@@ -520,7 +520,7 @@ struct DeckDetails: View {
         switch note {
         case "JIT is off. Games need it to start.": deckText("JIT 待开启。已配置自动连接时，可直接启动游戏。", "JIT is off. If automatic connection is set up, you can start the game now.")
         case "Turning on JIT…": deckText("正在开启 JIT…", "Enabling JIT…")
-        case "This game needs Wine Mono (.NET). Download it in Settings › .NET Framework.": deckText("本游戏需要 Wine Mono，请前往「设置 › .NET 环境」下载。", "This game requires Wine Mono. Download it in Settings › .NET Runtime.")
+        case "This game needs Wine Mono (.NET). Download it in Settings › .NET Framework.": deckText("本游戏需要 Wine Mono，请前往「设置 › 更多 › .NET 环境」下载。", "This game requires Wine Mono. Download it in Settings › More › .NET Runtime.")
         case "Downloads pause while you play and carry on afterwards.": deckText("游玩时将暂停下载，退出游戏后自动继续。", "Downloads pause while you play and resume when you quit.")
         case "No controller connected. Touch controls are in the game's menu.": deckText("未连接手柄。可在游戏菜单中开启触控。", "No controller connected. You can enable touch controls in the game menu.")
         default: note
