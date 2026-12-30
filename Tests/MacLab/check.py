@@ -357,6 +357,10 @@ int WaitingEnds(void);
         link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/QuitFeedback.m",
              "-o", "quit-feedback")
         execute("quit-feedback")
+        for usb in (0, 1):
+            link("-fobjc-arc", f"-DGLADIOS_MAC_STEAM_USB={usb}", "-framework", "Foundation",
+                 ROOT / "Tests/MacLab/LocalPlay.m", "-o", "local-play")
+            execute("local-play")
         for test in ("DirectTouch", "PlayerStartup", "PowerPort", "ManagedEntry", "ManagedNative", "SteamStatus", "MonoImports", "ModLog", "MonoLibraries", "ManagedHost", "MetalStartup", "Readback", "DesktopSession", "DesktopDevices", "CppOperators", "AudioFrames", "ImageList"):
             subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation",
                            str(ROOT / f"Tests/MacLab/{test}.m"), "-o", test], cwd=source, check=True)
