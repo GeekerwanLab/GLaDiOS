@@ -75,6 +75,7 @@ struct DeckPlayBar: View {
     let visible: Bool
     let showsLayouts: Bool
     var menuSendsEscape = false
+    var minimumDragDistance: CGFloat = 8
     var quickSwitch = false
     var escape: (() -> Void)?
     var obstacles: [CGRect] = []
@@ -121,7 +122,7 @@ struct DeckPlayBar: View {
         }
         .opacity(reduceTransparency || contrast == .increased || drag != .zero ? 1 : (folded ? 0.60 : 0.82))
         .contentShape(Rectangle())
-        .highPriorityGesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
+        .highPriorityGesture(DragGesture(minimumDistance: minimumDragDistance, coordinateSpace: .global)
             .updating($drag) { value, state, transaction in
                 transaction.animation = nil
                 state = value.translation
