@@ -76,6 +76,7 @@ struct DeckPlayBar: View {
     let showsLayouts: Bool
     var menuSendsEscape = false
     var minimumDragDistance: CGFloat = 8
+    var keepPadTarget = false
     var quickSwitch = false
     var escape: (() -> Void)?
     var obstacles: [CGRect] = []
@@ -95,6 +96,7 @@ struct DeckPlayBar: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @GestureState private var drag = CGSize.zero
+    @State private var padAnchor: CGPoint?
 
     // The session only uses a reported frame in the viewport it came from.
     private struct FrameReport: Equatable {
@@ -113,11 +115,11 @@ struct DeckPlayBar: View {
     }
 
     var body: some View {
-        let base = placement(CGPoint(x: nx, y: ny))
+        let base = placement(padAnchor ?? CGPoint(x: nx, y: ny))
         let view = drag == .zero ? base : placement(base.moved(by: .zero, in: viewport), shift: drag)
         HStack(spacing: 0) {
             ForEach(view.tools, id: \.rawValue) { tool in
-                button(tool)
+                button(tool, in: base)
             }
         }
         .opacity(reduceTransparency || contrast == .increased || drag != .zero ? 1 : (folded ? 0.60 : 0.82))
@@ -130,6 +132,7 @@ struct DeckPlayBar: View {
             .onEnded { value in
                 let placed = placement(base.moved(by: .zero, in: viewport), shift: value.translation)
                 let end = placed.moved(by: .zero, in: viewport)
+                padAnchor = nil
                 nx = end.x
                 ny = end.y
             })
@@ -137,6 +140,9 @@ struct DeckPlayBar: View {
         .onChange(of: FrameReport(frame: view.frame, viewport: viewport), initial: true) { _, value in
             report(value.frame)
         }
+        .onChange(of: viewport) { padAnchor = nil }
+        .onChange(of: insets) { padAnchor = nil }
+        .onChange(of: view.tools) { padAnchor = nil }
         .onDisappear { report(.zero) }
     }
 
@@ -164,7 +170,7 @@ struct DeckPlayBar: View {
 
     /// The shadow hugs the symbol so bright and dark games can both show through.
     /// There is no plate, material, animation loop or fade timer over the game.
-    private func button(_ tool: DeckPlayLayout.Tool) -> some View {
+    private func button(_ tool: DeckPlayLayout.Tool, in layout: DeckPlayLayout) -> some View {
         let item: (symbol: String, title: String, action: () -> Void)
         switch tool {
         case .fold:
@@ -190,6 +196,11 @@ struct DeckPlayBar: View {
         let short = caption(tool) ?? (tool == .escape || (tool == .menu && menuSendsEscape) ? "Esc" : item.title)
         return Button {
             BCDTouchHaptic.tap()
+            // Hiding a pad removes its obstacles. Keep the switch under the
+            // finger without rewriting the saved anchor or reserving the pad.
+            if keepPadTarget && tool == .pad {
+                padAnchor = visible ? layout.moved(by: .zero, in: viewport) : nil
+            }
             item.action()
         } label: {
             Group {

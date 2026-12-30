@@ -6,13 +6,17 @@ import XCTest
 @MainActor final class MacSessionGestures: XCTestCase {
     private let app = XCUIApplication(bundleIdentifier: "local.ideck.preview")
 
-    private func start(_ scenario: String, portrait: Bool = false, system: String = "zh-Hans", rotate: Bool = false) {
+    private func start(_ scenario: String, portrait: Bool = false, system: String = "zh-Hans",
+                       rotate: Bool = false, nearStick: Bool = false) {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
                                "-BCDOrientation", portrait ? "portrait" : "landscape",
                                "-DeckMacSample", scenario, "-DeckNoPad", ["hud", "profiles", "recovery", "recoveryKeys", "direct"].contains(scenario) ? "NO" : "YES"]
         // A guest does not inherit the presentation of the library window.
         app.launchArguments += ["-bcd.interface.arcade.dark", "NO"]
+        if nearStick {
+            app.launchArguments += ["-bcdMenuButtonX", "0.15", "-bcdMenuButtonY", "0.78"]
+        }
         if rotate {
             XCUIDevice.shared.orientation = .portrait
             app.launchArguments += ["-BCDOrientationLock", "landscape"]
@@ -427,6 +431,24 @@ import XCTest
         tap("menu.row.resume")
         guest("Esc 0 · Tap 1 · Quit 0")
     }
+    func testPadToggleKeepsTheAvoidedBarInPlace() {
+        start("direct", system: "en", nearStick: true)
+        guest()
+        let pad = button("session.bar.pad", "Switch to Touch")
+        let before = pad.frame
+        // A coordinate relative to the moving button would hide this bug.
+        let spot = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: before.midX - app.frame.minX, dy: before.midY - app.frame.minY))
+        spot.tap()
+        let restore = button("session.bar.pad", "Switch to Controller").frame
+        guest()
+        spot.tap()
+        guest()
+        button("session.bar.pad", "Switch to Touch")
+        XCTAssertEqual(restore.midX, before.midX, accuracy: 1)
+        XCTAssertEqual(restore.midY, before.midY, accuracy: 1)
+    }
+
     func testDirectSwitchEN() { directSwitch("en") }
     func testDirectSwitchZH() { directSwitch("zh-Hans") }
 
