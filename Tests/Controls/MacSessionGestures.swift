@@ -420,7 +420,7 @@ import XCTest
         menu.tap()
         tap("menu.tab.tools")
         tap("menu.row.help")
-        let hint = en ? "The controller is hidden. Tap Pad" : "手柄已隐藏。点悬浮栏的「手柄」"
+        let hint = en ? "The controller is hidden. Tap the controller icon" : "手柄已隐藏。点悬浮栏的手柄图标"
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", hint)).firstMatch.waitForExistence(timeout: 4))
         tap("menu.close")
         guest()
@@ -609,11 +609,18 @@ import XCTest
     func testHiddenBarAfterKeyboard() { recoverBar("recoveryKeys") }
 
     func testHiddenBarKeepsClientNoticeWithoutBlockingTheGame() {
-        start("notice")
+        for system in ["zh-Hans", "en"] {
+            checkHiddenBarNotice(system: system)
+        }
+    }
+
+    private func checkHiddenBarNotice(system: String) {
+        start("notice", system: system)
         guest()
         XCTAssertFalse(app.buttons["session.bar.menu"].exists)
         tap("session.bar.help")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "显示虚拟手柄")).firstMatch.waitForExistence(timeout: 4))
+        let fallback = system == "en" ? "Show Virtual Controller under Controls" : "在「操控」里切换「显示虚拟手柄」"
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", fallback)).firstMatch.waitForExistence(timeout: 4))
         tap("menu.back")
         tap("menu.close")
         XCTAssertFalse(app.buttons["session.bar.menu"].exists)
@@ -717,7 +724,7 @@ import XCTest
         tap("menu.tab.tools")
         tap("menu.row.help")
         let binding = english ? "Swipe Up · Wheel Up" : "上划 · 滚轮向上"
-        let hint = english ? "Tap Touch on the floating bar" : "点悬浮栏的「触控」"
+        let hint = english ? "Tap the hand icon on the floating bar" : "点悬浮栏的手指图标"
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", hint)).firstMatch.waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts[binding].firstMatch.waitForExistence(timeout: 5))
         snapshot(english ? "touchHelpEN" : "touchHelpZH")

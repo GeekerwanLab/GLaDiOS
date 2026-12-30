@@ -73,8 +73,8 @@ import UIKit
         var info = BCDStartingInfo(game: game)
         info.steps = Self.steps(connecting: connecting)
         info.stepTitle = deckText("正在准备 Mac 版", "Preparing the Mac Version")
-        info.tip = deckText("轻点悬浮栏的菜单键，或按 Back + Start。隐藏后可在顶部双指按住半秒。",
-                            "Tap Menu or press Back + Start. If the bar is hidden, hold two fingers at the top for half a second.")
+        info.tip = deckText("轻点悬浮栏的三横线图标或按 Back + Start 打开菜单。隐藏后可在顶部双指按住半秒。",
+                            "Tap the three lines or press Back + Start to open the menu. If the bar is hidden, hold two fingers at the top for half a second.")
         feed = BCDStartingFeed(info)
         let host = UIHostingController(rootView: DeckMacLaunchView(feed: feed) { [weak self] in self?.act($0) })
         host.view.backgroundColor = UIColor(DeckInk.base)

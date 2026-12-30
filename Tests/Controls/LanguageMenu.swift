@@ -282,6 +282,46 @@ import XCTest
         }
     }
 
+    func testFloatingBarMenuAfterResume() {
+        continueAfterFailure = false
+        for language in ["zh-Hans", "en"] {
+            app.launchArguments = ["-AppleLanguages", "(\(language))", "-BCDTab", "overlay-1",
+                                   "-BCDOrientation", "portrait", "-DeckSessionTouch", "YES"]
+            app.launch()
+            let fold = button("session.bar.fold")
+            let keyboard = app.buttons["session.bar.keyboard"]
+            let expanded = keyboard.exists
+            if !expanded { fold.tap() }
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+            fold.tap()
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
+            // A visible icon can lose its accessibility hit target when the menu closes.
+            for _ in 0..<2 {
+                let menu = button("session.bar.menu")
+                XCTAssertEqual(menu.label, language == "en" ? "Game Menu" : "游戏菜单")
+                menu.tap()
+                button("menu.row.resume").tap()
+            }
+            XCTAssertTrue(app.buttons["menu.row.resume"].waitForNonExistence(timeout: 4))
+            // Waking the bar must not interfere with the existing drag or fire the fold button.
+            let before = fold.frame
+            let offset: CGFloat = before.midY < app.frame.midY ? 120 : -120
+            func drag(_ delta: CGVector) {
+                let start = fold.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                start.press(forDuration: 0.15, thenDragTo: start.withOffset(delta))
+            }
+            Thread.sleep(forTimeInterval: 4)
+            drag(CGVector(dx: 0, dy: offset))
+            let moved = fold.frame
+            XCTAssertGreaterThan(abs(moved.midY - before.midY), 60)
+            XCTAssertFalse(keyboard.exists)
+            // Position and expansion persist across launches of the installed preview.
+            drag(CGVector(dx: before.midX - moved.midX, dy: before.midY - moved.midY))
+            if expanded { fold.tap() }
+            app.terminate()
+        }
+    }
+
     func testWelcomeSettingsAndRelaunch() {
         continueAfterFailure = false
         launch("zh-Hans")

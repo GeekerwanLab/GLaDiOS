@@ -137,8 +137,8 @@ def session_help(read, replace):
                 '"Touches outside the virtual controller do not move the mouse. After hiding it or switching to a keyboard and mouse layout, adjust touch input under Controls › Gestures & Touch Appearance.")')
     for old, zh, en in (
         ("The menu button is the small round button at the top right. Drag it where it is not in the way: it stays there.",
-         "轻点悬浮栏的「菜单」。可拖动悬浮栏调整位置。隐藏后，在画面顶部双指按住半秒，再到「推荐」打开悬浮栏。",
-         "Tap Menu on the floating bar. Drag the bar to move it. If hidden, hold two fingers at the top for half a second, then use Quick to show it again."),
+         "轻点悬浮栏的三横线图标打开菜单。可拖动悬浮栏调整位置。隐藏后，在画面顶部双指按住半秒，再到「推荐」打开悬浮栏。",
+         "Tap the three lines on the floating bar to open the menu. Drag the bar to move it. If hidden, hold two fingers at the top for half a second, then use Quick to show it again."),
         ("In the menu: D-pad up and down move, A chooses, left and right change a slider, B goes back, LB and RB change the page.",
          "用方向键上下移动，按 A 选择。调节滑块时，先按 A，再按左右键调整，按 A 完成。按 B 返回。在菜单首页用 LB 和 RB 切换标签。",
          "Move up or down with the D-pad. Press A to select. On a slider, press A, adjust with left or right, then press A to finish. B goes back. LB and RB switch tabs at the top level."),
@@ -245,7 +245,7 @@ def integrate(read, files, replace, section):
     section("BCDSessionLive", '    static var menuTip: String {', '    func starting(_ action: BCDStartingAction) {',
             '''    private var menuTip: String {
         let touch = model.deckBar.visible
-            ? deckText("轻点悬浮栏的「菜单」。", "Tap Menu on the floating bar.")
+            ? deckText("轻点悬浮栏的三横线图标打开菜单。", "Tap the three lines on the floating bar to open the menu.")
             : deckText("在画面顶部双指按住半秒打开游戏菜单。", "Hold two fingers at the top for half a second to open the game menu.")
         if BCDChordSetting.mode == .holdStart {
             return touch + deckText("也可按 Back + Start 或长按 Start。", " Or press Back + Start or hold Start.")

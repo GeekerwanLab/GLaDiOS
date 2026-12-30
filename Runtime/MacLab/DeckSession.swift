@@ -364,10 +364,10 @@ enum DeckLayoutKind: String, CaseIterable {
     }
 
     var touchSwitchHelp: String {
-        visible ? deckText("点悬浮栏的「触控」隐藏手柄，点「手柄」切回。",
-                           "Tap Touch on the floating bar to hide the controller. Tap Pad to bring it back.") :
-                  deckText("手柄已隐藏。点悬浮栏的「手柄」可恢复按键。",
-                           "The controller is hidden. Tap Pad on the floating bar to bring it back.")
+        visible ? deckText("点悬浮栏的手指图标隐藏按键，点手柄图标切回。",
+                           "Tap the hand icon on the floating bar to hide the controls. Tap the controller icon to bring them back.") :
+                  deckText("手柄已隐藏。点悬浮栏的手柄图标可恢复按键。",
+                           "The controller is hidden. Tap the controller icon on the floating bar to bring it back.")
     }
 
     func hitsControl(_ point: CGPoint, in size: CGSize) -> Bool {
@@ -522,14 +522,14 @@ private struct DeckMacControls: View {
         if model.offersTouchSwitch {
             paragraphs.append(model.touchSwitchHelp)
         } else {
-            paragraphs.append(deckText("展开悬浮栏，点「手柄」可显示或隐藏按键。",
-                                       "Expand the floating bar and tap Pad to show or hide the buttons."))
+            paragraphs.append(deckText("展开悬浮栏，点手柄图标可显示或隐藏按键。",
+                                       "Expand the floating bar and tap the controller icon to show or hide the buttons."))
         }
         if profile.style != .standard {
             paragraphs.append(([profile.style.title] + profile.gestureHelp).joined(separator: "\n"))
         }
-        paragraphs.append(deckText("点「布局」选择触控方案或布局，点「编辑」添加按键。",
-                                   "Tap Layout to choose a touch profile or layout. Tap Edit to add buttons."))
+        paragraphs.append(deckText("点四格图标选择触控方案或布局，点滑杆图标添加按键。",
+                                   "Tap the grid icon to choose a touch profile or layout. Tap the sliders to add buttons."))
         paragraphs.append(offersQuit
             ? deckText("若一直卡在加载画面，可以请求游戏正常退出。游玩中请先保存进度。",
                     "If loading stalls, you can ask the game to quit normally. Save your progress first if you’re playing.")

@@ -95,7 +95,14 @@ struct DeckPlayBar: View {
     @AppStorage("iDeck.playBar.folded") private var folded = true
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
     @GestureState private var drag = CGSize.zero
+    @GestureState private var touching = false
+    @State private var hovering = false
+    @State private var dimmed = false
+    @State private var activity = 0
     @State private var padAnchor: CGPoint?
 
     // The session only uses a reported frame in the viewport it came from.
@@ -117,13 +124,28 @@ struct DeckPlayBar: View {
     var body: some View {
         let base = placement(padAnchor ?? CGPoint(x: nx, y: ny))
         let view = drag == .zero ? base : placement(base.moved(by: .zero, in: viewport), shift: drag)
+        let stayBright = reduceTransparency || contrast == .increased || voiceOver || switchControl
+            || touching || hovering || drag != .zero
+        let restingOpacity = dimmed ? 0.15 : (folded ? 0.60 : 0.82)
         HStack(spacing: 0) {
             ForEach(view.tools, id: \.rawValue) { tool in
                 button(tool, in: base)
             }
         }
-        .opacity(reduceTransparency || contrast == .increased || drag != .zero ? 1 : (folded ? 0.60 : 0.82))
+        // Keep each icon independently reachable when the game menu closes.
+        .accessibilityElement(children: .contain)
+        .opacity(stayBright ? 1 : restingOpacity)
+        .animation(dimmed && !reduceMotion ? .easeOut(duration: 0.35) : nil, value: dimmed)
         .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onChange(of: highlightHelp) { activity &+= 1 }
+        .task(id: stayBright ? nil : activity) {
+            dimmed = false
+            guard !stayBright else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard !Task.isCancelled else { return }
+            dimmed = true
+        }
         .highPriorityGesture(DragGesture(minimumDistance: minimumDragDistance, coordinateSpace: .global)
             .updating($drag) { value, state, transaction in
                 transaction.animation = nil
@@ -136,6 +158,9 @@ struct DeckPlayBar: View {
                 nx = end.x
                 ny = end.y
             })
+        // Observe contact after the move gesture so a press wakes the bar without stealing drags.
+        .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($touching) { _, pressed, _ in pressed = true })
         .position(x: view.frame.midX, y: view.frame.midY)
         .onChange(of: FrameReport(frame: view.frame, viewport: viewport), initial: true) { _, value in
             report(value.frame)
@@ -146,18 +171,17 @@ struct DeckPlayBar: View {
         .onDisappear { report(.zero) }
     }
 
-    // Keep the original hit targets and unobstructed area over the game.
-    // An icon alone leaves the layout picker and editor hard to distinguish.
-    private func caption(_ tool: DeckPlayLayout.Tool) -> String? {
+    // Keep short Voice Control commands available without drawing captions over the game.
+    private func voiceAlias(_ tool: DeckPlayLayout.Tool) -> String? {
         switch tool {
         case .fold: folded ? deckText("展开", "More") : deckText("收起", "Fold")
-        case .menu: menuSendsEscape ? nil : deckText("菜单", "Menu")
-        case .keyboard: deckText("键盘", "Keyboard")
+        case .menu: menuSendsEscape ? "Esc" : deckText("菜单", "Menu")
+        case .keyboard: nil
         case .pad: quickSwitch && visible ? deckText("触控", "Touch") : deckText("手柄", "Pad")
         case .layouts: deckText("布局", "Layout")
         case .edit: deckText("编辑", "Edit")
         case .help: noticeOnly ? nil : deckText("帮助", "Help")
-        case .escape: nil
+        case .escape: "Esc"
         }
     }
 
@@ -169,7 +193,6 @@ struct DeckPlayBar: View {
     }
 
     /// The shadow hugs the symbol so bright and dark games can both show through.
-    /// There is no plate, material, animation loop or fade timer over the game.
     private func button(_ tool: DeckPlayLayout.Tool, in layout: DeckPlayLayout) -> some View {
         let item: (symbol: String, title: String, action: () -> Void)
         switch tool {
@@ -193,8 +216,9 @@ struct DeckPlayBar: View {
         case .escape: item = ("escape", deckText("发送 Esc 键", "Send Esc"), { escape?() })
         case .menu: item = ("line.3.horizontal", menuSendsEscape ? deckText("发送 Esc 键", "Send Esc") : deckText("游戏菜单", "Game Menu"), menu)
         }
-        let short = caption(tool) ?? (tool == .escape || (tool == .menu && menuSendsEscape) ? "Esc" : item.title)
+        let short = voiceAlias(tool) ?? item.title
         return Button {
+            activity &+= 1
             BCDTouchHaptic.tap()
             // Hiding a pad removes its obstacles. Keep the switch under the
             // finger without rewriting the saved anchor or reserving the pad.
@@ -207,16 +231,8 @@ struct DeckPlayBar: View {
                 if tool == .escape || (tool == .menu && menuSendsEscape) {
                     Text(verbatim: "Esc").font(.system(size: 14, weight: .semibold))
                 } else {
-                    VStack(spacing: 2) {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: tool == .fold ? 13 : 16, weight: .semibold))
-                            .frame(height: 18)
-                        if let label = caption(tool) {
-                            Text(verbatim: label).font(.system(size: 10, weight: .semibold))
-                                .lineLimit(1).minimumScaleFactor(0.8)
-                                .frame(width: DeckPlayLayout.button - 2)
-                        }
-                    }
+                    Image(systemName: item.symbol)
+                        .font(.system(size: tool == .fold ? 13 : 16, weight: .semibold))
                 }
             }
             .foregroundStyle(tool == .help && highlightHelp ? DeckInk.active : DeckInk.shell)
@@ -231,7 +247,6 @@ struct DeckPlayBar: View {
             ? [Text(verbatim: item.title)]
             : [Text(verbatim: item.title), Text(verbatim: short)])
         .accessibilityHint(Text(verbatim: hint(tool)))
-        .help(Text(verbatim: item.title))
     }
 }
 
