@@ -167,6 +167,66 @@ final class TuneSearchTests: XCTestCase {
         XCTAssertTrue(search.kept.isEmpty)
     }
 
+    func testAutomaticBaselineChangePreservesOrdinaryPause() throws {
+        var search = active()
+        try run(&search, sample(46, 34))
+        try run(&search, sample(46, 34))
+        XCTAssertEqual(search.kept, [.submission])
+        search.change(.hold)
+        search = try JSONDecoder().decode(DeckTuneSearch.self, from: JSONEncoder().encode(search))
+        let fresh = DeckTuneProfile(fingerprint: "other build", resolution: "1280x720", bits: 64,
+                                    processors: 6, api: "D3D12", keys: [], cpuOverride: false)
+        var control = search.prepare(fresh, ask: false, repair: false)
+        XCTAssertTrue(search.hold)
+        XCTAssertTrue(control.lines.isEmpty)
+        XCTAssertTrue(search.kept.isEmpty)
+        control.profile.observedDX12 = true
+        let result = search.finish(control, sample: sample(), played: true, compatible: true, verified: true)
+        XCTAssertEqual(result?.result, .baseline)
+        search = try JSONDecoder().decode(DeckTuneSearch.self, from: JSONEncoder().encode(search))
+        XCTAssertTrue(search.hold)
+        let later = search.prepare(fresh, ask: false, repair: false)
+        XCTAssertNil(later.trial)
+        XCTAssertTrue(later.lines.isEmpty)
+        search.finish(later, sample: sample(), played: true, compatible: true, verified: true)
+        search.change(.hold)
+        XCTAssertEqual(search.prepare(fresh, ask: false, repair: false).trial, .submission)
+    }
+
+    func testAutomaticPauseRemainsLocalToItsConfiguration() throws {
+        var search = active()
+        XCTAssertEqual(try run(&search, nil, played: false).result, .rejected)
+        XCTAssertTrue(search.hold)
+        let original = try JSONEncoder().encode(search)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: original) as? [String: Any])
+        XCTAssertEqual(legacy.removeValue(forKey: "pausedByTrial") as? Bool, true)
+        var prior = try JSONDecoder().decode(DeckTuneSearch.self, from: JSONSerialization.data(withJSONObject: legacy))
+        _ = prior.prepare(profile("different"), ask: false, repair: false)
+        XCTAssertTrue(prior.hold)
+        search = try JSONDecoder().decode(DeckTuneSearch.self, from: original)
+        let control = search.prepare(profile("different"), ask: false, repair: false)
+        XCTAssertFalse(search.hold)
+        XCTAssertTrue(control.lines.isEmpty)
+        XCTAssertEqual(search.finish(control, sample: sample(), played: true, compatible: true, verified: true)?.result, .baseline)
+        XCTAssertEqual(try run(&search, sample(46, 34)).trial, .submission)
+    }
+
+    func testMissingReceiptCannotResumePausedExploration() throws {
+        var search = active()
+        try run(&search, sample(46, 34))
+        try run(&search, sample(46, 34))
+        search.change(.hold)
+        XCTAssertEqual(try run(&search, sample(), verified: false).result, .skipped)
+        XCTAssertTrue(search.kept.isEmpty)
+        XCTAssertTrue(search.hold)
+        XCTAssertEqual(try run(&search, sample()).result, .baseline)
+        XCTAssertNil(try run(&search, sample()).trial)
+        search.change(.restart)
+        XCTAssertFalse(search.hold)
+        XCTAssertEqual(try run(&search, sample()).result, .baseline)
+        XCTAssertEqual(try run(&search, sample(46, 34)).trial, .submission)
+    }
+
     func testIncompleteSessionNeverRetriesForever() throws {
         var search = active()
         XCTAssertEqual(try run(&search, nil).result, .skipped)

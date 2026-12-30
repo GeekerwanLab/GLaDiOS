@@ -91,6 +91,9 @@ struct DeckTuneSearch: Codable, Equatable {
     // Keep this optional so games that never ran manual trials encode as before.
     // Only explicitly resuming or selecting an ordinary trial releases the queue.
     private var pausedByFEX: Bool?
+    // Failures and misses pause only the current search. Older records
+    // don't identify the cause, so keep their pause on a profile change.
+    private var pausedByTrial: Bool?
     var fexHistory: [DeckTuneEvent]?
 
     var activeRun: UUID? { inFlight ?? fex?.running }
@@ -144,7 +147,8 @@ struct DeckTuneSearch: Codable, Equatable {
         baseline = nil
         wins = []
         tried = []
-        hold = pausedByFEX == true
+        hold = pausedByFEX == true || (hold && pausedByTrial != true)
+        pausedByTrial = nil
     }
 
     /// An unscored overlay must never be silently applied on another launch.
@@ -192,6 +196,7 @@ struct DeckTuneSearch: Codable, Equatable {
             clearPlan()
         case .hold:
             hold.toggle()
+            pausedByTrial = nil
             pausedByFEX = nil
             approved = nil
             misses = 0
@@ -216,12 +221,15 @@ struct DeckTuneSearch: Codable, Equatable {
                 tried.removeAll { $0 == .tessellation }
             }
             approved = nil
-        case .restart: resetSearch()
+        case .restart:
+            hold = false
+            resetSearch()
         case .undo:
             guard !wins.isEmpty else { return }
             wins.removeLast()
             clearPlan()
             hold = true
+            pausedByTrial = nil
         case .skip:
             guard let option = next else { return }
             tried.append(option)
@@ -234,6 +242,7 @@ struct DeckTuneSearch: Codable, Equatable {
             choice = option
             approved = option
             hold = false
+            pausedByTrial = nil
             pausedByFEX = nil
         }
     }
@@ -340,6 +349,7 @@ struct DeckTuneSearch: Codable, Equatable {
                 tried.append(trial)
                 clearPlan()
                 hold = true
+                pausedByTrial = true
                 return (.rejected, reason + DeckTuneReason.revertTrial.archived)
             }
             resetSearch()
@@ -403,6 +413,7 @@ struct DeckTuneSearch: Codable, Equatable {
         confirmation = nil
         if misses >= 1 {
             hold = true
+            pausedByTrial = true
             clearPlan()
             return (.skipped, reason + DeckTuneReason.paused.archived)
         }

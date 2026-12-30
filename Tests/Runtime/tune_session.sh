@@ -60,6 +60,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path('Tools/Build').resolve()))
 from translator import RESEARCH_SHA256
 Path(sys.argv[1]).write_bytes(plistlib.dumps(dict(CFBundleExecutable="trial",
+    CFBundleVersion="1023", IDeckBuild="dev",
     CFBundleIdentifier="org.gladios.tests.profile", GLaDiOSFEXProfile="research-integer",
     GLaDiOSFEXSeries=RESEARCH_SHA256["integer"])))
 PY
@@ -82,6 +83,18 @@ research_restart changed gladios_fex_simd=0
 research_restart changed GLADIOS_FEX_SIMD=0 MADEIRA_ENV_LOCKED=GLADIOS_FEX_SCALAR
 research_restart changed
 research_restart same GLADIOS_FEX_SIMD=0
+# Another package can have the same local build ID and game configuration.
+python3 -B - "$contents/Info.plist" <<'PY'
+import plistlib, sys
+from pathlib import Path
+sys.path.insert(0, str(Path('Tools/Build').resolve()))
+from translator import RESEARCH_SHA256
+path = Path(sys.argv[1])
+info = plistlib.loads(path.read_bytes())
+info.update(GLaDiOSFEXProfile="research-vector", GLaDiOSFEXSeries=RESEARCH_SHA256["vector"])
+path.write_bytes(plistlib.dumps(info))
+PY
+research_restart changed GLADIOS_FEX_SIMD=0
 echo "PASS: research trial identity across launcher restarts"
 
 # The same native ring as the HUD, two independent readers. Only the test

@@ -103,6 +103,16 @@ enum DeckFEXOptions {
         return keys
     }()
 
+    // A local build ID can be reused with another translator. The app can
+    // also change its default requests without replacing the Windows DLL.
+    static let tuningContext: [String] = {
+        let keys = ["GLaDiOSFEXProfile", "GLaDiOSFEXSeries",
+                    "GLaDiOSRDR2FEXProfile", "GLaDiOSRDR2FEXSeries"]
+        let modules = keys.map { Bundle.main.object(forInfoDictionaryKey: $0) as? String ?? "" }
+        return modules + [defaultKeys.sorted().joined(separator: ","),
+                          configurationKeys.sorted().joined(separator: ",")]
+    }()
+
     // An explicit setting can change the workload of an ordinary tuning
     // run even when the app never requests that setting by default.
     static let tuningKeys: Set<String> = {

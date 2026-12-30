@@ -315,7 +315,8 @@ enum DeckTuneLive {
             kept.sorted().joined(separator: "\n"),
             global.keys.sorted().map { $0 + "=" + (global[$0] ?? "") }.joined(separator: "\n")
         ]
-        return digest(context)
+        // Bind both ordinary measurements and manual experiment backgrounds.
+        return digest(context + DeckFEXOptions.tuningContext)
     }
 
     static func prepare(_ entry: LibraryEntry, state: AutoTuneState, blockedKeys: Set<String>) -> DeckTuneStore.Preparation? {
