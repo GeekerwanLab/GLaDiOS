@@ -593,7 +593,7 @@ private struct DeckMacControls: View {
                         .accessibilityIdentifier("mac.hud")
                     if model.overlay.showsLog && !model.movingHUD {
                         DeckMacLiveLog(feed: model.overlay.log, area: model.area)
-                            .padding(.top, model.insets.top + 56)
+                            .padding(.top, (model.showsBar || needsHelp ? barInsets.top : model.insets.top) + 56)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             .allowsHitTesting(false)
                     }
@@ -637,6 +637,16 @@ private struct DeckMacControls: View {
 
     private var needsHelp: Bool { model.serviceNote != nil && model.serviceNote != acknowledged }
 
+    // A full-screen iPad guest can hide the status bar and report no top
+    // inset. Leave compact windows their existing row above the shoulders.
+    private var barInsets: EdgeInsets {
+        var edges = model.insets
+        if UIDevice.current.userInterfaceIdiom == .pad && model.scale == 1 {
+            edges.top = max(edges.top, 32)
+        }
+        return edges
+    }
+
     private func playBar(_ bounds: CGRect, noticeOnly: Bool = false) -> some View {
         #if IDECK_MAC_LAB
         let escape: (() -> Void)? = nil
@@ -648,7 +658,7 @@ private struct DeckMacControls: View {
         let layouts: () -> Void = { model.overlay.open(tab: .controls, page: "layout") }
         #endif
         let obstacles = model.visible ? DeckPlayLayout.controls(model.items, scale: model.scale, area: bounds) : []
-        let bar = DeckPlayBar(viewport: model.area, insets: model.insets, visible: model.visible,
+        let bar = DeckPlayBar(viewport: model.area, insets: barInsets, visible: model.visible,
                               showsLayouts: true, menuSendsEscape: escape == nil,
                               // A press starting in the center can drift to the
                               // edge of its button before it becomes a bar drag.

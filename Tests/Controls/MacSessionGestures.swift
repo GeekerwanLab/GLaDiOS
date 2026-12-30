@@ -14,6 +14,9 @@ import XCTest
                                "-DeckMacSample", scenario, "-DeckNoPad", ["hud", "profiles", "recovery", "recoveryKeys", "direct"].contains(scenario) ? "NO" : "YES"]
         // A guest does not inherit the presentation of the library window.
         app.launchArguments += ["-bcd.interface.arcade.dark", "NO"]
+        if scenario == "edgeBar" {
+            app.launchArguments += ["-bcdMenuButtonX", "0.5", "-bcdMenuButtonY", "0"]
+        }
         if nearStick {
             app.launchArguments += ["-bcdMenuButtonX", "0.15", "-bcdMenuButtonY", "0.78"]
         }
@@ -332,6 +335,27 @@ import XCTest
         _ = button("start.log", "Live log")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Still waiting")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["start.cancel"].exists)
+    }
+
+    func testIPadToolbarClearsTheTopEdge() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        start("edgeBar", system: "en")
+        guest()
+        try XCTSkipUnless(app.frame.width >= 720 && app.frame.height >= 360)
+        let menu = app.buttons["session.bar.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 4))
+        let frame = menu.frame
+        XCTAssertGreaterThanOrEqual(frame.minY - app.frame.minY, 32)
+        XCTAssertEqual(frame.height, 44, accuracy: 1)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let center = origin.withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
+        center.tap()
+        tap("menu.row.resume")
+        guest()
+        XCTAssertTrue(menu.waitForExistence(timeout: 4))
+        // The former toolbar position must not keep an invisible touch target.
+        origin.withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: 24)).tap()
+        guest("Esc 0 · Tap 1 · Quit 0")
     }
 
     func testFloatingBarDistinguishesPressFromDrag() {
