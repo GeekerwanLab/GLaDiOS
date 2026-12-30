@@ -19,15 +19,6 @@ const double NSAppKitVersionNumber = 2299; // macOS 13 ABI
 @implementation NSInputManager
 + (instancetype)currentInputManager { return nil; }
 @end
-@interface NSOpenGLContext : NSObject @end
-@implementation NSOpenGLContext
-+ (instancetype)currentContext { return nil; }
-+ (void)clearCurrentContext {}
-- (instancetype)initWithFormat:(id)fmt shareContext:(id)share {
-    DeckObserveService(DeckServiceOpenGL, 1);
-    return nil;
-}
-@end
 @interface NSAppleEventManager : NSObject @end
 @implementation NSAppleEventManager
 + (instancetype)sharedAppleEventManager { return nil; }

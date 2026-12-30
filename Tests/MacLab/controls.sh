@@ -33,3 +33,10 @@ xcrun --sdk iphonesimulator clang -target arm64-apple-ios18.0-simulator -fobjc-a
     -IRuntime/MacLab -framework UIKit -framework QuartzCore -framework Foundation \
     "$clock" Tests/MacLab/FrameClock.m -o "$work/clock"
 xcrun simctl spawn "$simulator" "$work/clock"
+
+# Render synthetic geometry offscreen. No guest files or JIT are needed.
+xcrun --sdk iphonesimulator clang -target arm64-apple-ios18.0-simulator -fobjc-arc -Wall -Werror \
+    -Wno-deprecated-declarations -IRuntime/MacLab -IRuntime/MacLab/Adapters \
+    -framework UIKit -framework QuartzCore -framework Foundation -framework CoreGraphics -framework OpenGLES \
+    Tests/MacLab/RunnerGL.m -o "$work/runner-gl"
+xcrun simctl spawn "$simulator" "$work/runner-gl"

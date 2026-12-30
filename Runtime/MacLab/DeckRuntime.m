@@ -98,6 +98,7 @@ void DeckMacObserveException(NSException *error) {
 
 extern bool DeckMacSeal(NSString *, NSString *, NSDictionary *);
 extern bool DeckMacImagesReady(void);
+extern void DeckSetReadRoot(const char *);
 #if GLADIOS_MAC_STEAM_USB
 extern bool DeckUSBBegin(uint32_t app, NSDictionary *verified);
 extern void DeckUSBFinish(void);
@@ -188,6 +189,10 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
     if (program) {
         if (![supplemental isKindOfClass:NSArray.class] || supplemental.count > GL_MAX_LIBRARIES ||
             !DeckMacSeal(program, root, hashes)) return 7;
+        if (appID == 1690940 && [program hasSuffix:@".app/Contents/MacOS/Mac_Runner"]) {
+            char physical[PATH_MAX];
+            if (realpath(directory, physical)) DeckSetReadRoot(physical);
+        }
         if (managed && ![managed isKindOfClass:NSDictionary.class]) return 7;
         NSString *scripts = [program.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent
             stringByAppendingPathComponent:@"Resources/Data/Managed/mscorlib.dll"];

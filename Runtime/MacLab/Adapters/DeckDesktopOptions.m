@@ -2,7 +2,6 @@
 // Desktop software may import optional facilities even when it renders
 // using Metal. Do not access another application's windows or devices.
 #import "AppKit.h"
-#import "DeckLaunchEvent.h"
 #import "Drawing.h"
 #import <CoreGraphics/CoreGraphics.h>
 #import <UIKit/UIKit.h>
@@ -11,6 +10,7 @@
 NSString *const kTISTypeKeyboardInputMode = @"TISTypeKeyboardInputMode";
 NSString *const kCAContextCIFilterBehavior = @"kCAContextCIFilterBehavior";
 NSString *const NSDeviceSize = @"NSDeviceSize";
+NSString *const NSDeviceResolution = @"NSDeviceResolution";
 NSString *const NSPasteboardTypeFileURL = @"public.file-url";
 NSString *const NSPasteboardTypePNG = @"public.png";
 NSString *const NSPasteboardTypeTIFF = @"public.tiff";
@@ -133,17 +133,21 @@ int32_t FFEffectStop(void *effect) { return DeckFFNotImplemented; }
     return color;
 }
 @end
+// This environment uses reference counting and has no desktop alert
+// sound collection. Game audio is provided separately by AudioToolbox.
+@interface NSGarbageCollector : NSObject @end
+@implementation NSGarbageCollector
++ (id)defaultCollector { return nil; }
+@end
+@interface NSSound : NSObject @end
+@implementation NSSound
++ (id)soundNamed:(NSString *)name { return nil; }
+@end
+
 @interface NSOpenGLView : NSView @end
 @implementation NSOpenGLView
 - (id)openGLContext { return nil; }
 - (void)clearGLContext {}
-@end
-@interface NSOpenGLPixelFormat : NSObject @end
-@implementation NSOpenGLPixelFormat
-- (instancetype)initWithAttributes:(const uint32_t *)attrs {
-    DeckObserveService(DeckServiceOpenGL, 1);
-    return nil;
-}
 @end
 @interface CAOpenGLLayer : CALayer @end
 @implementation CAOpenGLLayer

@@ -90,6 +90,18 @@ static void *hook(const char *name) {
     }""")
     # Keep the original syscall first. A differently cased name is a
     # compatibility fallback for reads, never a second write target.
+    paths = runtime / "GuestPaths.c"
+    shutil.copy(LAB / "DeckCaseRoot.inc", runtime)
+    change(paths, "static int real_exists(", '#include "DeckCaseRoot.inc"\n\nstatic int real_exists(')
+    change(paths, "for (size_t start = 0; start < total;)",
+           "for (size_t start = deckReadStart(path); start < total;)")
+    # Keep the verified executable and its hash keys in POSIX form. Only
+    # NSBundle and CFBundle present the alternate spelling to the runner.
+    bundle = "            guest_bundle=[NSBundle bundleWithPath:bundle_path];"
+    change(guest, bundle, """            extern bool DeckUseRunnerBundleAlias(const char *);
+            if (DeckUseRunnerBundleAlias(bundle_path.fileSystemRepresentation))
+                bundle_path = [bundle_path substringFromIndex:8];
+""" + bundle)
     for lookup in ("case_variant(path,found,sizeof found)", "case_variant_at(directory,path,found,sizeof found)"):
         change(guest, "    if (fd<0 && !(flags&O_CREAT) && " + lookup,
                """    const int readOptions = O_CLOEXEC | O_DIRECTORY | O_NOCTTY | O_NOFOLLOW | O_NOFOLLOW_ANY | O_NONBLOCK;
@@ -126,7 +138,10 @@ static void *hook(const char *name) {
             library && !strcmp(library, "/usr/lib/libobjc.A.dylib") &&
             [native_profile_identifier isEqualToString:@"steam-macos"];
         if (vtable) (void)dlerror();
-        pointer=dlsym(host,name);
+        if (binder->image == &guest.image && library && name[0] == 'g' && name[1] == 'l' &&
+            [native_profile_identifier isEqualToString:@"steam-macos"])
+            pointer = DeckRunnerGLBinding(library, name, guest_bundle);
+        if (!pointer) pointer=dlsym(host,name);
         if (vtable && !pointer && !dlerror()) { *value=0; return true; }
     }""")
     # Avoid sending an allocation made by a guest engine's weak override

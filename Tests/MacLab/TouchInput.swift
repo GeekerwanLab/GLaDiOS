@@ -284,6 +284,13 @@ private final class InputFinger: UITouch {
         defer { defaults.removePersistentDomain(forName: name) }
         let size = CGSize(width: 874, height: 402)
         let screen = ControlPresetScreen(width: size.width, height: size.height, left: 0, right: 0, top: 0, bottom: 0)
+        let demo = DeckMacLayout(game: 1690940, preferences: defaults)
+        demo.resize(size, .zero)
+        precondition(demo.kind == .arrows && demo.visible)
+        precondition(DeckMacLayout(game: 111, preferences: defaults).kind == .xbox)
+        demo.choose(.xbox)
+        precondition(DeckMacLayout(game: 1690940, preferences: defaults).kind == .xbox)
+        defaults.removeObject(forKey: "GLaDiOS.mac.pad.v1.1690940.style")
         let legacy = ControlPresetLayout.keyboard(for: screen)
         defaults.set(try! JSONEncoder().encode(legacy), forKey: "iDeck.pad.keyboard")
         defaults.set("键盘和鼠标", forKey: "iDeck.pad.style")
@@ -294,6 +301,7 @@ private final class InputFinger: UITouch {
             return layout
         }
         let first = load(111)
+        precondition(load(1690940).kind == .pc)
         precondition(DeckLayoutKind.pc.rawValue == "键盘和鼠标" && DeckLayoutKind.pc.storage == "keyboard")
         precondition(first.kind.title == (DeckLanguage.isChinese ? "键盘和鼠标" : "Keyboard & Mouse"))
         precondition(Set(DeckLayoutKind.allCases.map(\.title)).count == 3)

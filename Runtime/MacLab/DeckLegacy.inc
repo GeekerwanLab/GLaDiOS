@@ -47,6 +47,7 @@ static void *DeckMapGLBuffer(uint32_t target, uint32_t access) {
 }
 
 #include "DeckDisplayProfile.inc"
+#include "DeckRunnerBinding.h"
 static void *DeckLegacyAPI(const char *name) {
     void *device = DeckDesktopDeviceAPI(name);
     if (device) return device;
