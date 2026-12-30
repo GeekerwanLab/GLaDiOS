@@ -539,7 +539,13 @@ replace('ContentView', '            let dockLaunch = MadeiraDock.takeLaunchReque
                 do {
                     let launcher = dockEA ? BCDLauncherSpec.eaApp.launcherOnlyConfig : []
                     if try DeckPartnerPlan.prepareSession(app: dockGame, ea: dockEA, launcher: launcher,
-                                                          tuned: dockTuned, installing: keepInstallScript) {
+                                                          tuned: dockTuned, installing: keepInstallScript,
+                                                          originalAllowsReserve: {
+                        guard gameConfigReady else { return false }
+                        guard let profile else { return true }
+                        return DeckPartnerPlan.allowEAReturnReserve(entry: profile.gameConfigText,
+                            profileURL: GameProfile(windowsPath: profile.windowsPath).url)
+                    }) {
                         logStore.log("[game-libraries] applied session settings")
                     }
                 } catch {

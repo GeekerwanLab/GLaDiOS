@@ -21,7 +21,11 @@ extension DeckTuneLive {
             if partner, let dockGame {
                 let launcher = ea ? BCDLauncherSpec.eaApp.launcherOnlyConfig : []
                 text = DeckPartnerPlan.launchSettings(app: dockGame, ea: ea, active: text, launcher: launcher,
-                                                      tuned: tuned, installing: false) ?? text
+                                                      tuned: tuned, installing: false,
+                                                      originalAllowsReserve: {
+                    DeckPartnerPlan.allowEAReturnReserve(entry: entry.gameConfigText,
+                        profileURL: GameProfile(windowsPath: entry.windowsPath).url)
+                }) ?? text
             }
             if text.utf8.count <= nativeLimit { return }
         }

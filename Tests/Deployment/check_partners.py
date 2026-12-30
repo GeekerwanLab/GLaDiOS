@@ -41,7 +41,14 @@ assert "dockEA: DeckPartnerPlan.usesEA(options, app: game.id, selected: launchOp
 assert 'if dockLaunch.dock, let dockGame {' in view
 assert "dockEA ? BCDLauncherSpec.eaApp.launcherOnlyConfig : []" in view
 prepare = view.index("DeckPartnerPlan.prepareSession(app: dockGame, ea: dockEA, launcher: launcher,")
-assert "tuned: dockTuned, installing: keepInstallScript)" in view[prepare:prepare + 200]
+session = view[prepare:view.index('logStore.log("[game-libraries] applied session settings")', prepare)]
+assert "tuned: dockTuned, installing: keepInstallScript," in session
+assert "originalAllowsReserve: {" in session and "guard gameConfigReady else { return false }" in session
+assert "DeckPartnerPlan.allowEAReturnReserve(entry: profile.gameConfigText," in session
+assert "profileURL: GameProfile(windowsPath: profile.windowsPath).url" in session
+preview = (root / "App/Integration/DeckTuneSteam.swift").read_text()
+assert "DeckPartnerPlan.allowEAReturnReserve(entry: entry.gameConfigText," in preview
+assert "profileURL: GameProfile(windowsPath: entry.windowsPath).url" in preview
 profile = view.index("profile.applyEnvironment(dockGame: keepInstallScript ? nil : dockGame, temporary: toolFolder != nil)")
 stage = view.index("DeckLibraryRequest.current.stage(app: dockLaunch.dock ? dockGame : nil, ea: dockEA)")
 assert profile < stage < prepare < view.index("StikJITHelper.allocatePool(poolSize:")
