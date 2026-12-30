@@ -268,7 +268,9 @@ static DeckModal *modal;
 @end
 @implementation DeckWaitingGame
 + (BOOL)canAskToQuit {
-    if (!NSThread.isMainThread || !NSApp.running || modal || NSApp.keyWindow || NSApp.mainWindow) return NO;
+    extern BOOL DeckApplicationLoopReady(void);
+    if (!NSThread.isMainThread || !NSApp.running || !DeckApplicationLoopReady() ||
+        modal || NSApp.keyWindow || NSApp.mainWindow) return NO;
     return [NSApp.delegate respondsToSelector:@selector(applicationShouldTerminate:)];
 }
 + (void)askToQuit {

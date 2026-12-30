@@ -235,6 +235,15 @@ int WaitingEnds(void);
         (source / "WaitingTermination.inc").write_text(application[start:application.index("- (void)postEvent:", start)])
         start = cocoa.index("@interface DeckWaitingGame ")
         (source / "WaitingBridge.inc").write_text(cocoa[start:cocoa.index("@implementation NSApplication (DeckModalWindows)", start)])
+        launch = application.index("- (void)ak_notify:(NSString *)name sel:(SEL)sel {")
+        stop = application.index("- (void)stop:(id)sender {", launch)
+        ready = application.index('__attribute__((visibility("hidden"))) BOOL DeckApplicationLoopReady')
+        (source / "RunLoopReady.inc").write_text(application[ready:application.index("\n}", ready) + 2])
+        (source / "ApplicationRun.inc").write_text(
+            application[launch:application.index("- (void)ak_drain {", launch)] + application[stop:application.index("\n", stop)])
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/ApplicationRun.m",
+             "-o", "application-run")
+        execute("application-run")
         launch = (ROOT / "App/Integration/DeckMacLaunch.swift").read_text()
         start = launch.index("    private var canRequestQuit:")
         methods = launch[start:launch.index("    #if DECK_MAC_PREVIEW", start)]

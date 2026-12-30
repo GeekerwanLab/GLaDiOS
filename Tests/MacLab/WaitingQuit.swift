@@ -54,6 +54,7 @@ import Foundation
         case 12: canceled = true
         case 13: waitingLong = false
         case 14: cover.rootViewController = nil
+        case 15: WaitingInvalidate(6)
         default: preconditionFailure()
         }
     }
@@ -63,7 +64,7 @@ import Foundation
     @MainActor static func main() {
         let modes = CommandLine.arguments.dropFirst().map { Int($0)! }
         for mode in modes {
-            for reason in 0...(mode == 1 ? 14 : 0) {
+            for reason in 0...(mode == 1 ? 15 : 0) {
                 WaitingBegin(Int32(mode))
                 let test = WaitingHarness()
                 test.alert.afterDismissal = { [weak test] in test?.invalidate(reason) }
