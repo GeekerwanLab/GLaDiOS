@@ -32,9 +32,11 @@ struct TouchPadSurface: View {
     @ObservedObject private var preferences = DeckStickPreferences.shared
 
     var body: some View {
+        let mac = sink as? DeckTouch
         DeckPadSurface(control: control, action: action, sinkID: ObjectIdentifier(sink),
+                       generation: mac.map { input in { [weak input] in input?.resetGeneration ?? 0 } },
                        diameter: floatDiameter, follow: floatFollow, latches: latches,
-                       tuning: preferences.value, compensate: !(sink is DeckTouch),
+                       tuning: preferences.value, compensate: mac == nil,
                        changed: changed, landed: landed) { [weak sink, control, action] owner, point in
             sink?.touch(owner: owner, control: control, value: point.map {
                 TouchPadAction.sample(action, x: $0.x, y: -$0.y)
@@ -49,6 +51,7 @@ struct DeckPadSurface: UIViewRepresentable {
     let control: UUID
     let action: String
     var sinkID: ObjectIdentifier?
+    var generation: (() -> Int)?
     var diameter: CGFloat?
     var follow = false
     var latches = false
@@ -71,6 +74,7 @@ final class DeckPadView: UIView {
     private var expiry: Timer?
     private var stopSchedule = DeckSwipeStop()
     private var previousSize = CGSize.zero
+    private var generation = 0
     private var lastRing: CGSize?
     private var trialPan: UIPanGestureRecognizer?
 
@@ -158,7 +162,17 @@ final class DeckPadView: UIView {
         if offset != lastRing { lastRing = offset; landed(offset) }
     }
 
+    // Mac can preserve this view, its bounds and its control ID on a
+    // window resize. A move or delayed swipe stop must not start a new
+    // press after the input sink has already released the previous one.
+    private func discardOldTouches() {
+        guard let current = config?.generation?(), current != generation else { return }
+        generation = current
+        releaseAll()
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        discardOldTouches()
         guard UIApplication.shared.applicationState == .active, let config else { releaseAll(); return }
         let stick = config.action == "LS" || config.action == "RS"
         let wasIdle = owners.isEmpty
@@ -190,6 +204,7 @@ final class DeckPadView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        discardOldTouches()
         guard UIApplication.shared.applicationState == .active else { releaseAll(); return }
         guard let config, var next = motion, let t = touches.first(where: { owners[ObjectIdentifier($0)] != nil }),
               let owner = owners[ObjectIdentifier(t)] else { return }
@@ -221,6 +236,7 @@ final class DeckPadView: UIView {
     }
 
     @objc private func checkStop() {
+        discardOldTouches()
         // Consume this wakeup before rechecking a possibly extended deadline.
         armStop(nil)
         guard let owner = owners.values.first else { return }
@@ -232,6 +248,7 @@ final class DeckPadView: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { finish(touches, cancelled: true) }
 
     private func finish(_ touches: Set<UITouch>, cancelled: Bool) {
+        discardOldTouches()
         for t in touches {
             guard let owner = owners.removeValue(forKey: ObjectIdentifier(t)) else { continue }
             if !cancelled, config?.latches == true, owners.isEmpty, motion == nil {

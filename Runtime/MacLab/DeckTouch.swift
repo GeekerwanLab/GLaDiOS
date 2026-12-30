@@ -82,7 +82,7 @@ import GameController
 
     private var held: Set<DeckMacButton> = []
     private var latch: [DeckMacButton: Int] = [:]
-    private var resetGeneration = 0
+    private(set) var resetGeneration = 0
     private var link: CADisplayLink?
     private var escapeRelease: Timer?
     private var vector = CGPoint.zero

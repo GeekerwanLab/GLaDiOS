@@ -274,6 +274,8 @@ import XCTest
         XCTAssertTrue(pad.waitForExistence(timeout: 5))
         XCTAssertEqual(trace()["macPad"], 1)
         XCTAssertEqual(trace()["passive"], 1000)
+        let result = trace()
+        XCTAssertEqual(result["macResize"], 1, "\(result)")
         point(0.32, 0.42).tap()
         XCTAssertNil(trace()["down"])
         pad.tap()
