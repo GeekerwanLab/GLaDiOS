@@ -314,8 +314,10 @@ final class ProbeController: UIViewController {
         }
         if UserDefaults.standard.bool(forKey: "lifetime") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                self?.checkHitPath()
-                if !UserDefaults.standard.bool(forKey: "mac") { checkLifetime() }
+                guard let self else { return }
+                self.checkHitPath()
+                if UserDefaults.standard.bool(forKey: "mac") { checkMacResize(self.game) }
+                else { checkLifetime() }
             }
         }
     }
@@ -551,6 +553,45 @@ private final class FingerEvent: UIEvent {
     check("extraLift")
     display(false)
     Trace.hit("outputDone")
+}
+
+// Window changes need not resize the stick itself. Keep the actual
+// responder in place across a layout reset, including its control ID.
+@MainActor private func checkMacResize(_ game: MetalBackedView) {
+    let layout = DeckMacLayout(game: nil)
+    layout.touch.target = game
+    layout.resize(CGSize(width: 1376, height: 1032), .zero)
+    guard let id = layout.items.first(where: { $0.action.padName == "LS" })?.id else { return }
+    let surface = TouchPadSurface(sink: layout.touch, control: id, action: "LS", changed: { _, _ in })
+    guard let config = surface.body as? DeckPadSurface else { return }
+    let stick = DeckPadView(frame: CGRect(x: 0, y: 0, width: 104, height: 104))
+    stick.configure(config)
+    let old = Finger(), fresh = Finger()
+    stick.touchesBegan([old], with: nil)
+    old.point.x = 70
+    stick.touchesMoved([old], with: nil)
+    guard Trace.counts["macKeyDown"] == 1, Trace.counts["macKeyUp"] == nil else { return }
+    layout.resize(CGSize(width: 1032, height: 1376), .zero)
+    guard layout.items.contains(where: { $0.id == id }), Trace.counts["macKeyUp"] == 1 else { return }
+    old.point.x = -70
+    stick.touchesMoved([old], with: nil)
+    guard Trace.counts["macKeyDown"] == 1 else { return }
+    stick.touchesBegan([fresh], with: nil)
+    fresh.point.x = 70
+    stick.touchesMoved([fresh], with: nil)
+    stick.touchesEnded([old], with: nil)
+    guard Trace.counts["macKeyDown"] == 2, Trace.counts["macKeyUp"] == 1 else { return }
+    layout.resize(CGSize(width: 1376, height: 1032), .zero)
+    guard Trace.counts["macKeyUp"] == 2 else { return }
+    // A new contact can arrive before the old finger has moved or lifted.
+    let next = Finger()
+    stick.touchesBegan([next], with: nil)
+    next.point.x = -70
+    stick.touchesMoved([next], with: nil)
+    stick.touchesEnded([fresh], with: nil)
+    guard Trace.counts["macKeyDown"] == 3, Trace.counts["macKeyUp"] == 2 else { return }
+    stick.touchesEnded([next], with: nil)
+    if Trace.counts["macKeyUp"] == 3 { Trace.hit("macResize") }
 }
 
 @MainActor private func checkLifetime() {
