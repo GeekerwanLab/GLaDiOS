@@ -41,7 +41,34 @@ typedef dispatch_semaphore_t HANDLE;
 static int option, no_threads;
 static LONG builds, held, inject, fails, g_pn_realize;
 static LONG64 g_pt_realize;
-static int mad_cfg_int_pe(const char *s, int def) { return !strcmp(s,"pso-ahead") ? option : def; }
+#ifdef DECK_PSO_POLICY
+#include "DeckPipelineBudget.h"
+static int selective, legacy_warm, legacy_async;
+#ifndef DECK_REAL_METAL
+static int permit;
+static _Atomic DWORD tick;
+static DWORD mad_tick_ms(void) { return tick; }
+#else
+static DWORD mad_tick_ms(void) { return (DWORD)(deck_arch_now_ns()/1000000); }
+#endif
+struct madeira_ctl_args { uint32_t op, ret; };
+static void MadeiraCtl(struct madeira_ctl_args *a) {
+    assert(a->op == DeckPSOCanPrepare);
+#ifdef DECK_REAL_METAL
+    a->ret = deck_pso_sample().prepare;
+#else
+    a->ret = permit;
+#endif
+}
+#endif
+static int mad_cfg_int_pe(const char *s, int def) {
+#ifdef DECK_PSO_POLICY
+    if (!strcmp(s,"pso-selective")) return selective;
+    if (!strcmp(s,"pso-warm")) return legacy_warm;
+    if (!strcmp(s,"pso-async")) return legacy_async;
+#endif
+    return !strcmp(s,"pso-ahead") ? option : def;
+}
 static void NSObject_retain(obj_handle_t p) { assert(p==7); InterlockedIncrement(&held); }
 static void NSObject_release(obj_handle_t p) { assert(p==7); InterlockedExchangeAdd(&held,-1); }
 
@@ -63,18 +90,36 @@ static HANDLE CreateThread(void *sa, int size, DWORD (*fn)(void *), void *arg, i
 }
 #define CloseHandle(h) ((void)0)
 
+#ifdef DECK_PSO_POLICY
+#define MAD_PSO_HAVE_EXTRA 1
+#define MAD_LIST_HAS_LAZY_PSO 1u
+#define MAD_LIST_HAS_M3_EDGE 4u
+struct mad_pso_extra { obj_handle_t rp; int vd; };
+#endif
 struct mad_pso {
 #include "state.h"
+#ifdef DECK_PSO_POLICY
+    struct mad_pso_extra extra;
+    volatile LONG deck_ticket;
+    LONG64 born_present;
+    DWORD born_tick;
+    int has_tess, gs_lib;
+#endif
     LONG refs;
     volatile LONG async_q;
     int is_compute, lz, has_vd, rp, vd, tess, tess_strip, gs_emu;
     obj_handle_t vs_fn, device_handle;
     SRWLOCK rlock;
 };
-enum { MC_PSO = 1 };
+#ifdef DECK_PSO_POLICY
+static struct mad_pso_extra *mad_pso_extra_load(struct mad_pso *p) { return &p->extra; }
+#endif
+enum { MC_PSO = 1, MC_DRAW, MC_DRAW_INDEXED, MC_DRAW_INDIRECT, MC_DRAW_INDEXED_INDIRECT,
+       MC_DISPATCH, MC_DISPATCH_INDIRECT };
 struct mad_cmd { int kind; union { struct mad_pso *pso; } u; };
 struct mad_list {
     int closed, recorded_generation;
+    unsigned flags;
     struct { int generation; } *alloc;
     struct mad_cmd cmds[256];
     UINT ncmds;
@@ -100,7 +145,9 @@ static obj_handle_t build(int cs) {
     usleep(40);
     return cs ? 31 : 17;
 }
+#ifndef mad_new_render_pipeline
 #define mad_new_render_pipeline(...) build(0)
+#endif
 #define MTLDevice_newComputePipelineState(...) build(1)
 #include "builders.h"
 
@@ -117,6 +164,7 @@ static void verify(struct mad_pso *p) {
     if (p->is_compute) assert(mad_cpso_realize(p)==31);
     else assert(mad_pso_realize(p)==17);
 }
+#ifndef DECK_PSO_FIXTURE
 int main(int argc, char **argv) {
     assert(argc==3);
     option=atoi(argv[1]); no_threads=atoi(argv[2]);
@@ -151,3 +199,4 @@ int main(int argc, char **argv) {
     assert(!read_atomic(&held) && !read_atomic(&g_pa_skips) && !read_atomic(&g_pso_lazy_failed));
     printf("PASS 4096 binds, 128 unique PSOs, ahead=%d, worker failure=%d\n",option,no_threads);
 }
+#endif

@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Race multiple real PSO recorders against replay with deterministic Metal stubs."""
+"""Race real PSO recorders against replay and optionally draw on the Mac GPU."""
 import argparse
+import os
 from pathlib import Path
 import re
+import statistics
 import subprocess
 import sys
 import tempfile
+import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument('native', type=Path)
 parser.add_argument('--tsan', action='store_true')
 parser.add_argument('--trial', action='store_true')
 parser.add_argument('--metal', action='store_true',
-                    help='Also exercise experimental library reuse on a physical Mac GPU.')
+                    help='Also exercise library reuse and first-use scheduling on a Mac GPU.')
 args = parser.parse_args()
 if args.metal and not args.trial:
     parser.error('--metal requires --trial')
@@ -45,8 +48,22 @@ completion = 'deck_complete_reset(&jl->inflight, &jl->deck_reset_waiters);'
 assert measured.count(completion) == 1
 assert measured.index(completion) < measured.index('list_Release((ID3D12GraphicsCommandList *)jl);')
 assert measured.count('deck_lead(p->deck_ready,') == 2
-assert measured.count('deck_span(DECK_METAL_') == 2
+has_extra = '#define MAD_PSO_HAVE_EXTRA 1' in source
+assert measured.count('deck_span(DECK_METAL_') == 2 + has_extra
+if has_extra:
+    active = measured.split('#ifdef MAD_PSO_HAVE_EXTRA', 1)[1].split('#else', 1)[0]
+    assert active.index('LONG64 deck_metal') < active.index('&ex->rp') < active.index('deck_span(DECK_METAL_RENDER')
 assert measured.count('p->deck_ready = mad_qpc()') == 5
+policy = args.trial and has_extra
+if policy:
+    import pipeline_policy
+    source = pipeline_policy.pe(source)
+    for compiled in (source, pipeline_policy.pe(measured)):
+        creation = compiled[compiled.index('if (lz_on && p->lazy && !p->rps && mad_lzlib_can_drop('):]
+        assert creation.index('mad_lzlib_drop(') < creation.index('hr = pso_QI(')
+        assert creation.index('hr = pso_QI(') < creation.index('if (SUCCEEDED(hr)) deck_first_use_created(p);')
+        assert creation.index('deck_first_use_created(p);') < creation.index('pso_Release(')
+        assert compiled.count('deck_first_use_end(p, 0);') == 1
 fields = source.split('struct mad_pso {', 1)[1].split('\n};', 1)[0]
 atomic = re.findall(r'^    _Atomic (?:obj_handle_t|int) (?:rps|cps|lazy|lazy_cs);', fields, re.M)
 assert len(atomic) == 4, 'Fast-path reads need synchronized PSO publication'
@@ -85,12 +102,18 @@ with tempfile.TemporaryDirectory(prefix='ideck-pso-') as scratch:
                     '-fsanitize=' + sanitizer, '-fno-sanitize-recover=all',
                     root / 'Tests/Runtime/ResetWait.c', '-o', gate], check=True)
     subprocess.run([gate], check=True, timeout=30)
-    subprocess.run(['xcrun', 'clang', '-std=c11', '-fblocks', '-pthread', '-O1', '-g',
-                    '-fsanitize=' + sanitizer, '-fno-sanitize-recover=all', '-I', temp,
-                    root / 'Tests/Runtime/Pipeline.c', '-o', exe], check=True)
+    compiler = ['xcrun', 'clang', '-std=c11', '-fblocks', '-pthread', '-O1', '-g',
+                '-fsanitize=' + sanitizer, '-fno-sanitize-recover=all', '-I', temp]
+    if policy:
+        compiler += ['-DDECK_PSO_POLICY', '-I', root / 'Runtime/Graphics']
+    subprocess.run([*compiler, root / 'Tests/Runtime/Pipeline.c', '-o', exe], check=True)
     for n in ([0, 1, 2] if has_ahead else [0]):
         for absent in [0, 1]:
             subprocess.run([exe, str(n), str(absent)], check=True, timeout=45)
+    if policy:
+        subprocess.run([*compiler, root / 'Tests/Graphics/FirstUse.c', '-o', exe], check=True)
+        for case in ['off', 'warm', 'async', 'disabled', 'failed', 'one', 'two']:
+            subprocess.run([exe, case], check=True, timeout=45)
 
     if 'mad_should_skip_view_lists' in source:
         def fn_body(sig):
@@ -147,6 +170,70 @@ with tempfile.TemporaryDirectory(prefix='ideck-pso-') as scratch:
         subprocess.run([opt_exe], check=True, timeout=45)
 
     if args.metal:
+        if policy:
+            pipeline_policy.stage('metal', args.native / 'dxmt/src/winemetal/unix', temp)
+            bench = temp / 'first-use'
+            race_flags = ['-fsanitize=thread', '-g'] if args.tsan else []
+            subprocess.run(['xcrun', '--sdk', 'macosx', 'clang', '-std=gnu11', '-fno-objc-arc', *race_flags,
+                            '-fblocks', '-O2', '-mmacosx-version-min=27.0', '-DDECK_PSO_POLICY',
+                            '-I', temp, '-I', root / 'Runtime/Graphics', '-framework', 'Foundation',
+                            '-framework', 'Metal', root / 'Tests/Graphics/FirstUseMetal.m',
+                            '-o', bench], check=True)
+            # Each arm starts with its own empty directory and new function
+            # constants. Only its read-only child gets the same descriptors.
+            seed = time.monotonic_ns() & 0x3fffffff
+            env = {k: v for k, v in os.environ.items() if not k.startswith(
+                ('MADEIRA_ARCH_', 'MADEIRA_PSO_ARCHIVE', 'MADEIRA_MEM_PRESSURE_', 'MADEIRA_DXMT_PSO_ARCHIVE'))}
+
+            def launch(directory, flags, seed, n, lead, transient, readonly, env):
+                result = subprocess.check_output([bench, directory, str(flags), str(seed), str(n),
+                                                  str(lead), '65000' if lead else '0',
+                                                  str(readonly), str(transient)], env=env, text=True, timeout=90)
+                waits = [int(line.split()[3]) / 1e6 for line in result.splitlines() if line.startswith('FIRST ')]
+                stats = {k: int(v) for k, v in re.findall(r'(\w+)=(\d+)', result.splitlines()[-1])}
+                assert len(waits) == stats['gpu'] == n
+                p95 = sorted(waits)[(95 * n - 1) // 100]
+                print(f'First use flags={flags} lead={lead} read-only={readonly} '
+                      f'mean={statistics.mean(waits):.4f} ms, median={statistics.median(waits):.4f} ms, '
+                      f'p95={p95:.4f} ms, queued={stats["queued"]}, ready={stats["ready"]}/{n}, '
+                      f'Metal {stats["mode"]} hits={stats["hits"]}/{n}')
+                return stats
+
+            # Flags: selective, adaptive, DXMT names the archive before D3D12.
+            for flags, lead, transient, cap in [(4, 16667, 0, 0), (5, 16667, 0, 0),
+                                               (6, 16667, 0, 0), (7, 16667, 0, 0),
+                                               (3, 0, 0, 0), (6, 0, 1, 0), (6, 0, 1, 1)]:
+                seed += 65537
+                n = 64 if transient else 24
+                directory = temp / str(seed)
+                directory.mkdir()
+                run_env = dict(env, MADEIRA_PSO_ARCHIVE_MAX_BYTES='1') if cap else env
+                cold = launch(directory, flags, seed, n, lead, transient, 0, run_env)
+                warm = launch(directory, flags, seed, n, 0, 0, 1, run_env)
+                if cold['mode'] == 4:
+                    assert cold['misses'] == n and warm['mode'] == 4
+                    if cap:
+                        # Recovery never reopens capture after reaching the disk cap.
+                        assert cold['bytes'] == cold['chunks'] == warm['hits'] == 0
+                    elif transient:
+                        assert warm['hits'] == n - 16
+                    else:
+                        assert warm['hits'] == (n if flags & 2 else 1)
+
+            # Include any work left on the compiler after the next draw.
+            # An already-running compile may finish before replacement.
+            for flags in (12, 13):
+                seed += 65537
+                directory = temp / str(seed)
+                directory.mkdir()
+                stats = launch(directory, flags, seed, 24, 0, 0, 0, env)
+                assert not stats['queued'] and stats['pair_ns'] > 0
+                assert flags & 1 or not stats['replaced']
+                if stats['mode'] == 4:
+                    assert stats['misses'] + stats['replaced'] == 12 * 9
+                print(f"Overwrites flags={flags} replaced={stats['replaced']}/84 "
+                      f"mean through next draw and queue drain={stats['pair_ns']/12e6:.3f} ms")
+
         shared = source[source.index('struct mad_libshare {'):
                         source.index('/* madeira-bcd pso-lazy-libs (bcd.cfg or')]
         stage = source[source.index('static int deck_live_libraries('):
