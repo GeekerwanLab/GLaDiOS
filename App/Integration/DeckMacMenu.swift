@@ -314,8 +314,8 @@ import GameController
                     notes.append(.init(id: "gesture.\(index)", title: binding, kind: .note(.normal)))
                 }
             }
-            notes.append(.init(id: "pointer", title: deckText("在「操控」或悬浮栏的「布局」里打开「触控方案」，可试用和更改手势。",
-                                 "Open Touch Profiles under Controls or Layout on the floating bar to practice and customize gestures."),
+            notes.append(.init(id: "pointer", title: deckText("从「操控」或悬浮栏的四格图标打开「触控方案」，可试用和更改手势。",
+                                 "Open Touch Profiles under Controls or tap the grid icon on the floating bar to practice and customize gestures."),
                                kind: .note(.soft)))
             notes.append(.init(id: "bar", title: DeckPlayVisibility.hint, kind: .note(.soft)))
             notes.append(.init(id: "quit", title: deckText("菜单不会暂停游戏。请先在游戏内保存，再退出。若停止响应，可从应用切换器关闭 GLaDiOS。", "This menu doesn’t pause the game. Save in the game before quitting. If the game stops responding, close GLaDiOS in the app switcher."),
