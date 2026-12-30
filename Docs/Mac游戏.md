@@ -183,6 +183,12 @@ macrun49 上，《逃离鸭科夫》也记录了 Steam 初始化失败，仍然�
 
 《七日杀》《请出示证件》和《传送门》在这次测试的 Steam 游戏库中都没有 Apple 芯片标记。下载前检测分别发现 Intel x86_64、包含 ARM64 的程序和桌面启动脚本。自动选择只为《请出示证件》改用 Mac 版。三次检测均未创建安装任务，《请出示证件》在后续测试中才单独下载。
 
+### 《Stray》在 iPad mini 上的复测 / Stray on iPad mini
+
+在 iPad mini（A20 Pro）上用本机 JIT 助手复测了 Steam 的 Mac 版《Stray》（12863654）。游戏通过了文件系统大小写检查，无需重装或改名。已验证中文主菜单、设置、开场动画、角色移动、与另一只猫互动、暂停、返回标题画面和退出。完整虚拟手柄用方向键选择菜单项，A 确认，B 返回，左摇杆移动。游戏提示 Q 时按 LB。未验证后续章节、存读档或云同步。
+
+The Steam Mac build of Stray (12863654) passed the case-sensitive file system check on iPad mini (A20 Pro) with the on-device JIT helper. No reinstall or file renaming was needed. We tested the Chinese menu, settings, opening cinematic, movement, interaction with another cat, pause, return to title and quit. On the full virtual controller, use the D-pad to navigate, A to confirm, B to go back and the left stick to move. Press LB for the Q prompt. Later chapters, saving, loading and cloud sync remain untested.
+
 ### 《苏丹的游戏》的本地日志
 
 游戏启动时会尝试在主目录下创建模组日志。在 iPad 上，这个位置可能不可写。GLaDiOS 将该游戏的模组日志放在应用容器内的 `Library/Logs/GLaDiOS/3117820/ModLog`，仅处理对应目录和其中的 `.log` 文件。已有原目录时保留原路径。不会迁移存档、调整模组订阅或替玩家选择是否收集数据。

@@ -5,13 +5,21 @@
 // container. Start within the verified directory for exact descendants.
 // The resolver still checks every component below it and never changes
 // which operations or errors are eligible for a retry.
+#include "DeckCaseRoot.h"
 #include <stdlib.h>
+#include <unistd.h>
 
 static char deckReadRoot[PATH_MAX];
+static DeckReadPolicy deckReadPolicy;
 
-void DeckSetReadRoot(const char *directory) {
+void DeckSetReadRoot(const char *directory, DeckReadPolicy policy) {
     if (!directory || *directory != '/' || !directory[1] || strlen(directory) >= sizeof deckReadRoot) return;
+    deckReadPolicy = policy;
     strlcpy(deckReadRoot, directory, sizeof deckReadRoot);
+}
+
+bool DeckUsesStrayProfile(void) {
+    return deckReadPolicy == DeckReadStray;
 }
 
 static bool deckHasContainerAlias(const char *path) {
@@ -32,7 +40,32 @@ static size_t deckReadStart(const char *path) {
 // Only expose Foundation's shorter spelling when it resolves to the exact
 // bundle under the sealed install. Image loading still uses physical paths.
 bool DeckUseRunnerBundleAlias(const char *path) {
-    if (!deckReadStart(path) || !deckHasContainerAlias(path)) return false;
+    if (deckReadPolicy != DeckReadRunner || !deckReadStart(path) || !deckHasContainerAlias(path)) return false;
     char resolved[PATH_MAX];
     return realpath(path + 8, resolved) && !strcmp(resolved, path);
+}
+
+// Both names must resolve to the same directory in the sealed installation.
+// The engine may chdir into the bundle before probing its volume.
+bool DeckCaseWorkingDirectory(const char *path) {
+    char physical[PATH_MAX], current[PATH_MAX];
+    return DeckUsesStrayProfile() && path && *path == '/' &&
+           realpath(path, physical) && (!strcmp(physical, deckReadRoot) || deckReadStart(physical)) &&
+           getcwd(current, sizeof current) && !strcmp(physical, current);
+}
+
+// A relative dlopen from Stray spells the PhysX library differently from
+// its actual name. Resolve the directory exactly (including "..") before
+// listing anything. Only the leaf can vary, and the caller must still find
+// the resulting full path in the set of already placed images.
+bool DeckCaseLibrary(const GPFiles *files, const char *path, char *found, size_t size) {
+    if (!DeckUsesStrayProfile() || !path || *path == '/' || *path == '@') return false;
+    const char *leaf = strrchr(path, '/');
+    if (!leaf || strlen(leaf) <= 7 || strcmp(leaf + strlen(leaf) - 6, ".dylib")) return false;
+    char directory[PATH_MAX], physical[PATH_MAX];
+    if (strlcpy(directory, path, sizeof directory) >= sizeof directory) return false;
+    directory[leaf - path] = 0;
+    if (!realpath(directory, physical) || strlcat(physical, leaf, sizeof physical) >= sizeof physical ||
+        !deckReadStart(physical)) return false;
+    return gp_case_insensitive(files, physical, found, size);
 }

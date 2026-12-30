@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+#import <Foundation/Foundation.h>
+#import <objc/runtime.h>
+#include <assert.h>
+#include <unistd.h>
+#include "GuestLink.h"
+
+static bool guestCaller, case_insensitive_files = true;
+static bool inside(const void *address, size_t size) { return guestCaller && address && size == 1; }
+#include "DeckCaseVolume.inc"
+
+// Simulate a case-sensitive volume even on a default macOS installation.
+// Use the actual Foundation URL class and the product's installed method.
+static int calls;
+static bool fail, unavailable;
+static BOOL resource(NSURL *url, SEL selector, id __autoreleasing *out,
+                     NSURLResourceKey key, NSError **error) {
+    assert(url && selector == @selector(getResourceValue:forKey:error:) && key);
+    ++calls;
+    if (fail) {
+        if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:EACCES userInfo:nil];
+        return NO;
+    }
+    if (out) *out = unavailable ? nil : @YES;
+    return YES;
+}
+
+static void check(NSURL *url, NSURLResourceKey key, BOOL expected) {
+    calls = 0;
+    NSNumber *value = nil;
+    assert([url getResourceValue:&value forKey:key error:nil]);
+    assert(calls == 1 && [value isEqual:@(expected)]);
+}
+
+// Feed the pinned resolver a directory listing with macOS case semantics
+// disabled. The placed-image check below uses the real file and link set.
+static int listings;
+static bool duplicate;
+static int exists(const char *path, void *context) {
+    (void)context;
+    return !strcmp(strrchr(path, '/'), "/libAPEX.dylib") ? ENOENT : 0;
+}
+static bool list(const char *path, void (*add)(const char *, void *), void *state, void *context) {
+    assert(!strcmp(path, context));
+    ++listings;
+    add("libApex.dylib", state);
+    if (duplicate) add("libapex.dylib", state);
+    return true;
+}
+
+static void checkLibrary(char *root) {
+    char placed[PATH_MAX], found[PATH_MAX];
+    assert((size_t)snprintf(placed, sizeof placed, "%s/libApex.dylib", root) < sizeof placed);
+    FILE *f = fopen(placed, "wx");
+    assert(f && !fclose(f));
+    GPFiles files = {exists, list, root};
+    const char *path = "../libAPEX.dylib";
+    DeckSetReadRoot(root, DeckReadRunner);
+    assert(!DeckCaseLibrary(&files, path, found, sizeof found));
+    DeckSetReadRoot(root, DeckReadStray);
+    for (const char **bad = (const char *[]){"../libApex.dylib", "../libAPEX.txt", "libAPEX.dylib",
+            "@rpath/libAPEX.dylib", "/libAPEX.dylib", "../../Game2/libAPEX.dylib", NULL}; *bad; ++bad)
+        assert(!DeckCaseLibrary(&files, *bad, found, sizeof found));
+    assert(!symlink("../../Game2", "outside"));
+    assert(!DeckCaseLibrary(&files, "outside/libAPEX.dylib", found, sizeof found));
+    assert(!listings);
+    duplicate = true;
+    assert(!DeckCaseLibrary(&files, path, found, sizeof found));
+    duplicate = false;
+    assert(DeckCaseLibrary(&files, path, found, sizeof found) && !strcmp(found, placed));
+    assert(listings == 2);
+    GuestLinkSet set = {.root = root, .executable = "/unused"};
+    size_t index = 0;
+    assert(!gl_placed(&set, NULL, NULL, found, &index));
+    set.libraries[0].path = placed;
+    set.count = 1;
+    assert(gl_placed(&set, NULL, NULL, found, &index) && index == 1);
+    assert(!unlink(placed));
+    assert(!gl_placed(&set, NULL, NULL, found, &index));
+}
+
+int main(void) {
+    @autoreleasepool {
+        NSString *stray = @"/Game/Stray.app/Contents/MacOS/Stray-Mac-Shipping";
+        NSString *runner = @"/Game/Deltarune.app/Contents/MacOS/Mac_Runner";
+        assert(DeckReadPolicyForProgram(1332010, stray) == DeckReadStray);
+        assert(DeckReadPolicyForProgram(1690940, runner) == DeckReadRunner);
+        assert(DeckReadPolicyForProgram(1690940, stray) == DeckReadDefault);
+        assert(DeckReadPolicyForProgram(1332010, runner) == DeckReadDefault);
+        assert(DeckReadPolicyForProgram(1332010, nil) == DeckReadDefault);
+        assert(DeckReadPolicyForProgram(1332010, [stray stringByAppendingString:@".old"]) == DeckReadDefault);
+        NSString *directory = NSFileManager.defaultManager.currentDirectoryPath;
+        NSString *root = [directory stringByAppendingPathComponent:@"Game"];
+        NSString *bundle = [root stringByAppendingPathComponent:@"Stray.app"];
+        NSString *neighbor = [directory stringByAppendingPathComponent:@"Game2"];
+        assert([NSFileManager.defaultManager createDirectoryAtPath:bundle
+                                     withIntermediateDirectories:YES attributes:nil error:nil]);
+        assert([NSFileManager.defaultManager createDirectoryAtPath:neighbor
+                                     withIntermediateDirectories:NO attributes:nil error:nil]);
+        char physical[PATH_MAX];
+        assert(realpath(root.fileSystemRepresentation, physical));
+        assert(!chdir(physical));
+        NSURL *url = [NSURL fileURLWithPath:root isDirectory:YES];
+        NSURL *nested = [NSURL fileURLWithPath:bundle isDirectory:YES];
+        NSURL *other = [NSURL fileURLWithPath:neighbor isDirectory:YES];
+        NSURLResourceKey key = NSURLVolumeSupportsCaseSensitiveNamesKey;
+        Method method = class_getInstanceMethod(object_getClass(url), @selector(getResourceValue:forKey:error:));
+        IMP original = method_setImplementation(method, (IMP)resource);
+        DeckInstallStrayAdapters();
+        guestCaller = true;
+        check(url, key, YES);
+        DeckSetReadRoot(physical, DeckReadRunner);
+        DeckInstallStrayAdapters();
+        check(url, key, YES);
+        DeckSetReadRoot(physical, DeckReadStray);
+        DeckInstallStrayAdapters();
+        DeckInstallStrayAdapters();
+        assert(!DeckUseRunnerBundleAlias(bundle.fileSystemRepresentation));
+        check(url, key, NO);
+        check(url, NSURLIsDirectoryKey, YES);
+        check(nested, key, YES);
+        check(other, key, YES);
+        check([NSURL fileURLWithPath:root isDirectory:NO], key, YES);
+        guestCaller = false;
+        check(url, key, YES);
+        guestCaller = true;
+        case_insensitive_files = false;
+        check(url, key, YES);
+        case_insensitive_files = true;
+        fail = true;
+        NSError *error = nil;
+        NSNumber *value = nil;
+        assert(![url getResourceValue:&value forKey:key error:&error]);
+        assert(error.code == EACCES && !value);
+        fail = false;
+        unavailable = true;
+        assert([url getResourceValue:&value forKey:key error:nil] && !value);
+        unavailable = false;
+        assert(!chdir(bundle.fileSystemRepresentation));
+        check(nested, key, NO);
+        checkLibrary(physical);
+        check(url, key, YES);
+        assert(!chdir(neighbor.fileSystemRepresentation));
+        check(other, key, YES);
+        assert(!chdir(directory.fileSystemRepresentation));
+        method_setImplementation(method, original);
+        puts("PASS: working volume confined to guest reads in the verified game directory");
+    }
+}

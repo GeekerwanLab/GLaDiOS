@@ -2,7 +2,8 @@
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
 #include <assert.h>
-static unsigned invalid;
+static unsigned invalid, registered;
+void DeckTrackTexelBufferClass(Class cls) { assert(cls); ++registered; }
 #define AKLog(...) ((void)++invalid)
 #include "Adapters/DeckSharedBuffer.inc"
 
@@ -44,7 +45,7 @@ int main(void) {
         allowModifiedRange((id)absent);
         SEL range = @selector(didModifyRange:);
         ((DeckBufferRange)[absent methodForSelector:range])(absent, range, NSMakeRange(0, 4));
-        assert(invalid == 2);
+        assert(invalid == 2 && registered == 2);
         puts("PASS: Shared storage with present and absent methods, private forwarding and range checks");
     }
     return 0;

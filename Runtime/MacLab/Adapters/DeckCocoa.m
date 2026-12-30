@@ -32,6 +32,10 @@ static char titlebarTransparent;
 - (BOOL)isRestorable { return NO; }
 - (void)setRestorable:(BOOL)value { (void)value; }
 - (void)invalidateRestorableState {}
+- (void)disableSnapshotRestoration {}
+// The guest has a single desktop and no separate zoomed window state.
+- (BOOL)isOnActiveSpace { return YES; }
+- (BOOL)isZoomed { return NO; }
 @end
 
 @implementation NSColor (DeckColor)

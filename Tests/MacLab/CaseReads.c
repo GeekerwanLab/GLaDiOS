@@ -20,8 +20,7 @@ static const char *exact = "Data.Bin", *asked = "data.bin", *missing = "absent/d
 static bool ambiguous, denied, case_insensitive_files = true, trace_guest;
 static bool container_test;
 static int calls, searches, recovered;
-extern void DeckSetReadRoot(const char *);
-extern bool DeckUseRunnerBundleAlias(const char *);
+#include "DeckCaseRoot.h"
 static int exists(const char *path, void *context) {
     (void)context;
     const char *last = strrchr(path, '/');
@@ -45,7 +44,7 @@ static void check_container(void) {
     const char *path = "/private/var/mobile/Games/Demo/data.bin";
     char output[PATH_MAX];
     assert(!search(path, output, sizeof output));
-    DeckSetReadRoot("/private/var/mobile/Games/Demo");
+    DeckSetReadRoot("/private/var/mobile/Games/Demo", DeckReadRunner);
     assert(search(path, output, sizeof output));
     assert(!strcmp(output, "/private/var/mobile/Games/Demo/Data.Bin"));
     assert(search(path + 8, output, sizeof output));
@@ -70,7 +69,7 @@ static void check_bundle_alias(void) {
     assert((size_t)snprintf(link, sizeof link, "%s/Link.app", root) < sizeof link);
     assert(!mkdir(bundle, 0700) && !symlink(bundle, link));
     assert(!DeckUseRunnerBundleAlias(bundle));
-    DeckSetReadRoot(root);
+    DeckSetReadRoot(root, DeckReadRunner);
     assert(DeckUseRunnerBundleAlias(bundle));
     assert(!DeckUseRunnerBundleAlias(bundle + 8));
     assert(!DeckUseRunnerBundleAlias(link));

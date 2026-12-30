@@ -540,13 +540,19 @@ extern void DeckInstallDepthFormats(void);
 extern void DeckTrackDepthTexture(id<MTLTexture> texture);""")
     change(storage, "        replace(device,@selector(newHeapWithDescriptor:),",
            "        DeckInstallDepthFormats();\n        replace(device,@selector(newHeapWithDescriptor:),")
+    shutil.copy(LAB / "Adapters/DeckHeapStorage.inc", metal)
+    sizing = "void AKInstallManagedStorage(Class device) {"
+    change(storage, sizing, '#include "DeckHeapStorage.inc"\n' + sizing)
+    change(storage, "        DeckInstallDepthFormats();",
+           "        DeckInstallDepthFormats();\n        DeckInstallHeapSizing(device);")
     for owner in ("heap", "device"):
         create = f"{owner}Texture({owner},selector,sharedTexture(descriptor));"
         change(storage, "    return " + create, "    id texture = " + create +
                "\n    DeckTrackDepthTexture(texture);\n    return texture;")
+    shutil.copy(LAB / "Adapters/DeckTexelBuffer.inc", metal)
     shutil.copy(LAB / "Adapters/DeckReadback.inc", metal)
     encoder = "static void hookBlitEncoderClass(Class cls) {"
-    change(metal / "BCTextures.m", encoder, '#include "DeckReadback.inc"\n' + encoder +
+    change(metal / "BCTextures.m", encoder, '#include "DeckTexelBuffer.inc"\n#include "DeckReadback.inc"\n' + encoder +
            '\n    deckTrackReadback(cls);')
     change(metal / "Devices.m", "        AKInstallBCTextureFallback(device);",
            """        extern void DeckInstallReadback(id<MTLDevice>);
@@ -634,6 +640,21 @@ def configure_bg3(source: Path) -> None:
     shutil.copy(LAB / "Adapters/DeckPower.inc", io)
     change(io / "Registry.m", "static BOOL tracing, macIdentity;",
            '#include "DeckPower.inc"\nstatic BOOL tracing, macIdentity;')
+    shutil.copy(LAB / "Adapters/DeckMetalRegistry.inc", io)
+    registry = io / "Registry.m"
+    search = "CFTypeRef IORegistryEntrySearchCFProperty("
+    change(registry, search, '#include "DeckMetalRegistry.inc"\n' + search)
+    lookup = "    CFTypeRef value = real ? real(entry, plane, key, allocator, options) : NULL;"
+    change(registry, lookup, lookup + """
+    if (key && CFEqual(key, CFSTR("IOMatchCategory")) && plane && !strcmp(plane, "IOService") &&
+        !options && deckMetalEntry(entry)) {
+        if (value) CFRelease(value);
+        return CFRetain(CFSTR("IOAccelerator"));
+    }""")
+    read = "    kern_return_t result = real ? real(entry, properties, allocator, options) : KERN_FAILURE;"
+    change(registry, read, read + """
+    if (result == KERN_SUCCESS && properties && *properties && deckMetalEntry(entry))
+        deckMetalProperties(*properties);""")
     tasks = kit.parent / "AKSupport/Tasks.m"
     anchor = "    objc_setAssociatedObject(task, &refusedKey,"
     change(tasks, anchor, """    // No child can close a refused task's output pipes. Release their
@@ -657,6 +678,11 @@ def configure_bg3(source: Path) -> None:
     change(kit / "Storyboards.m", "    [self viewWillAppear];\n    [self viewDidAppear];",
            "    [self viewWillAppear];\n    [self viewWillLayout];\n    [self viewDidLayout];\n    [self viewDidAppear];")
     main = kit / "AppKit.m"
+    shutil.copy(LAB / "Adapters/DeckWindowAlpha.inc", kit)
+    appearance = "- (id)backgroundColor { return _backgroundColor; }"
+    change(main, appearance, '#include "DeckWindowAlpha.inc"\n' + appearance)
+    attach = "        _host = vc.host; _host.nsWindow = self;"
+    change(main, attach, attach + "\n        [self ak_applyWindowAlpha];")
     shutil.copy(LAB / "Adapters/DeckWindowVisibility.inc", kit)
     change(main, "#pragma mark - NSWindow\n", '#pragma mark - NSWindow\n#include "DeckWindowVisibility.inc"\n')
     change(main, "- (NSUInteger)occlusionState { return self.isVisible && "

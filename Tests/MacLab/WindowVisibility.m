@@ -26,6 +26,7 @@ NOTE(UIWindowDidBecomeHiddenNotification);
 
 @interface AKGuestUIWindow : NSObject
 @property BOOL hidden;
+@property CGFloat alpha;
 @property(strong) UIWindowScene *windowScene;
 @property(readonly) AKGuestUIWindow *window;
 - (void)makeKeyAndVisible;
@@ -71,6 +72,7 @@ static NSApplication *NSApp;
 }
 - (BOOL)isMiniaturized { assert(NSThread.isMainThread && !self.retired); return self.minimized; }
 - (AKGuestUIWindow *)ak_hostView { assert(NSThread.isMainThread && !self.retired); return _uiWindow; }
+#include "DeckWindowAlpha.inc"
 #include "VisibilityWindow.inc"
 @end
 @interface GameWindow : NSWindow
@@ -135,7 +137,17 @@ int main(void) {
         NSApp = [NSApplication new];
         NSWindow *first = [GameWindow new], *second = [NSWindow new];
         expect(first, NO, 0, 0);
+        assert([first alphaValue] == 1);
+        [first setAlphaValue:.25];
+        assert([first alphaValue] == .25 && [second alphaValue] == 1);
         first.uiWindow = [AKGuestUIWindow new];
+        [first ak_applyWindowAlpha];
+        assert(first.uiWindow.alpha == .25);
+        [first setAlphaValue:-1];
+        assert(first.uiWindow.alpha == 0);
+        [first setAlphaValue:2];
+        [first setAlphaValue:NAN];
+        assert(first.uiWindow.alpha == 1 && [first alphaValue] == 1);
         first.uiWindow.windowScene = [UIWindowScene new];
         [NSApp.windows addObject:first];
         first.uiWindow.hidden = YES;
