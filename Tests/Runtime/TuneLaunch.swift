@@ -102,7 +102,50 @@ extension SessionTrial {
         print("PASS: native config at the byte limit and one over, standalone, merged, Steam pools and partner settings")
     }
 
+    static func ordinaryChoiceAfterRestart(_ mode: String) throws {
+        fexBuild = Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXProfile") as? String
+        fexSeries = Bundle.main.object(forInfoDictionaryKey: "GLaDiOSFEXSeries") as? String
+        var launch = entry
+        launch.reportNVIDIA = true
+        if mode == "ordinary-seed" {
+            try Data(own.utf8).write(to: GameProfile(windowsPath: path).url!)
+            let first = try session(40, expects: [], record: launch)
+            _ = try file.change(.toggle, expecting: first.revision)
+            return
+        }
+        let previous = try file.load()
+        let option: DeckTuneOption = previous.candidates.contains(.workers4) ? .workers4 : .quiet
+        precondition(previous.next != option && previous.candidates.contains(option))
+        let same = mode == "ordinary-same"
+        let translator = DeckTuneLive.translatorIdentity
+        let choices = previous.trialChoices(for: translator, fex: DeckTuneLive.fexChoices(entry))
+        precondition(previous.needsBaseline(for: translator) == !same)
+        precondition(choices.ordinary.contains(option) == same)
+        if !same {
+            let bytes = try Data(contentsOf: file.url)
+            for action in [DeckTuneSearch.Action.select(option), .select(previous.next!), .skip] {
+                do {
+                    _ = try file.change(action, expecting: previous.revision)
+                    preconditionFailure("An obsolete baseline accepted a new choice")
+                } catch DeckTuneStore.Failure.changed {}
+                precondition((try? Data(contentsOf: file.url)) == bytes)
+            }
+        }
+        let measured = same ? previous : (try session(41, expects: [], record: launch))
+        precondition(measured.approved == nil && measured.candidates.contains(option))
+        let selected = try file.change(.select(option), expecting: measured.revision)
+        precondition(selected.next == option && selected.approved == option)
+        let run = DeckTuneLive.prepare(launch, state: AutoTune.state(path),
+                                       blockedKeys: AutoTune.userKeys(launch))!.run
+        precondition(run.trial == option)
+        print("PASS: ordinary selection after a matching measurement")
+    }
+
     static func researchRestart(_ mode: String) throws {
+        if mode.hasPrefix("ordinary-") {
+            try ordinaryChoiceAfterRestart(mode)
+            return
+        }
         if mode == "standard-choice" {
             try standardChoiceAfterRestart()
             return
@@ -144,8 +187,8 @@ extension SessionTrial {
         precondition(previous.profile?.fingerprint != fresh.fingerprint)
         precondition(current.snapshot.original == fresh.fingerprint && current.available.contains(.scalar))
         let offered = previous.trialChoices(fex: current)
-        precondition(offered.needsFEXBaseline && offered.manual == nil)
-        precondition(offered.ordinary == previous.candidates)
+        precondition(previous.needsBaseline(for: current.translatorIdentity))
+        precondition(offered.manual == nil && offered.ordinary.isEmpty)
         var selection = previous
         selection.change(.startFEX(.scalar, current))
         precondition(selection == previous && !selection.hold)

@@ -327,12 +327,14 @@ def page(replace, section):
 
     patch("    var waiting: [String] = []", """    var waiting: [String] = []
     var performance: DeckTuneSearch?
+    var performanceTranslator: String?
     var asksPerformance = false
     var repairFirst = false
     var performanceUnavailable = false""")
     patch("a.found == b.found && a.waiting == b.waiting",
           """a.found == b.found && a.waiting == b.waiting
             && a.performance == b.performance && a.asksPerformance == b.asksPerformance
+            && a.performanceTranslator == b.performanceTranslator
             && a.repairFirst == b.repairFirst && a.performanceUnavailable == b.performanceUnavailable""")
     patch("private struct BCDGameRowView: View {", "struct BCDGameRowView: View {")
     patch("    case tuning\n    case config", """    case tuning
@@ -359,8 +361,8 @@ def page(replace, section):
     patch('        if !tuning.waiting.isEmpty {',
           '''        if tuning.on, let state = tuning.performance {
             rows.append(BCDGameRow(id: "tuning.performance", title: "性能探索", symbol: "speedometer",
-                value: state.headline, detail: tuning.repairFirst ? "先处理兼容性问题，性能试验已暂缓。" :
-                    state.nextStep(ask: tuning.asksPerformance), chevron: true,
+                value: state.headline(for: tuning.performanceTranslator), detail: tuning.repairFirst ? "先处理兼容性问题，性能试验已暂缓。" :
+                    state.nextStep(ask: tuning.asksPerformance, translator: tuning.performanceTranslator), chevron: true,
                 run: { show(.performance(shortcut: page == .tuningShortcut), nil) }))
         } else if tuning.performanceUnavailable {
             rows.append(BCDGameRow(id: "tuning.unavailable", title: "无法读取性能记录",
@@ -410,13 +412,14 @@ def page(replace, section):
             let performance = try? DeckTuneLive.store(path)?.load()
             d.tuning?.repairFirst = DeckTuneLive.waitingForRepair(state)
             d.tuning?.performance = performance
+            d.tuning?.performanceTranslator = DeckTuneLive.translatorIdentity
             d.tuning?.performanceUnavailable = performance == nil
             d.tuning?.asksPerformance = AutoTuneAsk.on
             if performance == nil || performance?.revision != nil { d.tuning?.canUndo = true }
         }""")
     replace(live, '        out.append("starts:")', '''        if let performance = try? DeckTuneLive.store(path)?.load(),
            !performance.history.isEmpty {
-            out.append(performance.report(ask: AutoTuneAsk.on))
+            out.append(performance.report(ask: AutoTuneAsk.on, translator: DeckTuneLive.translatorIdentity))
         }
         out.append("starts:")''')
     replace(live, 'case "ok": status = "无需调整即可运行。"', 'case "ok": status = "上次运行无需兼容性修复。"')

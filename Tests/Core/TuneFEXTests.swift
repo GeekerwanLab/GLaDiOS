@@ -78,9 +78,9 @@ final class TuneFEXTests: XCTestCase {
         for measured in [nil, "previous"] {
             state.profile?.translatorIdentity = measured
             let choices = state.trialChoices(fex: context)
-            XCTAssertTrue(choices.needsFEXBaseline)
+            XCTAssertTrue(state.needsBaseline(for: context.translatorIdentity))
             XCTAssertNil(choices.manual)
-            XCTAssertEqual(choices.ordinary, state.candidates)
+            XCTAssertTrue(choices.ordinary.isEmpty)
             let before = state
             state.change(.startFEX(.scalar, context))
             XCTAssertEqual(state, before)
@@ -91,6 +91,60 @@ final class TuneFEXTests: XCTestCase {
         state.change(.startFEX(.scalar, context))
         XCTAssertEqual(state.fex?.stage, .baseline)
         XCTAssertTrue(state.hold)
+    }
+
+    func testReplacedTranslatorBlocksOrdinaryTestsWithoutManualFEX() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = DeckTuneStore(url: url, translatorIdentity: "current")
+        var state = withWin()
+        let option = try XCTUnwrap(state.candidates.last)
+        for previous in [nil, "earlier"] {
+            state.profile?.translatorIdentity = previous
+            XCTAssertTrue(state.needsBaseline(for: "current"))
+            XCTAssertEqual(state.trialChoices(for: "current", fex: nil).count, 0)
+            XCTAssertEqual(state.headline(for: "current"), deckText("等待新基准", "Waiting for a new baseline"))
+            for ask in [false, true] {
+                let step = state.nextStep(ask: ask, translator: "current")
+                XCTAssertNotEqual(step, state.nextStep(ask: ask))
+                XCTAssertTrue(state.report(ask: ask, translator: "current").contains(step))
+            }
+            let raw = try JSONEncoder().encode(state)
+            try raw.write(to: url, options: .atomic)
+            for action in [DeckTuneSearch.Action.select(option), .select(try XCTUnwrap(state.next)), .skip] {
+                XCTAssertThrowsError(try store.change(action, expecting: state.revision)) { error in
+                    guard case DeckTuneStore.Failure.changed = error else { return XCTFail("Unexpected error") }
+                }
+                XCTAssertEqual(try Data(contentsOf: url), raw)
+            }
+            let paused = try store.change(.hold, expecting: state.revision)
+            XCTAssertTrue(paused.hold)
+            XCTAssertThrowsError(try store.change(.select(option), expecting: paused.revision))
+            XCTAssertEqual(try store.load(), paused)
+        }
+        state.profile?.translatorIdentity = "current"
+        try JSONEncoder().encode(state).write(to: url, options: .atomic)
+        XCTAssertEqual(state.trialChoices(for: "current", fex: nil).ordinary, state.candidates)
+        let selected = try store.change(.select(option), expecting: state.revision)
+        XCTAssertEqual(selected.approved, option)
+        XCTAssertEqual(selected.next, option)
+    }
+
+    func testStaleFEXApprovalIsRejectedButCancellationStillWorks() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var state = withWin()
+        state.change(.startFEX(.simd, translator))
+        play(&state, .baseline, 45)
+        let request = try XCTUnwrap(state.fex?.descriptor)
+        let store = DeckTuneStore(url: url, translatorIdentity: "current")
+        try JSONEncoder().encode(state).write(to: url, options: .atomic)
+        XCTAssertThrowsError(try store.change(.approveFEX(request), expecting: state.revision))
+        XCTAssertEqual(try store.load(), state)
+        let cancelled = try store.change(.cancelFEX, expecting: state.revision)
+        XCTAssertNil(cancelled.fex)
+        XCTAssertTrue(cancelled.hold)
+        XCTAssertEqual(cancelled.wins, state.wins)
     }
 
     func testTrialListAndCountShareOneFilteredSnapshot() throws {

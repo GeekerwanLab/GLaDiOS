@@ -105,6 +105,13 @@ struct DeckTuneSearch: Codable, Equatable {
     var kept: [DeckTuneOption] { wins.map(\.option) }
     var reference: DeckTuneSample? { wins.last?.sample ?? baseline }
     var latest: DeckTuneEvent? { records.last }
+    // The selected module is known even in builds without manual FEX tests.
+    // Temporary launch overrides are intentionally outside this comparison.
+    func needsBaseline(for translator: String?) -> Bool {
+        guard let translator, reference != nil else { return false }
+        return profile?.translatorIdentity != translator
+    }
+
     var capped: Bool { goal == .speed && reference?.nearCap == true }
     var candidates: [DeckTuneOption] {
         guard let profile, let base = reference, !capped else { return [] }
@@ -179,7 +186,7 @@ struct DeckTuneSearch: Codable, Equatable {
         }
         switch action {
         case .startFEX(let option, let context):
-            guard canSelectFEX, context.bits == profile?.bits, !needsFEXBaseline(context),
+            guard canSelectFEX, context.bits == profile?.bits, !needsBaseline(for: context.translatorIdentity),
                   context.available.contains(option) else { return }
             hold = true
             pausedByTrial = nil

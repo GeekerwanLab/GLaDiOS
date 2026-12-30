@@ -178,7 +178,8 @@ enum DeckTuneLive {
 
     static func store(_ path: String) -> DeckTuneStore? {
         GameProfile(windowsPath: path).url.map {
-            DeckTuneStore(url: $0.deletingPathExtension().appendingPathExtension("performance.json"))
+            DeckTuneStore(url: $0.deletingPathExtension().appendingPathExtension("performance.json"),
+                          translatorIdentity: translatorIdentity)
         }
     }
 
@@ -296,7 +297,7 @@ enum DeckTuneLive {
         String(LibraryPrefs.stableHash(values.map { "\($0.utf8.count)#" + $0 }.joined()), radix: 16)
     }
 
-    private static let translatorIdentity = digest([
+    static let translatorIdentity = digest([
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
         Bundle.main.object(forInfoDictionaryKey: "IDeckBuild") as? String ?? ""
     ] + DeckFEXOptions.tuningContext)

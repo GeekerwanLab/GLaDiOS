@@ -115,6 +115,32 @@ PY
     research_restart standard-choice
 done
 
+# A stale ordinary confirmation can also exist without any manual FEX menu.
+# Keep the temporary NVIDIA launch setting out of the stored entry.
+for pair in "standard-apple-m1 standard" "integer vector"; do
+    for expected in same changed; do
+        home="$temp/ordinary-${pair%% *}-$expected"
+        profiles="$home/Library/Application Support/GameConfigs"
+        mkdir -p "$profiles"
+        for step in seed "$expected"; do
+            profile=${pair%% *}
+            if test "$step" = changed; then profile=${pair##* }; fi
+            python3 -B - "$contents/Info.plist" "$profile" <<'PY'
+import plistlib, sys
+from pathlib import Path
+sys.path.insert(0, str(Path('Tools/Build').resolve()))
+from translator import RESEARCH_SHA256, STANDARD_SHA256
+path, name = Path(sys.argv[1]), sys.argv[2]
+info = plistlib.loads(path.read_bytes())
+info.update(GLaDiOSFEXProfile="research-" + name if name in RESEARCH_SHA256 else name,
+            GLaDiOSFEXSeries=RESEARCH_SHA256.get(name, STANDARD_SHA256))
+path.write_bytes(plistlib.dumps(info))
+PY
+            research_restart "ordinary-$step"
+        done
+    done
+done
+
 # The same native ring as the HUD, two independent readers. Only the test
 # clock, the menu and system services are substitutes.
 for unit in BCDFrameRing BCDPauseGate; do

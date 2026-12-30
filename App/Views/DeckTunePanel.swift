@@ -71,6 +71,8 @@ struct DeckTunePanel: View {
     // Controller actions are registered on appearance. Read current state
     // from the model again when A is pressed, including the write revision.
     private var state: DeckTuneSearch { model.details.tuning?.performance ?? DeckTuneSearch() }
+    private var translator: String? { model.details.tuning?.performanceTranslator }
+    private var needsBaseline: Bool { state.needsBaseline(for: translator) }
     private var ask: Bool { model.details.tuning?.asksPerformance == true }
     private let prefix = "game.panel.row.performance."
     @State private var navigator = UUID()
@@ -86,7 +88,7 @@ struct DeckTunePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             row("enable", deckText("自动性能优化", "Automatic Performance Tuning"), symbol: "speedometer",
-                detail: model.details.tuning?.repairFirst == true ? deckText("先处理兼容性问题，性能试验已暂缓。", "Tests are paused while GLaDiOS resolves compatibility issues.") : state.nextStep(ask: ask),
+                detail: model.details.tuning?.repairFirst == true ? deckText("先处理兼容性问题，性能试验已暂缓。", "Tests are paused while GLaDiOS resolves compatibility issues.") : state.nextStep(ask: ask, translator: translator),
                 toggle: state.enabled) { apply(.toggle) }
             if let event = state.latest {
                 DeckTuneCard(event: event)
@@ -146,10 +148,10 @@ struct DeckTunePanel: View {
 
     @ViewBuilder private var experiments: some View {
         heading(deckText("试验计划", "Test Plan"))
-        if let base = state.baseline {
+        if !needsBaseline, let base = state.baseline {
             row("base", deckText("初始基准", "Initial Baseline"), detail: base.rates, still: true)
         }
-        if !state.kept.isEmpty, let reference = state.reference {
+        if !needsBaseline, !state.kept.isEmpty, let reference = state.reference {
             let gain = state.baseline.flatMap { reference.difference(from: $0) }
             let detail = ([reference.rates, gain.map { deckText("相对初始基准\n", "Compared with the initial baseline\n") + $0 }].compactMap { $0 } +
                           state.kept.map(\.line)).joined(separator: "\n")
@@ -167,7 +169,7 @@ struct DeckTunePanel: View {
                     "Use only verified settings. Turning off automatic performance tuning disables all performance changes."),
                 toggle: state.hold) { apply(.hold) }
         }
-        if let option = state.next, !state.hold {
+        if !needsBaseline, let option = state.next, !state.hold {
             let details = [option.detail, option.line].joined(separator: "\n")
             if ask && state.approved != option {
                 row("approve", deckText("确认下次尝试 · ", "Confirm Next Test · ") + option.title, symbol: "play.circle", detail: details) {
@@ -190,12 +192,8 @@ struct DeckTunePanel: View {
                     "D3D12 only. Allow tests with less geometric detail. Off by default."),
                 toggle: state.allowTessellation) { apply(.geometry) }
         }
-        if let profile = state.profile, state.reference != nil {
-            let choices = state.trialChoices(fex: fexContext)
-            if choices.needsFEXBaseline {
-                note(deckText("先启动游戏，用当前转译器测一次基准，再手选 FEX 试验。",
-                              "Run the game to measure a baseline with this translator before choosing an FEX test."))
-            }
+        if !needsBaseline, let profile = state.profile, state.reference != nil {
+            let choices = state.trialChoices(for: translator, fex: fexContext)
             if choices.count > 0 {
                 row("options", deckText("选择下次试验", "Choose Next Test"), symbol: "slider.horizontal.3", value: deckText("\(choices.count) 项", "Options: \(choices.count)"),
                     detail: showOptions ? deckText("收起试验清单", "Hide Tests") : choices.detail) { showOptions.toggle() }
@@ -223,6 +221,8 @@ struct DeckTunePanel: View {
                 }
                 if let context = choices.manual { fexChoices(context) }
             }
+        }
+        if state.reference != nil {
             row("restart", deckText("重新建立基准", "Measure a New Baseline"), symbol: "arrow.counterclockwise") { request(.restart, clears: true) }
         }
     }
@@ -258,7 +258,7 @@ struct DeckTunePanel: View {
     }
 
     @ViewBuilder private func fexPlan(_ plan: DeckTuneFEX.Experiment) -> some View {
-        let available = plan.valid(in: fexContext, search: state)
+        let available = !needsBaseline && plan.valid(in: fexContext, search: state)
         heading(plan.option.title + deckText(" · 仅此游戏", " · This game only"))
         if !available {
             note(deckText("当前构建、游戏配置或兼容性状态不支持这项实验。",
@@ -321,7 +321,7 @@ struct DeckTunePanel: View {
         row("share", deckText("分享性能记录", "Share Performance History"), symbol: "square.and.arrow.up",
             detail: deckText("仅含测量数据、性能设置和判定。无游戏路径、账号或日志。",
                     "Includes measurements, performance settings and results only. Game paths, accounts and logs are excluded.")) {
-            share(state.report(ask: ask))
+            share(state.report(ask: ask, translator: translator))
         }
     }
 

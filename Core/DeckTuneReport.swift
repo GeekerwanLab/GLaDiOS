@@ -68,9 +68,10 @@ extension DeckTuneEvent {
 }
 
 extension DeckTuneSearch {
-    var headline: String {
+    func headline(for translator: String? = nil) -> String {
         if activeRun != nil { return deckText("等待运行结果", "Waiting for results") }
         if !enabled { return deckText("仅记录", "Recording only") }
+        if needsBaseline(for: translator) { return deckText("等待新基准", "Waiting for a new baseline") }
         if let fex { return fex.winner == nil ? deckText("手选 FEX 实验", "Manual FEX test") : deckText("已保留 FEX 设置", "FEX settings kept") }
         if reference == nil { return deckText("等待基准", "Waiting for baseline") }
         if hold { return deckText("已暂停探索", "Testing paused") }
@@ -80,10 +81,14 @@ extension DeckTuneSearch {
         return deckText("探索中", "Testing")
     }
 
-    func nextStep(ask: Bool) -> String {
+    func nextStep(ask: Bool, translator: String? = nil) -> String {
         if activeRun != nil { return deckText("本次分析完成后再决定下一项。", "The next test will be chosen after analysis.") }
         if !enabled { return deckText("记录帧率与卡顿，暂不加载性能设置。开启后每次启动只试一项。",
                 "Recording FPS and stutters without applying performance settings. Turn on tuning to test one change per launch.") }
+        if needsBaseline(for: translator) {
+            return deckText("请先启动游戏，用当前转译器测一次新基准，再选择或确认试验。",
+                            "Run the game to measure a new baseline with this translator before choosing or confirming a test.")
+        }
         if let fex { return fex.nextStep }
         if reference == nil {
             return source == .scene ? deckText("进入同一游戏场景，打开游戏菜单，点「开始场景采样」。",
@@ -104,22 +109,23 @@ extension DeckTuneSearch {
 
     /// Deliberately omit game paths, launch arguments, environment values,
     /// identifiers and log excerpts. Include only curated option names.
-    func report(ask: Bool) -> String {
-        var lines = [deckText("GLaDiOS 自动调优 · 性能记录", "GLaDiOS Auto-tune · Performance History"), "\(headline) · \(goal.title) · \(source.title)",
-                     goal.detail, nextStep(ask: ask), deckText("低帧按 1000 / P99 毫秒计算，生成帧单列，长停顿为至少 2 秒的间隔。",
+    func report(ask: Bool, translator: String? = nil) -> String {
+        var lines = [deckText("GLaDiOS 自动调优 · 性能记录", "GLaDiOS Auto-tune · Performance History"), "\(headline(for: translator)) · \(goal.title) · \(source.title)",
+                     goal.detail, nextStep(ask: ask, translator: translator), deckText("低帧按 1000 / P99 毫秒计算，生成帧单列，长停顿为至少 2 秒的间隔。",
                              "The 1% low is 1,000 divided by P99 frame time in milliseconds. Generated frames are listed separately. Long pauses last at least 2 seconds.")]
-        if !kept.isEmpty {
+        let current = !needsBaseline(for: translator)
+        if current && !kept.isEmpty {
             lines.append(deckText("已验证的设置", "Verified Settings") + (enabled ? "" : deckText("（当前未启用）", " (currently off)")))
             lines += kept.map(\.line)
         }
-        if let baseline { lines += ["", deckText("初始基准", "Initial Baseline")] + baseline.measurements }
-        if !wins.isEmpty, let reference {
+        if current, let baseline { lines += ["", deckText("初始基准", "Initial Baseline")] + baseline.measurements }
+        if current, !wins.isEmpty, let reference {
             lines += ["", deckText("当前组合复测", "Current Settings Retest")] + reference.measurements
             if let baseline, let delta = reference.difference(from: baseline) {
                 lines.append(deckText("相对初始基准 · ", "Compared with initial baseline · ") + delta)
             }
         }
-        if let fex, let winner = fex.winner {
+        if current, let fex, let winner = fex.winner {
             lines += ["", deckText("手选实验", "Manual Test") + (enabled ? "" : deckText("（当前未启用）", " (currently off)")), fex.option.line, winner.rates]
         }
         let dates = DeckDateLabels.interface()
