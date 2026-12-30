@@ -10,20 +10,32 @@
     BOOL _launched, _inRun;
 }
 @property(weak) id delegate;
+@property(strong) id keyWindow, mainWindow;
 @property(readonly, getter=isRunning) BOOL running;
 @property(readonly) BOOL dispatching;
 @property(readonly) int turns, drains;
 - (void)run;
 - (void)stop:(id)sender;
 - (void)finishLaunching;
+- (void)terminate:(id)sender;
 @end
+static NSApplication *NSApp;
+static id modal;
+@protocol DeckWaitingApplication <NSObject>
+@end
+#include "WaitingBridge.inc"
+
 @implementation NSApplication
+#include "RunLoopReady.inc"
+- (void)terminate:(id)sender { (void)sender; assert(0 && "premature quit request"); }
 - (BOOL)dispatching { return _inRun; }
 - (instancetype)currentRunLoop { return self; }
 - (BOOL)runMode:(NSString *)mode beforeDate:(NSDate *)date {
     assert(_running && _inRun && !_turns && [mode isEqual:NSDefaultRunLoopMode] && date);
     ++_turns;
+    assert([DeckWaitingGame canAskToQuit]);
     [self stop:nil];
+    assert(![DeckWaitingGame canAskToQuit]);
     return YES;
 }
 - (void)ak_drain { ++_drains; }
@@ -40,14 +52,19 @@ typedef NS_ENUM(int, Case) { Normal, DelegateStop, ObserverStop, Manual, Thrown 
 @property int will, did;
 @end
 @implementation LaunchDelegate
+- (NSUInteger)applicationShouldTerminate:(id)sender { (void)sender; return 0; }
 - (void)applicationWillFinishLaunching:(NSNotification *)note {
     NSApplication *app = note.object;
     assert(!app.dispatching && app.running == (self.test != Manual));
+    assert(![DeckWaitingGame canAskToQuit]);
+    [DeckWaitingGame askToQuit];
     ++_will;
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     NSApplication *app = note.object;
     assert(!app.dispatching && app.running == (self.test != Manual));
+    assert(![DeckWaitingGame canAskToQuit]);
+    [DeckWaitingGame askToQuit];
     assert(_will == 1 && !_did);
     ++_did;
     if (self.test == DelegateStop) [app stop:nil];
@@ -57,6 +74,7 @@ typedef NS_ENUM(int, Case) { Normal, DelegateStop, ObserverStop, Manual, Thrown 
 
 static void check(Case test) {
     NSApplication *app = [NSApplication new];
+    NSApp = app;
     LaunchDelegate *delegate = [LaunchDelegate new];
     delegate.test = test;
     app.delegate = delegate;
@@ -66,18 +84,22 @@ static void check(Case test) {
         queue:nil usingBlock:^(NSNotification *note) {
             assert(note.object == app && !app.dispatching && delegate.did == 1);
             assert(app.running == (test != DelegateStop && test != Manual));
+            assert(![DeckWaitingGame canAskToQuit]);
+            [DeckWaitingGame askToQuit];
             ++notifications;
             if (test == ObserverStop) [app stop:nil];
         }];
-    assert(!app.running);
+    assert(!app.running && ![DeckWaitingGame canAskToQuit]);
     if (test == Manual) [app finishLaunching];
+    assert(![DeckWaitingGame canAskToQuit]);
     @try {
         [app run];
         assert(test != Thrown);
     } @catch (NSException *exception) {
         assert(test == Thrown && [exception.name isEqual:@"LaunchError"]);
     }
-    assert(!app.running && !app.dispatching);
+    assert(!app.running && !app.dispatching && ![DeckWaitingGame canAskToQuit]);
+    [DeckWaitingGame askToQuit];
     assert(delegate.will == 1 && delegate.did == 1 && notifications == (test != Thrown));
     assert(app.turns == (test == Normal || test == Manual) && app.drains == app.turns);
     if (test == DelegateStop || test == ObserverStop) {
@@ -86,6 +108,7 @@ static void check(Case test) {
         assert(delegate.will == 1 && delegate.did == 1 && notifications == 1);
     }
     [center removeObserver:token];
+    NSApp = nil;
 }
 
 int main(void) {

@@ -134,6 +134,13 @@ __attribute__((constructor)) static void deckMonitor(void) {
     @try { [self finishLaunching]; }
     @catch (id error) { _running = NO; @throw; }
     _inRun = YES;''')
+    # The host must still wait for initialization to return before it can
+    # call the guest's termination delegate from the waiting screen.
+    anchor = "- (void)stop:(id)sender { _running = NO; }"
+    change(main, anchor, anchor + '''
+__attribute__((visibility("hidden"))) BOOL DeckApplicationLoopReady(void) {
+    return NSApp && NSApp->_inRun && NSApp->_running;
+}''')
     # Consume the originating view's callback before entering guest code.
     # A second terminate: while waiting for a reply must not claim it too.
     change(main, "    _terminating=YES;", """    _terminating=YES;

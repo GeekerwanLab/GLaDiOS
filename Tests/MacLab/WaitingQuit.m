@@ -15,7 +15,7 @@ static void AKEndProcess(int status) { assert(status == 0); ++endings; }
 @interface WaitingApp : NSObject {
     BOOL _terminating, _terminationPending, _terminationApproved;
 }
-@property BOOL running;
+@property BOOL running, inRun;
 @property(strong) id keyWindow, mainWindow, delegate;
 - (void)terminate:(id)sender;
 - (void)replyToApplicationShouldTerminate:(BOOL)answer;
@@ -29,6 +29,7 @@ static WaitingApp *NSApp;
     assert(sel_isEqual(selector, NSSelectorFromString(@"applicationWillTerminate:")));
     ++notifications;
 }
+#include "RunLoopReady.inc"
 #include "WaitingTermination.inc"
 @end
 
@@ -54,6 +55,7 @@ void WaitingBegin(int reply) {
     NSApp = [WaitingApp new];
     NSApp.delegate = [WaitingDelegate new];
     NSApp.running = YES;
+    NSApp.inRun = YES;
     modal = nil;
 }
 void WaitingInvalidate(int reason) {
@@ -63,6 +65,7 @@ void WaitingInvalidate(int reason) {
         case 3: NSApp.keyWindow = [NSObject new]; break;
         case 4: NSApp.mainWindow = [NSObject new]; break;
         case 5: modal = [NSObject new]; break;
+        case 6: NSApp.inRun = NO; break;
         default: assert(0);
     }
 }
