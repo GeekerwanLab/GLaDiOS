@@ -6,6 +6,7 @@ import GameController
 /// The regular GLaDiOS touch layer owns all hit shapes, haptics, multitouch
 /// and gestures. Only its output changes for a Mac game.
 @MainActor final class DeckTouch: NSObject, BCDTouchInput {
+    var deckInputGeneration: Int { resetGeneration }
     weak var target: (UIView & DeckInputTarget)?
     weak var keyboard: DeckKeyboard?
     private var pad = TouchGamepadState()

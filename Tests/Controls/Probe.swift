@@ -2,6 +2,7 @@
 // Simulator fixture. run.py inserts the restored handlers, without loading a game.
 import SwiftUI
 import UIKit
+import GameController
 
 @MainActor enum Trace {
     static var counts = [String: Int]()
@@ -309,6 +310,11 @@ final class ProbeController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if ProcessInfo.processInfo.environment["DECK_TEST_MAC_KEYS"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                if let game = self?.game { checkMacKeys(game) }
+            }
+        }
         if ProcessInfo.processInfo.environment["DECK_TEST_OUTPUT"] == "1" {
             Task { await checkOutputChanges(game) }
         }
@@ -375,6 +381,44 @@ private final class Finger: UITouch {
     override var timestamp: TimeInterval { time }
     override var type: UITouch.TouchType { .direct }
     override func location(in view: UIView?) -> CGPoint { point }
+}
+
+// A saved keyboard layout can keep its UIKit views during a resize,
+// including two different controls assigned to the same mouse or key.
+@MainActor private func checkMacKeys(_ game: MetalBackedView) {
+    for mouse in [false, true] {
+        for external in [false, true] {
+            for reuse in [false, true] {
+                let down = mouse ? "macDown" : "macKeyDown", up = mouse ? "macUp" : "macKeyUp"
+                let downs = Trace.counts[down] ?? 0, ups = Trace.counts[up] ?? 0
+                let layout = DeckMacLayout(game: nil)
+                layout.touch.target = game
+                layout.resize(CGSize(width: 1133, height: 744), .zero)
+                let old = BCDTouchKeyView(), fresh = reuse ? old : BCDTouchKeyView()
+                for key in [old, fresh] {
+                    key.configure(action: mouse ? .mouseLeft : .key(13), diameter: 50, own: nil,
+                                  input: layout.touch, changed: { _, _ in })
+                }
+                let device = GCController.withExtendedGamepad()
+                if let pad = device.extendedGamepad, external {
+                    if mouse { pad.rightTrigger.setValue(1) } else { pad.buttonA.setValue(1) }
+                    layout.touch.follow(pad)
+                }
+                let a = Finger(), b = Finger()
+                old.touchesBegan([a], with: nil)
+                layout.resize(CGSize(width: 1030, height: 744), .zero)
+                fresh.touchesBegan([b], with: nil)
+                old.touchesEnded([a], with: nil)
+                layout.touch.follow(nil)
+                let expected = external ? 1 : 2
+                let held = Trace.counts[down] == downs + expected &&
+                    (Trace.counts[up] ?? 0) == ups + expected - 1
+                fresh.touchesEnded([b], with: nil)
+                if held && Trace.counts[up] == ups + expected { Trace.hit("keyLifetime") }
+            }
+        }
+    }
+    Trace.hit("keyCheck")
 }
 
 private final class FingerEvent: UIEvent {
