@@ -27,6 +27,10 @@ struct Layer: View {
         }
     }
 }
+for g in s.gestureRecognizers ?? [] {
+    g.delaysTouchesBegan = false
+    g.cancelsTouchesInView = false
+}
 Text(BCDTouchNames.padLabel(name)).foregroundStyle(Color.white.opacity(0.95 * opacity))
 """
 
@@ -38,6 +42,7 @@ class TouchLayerTests(unittest.TestCase):
             self.assertIn(f"@MainActor protocol {name}: AnyObject, Sendable {{", app)
         self.assertIn("if editing, arranging != nil { Color.clear.gesture(emptySpaceSelection) }", app)
         self.assertIn("down ? paint.pressedLabel : DeckInk.shell", app)
+        self.assertIn("where !g.deckReservesMenuTouches", app)
         mac = controls.extract("BCDTouchControls", SOURCE + controls.SECTIONS["BCDTouchControls"][1])
         self.assertEqual(mac.split("\n", 1)[1], app)
 
@@ -55,7 +60,7 @@ nonisolated static func == (a: Self, b: Self) -> Bool {
         self.assertEqual(mac.split("\n", 1)[1], app)
 
     def test_unexpected_protocols_and_edit_condition_fail_closed(self):
-        for marker in ("BCDTouchInput", "BCDTouchArranging", "let arranging", "Color.white"):
+        for marker in ("BCDTouchInput", "BCDTouchArranging", "let arranging", "Color.white", "s.gestureRecognizers"):
             with self.subTest(marker=marker), self.assertRaises(ValueError):
                 touch_controls.layer(SOURCE.replace(marker, "unexpected"))
         with self.assertRaises(ValueError):
