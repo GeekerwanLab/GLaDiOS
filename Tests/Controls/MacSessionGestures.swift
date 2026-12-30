@@ -417,6 +417,13 @@ import XCTest
         pad.tap()
         button("session.bar.pad", en ? "Switch to Controller" : "切回虚拟手柄")
         guest()
+        menu.tap()
+        tap("menu.tab.tools")
+        tap("menu.row.help")
+        let hint = en ? "The controller is hidden. Tap Pad" : "手柄已隐藏。点悬浮栏的「手柄」"
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", hint)).firstMatch.waitForExistence(timeout: 4))
+        tap("menu.close")
+        guest()
         spot.tap()
         guest("Esc 0 · Tap 1 · Quit 0")
         pad.tap()
@@ -606,6 +613,7 @@ import XCTest
         guest()
         XCTAssertFalse(app.buttons["session.bar.menu"].exists)
         tap("session.bar.help")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "显示虚拟手柄")).firstMatch.waitForExistence(timeout: 4))
         tap("menu.back")
         tap("menu.close")
         XCTAssertFalse(app.buttons["session.bar.menu"].exists)
@@ -709,6 +717,8 @@ import XCTest
         tap("menu.tab.tools")
         tap("menu.row.help")
         let binding = english ? "Swipe Up · Wheel Up" : "上划 · 滚轮向上"
+        let hint = english ? "Tap Touch on the floating bar" : "点悬浮栏的「触控」"
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", hint)).firstMatch.waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts[binding].firstMatch.waitForExistence(timeout: 5))
         snapshot(english ? "touchHelpEN" : "touchHelpZH")
         tap("menu.close")

@@ -356,6 +356,20 @@ enum DeckLayoutKind: String, CaseIterable {
 
     private var hitMap = DeckPadHitMap()
 
+    // Help and the floating bar must describe the same action, including
+    // when a desktop-client prompt temporarily takes its place.
+    var offersTouchSwitch: Bool {
+        (!DeckMacSession.clientPrompt || pointer.profile.style != .standard) &&
+            items.contains { $0.action.isPad }
+    }
+
+    var touchSwitchHelp: String {
+        visible ? deckText("点悬浮栏的「触控」隐藏手柄，点「手柄」切回。",
+                           "Tap Touch on the floating bar to hide the controller. Tap Pad to bring it back.") :
+                  deckText("手柄已隐藏。点悬浮栏的「手柄」可恢复按键。",
+                           "The controller is hidden. Tap Pad on the floating bar to bring it back.")
+    }
+
     func hitsControl(_ point: CGPoint, in size: CGSize) -> Bool {
         hitMap.contains(point, in: size, scale: scale,
                         swipe: DeckStickPreferences.shared.value.mode == .swipe, items: items)
@@ -505,16 +519,17 @@ private struct DeckMacControls: View {
         offersQuit = model.serviceNote != nil && model.touch.target?.canRequestQuit() == true
         acknowledged = model.serviceNote
         let profile = model.pointer.profile
-        if profile.style == .standard {
-            paragraphs.append(deckText("点悬浮栏的手柄图标可隐藏按键、直接触摸画面。点四格图标选择触控方案或布局，点滑杆图标添加按键。",
-                    "Tap the controller on the floating bar to hide the buttons and use direct touch. Tap the grid to choose a touch profile or layout, or the sliders to add buttons."))
+        if model.offersTouchSwitch {
+            paragraphs.append(model.touchSwitchHelp)
         } else {
-            if model.touch.hasController {
-                paragraphs.append(deckText("点手指图标切到触控，点手柄图标切回。", "Tap the hand to switch to touch or the controller to switch back."))
-            }
-            paragraphs.append(([profile.style.title] + profile.gestureHelp).joined(separator: "\n"))
-            paragraphs.append(deckText("点悬浮栏的四格图标，在「触控方案」里修改手势。", "Tap the grid on the floating bar and choose Touch Profiles to edit gestures."))
+            paragraphs.append(deckText("展开悬浮栏，点「手柄」可显示或隐藏按键。",
+                                       "Expand the floating bar and tap Pad to show or hide the buttons."))
         }
+        if profile.style != .standard {
+            paragraphs.append(([profile.style.title] + profile.gestureHelp).joined(separator: "\n"))
+        }
+        paragraphs.append(deckText("点「布局」选择触控方案或布局，点「编辑」添加按键。",
+                                   "Tap Layout to choose a touch profile or layout. Tap Edit to add buttons."))
         paragraphs.append(offersQuit
             ? deckText("若一直卡在加载画面，可以请求游戏正常退出。游玩中请先保存进度。",
                     "If loading stalls, you can ask the game to quit normally. Save your progress first if you’re playing.")
@@ -653,8 +668,7 @@ private struct DeckMacControls: View {
                               // A press starting in the center can drift to the
                               // edge of its button before it becomes a bar drag.
                               minimumDragDistance: DeckPlayLayout.button / 2, keepPadTarget: true,
-                              quickSwitch: (!DeckMacSession.clientPrompt || model.pointer.profile.style != .standard)
-                                  && model.items.contains { $0.action.isPad },
+                              quickSwitch: model.offersTouchSwitch,
                               escape: escape, obstacles: obstacles,
                               report: { model.bar = $0 }, keyboard: {
                                   model.touch.pointer.cancel()
