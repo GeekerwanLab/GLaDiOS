@@ -58,6 +58,19 @@ def integrate(replace, section, read):
     def patch(old, new):
         replace(unit, old, new)
 
+    # Keep existing callers reading the current file. The performance planner
+    # can also supply the exact text it parses during this synchronous call.
+    patch('''    static func fingerprint(_ entry: LibraryEntry) -> String {
+        let p = entry.windowsPath
+        let text = GameProfile(windowsPath: p).text +''',
+          '''    static func fingerprint(_ entry: LibraryEntry) -> String {
+        fingerprint(entry, savedText: GameProfile(windowsPath: entry.windowsPath).text)
+    }
+
+    static func fingerprint(_ entry: LibraryEntry, savedText: String) -> String {
+        let p = entry.windowsPath
+        let text = savedText +''')
+
     # Reuse the real writer for the native read limit. A profile's leading
     # BOM is only valid at byte zero, not after an inserted comment.
     anchor = "    /// Makes `text` the running game's lines: written and exported as"

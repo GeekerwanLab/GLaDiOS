@@ -245,7 +245,8 @@ enum DeckTuneLive {
         } else { data = Data() }
         let global = Settings(globalText(data))
         let launch = Settings(entry.gameConfigText ?? "")
-        let game = Settings(GameProfile(windowsPath: path).text)
+        let savedText = GameProfile(windowsPath: path).text
+        let game = Settings(savedText)
         let layer = AutoTuneAsk.layer(state, path)
         let blocked = layer.isEmpty ? [] : AutoTune.userKeys(entry)
         let repair = Settings(layer.filter { !blocked.contains(AutoTuneRules.key($0)) }.joined(separator: "\n"))
@@ -267,8 +268,9 @@ enum DeckTuneLive {
         let groups = [global.other, launch.other, repair.other, game.other, prefs]
         let projected = groups.map { digest($0) }.joined(separator: "/")
         result.background = fingerprint(entry, configuration: projected, kept: [], global: [:])
-        result.original = profile?.fingerprint ?? fingerprint(entry, configuration: AutoTune.fingerprint(entry),
-            kept: state.kept, global: MadeiraConfig.parse(String(decoding: data, as: UTF8.self)))
+        result.original = profile?.fingerprint ?? fingerprint(entry,
+            configuration: AutoTune.fingerprint(entry, savedText: savedText), kept: state.kept,
+            global: MadeiraConfig.parse(String(decoding: data, as: UTF8.self)))
         return result
     }
 
@@ -325,7 +327,9 @@ enum DeckTuneLive {
         // An alias can suppress a default even if the PE only uses the
         // canonical name. Keep both spellings in the performance identity.
         let global = MadeiraConfig.all(fexKeys: DeckFEXOptions.tuningKeys, includeFEXAliases: true)
-        var configuration = AutoTune.fingerprint(entry)
+        // The later snapshot and handoff recheck still read their own inputs.
+        let savedText = GameProfile(windowsPath: path).text
+        var configuration = AutoTune.fingerprint(entry, savedText: savedText)
         if !DeckFEXOptions.tuningKeys.isEmpty {
             // A research launcher can change inherited settings across
             // restarts without touching either file. Keep stock profiles intact.
@@ -337,7 +341,7 @@ enum DeckTuneLive {
         // raise a listed value. Performance experiments never do so.
         var keys = blockedKeys
         keys.formUnion(global.keys)
-        keys.formUnion(MadeiraConfig.parse(GameProfile(windowsPath: path).text).keys)
+        keys.formUnion(MadeiraConfig.parse(savedText).keys)
         keys.formUnion(state.layerLines.map(AutoTuneRules.key))
         let profile = DeckTuneProfile(fingerprint: identity, resolution: entry.resolution,
                                       bits: entry.bits, processors: process.processorCount, api: entry.graphicsAPI,
