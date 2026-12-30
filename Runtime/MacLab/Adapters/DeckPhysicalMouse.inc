@@ -29,9 +29,7 @@
     });
 }
 
-- (void)deckPauseMouse:(BOOL)paused {
-    if ((_deckMouseEpoch & 1) == paused) return;
-    ++_deckMouseEpoch;
+- (void)deckReleaseMouse:(BOOL)deliver {
     unsigned held = _deckRawButtons | _deckPointerButtons;
     _deckRawButtons = _deckPointerButtons = 0;
     _deckPointers[0] = _deckPointers[1] = nil;
@@ -39,9 +37,15 @@
         if (!(held & (1u << button))) continue;
         BOOL *down = button ? &_pressedRight : &_pressedLeft;
         if (!*down) continue;
-        if (!self.window.isKeyWindow || !self.nsWindow) { *down = NO; continue; }
+        if (!deliver || !self.window.isKeyWindow || !self.nsWindow) { *down = NO; continue; }
         [self postMouse:button ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp at:_last button:button];
     }
+}
+
+- (void)deckPauseMouse:(BOOL)paused {
+    if ((_deckMouseEpoch & 1) == paused) return;
+    ++_deckMouseEpoch;
+    [self deckReleaseMouse:YES];
     [self positionCursor];
     [self.window.rootViewController setNeedsUpdateOfPrefersPointerLocked];
 }
@@ -88,4 +92,29 @@
             [self postMouse:button ? NSEventTypeRightMouseDragged : NSEventTypeLeftMouseDragged at:point button:button];
     }
     return YES;
+}
+
+// GCMouse has one set of handlers. Constructing a background host must
+// not steal them. Each new key window takes over the same device.
+- (void)deckMouseFocus:(NSNotification *)note {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf deckMouseFocus:note]; });
+        return;
+    }
+    if (note && note.object != self.window) return;
+    BOOL active = ![note.name isEqual:UIWindowDidResignKeyNotification] &&
+                  self.window.isKeyWindow && self.nsWindow;
+    if (_deckMouseFocused == active) return;
+    _deckMouseFocused = active;
+    _deckMouseEpoch += 2; // Invalidate queued events without changing the pause bit.
+    if (!active) {
+        [self deckReleaseMouse:NO]; // A closing guest may already be retired.
+        os_unfair_lock_lock(&_fastLock);
+        _fastDraw = NO;
+        os_unfair_lock_unlock(&_fastLock);
+        return;
+    }
+    for (GCMouse *mouse in GCMouse.mice) [self installMouse:mouse];
+    [self positionCursor];
 }

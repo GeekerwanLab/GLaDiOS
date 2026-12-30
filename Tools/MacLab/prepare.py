@@ -231,6 +231,7 @@ __attribute__((constructor)) static void deckMonitor(void) {
     change(main, "    AKTouchControls *_touchControls;", """    AKTouchControls *_touchControls;
     BOOL _deckControllerActive;
     _Atomic(unsigned) _deckMouseEpoch;
+    BOOL _deckMouseFocused;
     unsigned _deckRawButtons, _deckPointerButtons;
     __weak UITouch *_deckPointers[2];
     __weak UITouch *_deckFinger;
@@ -263,6 +264,21 @@ __attribute__((constructor)) static void deckMonitor(void) {
     change(main, "    _cursorLayer.hidden=!(_softwareCursor", "    _cursorLayer.hidden=(_deckMouseEpoch & 1) || !(_softwareCursor")
     hover = "- (void)moveHoverTo:(CGPoint)point inside:(BOOL)inside {"
     change(main, hover, hover + "\n    if (_deckMouseEpoch & 1) return;")
+    change(main, "        for(GCMouse *mouse in GCMouse.mice)[self installMouse:mouse];",
+           """        for (NSString *name in @[UIWindowDidBecomeKeyNotification, UIWindowDidResignKeyNotification])
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(deckMouseFocus:) name:name object:nil];""")
+    change(main, "    _nsWindow = window;", "    _nsWindow = window;\n    [self deckMouseFocus:nil];")
+    change(main, "- (void)mouseConnected:(NSNotification *)notification { [self installMouse:notification.object]; [self captureChanged:nil]; }",
+           """- (void)mouseConnected:(NSNotification *)notification {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf mouseConnected:notification]; });
+        return;
+    }
+    if (!self.window.isKeyWindow || !self.nsWindow) return;
+    [self installMouse:notification.object];
+    [self captureChanged:nil];
+}""")
     # Keep the pinned mouse queue and its low-latency cursor. Balance
     # pending movement even when the menu discards a queued callback.
     code = main.read_text()
