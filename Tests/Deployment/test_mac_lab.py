@@ -243,6 +243,10 @@ class MacLabTests(unittest.TestCase):
 
     def test_control_source_boundaries_fail_closed(self):
         source = ("// notice\nimport Foundation\nstruct BCDTouchLayer {\n"
+                  "    private weak var input: BCDTouchInput?\n"
+                  "    self?.input?.send(event)\n"
+                  "        guard finger == nil, let touch = touches.first else { return }\n"
+                  "        guard let finger, let touch = touches.first(where: { ObjectIdentifier($0) == finger }) else { return }\n"
                   "    var body: some View {\n        ZStack(alignment: .topLeading) {\n"
                   "            if editing, let arranging {}\n        }\n    }\n}\n"
                   "@MainActor protocol BCDTouchInput: AnyObject {\n    func send(_ event: BCDTouchEvent)\n}\n"

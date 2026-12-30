@@ -35,6 +35,16 @@ import XCTest
         return values
     }
 
+    func testMacKeyOwnershipAfterResize() {
+        app.launchEnvironment["DECK_TEST_MAC_KEYS"] = "1"
+        launch(mac: true)
+        let completed = NSPredicate(format: "value CONTAINS %@", "keyCheck=1")
+        let done = expectation(for: completed, evaluatedWith: app.staticTexts["trace"])
+        wait(for: [done], timeout: 8)
+        let result = trace()
+        XCTAssertEqual(result["keyLifetime"], 8, "\(result)")
+    }
+
     func testFingerIsolation() {
         for mode in ["touch", "absolute", "relative", "desktop", "direct"] {
             launch(mode: mode)

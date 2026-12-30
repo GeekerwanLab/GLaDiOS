@@ -12,7 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Tools/MacLab"))
 import controls
 
 
-SOURCE = """@MainActor protocol BCDTouchInput: AnyObject {
+SOURCE = """    private weak var input: BCDTouchInput?
+    self?.input?.send(event)
+        guard finger == nil, let touch = touches.first else { return }
+        guard let finger, let touch = touches.first(where: { ObjectIdentifier($0) == finger }) else { return }
+@MainActor protocol BCDTouchInput: AnyObject {
     func send(_ event: BCDTouchEvent)
 }
 @MainActor protocol BCDTouchArranging: AnyObject {}
@@ -56,6 +60,16 @@ nonisolated static func == (a: Self, b: Self) -> Bool {
                 touch_controls.layer(SOURCE.replace(marker, "unexpected"))
         with self.assertRaises(ValueError):
             touch_controls.layer(SOURCE + "@MainActor protocol BCDTouchInput: AnyObject, Sendable {}")
+
+    def test_key_view_rechecks_its_input_lifetime(self):
+        app = touch_controls.layer(SOURCE)
+        self.assertIn("var deckInputGeneration: Int { get }", app)
+        self.assertIn("self?.deckPressInput?.send(event)", app)
+        self.assertIn("guard deckPressInput != nil", app)
+        self.assertLess(app.index("finish()"), app.index("guard finger == nil"))
+        for token in ("private weak var input", "self?.input?", "guard finger", "guard let finger"):
+            with self.subTest(token=token), self.assertRaises(ValueError):
+                touch_controls.layer(SOURCE.replace(token, "unexpected"))
 
     def test_pressed_label_and_rim_use_the_same_ink_on_both_targets(self):
         rule = "case .glow, .solid: return onLight ? Color(red: 0.1, green: 0.1, blue: 0.14) : Color.white\n"

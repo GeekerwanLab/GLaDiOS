@@ -112,6 +112,30 @@ extension TouchGamepadState {
 """
 
 
+def key_lifetime(code):
+    # The sender can outlive a Mac layout reset, including for two keys
+    # bound to the same action. A late up belongs only to its original press.
+    field = "    private weak var input: BCDTouchInput?"
+    send = "self?.input?.send(event)"
+    begin = "        guard finger == nil, let touch = touches.first else { return }"
+    move = "        guard let finger, let touch = touches.first(where: { ObjectIdentifier($0) == finger })"
+    for marker in (field, send, begin, move):
+        if code.count(marker) != 1:
+            raise ValueError("Unexpected key view input lifetime")
+    code = code.replace(field, field + """
+    private var deckPressGeneration = 0
+    private var deckPressInput: BCDTouchInput? {
+        input?.deckInputGeneration == deckPressGeneration ? input : nil
+    }""")
+    code = code.replace(send, "self?.deckPressInput?.send(event)")
+    code = code.replace(begin, """        if let input, input.deckInputGeneration != deckPressGeneration {
+            finish()
+            deckPressGeneration = input.deckInputGeneration
+        }
+""" + begin)
+    return code.replace(move, "        guard deckPressInput != nil else { finish(); return }\n" + move)
+
+
 def layer(code):
     # The nonisolated == needs Sendable references for identity comparisons.
     for name in ("BCDTouchInput", "BCDTouchArranging"):
@@ -120,6 +144,12 @@ def layer(code):
             raise ValueError(f"Unexpected {name} declaration")
         code = code.replace(declaration, declaration + ", Sendable")
 
+    code = key_lifetime(code)
+    # Existing sinks keep their lifetime. Mac changes generation whenever
+    # its mappings are reset, even when a control retains the same ID.
+    source = "@MainActor protocol BCDTouchInput: AnyObject, Sendable {"
+    code = code.replace(source, "extension BCDTouchInput { var deckInputGeneration: Int { 0 } }\n"
+                        + source + "\n    var deckInputGeneration: Int { get }")
     # Extension-only overloads on a protocol existential call the fallbacks
     # even for a live input adapter, silently losing follow and hold settings.
     before = "    func send(_ event: BCDTouchEvent)\n"
