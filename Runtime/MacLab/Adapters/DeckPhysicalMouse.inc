@@ -30,7 +30,7 @@
 }
 
 - (void)deckReleaseMouse:(BOOL)deliver {
-    unsigned held = _deckRawButtons | _deckPointerButtons;
+    unsigned held = (_deckRawButtons | _deckPointerButtons) & ~_deckMappedButtons;
     _deckRawButtons = _deckPointerButtons = 0;
     _deckPointers[0] = _deckPointers[1] = nil;
     for (unsigned button = 0; button < 2; button++) {
@@ -58,12 +58,15 @@
     unsigned bit = 1u << button;
     BOOL down = button ? _pressedRight : _pressedLeft;
     if (pressed) {
-        if (down || ![self usesRelativeMouse]) return;
+        if (![self usesRelativeMouse] || (_deckPointerButtons & bit)) return;
+        if (down && !(_deckMappedButtons & bit)) return;
         _deckRawButtons |= bit;
+        if (down) return;
         [self postMouse:button ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown at:_last button:button];
     } else if (_deckRawButtons & bit) {
         _deckRawButtons &= ~bit;
-        if (down) [self postMouse:button ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp at:_last button:button];
+        if (down && !(_deckMappedButtons & bit))
+            [self postMouse:button ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp at:_last button:button];
     }
 }
 
@@ -80,6 +83,7 @@
     if (touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled) {
         _deckPointers[button] = nil;
         _deckPointerButtons &= ~(1u << button);
+        if (_deckMappedButtons & (1u << button)) return YES;
         BOOL *down = button ? &_pressedRight : &_pressedLeft;
         if (!live) *down = NO;
         else if (*down) {

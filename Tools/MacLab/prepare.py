@@ -232,7 +232,7 @@ __attribute__((constructor)) static void deckMonitor(void) {
     BOOL _deckControllerActive;
     _Atomic(unsigned) _deckMouseEpoch;
     BOOL _deckMouseFocused;
-    unsigned _deckRawButtons, _deckPointerButtons;
+    unsigned _deckRawButtons, _deckPointerButtons, _deckMappedButtons;
     __weak UITouch *_deckPointers[2];
     __weak UITouch *_deckFinger;
     NSTimer *_deckPressTimer;
@@ -245,6 +245,35 @@ __attribute__((constructor)) static void deckMonitor(void) {
         _deckPointerButtons |= 1u << r;
     }
 """ + press)
+    # Swift already combines the mapped fingers and triggers. Share
+    # their first down and last up with the physical button on this view.
+    change(main, "    if (button == 1) [self touchCamera:pressed];", """    if (button < 2) {
+        unsigned bit = 1u << button;
+        if (pressed) {
+            if ((_deckMappedButtons & bit) || (_deckMouseEpoch & 1) || !self.nsWindow) return;
+            _deckMappedButtons |= bit;
+        } else {
+            if (!(_deckMappedButtons & bit)) return;
+            _deckMappedButtons &= ~bit;
+        }
+        if (button == 1) [self touchCamera:pressed];
+        if ((_deckPointerButtons | _deckRawButtons) & bit) return;
+        if (!self.nsWindow) {
+            if (button) _pressedRight = NO;
+            else _pressedLeft = NO;
+            return;
+        }
+    }""")
+    change(main, "if(r?_pressedRight:_pressedLeft)return; _last =", """if (r ? _pressedRight : _pressedLeft) {
+        unsigned bit = 1u << r;
+        if (t.anyObject.type == UITouchTypeIndirectPointer && (_deckMappedButtons & bit) &&
+            !((_deckRawButtons | _deckPointerButtons) & bit)) {
+            _deckPointers[r] = t.anyObject;
+            _deckPointerButtons |= bit;
+        }
+        return;
+    }
+    _last =""")
     # Unity may close the window from the key-down callback itself. UIKit
     # then resigns key status synchronously, after Unity has dropped its
     # input state. Do not re-enter that window with a synthetic key-up.

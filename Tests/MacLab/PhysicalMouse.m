@@ -10,9 +10,10 @@
 #define AKLog(...) ((void)0)
 enum { UITouchTypeIndirectPointer, UITouchPhaseBegan, UITouchPhaseEnded, UITouchPhaseCancelled,
        UITouchPhaseMoved, UITouchTypeDirect, UIEventButtonMaskSecondary=2 };
-enum { NSEventTypeLeftMouseDown=1, NSEventTypeLeftMouseUp, NSEventTypeRightMouseDown,
+typedef NS_ENUM(NSUInteger, NSEventType) { NSEventTypeLeftMouseDown=1, NSEventTypeLeftMouseUp, NSEventTypeRightMouseDown,
        NSEventTypeRightMouseUp, NSEventTypeMouseMoved, NSEventTypeLeftMouseDragged,
-       NSEventTypeRightMouseDragged, NSEventTypeScrollWheel=22 };
+       NSEventTypeRightMouseDragged, NSEventTypeScrollWheel=22,
+       NSEventTypeOtherMouseDown=25, NSEventTypeOtherMouseUp };
 @interface UITouch : NSObject
 @property int type, phase;
 @property CGPoint position;
@@ -55,7 +56,10 @@ static AKHostView *NSApp;
 @public
 #include "PhysicalMouseState.inc"
     AKHostView *_touchControls;
-    unsigned _fastPending;
+    unsigned _fastPending, _lastTouchButton;
+    NSInteger _touchClickCount;
+    NSTimeInterval _lastTouchClickTime;
+    CGPoint _lastTouchClickPoint;
     BOOL _pressedLeft, _pressedRight, _fastDraw;
     CGPoint _last;
     NSInteger _mods;
@@ -112,6 +116,12 @@ static AKHostView *NSApp;
 - (void)processTouches:(id)touches withEvent:(id)event { (void)event; (void)touches; }
 - (void)reconcileModifiers:(int)flags { (void)flags; }
 - (BOOL)deckSchedulePress:(id)touch { (void)touch; return NO; }
+- (void)activateTouchCursor {}
+- (void)touchCamera:(BOOL)pressed { (void)pressed; }
+- (void)postMouse:(int)type at:(CGPoint)p button:(NSInteger)button clicks:(NSInteger)clicks {
+    (void)clicks;
+    [self postMouse:type at:p button:button];
+}
 #include "PhysicalMouse.inc"
 @end
 
@@ -226,6 +236,42 @@ static void endPointer(AKHostView *view, UITouch *pointer, BOOL cancel) {
     else [view touchesEnded:touches withEvent:nil];
 }
 
+// One touch/controller latch and one physical pointer can own the same
+// button. Exercise both orders, both buttons and both gesture backends.
+static void testSharedHold(void) {
+    for (unsigned flags = 0; flags < 32; ++flags) {
+        BOOL right = flags & 1, raw = !!(flags & 2), mappedFirst = !!(flags & 4);
+        BOOL mappedEnds = !!(flags & 8), pause = !!(flags & 16);
+        AKHostView *view = [AKHostView new];
+        view.isKeyWindow = YES;
+        view.rawPointerActive = view.usesRelativeMouse = raw;
+        UITouch *pointer = nil;
+        if (mappedFirst) [view touchButton:right pressed:YES];
+        if (raw) [view rawButton:right pressed:YES];
+        else pointer = beginPointer(view, right);
+        if (!mappedFirst) [view touchButton:right pressed:YES];
+        assert(view.downs == 1 && view.ups == 0);
+        if (mappedEnds) [view touchButton:right pressed:NO];
+        if (pause) [view deckPauseMouse:YES];
+        else if (raw) [view rawButton:right pressed:NO];
+        else endPointer(view, pointer, NO);
+        if (!mappedEnds) {
+            assert(!view.ups && (right ? view->_pressedRight : view->_pressedLeft));
+            [view touchButton:right pressed:NO];
+        }
+        if (pause) {
+            [view deckPauseMouse:NO];
+            if (raw) [view rawButton:right pressed:NO];
+            else endPointer(view, pointer, NO);
+        }
+        assert(view.downs == 1 && view.ups == 1 && !view->_pressedLeft && !view->_pressedRight);
+        [view touchButton:right pressed:YES];
+        [view touchButton:right pressed:NO];
+        assert(view.downs == 2 && view.ups == 2);
+    }
+    puts("PASS: one down and one up across physical and mapped holds");
+}
+
 static void testHandoff(void) {
     for (unsigned flags = 0; flags < 8; ++flags) {
         BOOL right = flags & 1, cancel = !!(flags & 2), early = !!(flags & 4);
@@ -295,6 +341,7 @@ int main(int argc, const char **argv) {
         else unsetenv("TOLKARA_POINTER_MAIN_THREAD");
         testHandoff();
         testFocus();
+        testSharedHold();
         AKHostView *view = NSApp = [AKHostView new], *other = [AKHostView new];
         GCMouse *mouse = install(view), *second = install(other);
         send(mouse, YES);

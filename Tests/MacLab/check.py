@@ -336,8 +336,10 @@ int WaitingEnds(void);
             application[fields:application.index("    __weak UITouch *_deckFinger;", fields)])
         start = application.index("static BOOL AKTouchesAreIndirect(")
         contacts = application[start:application.index("// UIKit's modifiers", start)]
+        start = application.index("- (void)touchButton:(unsigned)button pressed:")
+        mapped = application[start:application.index("- (void)touchCamera:(BOOL)pressed", start)]
         (source / "PhysicalMouse.inc").write_text(
-            handlers + application[gate:application.index("- (void)postMouse:", gate)] + contacts)
+            handlers + application[gate:application.index("- (void)postMouse:", gate)] + contacts + mapped)
         link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "CoreGraphics",
              ROOT / "Tests/MacLab/PhysicalMouse.m", "-o", "physical-mouse")
         execute("physical-mouse")
