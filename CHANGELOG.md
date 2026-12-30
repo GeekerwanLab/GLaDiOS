@@ -2,6 +2,111 @@
 
 > SemVer tracking starts at [`VERSION`](VERSION) (starting at `0.2.0`). Historical pre-SemVer entries (`1023-*`) are preserved below in Chinese.
 
+## [v0.5.0] - 2026-12-30
+
+### 主要变化
+
+- Windows 和 Mac 游戏可分别保存即时战略、角色扮演和视觉小说触控方案，游戏中可切换触控与虚拟手柄。游戏保持横屏，转动设备即可换边。
+- 「游戏选项」和应用设置优先显示常用项，支持中英文跨标签搜索。游戏配置草稿可检查重复键。
+- 安装前可查看预计占用和目标位置的可用空间。下载队列可按状态筛选，游戏库可找出没有游玩记录的已安装游戏。
+- Mac 游戏启动中断时会显示已知原因。等待首个窗口时，可向支持正常退出的游戏发送退出请求。
+- 调整 Steam 版《影之刃零》的攻击特效和 XeSS 桥接。D3D12 提前编译部分管线和 Metal 4 自适应归档均默认关闭。发行包沿用原有默认 FEX 转译器。
+
+### Highlights
+
+- Save separate Strategy, CRPG and Visual Novel touch profiles for Windows and Mac games. Switch between touch and the virtual controller during play. Games follow either landscape orientation.
+- Game Options and Settings put common controls first and support cross-tab searches in English and Simplified Chinese. Check a game configuration draft for duplicate keys.
+- Compare the estimated install size with free space at the destination. Filter downloads by status and find installed games with no recorded play history.
+- Interrupted Mac game launches show the cause when known. While waiting for the first window, you can request a normal quit if the game supports it.
+- Updated hit effects and XeSS bridging for Phantom Blade Zero on Steam. Selective D3D12 pipeline precompilation and adaptive Metal 4 archiving are off by default. The release keeps the existing default FEX translator.
+
+### Features
+- feat(settings): prioritize common game, app and in-game controls (`e8d769a`)
+- feat(controls): fit the virtual gamepad to the available screen (`38ce16d`)
+- feat(input): add per-game touch profiles and controller handoff (`38a16b0`)
+- feat(mac): pause the live log view in the game menu (`9e589e2`)
+- feat(files): add Up One Level to the file options menu (`610c930`)
+- feat(settings): find advanced settings by a menu choice label (`e0957ee`)
+- feat(settings): check a game config draft for duplicate keys (`18c6185`)
+- feat(downloads): filter the queue by task status (`1f7afeb`)
+- feat(library): filter installed games with no recorded play (`ab430bf`)
+- feat(store): revisit the last three searches during this visit (`9bb19c3`)
+- feat(display): follow either landscape side during gameplay (`53c339a`)
+- feat(downloads): jump to failed and paused jobs (`c3cfd84`)
+- feat(install): show estimated size and space at the destination (`301fc7a`)
+
+### Performance
+- perf(graphics): bridge short PSO gaps after repeated early binds (`f80b898`)
+- perf(graphics): coalesce overwritten binds in the record-ahead queue (`6054c8b`)
+- perf(graphics): prepare selected PSOs and adapt Metal 4 capture (`62fbd63`)
+- perf(library): index Steam recommendation badges for large batches (`17465a7`)
+- perf(settings): shorten common environment keys before indexing (`6a934b6`)
+- perf(controller): publish input mode only on a handoff (`322182a`)
+- perf(downloads): check focus registrations along the route (`8c3c4f5`)
+- perf(library): reposition one renamed game in the merged order (`4452f62`)
+- perf(artwork): reuse a verified disk preview on fallback (`49cc9ab`)
+- perf(fex): offer extended ARM64EC LTO as an explicit build (`0fc5496`)
+- perf(artwork): share overlapping reads of the same cover URL (`67d07e8`)
+- perf(downloads): compute the home shortcut in one pass (`bbbec25`)
+- perf(library): reuse title order for games without play dates (`f6961e7`)
+- perf(metal): retire completed render attachments after contention (`e9ea8dc`)
+- perf(mac): trim work and allocations in frame statistics (`492fa91`)
+- perf(files): reuse completed filters within a directory snapshot (`447b30d`)
+- perf(artwork): reuse eligible covers while a better image loads (`2631c60`)
+- perf(fex): request scalar folds unless SIMD is already selected (`0bb2637`)
+- perf(library): sort catalog hits using only the selected keys (`074dfac`)
+
+### Bug Fixes
+- fix(settings): respect active menus and refresh controller actions (`dfe100e`)
+- fix(mac): restore image view tags without covering their contents (`03e795d`)
+- fix(input): keep shared mouse buttons held across trackpad handoff (`65175dd`)
+- fix(input): release active contacts when the game changes displays (`2db766d`)
+- fix(mac): keep launch interruptions and controller input on screen (`cbe1ee4`)
+- fix(input): bind the Windows compositor to the game window (`684dd60`)
+- fix(mac): show when a game declines a quit request (`1a66bc4`)
+- fix(mac): explain failed launcher connections on return (`15053ec`)
+- fix(mac): load desktop ICNS icons from application resources (`e9eeb8a`)
+- fix(pbz): allow XeSS with a pinned NVIDIA adapter on Steam (`ff1850b`)
+- fix(pbz): correct hit effect views and capture dual XeSS bindings (`6318faf`)
+- fix(settings): match fullwidth input in advanced search (`81a661c`)
+- fix(store): keep search results when repeating a failed refresh (`4816522`)
+- fix(installs): refresh external space after library changes (`f326cac`)
+- fix(files): recheck the selected folder before browsing (`2d1756e`)
+- fix(mac): accept the resolved zero-valued Objective-C vtable (`64b4c42`)
+- fix(mac): limit alternate filename retries to read-only requests (`ae43137`)
+- fix(mac): restore control tags and search view subtrees (`b0cacf8`)
+- fix(mac): report guest window visibility and main window status (`df5bb8b`)
+- fix(mac): release the main queue before waiting for a quit reply (`347e882`)
+- fix(mac): supply standard hand, resize and text cursors (`78e6712`)
+- fix(mac): support in-memory AppKit bitmap conversions (`ff04342`)
+- fix(files): keep Up One Level in reach at accessibility text sizes (`ac2bcf0`)
+- fix(mac): resize the launch screen when the game rotates (`def185a`)
+- fix(settings): stop accepting controller input as the page closes (`ccea134`)
+- fix(files): show the folder just left when navigating up (`b623b5d`)
+- fix(settings): keep advanced search state through rotation (`3e65fbc`)
+- fix(artwork): release cached covers on early memory warnings (`19d42b7`)
+- fix(mac): keep launch controls reachable after rotation (`d4d9607`)
+- fix(mac): handle legacy workspace application lookups (`921f587`)
+- fix(artwork): recover damaged store covers across views (`c2eb486`)
+- fix(library): retain gamepad focus while recycling grid tiles (`093ca18`)
+- fix(display): release the iPad game lock for the next device turn (`4be2094`)
+- fix(fex): bind research trials to the startup environment (`825f00a`)
+- fix(fex): check the exported settings before crediting a trial (`241b7a4`)
+- fix(version): show the GLaDiOS release in the app and Windows kit (`dbb4303`)
+- fix(mac): require input for Control before recording recent play (`d916315`)
+- fix(fex): include research aliases in trial fingerprints (`f87ac97`)
+- fix(install): keep the shortfall visible with large text (`4b308e2`)
+
+### Documentation & Legal
+- docs(readme): restore the original install table and developer sections (`a29671d`)
+- test(controls): restore bilingual game option row checks (`3344077`)
+- test(mac): exercise the named icon resource path directly (`3140ecf`)
+- test(controls): exercise stored pad positions in profile saves (`489cd4e`)
+- docs(readme): shorten the Chinese production credit (`c42cefd`)
+- docs(readme): lead with AI installation and credit Geekerwan (`6cf3a8b`)
+- docs(pbz): document hit effects and XeSS verification (`1dd1b1a`)
+- test(pbz): exercise hit effects and dual XeSS launch defaults (`5203ccd`)
+
 ## [v0.4.0] - 2026-12-29
 
 ### Features
