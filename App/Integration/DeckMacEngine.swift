@@ -96,12 +96,8 @@ import Darwin
                     var recentTimer: Timer?
                     let refresh: @MainActor @Sendable () -> Void = {
                         guard DeckMacSession.openedWindow, DeckMacSession.issueHandler != nil else { return }
-                        if observation.clientPrompt && monitor.persistent == nil {
-                            DeckMacSession.updateService(deckText("游戏未找到运行中的桌面 Steam 客户端。应用内登录可下载游戏。若游戏提示 Steam 错误，可直接点画面中的「退出」。",
-                                    "The game couldn’t find a running Steam desktop client. Signing in here lets you download games. If you see a Steam error, tap Exit."), clientPrompt: true)
-                        } else {
-                            DeckMacSession.updateService(observation.manualHelp, clientPrompt: observation.checkingMenu)
-                        }
+                        let help = observation.serviceHelp(blocked: monitor.persistent != nil)
+                        DeckMacSession.updateService(help.note, clientPrompt: help.clientPrompt)
                         if observation.claimRecent(blocked: monitor.persistent != nil) { played() }
                     }
                     observation.start(startup, id: id, build: build, onChange: refresh)
