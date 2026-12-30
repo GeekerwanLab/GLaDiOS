@@ -14,7 +14,7 @@ PAGES = ("accounts dock jit memory graphics appearance controls storage dotnet "
 GAME = "steam.2358720"
 PANEL = "game.panel.row."
 
-def menus(add):
+def menus(add, language):
     """Walk actual entry points, including the return from each nested screen."""
     game = "-DeckOpenID "+GAME
     tab = {"quick": "", "settings": "rb wait ", "manage": "lb wait "}
@@ -180,6 +180,19 @@ def menus(add):
         end="library.scope.type.needsAttention",portrait=True,gap=95)
     add("library-return-first","library.scope.type.all","right "*6+"wait "+"left "*6+"wait","library",
         end="library.scope.type.all",portrait=True,gap=95)
+    add("library-reverse","library.scope.type.all","right "*6+"left "*6+"wait","library",
+        end="library.scope.type.all",portrait=True,gap=95)
+    add("library-repeat-empty","library.scope.type.all","right "*5+"wait","library",
+        "-BCDEmpty YES","library.scope.type.downloading",portrait=True,gap=95)
+    # Supply data in the launch argument domain only. A held direction
+    # reaches the middle folder, hits the end twice and immediately reverses.
+    names = (("合作游戏","稍后再玩","特别喜欢的本地多人游戏和周末联机准备一起打通的合作游戏合集")
+             if language=="zh-Hans" else ("Co-op","Games for Later","Weekend Multiplayer With Friends"))
+    folders = [{"id": key, "name": title, "games": []}
+               for key,title in zip(("coop","later","weekend"),names)]
+    sample = json.dumps({"favorites": [], "folders": folders}).encode().hex()
+    add("library-repeat-folders","library.scope.type.all","right "*8+"wait right right left left wait right right wait",
+        "library","-ideck.collections.v1 <"+sample+">","library.scope.folder.weekend",portrait=True,gap=120)
     add("library-empty","library.search","down down a wait",flags="-DeckSearch nomatch12345",
         end="library.game."+GAME,portrait=True)
     add("library-portrait","library.game."+GAME,"up up right a wait b wait","library",end="library.filter",portrait=True)
@@ -441,6 +454,29 @@ def check_menu(name,report,ids):
         verify("deck.tools.launcher.battlenet" in ids and "library.launcher.install" in ids,ids)
     elif name=="library-sort":
         verify("deck.filter.clear" in ids and "deck.filter.clear" not in actions,ids)
+    elif name in ("library-last","library-repeat","library-return-first","library-reverse",
+                  "library-repeat-empty","library-repeat-folders"):
+        frames = report["initial"]
+        chips = sorted((key for key in frames if key.startswith("library.scope.")), key=lambda key: frames[key][0])
+        inset = frames[chips[0]][0]
+        width = report["shellWidth"]
+        trailing = frames[chips[-1]]
+        end = min(trailing[0]+trailing[2], width-inset)
+        index = 0
+        for step in report["steps"]:
+            if step["key"]=="right":
+                index = min(index+1,len(chips)-1)
+            elif step["key"]=="left":
+                index = max(index-1,0)
+            verify(step["id"]==chips[index],ids)
+            if step["key"] not in ("wait","settled"):
+                continue
+            visible(report,step=step)
+            x,_,w,_ = step["frame"]
+            if index==0:
+                verify(abs(x-inset)<=1,("leading inset",step["frame"],inset))
+            elif index==len(chips)-1:
+                verify(abs(x+w-end)<=1,("trailing inset",step["frame"],end))
     elif name=="library-search-empty":
         # The keyboard can move the tabs well above the screen's bottom edge.
         frames=report["frames"]
@@ -720,7 +756,7 @@ def main():
     add("theme","settings.appearance.profile","noop",section="appearance",end="settings.appearance.profile")
     add("sleeves","library.game."+GAME,"noop","library","-DeckTestSleeves YES",end="library.game."+GAME)
     if args.menus:
-        menus(add)
+        menus(add, args.system_language)
     if args.sections:
         for page in PAGES:
             add("page-"+page,"settings.list."+page,"right "+"down "*10,section=page)
