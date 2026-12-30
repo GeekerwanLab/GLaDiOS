@@ -290,6 +290,7 @@ replace("BCDGamePage","        // A child cover's buttons are in force.",
 
 
 replace("MadeiraApp","    init() {\n        // Retire","""    init() {
+        StikJITHelper.stageSocialClubSpace()
         // BCDChinese is the local build's embedded, signed startup component.
         // Reserve launch memory before any artwork or the native catalog loads.
         // A standalone simulator preview has no engine and does not enter here.
@@ -538,8 +539,10 @@ replace('ContentView', '            let dockLaunch = MadeiraDock.takeLaunchReque
             if dockLaunch.dock, let dockGame {
                 do {
                     let launcher = dockEA ? BCDLauncherSpec.eaApp.launcherOnlyConfig : []
+                    let displayPixels = DeckDisplayPolicy.game(profile?.resolution).map { $0.w * $0.h }
                     if try DeckPartnerPlan.prepareSession(app: dockGame, ea: dockEA, launcher: launcher,
-                                                          tuned: dockTuned, installing: keepInstallScript) {
+                                                          tuned: dockTuned, installing: keepInstallScript,
+                                                          displayPixels: displayPixels) {
                         logStore.log("[game-libraries] applied session settings")
                     }
                 } catch {
