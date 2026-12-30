@@ -207,6 +207,7 @@ class ReleaseTests(unittest.TestCase):
     def test_default_is_paired_explicit_selections_are_preserved(self):
         for flags, paired in (([], True), (['--no-fex-lto'], True), (['--fex-lto'], False),
                               (['--fex-wide-lto'], False),
+                              (['--fex-core-feedback'], False),
                               (['--template-fex'], False), (['--source-fex', 'sample'], False),
                               (['--standard-fex', 'sample'], False), (['--fex-link-lifetime', 'sample'], False)):
             with self.subTest(flags=flags), contextlib.ExitStack() as stack:

@@ -81,6 +81,142 @@ class DefaultBuildTests(unittest.TestCase):
                          'output': f'obj/FEXCore_object.dir/{i}.obj'})
         return rows
 
+    def test_core_feedback_inherits_the_default_wow64_recipe(self):
+        plan, base = fex.CoreFeedbackBuild(), fex.DefaultBuild()
+        self.assertNotIn(plan.profile, fex.options.fex_profiles()[1])
+        self.assertNotEqual(plan.series_sha256, base.series_sha256)
+        self.assertEqual(plan.targets['wow64'], base.targets['wow64'])
+        self.assertEqual(plan.recipes['wow64'].script, base.recipes['wow64'].script)
+        self.assertEqual(plan.targets['wow64']['count'], 57)
+        self.assertEqual(plan.recipes['arm64ec'].counts, self.plan.counts)
+        self.assertEqual(len(plan.recipes['arm64ec'].sources), 5)
+        self.assertTrue(plan.recipes['arm64ec'].script.startswith(self.plan.script))
+        self.assertNotIn(b'core6.profdata', base.recipes['arm64ec'].script)
+        self.assertNotIn(b'core6.profdata', fex.WideLTOBuild().script)
+        self.assertEqual(plan.targets['arm64ec']['module'], plan.extra['module'])
+        self.assertEqual(hashlib.sha256(plan.core_counts).hexdigest(),
+                         'b16bbf884be59457c71b9901ecccab472ea2eab52d7da9a1c638305d7361c290')
+        records = plan.core_counts.split(b'\n\n')
+        counts = []
+        for record in records:
+            name, fields = record.split(b'\n# Func Hash:\n')
+            self.assertNotIn(name.splitlines()[-1], self.plan.counts['arm64ec'].splitlines())
+            size, values = fields.split(b'\n# Num Counters:\n')[1].split(b'\n# Counter Values:\n')
+            counts.append(len(values.splitlines()))
+            self.assertEqual(counts[-1], int(size))
+        self.assertEqual(counts, [4, 3, 6, 91, 31, 5])
+        self.assertEqual(sum(counts), 140)
+        with patch.object(plan.recipes['wow64'], 'check') as check:
+            plan.check(self.root, 'wow64', b'fixture')
+            check.assert_called_once_with(self.root, 'wow64', b'fixture')
+
+    def test_core_feedback_rejects_changed_or_missing_input(self):
+        directory = Path(fex.__file__).with_name('FEX')
+        shutil.copytree(directory, self.root / 'FEX')
+        with patch.object(fex, '__file__', str(self.root / 'translator.py')):
+            for name in ['core6.json', 'core6.txt', 'core6.cmake']:
+                path = self.root / 'FEX' / name
+                original = path.read_bytes()
+                path.write_bytes(original + b' ')
+                with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                    fex.CoreFeedbackBuild()
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, 'regular file'):
+                    fex.CoreFeedbackBuild()
+                fex.DefaultBuild()
+                path.symlink_to(directory / name)
+                with self.assertRaisesRegex(ValueError, 'regular file'):
+                    fex.CoreFeedbackBuild()
+                path.unlink()
+                path.write_bytes(original)
+            path = self.root / 'FEX' / 'core6.json'
+            config = json.loads(path.read_bytes())
+            config['base'] = self.plan.series_sha256
+            path.write_text(json.dumps(config))
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            with patch.object(fex.CoreFeedbackBuild, 'extension_sha256', digest):
+                with self.assertRaisesRegex(ValueError, 'default'):
+                    fex.CoreFeedbackBuild()
+
+    def test_core_feedback_checks_the_restored_source_before_generating_profiles(self):
+        plan = fex.CoreFeedbackBuild()
+        source = self.root / 'FEX/FEXCore/Source/Interface/Core/Core.cpp'
+        source.parent.mkdir(parents=True)
+        source.write_text('different source')
+        with patch.object(fex.subprocess, 'run') as run, self.assertRaisesRegex(ValueError, 'SHA-256'):
+            plan.prepare(self.root / 'out', 'arm64ec', self.root, {})
+        run.assert_not_called()
+        self.assertFalse((self.root / 'out').exists())
+
+    def test_core_feedback_preserves_the_two_distinct_merges(self):
+        plan = fex.CoreFeedbackBuild()
+        build = self.root / 'out'
+        core = self.root / 'FEX/FEXCore/Source/Interface/Core/Core.cpp'
+        with patch.object(fex.fetch_inputs, '_verify') as verify, patch.object(fex.subprocess, 'run') as run:
+            plan.prepare(build, 'arm64ec', self.root, {})
+            self.assertEqual([call.args for call in verify.call_args_list], [
+                (core, plan.extra['source']),
+                (build / 'cold.profdata', self.plan.targets['arm64ec']['profile']),
+                (build / 'core6.profdata', plan.extra['profile'])])
+            self.assertEqual([call.args[0] for call in run.call_args_list], [
+                [self.root / 'llvm-profdata', 'merge', '-o', build / 'cold.profdata', build / 'counts.txt'],
+                [self.root / 'llvm-profdata', 'merge', '-o', build / 'core6.profdata', build / 'core6.txt']])
+            self.assertTrue(all(call.kwargs['check'] for call in run.call_args_list))
+            self.assertEqual((build / 'core6.txt').read_bytes(), plan.core_counts)
+            self.assertEqual((build / 'counts.txt').read_bytes(), self.plan.counts['arm64ec'])
+
+    def test_core_feedback_is_native_and_source_specific(self):
+        build = self.root / 'out'
+        plan = fex.CoreFeedbackBuild()
+        rows = self.commands(build, 'arm64ec')
+        index = len(self.plan.sources)
+        for i, row in enumerate(rows):
+            obj = build / row['output']
+            obj.parent.mkdir(parents=True, exist_ok=True)
+            obj.write_bytes(b'A\xa6')
+            args = shlex.split(row['command'])[:-2]
+            if i == index:
+                row['file'] = str(self.root / 'FEX/FEXCore/Source/Interface/Core/Core.cpp')
+                args += ['-fprofile-instr-use=' + str(build / 'core6.profdata'),
+                         '-Werror=profile-instr-out-of-date', '-Werror=profile-instr-unprofiled']
+            row['command'] = shlex.join(args + ['-o', row['output'], '-c', row['file']])
+
+        def check():
+            (build / 'compile_commands.json').write_text(json.dumps(rows))
+            plan.check(build, 'arm64ec', b'fixture')
+
+        with self.assertRaisesRegex(ValueError, 'Unexpected ARM64EC core feedback translator'):
+            check()
+        plan.extra['module'] = hashlib.sha256(b'fixture').hexdigest()
+        check()
+        for i, before, after in [(0, 'cold.profdata', 'core6.profdata'),
+                                 (index, 'core6.profdata', 'cold.profdata'),
+                                 (index, '-Werror=profile-instr-unprofiled', ''),
+                                 (index, '-Werror=profile-instr-out-of-date', ''),
+                                 (index, ' -o ', ' -flto=full -o '),
+                                 (index, ' -o ', ' -Wno-profile-instr-unprofiled -o '),
+                                 (index, ' -o ', ' -Wno-error=profile-instr-out-of-date -o '),
+                                 (index, ' -o ', ' -w -o '),
+                                 (index, ' -o ', ' @other-options -o '),
+                                 (index, 'Core/Core.cpp', 'Core/Another.cpp'),
+                                 (index + 1, ' -o ', ' -fprofile-instr-use=unexpected -o ')]:
+            original = rows[i]['command']
+            rows[i]['command'] = original.replace(before, after)
+            self.assertNotEqual(rows[i]['command'], original)
+            with self.subTest(arg=before, replacement=after), self.assertRaises(ValueError):
+                check()
+            rows[i]['command'] = original
+        row = rows[index + 1]
+        duplicate = dict(row, file=rows[index]['file'],
+                         command=row['command'].replace(row['file'], rows[index]['file']))
+        rows[index + 1] = duplicate
+        with self.assertRaisesRegex(ValueError, 'feedback command'):
+            check()
+        rows[index + 1] = row
+        (build / rows[index + 1]['output']).write_bytes(b'BC\xc0\xde')
+        with self.assertRaisesRegex(ValueError, 'native'):
+            check()
+
     def test_lto_configuration_extends_only_the_pinned_base(self):
         plan = fex.LTOBuild()
         self.assertNotIn(plan.profile, fex.options.fex_profiles()[1])
