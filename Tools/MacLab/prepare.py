@@ -610,8 +610,18 @@ def configure_bg3(source: Path) -> None:
     change(main, code[start:end], """- (NSPoint)ak_originInWindow { return DeckWindowOrigin(self); }
 - (NSPoint)convertPoint:(NSPoint)p fromView:(NSView *)v { return DeckConvertPoint(p, v, self); }
 - (NSPoint)convertPoint:(NSPoint)p toView:(NSView *)v { return DeckConvertPoint(p, self, v); }""")
-    change(main, "    if (_processExited) return;\n    switch (e.type) {",
-           "    if (_processExited || DeckHandlePointer(self, e)) return;\n    switch (e.type) {")
+    shutil.copy(LAB / "Adapters/DeckContentEvents.inc", kit)
+    change(main, '#include "DeckWindowVisibility.inc"', '#include "DeckWindowVisibility.inc"\n#include "DeckContentEvents.inc"')
+    change(main, "    if (_firstResponder == view) _firstResponder = nil;",
+           "    DeckForgetContentPress(self, view);\n    if (_firstResponder == view) _firstResponder = nil;")
+    change(main, "    if (_processExited) return;\n    switch (e.type) {", """    if (_processExited) return;
+    if (DeckHandlePointer(self, e)) {
+        DeckForgetContentPress(self, nil);
+        return;
+    }
+    BOOL initial = _contentView && objc_getAssociatedObject(_contentView, &deckInitialContent);
+    if (DeckContentEvent(self, _contentView, initial, e)) return;
+    switch (e.type) {""")
     change(main, "    if (!_touchControls.trackpadEnabled) return NO;",
            "    if (!_touchControls.trackpadEnabled || DeckModalTouch(self.nsWindow)) return NO;")
     controls = kit / "Controls.m"

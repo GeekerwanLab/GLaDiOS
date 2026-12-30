@@ -8,26 +8,57 @@
 #include <assert.h>
 #define AKLog(...) ((void)0)
 
+#include "Events.inc"
+@class NSWindow;
+@interface NSEvent : NSObject
+@property NSEventType type;
+@property NSPoint locationInWindow;
+@property CGFloat deltaX, deltaY;
+@property NSInteger buttonNumber, modifierFlags;
+@property(weak) NSWindow *window;
+@end
+@implementation NSEvent @end
+@interface NSTrackingArea : NSObject
+@property NSUInteger options;
+@property(weak) id owner;
+@end
+@implementation NSTrackingArea @end
 @interface NSResponder : NSObject
+#include "MouseDeclarations.inc"
 #include "ResponderContent.inc"
 - (BOOL)acceptsFirstResponder;
 - (BOOL)resignFirstResponder;
 - (BOOL)becomeFirstResponder;
 @end
 @implementation NSResponder
+#include "MouseMethods.inc"
 - (BOOL)acceptsFirstResponder { return NO; }
 - (BOOL)resignFirstResponder { return YES; }
 - (BOOL)becomeFirstResponder { return YES; }
 @end
-static NSResponder *NSApp;
-@class NSWindow;
+@interface NSApplication : NSResponder {
+    NSMutableArray<NSEvent *> *_queue;
+    NSEvent *_currentEvent;
+    BOOL _inRun;
+}
+@property NSWindow *keyWindow, *modalWindow;
+- (void)sendEvent:(NSEvent *)event;
+- (void)postEvent:(NSEvent *)event atStart:(BOOL)first;
+@end
+static NSApplication *NSApp;
 @interface NSView : NSResponder {
     NSMutableArray<NSView *> *_subviews;
     NSMutableArray *_cursorRects, *_trackingAreas;
     __weak NSView *_superview;
-    BOOL _autoresizesSubviews, _hidden;
+    BOOL _autoresizesSubviews;
 }
 @property(nonatomic, weak) NSWindow *window;
+@property(nonatomic) CGFloat alphaValue;
+@property(nonatomic, getter=isFlipped) BOOL flipped;
+@property(nonatomic, getter=isHidden) BOOL hidden;
+@property(nonatomic, readonly) NSArray<NSTrackingArea *> *trackingAreas;
+- (BOOL)ak_inWindow;
+- (BOOL)ak_effectivelyHidden;
 @property(nonatomic, strong) CALayer *layer;
 @property(nonatomic) BOOL wantsLayer;
 @property(nonatomic) NSRect frame, bounds;
@@ -60,6 +91,8 @@ static NSResponder *NSApp;
 @property(nonatomic, strong) NSView *contentView;
 @property(readonly) NSResponder *firstResponder;
 @property NSUInteger attachments;
+@property BOOL acceptsMouseMovedEvents;
+- (void)sendEvent:(NSEvent *)event;
 - (void)ak_hostBoundsChanged:(CGRect)bounds;
 - (void)ak_contentLayerChanged;
 - (void)ak_attach;
@@ -67,7 +100,10 @@ static NSResponder *NSApp;
 @end
 
 #include "WindowRoot.inc"
-#define DeckLayerFrame(view) ((view).frame)
+#include "ViewLogic.inc"
+#if defined(TEST_CONTENT_EVENTS) && __has_include("DeckContentEvents.inc")
+#include "DeckContentEvents.inc"
+#endif
 @implementation NSView
 #include "ViewContent.inc"
 @end
@@ -79,6 +115,19 @@ static NSResponder *NSApp;
     _contentView.frame = bounds;
 }
 #include "WindowContent.inc"
+#include "WindowEvents.inc"
+@end
+
+static BOOL consumed;
+#define AKWindowInputDiagnostics() NO
+#define DeckObserveInput(e) ((void)0)
+#define AKEventMonitorRun(e, t) (consumed ? nil : (e))
+@implementation NSApplication
+- (instancetype)init {
+    if ((self = [super init])) { _queue = [NSMutableArray new]; _inRun = YES; }
+    return self;
+}
+#include "ApplicationEvents.inc"
 @end
 
 // On macOS the setter runs during super.init, including for deferred windows.
@@ -271,8 +320,136 @@ static void checkNestedMove(void) {
     }
 }
 
+#ifdef TEST_CONTENT_EVENTS
+@interface GameInput : NSView
+@property unsigned down, up, drag, move, key, right, other, scroll;
+@property CGPoint position;
+@property BOOL removeOnDown;
+@end
+@implementation GameInput
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)keyDown:(NSEvent *)e { (void)e; ++_key; }
+- (void)mouseMoved:(NSEvent *)e { (void)e; ++_move; }
+- (void)mouseDown:(NSEvent *)e {
+    ++_down;
+    _position = DeckConvertPoint(e.locationInWindow, nil, self);
+    if (self.removeOnDown) [self removeFromSuperview];
+}
+- (void)mouseUp:(NSEvent *)e { (void)e; ++_up; }
+- (void)mouseDragged:(NSEvent *)e { (void)e; ++_drag; }
+- (void)rightMouseDown:(NSEvent *)e { (void)e; ++_right; }
+- (void)rightMouseDragged:(NSEvent *)e { (void)e; ++_right; }
+- (void)rightMouseUp:(NSEvent *)e { (void)e; ++_right; }
+- (void)otherMouseDown:(NSEvent *)e { (void)e; ++_other; }
+- (void)otherMouseDragged:(NSEvent *)e { (void)e; ++_other; }
+- (void)otherMouseUp:(NSEvent *)e { (void)e; ++_other; }
+- (void)scrollWheel:(NSEvent *)e { (void)e; ++_scroll; }
+@end
+
+static void post(NSWindow *window, NSEventType type, CGPoint point) {
+    NSEvent *event = [NSEvent new];
+    event.type = type;
+    event.window = window;
+    event.locationInWindow = point;
+    [NSApp postEvent:event atStart:NO];
+}
+
+static void checkPointers(void) {
+    NSApp = [NSApplication new];
+    GuestWindow *w = makeWindow(), *second = makeWindow();
+    NSApp.keyWindow = w;
+    w.acceptsMouseMovedEvents = YES;
+    NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(50, 20, 340, 260)];
+    GameInput *back = [[GameInput alloc] initWithFrame:NSMakeRect(20, 30, 240, 150)];
+    GameInput *front = [[GameInput alloc] initWithFrame:NSMakeRect(140, 80, 180, 140)];
+    back.flipped = YES;
+    [container addSubview:back];
+    [container addSubview:front];
+    [w.contentView addSubview:container];
+    CGPoint left = CGPointMake(80, 130), both = CGPointMake(210, 160), outside = CGPointMake(390, 280);
+    assert([w makeFirstResponder:back]);
+    post(w, NSEventTypeMouseMoved, both);
+    post(w, NSEventTypeLeftMouseDown, left);
+    assert(back.down == 1 && back.move == 1 && CGPointEqualToPoint(back.position, CGPointMake(10, 70)));
+    post(w, NSEventTypeRightMouseDown, both);
+    post(w, NSEventTypeOtherMouseDown, left);
+    post(w, NSEventTypeLeftMouseDragged, both);
+    post(w, NSEventTypeRightMouseDragged, left);
+    post(w, NSEventTypeOtherMouseDragged, both);
+    post(w, NSEventTypeLeftMouseUp, outside);
+    post(w, NSEventTypeRightMouseUp, outside);
+    post(w, NSEventTypeOtherMouseUp, outside);
+    assert(back.up == 1 && back.drag == 1 && !front.up && !front.drag);
+    assert(front.right == 3 && back.other == 3 && !back.right && !front.other);
+    post(w, NSEventTypeLeftMouseDown, both);
+    post(w, NSEventTypeLeftMouseUp, both);
+    post(w, NSEventTypeScrollWheel, both);
+    post(w, NSEventTypeKeyDown, both);
+    assert(front.down == 1 && front.up == 1 && front.scroll == 1);
+    assert(w.firstResponder == back && back.key == 1 && !front.key && !front.move);
+    assert([w makeFirstResponder:nil]);
+    post(w, NSEventTypeMouseMoved, both);
+    assert(front.move == 1);
+    front.hidden = YES;
+    post(w, NSEventTypeLeftMouseDown, both);
+    post(w, NSEventTypeLeftMouseUp, both);
+    assert(back.down == 2 && back.up == 2);
+    front.hidden = NO;
+    NSView *glass = [[NSView alloc] initWithFrame:container.bounds];
+    glass.alphaValue = 0;
+    [container addSubview:glass];
+    post(w, NSEventTypeLeftMouseDown, both);
+    post(w, NSEventTypeLeftMouseUp, both);
+    [glass removeFromSuperview];
+    assert(back.down == 2 && back.up == 2 && front.down == 1 && front.up == 1);
+    consumed = YES;
+    post(w, NSEventTypeLeftMouseDown, both);
+    consumed = NO;
+    post(w, NSEventTypeLeftMouseUp, both);
+    assert(front.down == 1 && front.up == 1);
+    front.removeOnDown = YES;
+    post(w, NSEventTypeLeftMouseDown, both);
+    assert(!front.window && front.down == 2);
+    [container addSubview:front];
+    post(w, NSEventTypeLeftMouseUp, both);
+    assert(front.up == 1 && back.up == 2);
+    front.removeOnDown = NO;
+    post(w, NSEventTypeLeftMouseDown, left);
+    NSApp.modalWindow = second;
+    post(w, NSEventTypeLeftMouseDragged, both);
+    NSApp.modalWindow = nil;
+    post(w, NSEventTypeLeftMouseUp, left);
+    assert(back.down == 3 && back.up == 2 && back.drag == 1);
+    NSApp.modalWindow = w;
+    post(w, NSEventTypeLeftMouseDown, both);
+    post(w, NSEventTypeLeftMouseUp, outside);
+    assert(front.down == 3 && front.up == 1);
+    NSApp.modalWindow = nil;
+    post(w, NSEventTypeLeftMouseDown, both);
+    GameInput *explicitRoot = [[GameInput alloc] initWithFrame:CGRectZero];
+    w.contentView = explicitRoot;
+    post(w, NSEventTypeLeftMouseUp, both);
+    assert(front.down == 4 && front.up == 1 && !explicitRoot.up);
+    [explicitRoot addSubview:container];
+    post(w, NSEventTypeLeftMouseDown, both);
+    post(w, NSEventTypeLeftMouseUp, both);
+    assert(explicitRoot.down == 1 && explicitRoot.up == 1 && front.down == 4);
+    [second.contentView addSubview:container];
+    NSApp.keyWindow = second;
+    post(nil, NSEventTypeLeftMouseDown, left);
+    [second retire];
+    post(second, NSEventTypeLeftMouseUp, left);
+    assert(back.down == 4 && back.up == 2);
+    NSApp = nil;
+    puts("PASS: nested window input, drag ownership, reattachment, modal, explicit root and retirement");
+}
+#endif
+
 int main(void) {
     for (unsigned flags = 0; flags < 8; ++flags) check(flags & 1, !!(flags & 2), flags >> 2);
     @autoreleasepool { checkMoves(); checkNestedMove(); }
+#ifdef TEST_CONTENT_EVENTS
+    @autoreleasepool { checkPointers(); }
+#endif
     puts("PASS: window initialization, layer attachment, content moves, responder and retirement");
 }
