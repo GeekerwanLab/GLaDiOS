@@ -76,6 +76,126 @@ def change(file: Path, before: str, after: str) -> None:
     file.write_text(text.replace(before, after))
 
 
+def adapt_window_content(appkit: Path) -> None:
+    # AppKit supplies an ordinary content view even for a deferred window.
+    # A game may add its own render view to it before the host is visible.
+    initializer = ("- (instancetype)initWithContentRect:(NSRect)r styleMask:(NSUInteger)m "
+                   "backing:(NSUInteger)b defer:(BOOL)d {")
+    change(appkit, initializer, "static const char deckInitialContent;\n" + initializer)
+    change(appkit, "        _processSlot=SIZE_MAX;", """        _processSlot=SIZE_MAX;
+        NSView *initial = [[NSView alloc] initWithFrame:(CGRect){CGPointZero, r.size}];
+        objc_setAssociatedObject(initial, &deckInitialContent, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        self.contentView = initial;""")
+    # Explicit views retain the existing GameView fallback. The window
+    # itself remains the first responder for its plain default root.
+    change(appkit, "- (NSResponder *)firstResponder { return _firstResponder ?: self; }",
+           """- (NSResponder *)firstResponder {
+    if (_firstResponder) return _firstResponder;
+    if (_contentView && !objc_getAssociatedObject(_contentView, &deckInitialContent)) return _contentView;
+    return self;
+}""")
+    # A child retained by the guest can outlive the old root and its
+    # responder link. Keep that link non-owning and zero it on release.
+    change(appkit.with_suffix(".h"), "@property (assign) NSResponder *nextResponder;",
+           "@property (weak) NSResponder *nextResponder;")
+    change(appkit, "@interface NSWindow (ContentLayer)", """@interface NSWindow (ContentLayer)
+- (void)deckUnlinkRoot:(NSView *)view;
+- (void)deckForgetFocus:(NSView *)view;""")
+    # A move is not an explicit removal. Unlink from the old parent
+    # without sending a second window change through the whole subtree.
+    change(appkit, "- (void)addSubview:(NSView *)v {", """static BOOL DeckCanMoveView(NSView *view) {
+    // Never query an override belonging to a retired window.
+    for (Class cls = object_getClass(view); cls; cls = class_getSuperclass(cls))
+        if (cls == NSView.class) return ![NSWindow ak_hasExited:view->_window];
+    if (view) AKLog(@"Incompatible view class %@", NSStringFromClass(object_getClass(view)));
+    return NO;
+}
+static void DeckUnlinkView(NSView *view) {
+    NSView *parent = view->_superview;
+    if (parent) {
+        [view->_layer removeFromSuperlayer];
+        [parent->_subviews removeObjectIdenticalTo:view];
+        view->_superview = nil;
+        if (view.nextResponder == parent) view.nextResponder = nil;
+    } else [view->_window deckUnlinkRoot:view];
+}
+- (void)addSubview:(NSView *)v {""")
+    change(appkit, "    if(!v) return;\n    for(NSView *ancestor=self;",
+           "    if ([NSWindow ak_hasExited:_window] || !DeckCanMoveView(v)) return;\n    for(NSView *ancestor=self;")
+    change(appkit, "    [v removeFromSuperview];", """    BOOL reorder = v->_superview == self;
+    __attribute__((objc_precise_lifetime)) NSView *moving = v;
+    if (reorder) [_subviews removeObjectIdenticalTo:v];
+    else DeckUnlinkView(moving);""")
+    change(appkit, " v.nextResponder = self; v.window = _window;", """
+    if (!reorder) {
+        if (v->_window || _window) v.window = _window;
+        if (v->_superview != self || [NSWindow ak_hasExited:_window]) return;
+        v.nextResponder = self;
+    }
+    if (next && next->_superview != self) next = nil;""")
+    change(appkit, """    [_layer removeFromSuperlayer];
+    if (_superview) [_superview->_subviews removeObject:self]; _superview = nil;
+    [self ak_geometryChanged];""", """    if ([NSWindow ak_hasExited:_window]) return;
+    __attribute__((objc_precise_lifetime)) NSView *view = self;
+    if (!_superview && !_window) return;
+    DeckUnlinkView(view);
+    if (_window) view.window = nil;
+    else [view ak_geometryChanged];""")
+    change(appkit, """    _window = w;
+    for (NSView *v in _subviews) v.window = w;""", """    if (_window && _window != w) [_window deckForgetFocus:self];
+    _window = w;
+    for (NSView *v in _subviews.copy) {
+        if (v->_superview != self) continue;
+        v.window = w;
+        // A child callback may have moved this whole subtree again.
+        if (_window != w || [NSWindow ak_hasExited:w]) return;
+    }""")
+    # Detach first. A child promoted to the root must not be disconnected
+    # by the old tree after it has already moved into its new position.
+    change(appkit, """    [_contentView.layer removeFromSuperlayer];
+    NSView *old = _contentView;
+    _contentView = v; v.window = self; v.nextResponder = self;
+    if (old != v) { old.window = nil; }
+    if (!v.layer) v.wantsLayer = YES;
+    if (_host) [self ak_attach];
+    [v ak_geometryChanged];""", """    if (_processExited || v == _contentView || (v && !DeckCanMoveView(v))) return;
+    __attribute__((objc_precise_lifetime)) NSView *incoming = v;
+    NSView *old = _contentView;
+    [self deckUnlinkRoot:old];
+    old.window = nil;
+    if (!incoming || _contentView || _processExited) return;
+    DeckUnlinkView(incoming);
+    if (_contentView || _processExited) return;
+    _contentView = v;
+    CGRect bounds = _host ? _host.bounds : (CGRect){CGPointZero, _contentRect.size};
+    if (!CGRectEqualToRect(v.frame, bounds)) v.frame = bounds;
+    if (_contentView != v || _processExited) return;
+    v.window = self;
+    if (_contentView != v || _processExited) return;
+    v.nextResponder = self;
+    if (!v.layer && !objc_getAssociatedObject(v, &deckInitialContent)) v.wantsLayer = YES;
+    if (_host && v.layer && v.layer.superlayer != _host.layer) [self ak_attach];
+    [v ak_geometryChanged];
+}
+- (void)deckForgetFocus:(NSView *)view {
+    if (_firstResponder == view) _firstResponder = nil;
+}
+- (void)deckUnlinkRoot:(NSView *)view {
+    if (_processExited || !view || _contentView != view) return;
+    NSView *old = _contentView;
+    _contentView = nil;
+    [old.layer removeFromSuperlayer];
+    if (objc_getAssociatedObject(old, &deckInitialContent))
+        objc_setAssociatedObject(old, &deckInitialContent, nil, OBJC_ASSOCIATION_ASSIGN);
+    if (old.nextResponder == self) old.nextResponder = nil;""")
+    change(appkit, "        if (_contentView) { [self ak_attach]; [_contentView ak_geometryChanged]; }",
+           """        if (_contentView) {
+            if (_contentView.layer) [self ak_attach];
+            else _contentView.wantsLayer = YES;
+            [_contentView ak_geometryChanged];
+        }""")
+
+
 def adapt_display(translation: Path) -> None:
     """Expose one monitor to both APIs and leave the entire scene to the game."""
     support = translation / "AKSupport/AKSupport.m"
@@ -273,7 +393,7 @@ def adapt(runtime: Path, *, distribution=False) -> None:
     # The game uses a GameView without installing it as the initial first
     # responder. Its normal responder chain already leads on to the window.
     appkit = translation / "AppKit/AppKit.m"
-    change(appkit, "return _firstResponder ?: self;", "return _firstResponder ?: _contentView ?: self;")
+    adapt_window_content(appkit)
     change(appkit, "+ (NSPoint)mouseLocation { return mouseScreenLocation; }",
            """+ (NSPoint)mouseLocation { return mouseScreenLocation; }
 + (NSEventModifierFlags)modifierFlags { return NSApp.currentEvent.modifierFlags; }""")
@@ -507,12 +627,6 @@ def configure_bg3(source: Path) -> None:
     change(controls, "        button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;\n    }\n    button.configuration",
            "        button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;\n"
            "    } else [self deck_applyImage:configuration to:button];\n    button.configuration")
-    change(main, "    if(!v) return;\n    for(NSView *ancestor=self;",
-           """    if(![v isKindOfClass:NSView.class]) {
-        if (v) AKLog(@"Incompatible view class %@", NSStringFromClass(v.class));
-        return;
-    }
-    for(NSView *ancestor=self;""")
     change(main, """    // No nib loading: a guest relying on MainMenu.nib for its delegate is not supported yet.
     [[NSApplication sharedApplication] run];
     return 0;""", """    extern int DeckApplicationMain(void);

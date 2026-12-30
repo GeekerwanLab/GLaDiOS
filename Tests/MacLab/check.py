@@ -11,6 +11,34 @@ import product
 from run import WORK
 
 
+def window_content(source: Path) -> None:
+    # Exercise the pinned methods without creating UIApplication or a
+    # native window. Only the fixture host replaces the connected scene.
+    kit = (source / "translation/AppKit/AppKit.m").read_text()
+
+    def section(begin, end):
+        start = kit.index(begin)
+        return kit[start:kit.index(end, start)]
+
+    header = (source / "translation/AppKit/AppKit.h").read_text()
+    link, = [line for line in header.splitlines() if line.endswith(" NSResponder *nextResponder;")]
+    (source / "ResponderContent.inc").write_text(link + "\n")
+    (source / "WindowRoot.inc").write_text(section("@interface NSWindow (ContentLayer)", "@end") + "@end\n")
+    view = section("- (instancetype)initWithFrame:(NSRect)frame {", "- (void)setHidden:(BOOL)hidden {")
+    view += section("- (void)ak_geometryChanged {", "- (CGFloat)alphaValue {")
+    view += section("- (NSView *)superview {", "- (NSArray<NSTrackingArea *> *)trackingAreas {")
+    (source / "ViewContent.inc").write_text(view)
+    start = kit.index("@implementation NSWindow {")
+    window = kit[kit.index("\n", start):kit.index("+ (BOOL)ak_hasExited:", start)]
+    window += section("- (instancetype)initWithContentRect:(NSRect)r styleMask:(NSUInteger)m "
+                      "backing:(NSUInteger)b defer:(BOOL)d screen:", "- (void)ak_applyWindowAppearance {")
+    window += section("- (NSResponder *)firstResponder {", "- (UIView *)ak_hostView {")
+    window += section("- (void)ak_contentLayerChanged {", "- (void)ak_hostBoundsChanged:(CGRect)b {")
+    window += "- (void)attachHost:(FixtureHost *)host {\n    _host = host;\n"
+    window += section("        [self ak_applyWindowAppearance];", "        if(AKWindowInputDiagnostics())")
+    (source / "WindowContent.inc").write_text(window + "}\n")
+
+
 def main():
     subprocess.run([sys.executable, "-B", str(ROOT / "Tests/MacLab/test_steam_usb.py")],
                    cwd=ROOT, check=True, timeout=45)
@@ -78,6 +106,11 @@ def main():
 
         def link(*args):
             subprocess.run(common + list(args), cwd=source, check=True)
+
+        window_content(source)
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "QuartzCore",
+             "-framework", "CoreGraphics", ROOT / "Tests/MacLab/WindowContent.m", "-o", "window-content")
+        execute("window-content")
 
         for output, name in ((codec, "@rpath/libCodec.dylib"), (outside, str(outside))):
             link("-dynamiclib", "support.c", "-install_name", name, "-o", output)
