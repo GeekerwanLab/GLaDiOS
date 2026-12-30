@@ -231,7 +231,8 @@ __attribute__((constructor)) static void deckMonitor(void) {
     change(main, "    AKTouchControls *_touchControls;", """    AKTouchControls *_touchControls;
     BOOL _deckControllerActive;
     _Atomic(unsigned) _deckMouseEpoch;
-    unsigned _deckRawButtons, _deckPointerButtons;
+    BOOL _deckMouseFocused;
+    unsigned _deckRawButtons, _deckPointerButtons, _deckMappedButtons;
     __weak UITouch *_deckPointers[2];
     __weak UITouch *_deckFinger;
     NSTimer *_deckPressTimer;
@@ -244,6 +245,35 @@ __attribute__((constructor)) static void deckMonitor(void) {
         _deckPointerButtons |= 1u << r;
     }
 """ + press)
+    # Swift already combines the mapped fingers and triggers. Share
+    # their first down and last up with the physical button on this view.
+    change(main, "    if (button == 1) [self touchCamera:pressed];", """    if (button < 2) {
+        unsigned bit = 1u << button;
+        if (pressed) {
+            if ((_deckMappedButtons & bit) || (_deckMouseEpoch & 1) || !self.nsWindow) return;
+            _deckMappedButtons |= bit;
+        } else {
+            if (!(_deckMappedButtons & bit)) return;
+            _deckMappedButtons &= ~bit;
+        }
+        if (button == 1) [self touchCamera:pressed];
+        if ((_deckPointerButtons | _deckRawButtons) & bit) return;
+        if (!self.nsWindow) {
+            if (button) _pressedRight = NO;
+            else _pressedLeft = NO;
+            return;
+        }
+    }""")
+    change(main, "if(r?_pressedRight:_pressedLeft)return; _last =", """if (r ? _pressedRight : _pressedLeft) {
+        unsigned bit = 1u << r;
+        if (t.anyObject.type == UITouchTypeIndirectPointer && (_deckMappedButtons & bit) &&
+            !((_deckRawButtons | _deckPointerButtons) & bit)) {
+            _deckPointers[r] = t.anyObject;
+            _deckPointerButtons |= bit;
+        }
+        return;
+    }
+    _last =""")
     # Unity may close the window from the key-down callback itself. UIKit
     # then resigns key status synchronously, after Unity has dropped its
     # input state. Do not re-enter that window with a synthetic key-up.
@@ -263,6 +293,21 @@ __attribute__((constructor)) static void deckMonitor(void) {
     change(main, "    _cursorLayer.hidden=!(_softwareCursor", "    _cursorLayer.hidden=(_deckMouseEpoch & 1) || !(_softwareCursor")
     hover = "- (void)moveHoverTo:(CGPoint)point inside:(BOOL)inside {"
     change(main, hover, hover + "\n    if (_deckMouseEpoch & 1) return;")
+    change(main, "        for(GCMouse *mouse in GCMouse.mice)[self installMouse:mouse];",
+           """        for (NSString *name in @[UIWindowDidBecomeKeyNotification, UIWindowDidResignKeyNotification])
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(deckMouseFocus:) name:name object:nil];""")
+    change(main, "    _nsWindow = window;", "    _nsWindow = window;\n    [self deckMouseFocus:nil];")
+    change(main, "- (void)mouseConnected:(NSNotification *)notification { [self installMouse:notification.object]; [self captureChanged:nil]; }",
+           """- (void)mouseConnected:(NSNotification *)notification {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf mouseConnected:notification]; });
+        return;
+    }
+    if (!self.window.isKeyWindow || !self.nsWindow) return;
+    [self installMouse:notification.object];
+    [self captureChanged:nil];
+}""")
     # Keep the pinned mouse queue and its low-latency cursor. Balance
     # pending movement even when the menu discards a queued callback.
     code = main.read_text()

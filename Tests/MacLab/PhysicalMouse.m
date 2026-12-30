@@ -10,9 +10,10 @@
 #define AKLog(...) ((void)0)
 enum { UITouchTypeIndirectPointer, UITouchPhaseBegan, UITouchPhaseEnded, UITouchPhaseCancelled,
        UITouchPhaseMoved, UITouchTypeDirect, UIEventButtonMaskSecondary=2 };
-enum { NSEventTypeLeftMouseDown=1, NSEventTypeLeftMouseUp, NSEventTypeRightMouseDown,
+typedef NS_ENUM(NSUInteger, NSEventType) { NSEventTypeLeftMouseDown=1, NSEventTypeLeftMouseUp, NSEventTypeRightMouseDown,
        NSEventTypeRightMouseUp, NSEventTypeMouseMoved, NSEventTypeLeftMouseDragged,
-       NSEventTypeRightMouseDragged, NSEventTypeScrollWheel=22 };
+       NSEventTypeRightMouseDragged, NSEventTypeScrollWheel=22,
+       NSEventTypeOtherMouseDown=25, NSEventTypeOtherMouseUp };
 @interface UITouch : NSObject
 @property int type, phase;
 @property CGPoint position;
@@ -35,7 +36,10 @@ enum { NSEventTypeLeftMouseDown=1, NSEventTypeLeftMouseUp, NSEventTypeRightMouse
 @property (copy) void (^valueChangedHandler)(GCMouse *, float, float);
 @end
 typedef GCMouse GCMouseInput, GCControllerButtonInput, GCControllerDirectionPad;
+static NSArray<GCMouse *> *mice;
+static NSString *const UIWindowDidBecomeKeyNotification = @"became", *const UIWindowDidResignKeyNotification = @"resigned";
 @implementation GCMouse
++ (NSArray *)mice { return mice; }
 - (GCMouse *)mouseInput { return self; }
 @end
 @interface NSEvent : NSObject
@@ -52,8 +56,11 @@ static AKHostView *NSApp;
 @public
 #include "PhysicalMouseState.inc"
     AKHostView *_touchControls;
-    unsigned _fastPending;
-    BOOL _pressedLeft, _pressedRight;
+    unsigned _fastPending, _lastTouchButton;
+    NSInteger _touchClickCount;
+    NSTimeInterval _lastTouchClickTime;
+    CGPoint _lastTouchClickPoint;
+    BOOL _pressedLeft, _pressedRight, _fastDraw;
     CGPoint _last;
     NSInteger _mods;
     os_unfair_lock _fastLock;
@@ -64,6 +71,13 @@ static AKHostView *NSApp;
 @property unsigned moves, scrolls, downs, ups, requests;
 @end
 @implementation AKHostView
+- (instancetype)init {
+    if ((self = [super init])) {
+#include "MouseWatch.inc"
+    }
+    return self;
+}
+- (void)captureChanged:(NSNotification *)note { (void)note; }
 - (AKHostView *)window { return self; }
 - (AKHostView *)nsWindow { return self.retired ? nil : self; }
 - (AKHostView *)rootViewController { return self; }
@@ -102,6 +116,12 @@ static AKHostView *NSApp;
 - (void)processTouches:(id)touches withEvent:(id)event { (void)event; (void)touches; }
 - (void)reconcileModifiers:(int)flags { (void)flags; }
 - (BOOL)deckSchedulePress:(id)touch { (void)touch; return NO; }
+- (void)activateTouchCursor {}
+- (void)touchCamera:(BOOL)pressed { (void)pressed; }
+- (void)postMouse:(int)type at:(CGPoint)p button:(NSInteger)button clicks:(NSInteger)clicks {
+    (void)clicks;
+    [self postMouse:type at:p button:button];
+}
 #include "PhysicalMouse.inc"
 @end
 
@@ -137,6 +157,68 @@ static void drain(void) {
     while (!done) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
 }
 
+static void setKey(AKHostView *view, BOOL key) {
+    view.isKeyWindow = key;
+    NSString *event = key ? UIWindowDidBecomeKeyNotification : UIWindowDidResignKeyNotification;
+    [NSNotificationCenter.defaultCenter postNotificationName:event object:view];
+}
+
+static void testFocus(void) {
+    AKHostView *first = NSApp = [AKHostView new];
+    GCMouse *mouse = install(first);
+    mice = @[mouse];
+    setKey(first, YES);
+    AKHostView *other = [AKHostView new];
+    other.usesRelativeMouse = YES;
+    send(mouse, YES);
+    send(mouse, NO);
+    drain();
+    assert(first.downs == 2 && first.ups == 2 && first.scrolls == 2 && !other.scrolls);
+    [other mouseConnected:[NSNotification notificationWithName:@"connected" object:mouse]];
+    send(mouse, YES);
+    drain();
+    assert(first.downs == 4 && first.moves == 3);
+    setKey(first, NO);
+    setKey(other, YES);
+    assert(!first->_pressedLeft && !first->_pressedRight && first.ups == 2);
+    send(mouse, NO);
+    send(mouse, YES);
+    send(mouse, NO);
+    drain();
+    assert(other.downs == 2 && other.ups == 2 && other.moves == 3 && other.scrolls == 3);
+    setKey(other, NO);
+    setKey(first, YES);
+    send(mouse, YES);
+    send(mouse, NO);
+    drain();
+    assert(first.downs == 6 && first.ups == 4 && first.moves == 5 && first.scrolls == 5);
+    if (mouse.handlerQueue != dispatch_get_main_queue()) {
+        send(mouse, YES);
+        setKey(first, NO);
+        setKey(other, YES);
+        setKey(other, NO);
+        setKey(first, YES);
+        drain();
+        assert(!first->_fastPending && first.downs == 6 && first.moves == 5 && first.scrolls == 5);
+    }
+    [first deckPauseMouse:YES];
+    setKey(first, NO);
+    setKey(other, YES);
+    setKey(other, NO);
+    setKey(first, YES);
+    send(mouse, YES);
+    drain();
+    assert(first.downs == 6 && first.moves == 5 && first.scrolls == 5);
+    [first deckPauseMouse:NO];
+    send(mouse, YES);
+    send(mouse, NO);
+    drain();
+    assert(first.downs == 8 && first.ups == 6 && first.moves == 7 && first.scrolls == 7);
+    mice = nil;
+    NSApp = nil;
+    puts("PASS: key window changes, late mouse connections, held buttons and pending callbacks");
+}
+
 static UITouch *beginPointer(AKHostView *view, BOOL right) {
     UITouch *pointer = [UITouch new];
     pointer.type = UITouchTypeIndirectPointer;
@@ -152,6 +234,42 @@ static void endPointer(AKHostView *view, UITouch *pointer, BOOL cancel) {
     NSSet *touches = [NSSet setWithObject:pointer];
     if (cancel) [view touchesCancelled:touches withEvent:nil];
     else [view touchesEnded:touches withEvent:nil];
+}
+
+// One touch/controller latch and one physical pointer can own the same
+// button. Exercise both orders, both buttons and both gesture backends.
+static void testSharedHold(void) {
+    for (unsigned flags = 0; flags < 32; ++flags) {
+        BOOL right = flags & 1, raw = !!(flags & 2), mappedFirst = !!(flags & 4);
+        BOOL mappedEnds = !!(flags & 8), pause = !!(flags & 16);
+        AKHostView *view = [AKHostView new];
+        view.isKeyWindow = YES;
+        view.rawPointerActive = view.usesRelativeMouse = raw;
+        UITouch *pointer = nil;
+        if (mappedFirst) [view touchButton:right pressed:YES];
+        if (raw) [view rawButton:right pressed:YES];
+        else pointer = beginPointer(view, right);
+        if (!mappedFirst) [view touchButton:right pressed:YES];
+        assert(view.downs == 1 && view.ups == 0);
+        if (mappedEnds) [view touchButton:right pressed:NO];
+        if (pause) [view deckPauseMouse:YES];
+        else if (raw) [view rawButton:right pressed:NO];
+        else endPointer(view, pointer, NO);
+        if (!mappedEnds) {
+            assert(!view.ups && (right ? view->_pressedRight : view->_pressedLeft));
+            [view touchButton:right pressed:NO];
+        }
+        if (pause) {
+            [view deckPauseMouse:NO];
+            if (raw) [view rawButton:right pressed:NO];
+            else endPointer(view, pointer, NO);
+        }
+        assert(view.downs == 1 && view.ups == 1 && !view->_pressedLeft && !view->_pressedRight);
+        [view touchButton:right pressed:YES];
+        [view touchButton:right pressed:NO];
+        assert(view.downs == 2 && view.ups == 2);
+    }
+    puts("PASS: one down and one up across physical and mapped holds");
 }
 
 static void testHandoff(void) {
@@ -222,6 +340,8 @@ int main(int argc, const char **argv) {
         if (argc > 1) setenv("TOLKARA_POINTER_MAIN_THREAD", "1", 1);
         else unsetenv("TOLKARA_POINTER_MAIN_THREAD");
         testHandoff();
+        testFocus();
+        testSharedHold();
         AKHostView *view = NSApp = [AKHostView new], *other = [AKHostView new];
         GCMouse *mouse = install(view), *second = install(other);
         send(mouse, YES);

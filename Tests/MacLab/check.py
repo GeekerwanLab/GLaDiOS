@@ -325,7 +325,10 @@ int WaitingEnds(void);
                        str(ROOT / "Tests/MacLab/MetalStartup.m"), "-o", "akMetal.dylib"], cwd=source, check=True)
         viewport = (prepare.LAB / "Adapters/DeckViewport.inc").read_text()
         (source / "DirectTouch.inc").write_text(viewport[:viewport.index("- (void)layoutTouchControlsIn:")])
-        mouse = application.index("- (void)installMouse:")
+        mouse = application.index("- (void)mouseConnected:")
+        watch = application.index("selector:@selector(lockChanged:)")
+        watch = application.index("\n", watch) + 1
+        (source / "MouseWatch.inc").write_text(application[watch:application.index("[self addGestureRecognizer:", watch)])
         handlers = application[mouse:application.index("// On the mouse's own queue:", mouse)]
         gate = application.index("- (void)deckMouseAction:")
         fields = application.index("    _Atomic(unsigned) _deckMouseEpoch;")
@@ -333,8 +336,10 @@ int WaitingEnds(void);
             application[fields:application.index("    __weak UITouch *_deckFinger;", fields)])
         start = application.index("static BOOL AKTouchesAreIndirect(")
         contacts = application[start:application.index("// UIKit's modifiers", start)]
+        start = application.index("- (void)touchButton:(unsigned)button pressed:")
+        mapped = application[start:application.index("- (void)touchCamera:(BOOL)pressed", start)]
         (source / "PhysicalMouse.inc").write_text(
-            handlers + application[gate:application.index("- (void)postMouse:", gate)] + contacts)
+            handlers + application[gate:application.index("- (void)postMouse:", gate)] + contacts + mapped)
         link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "CoreGraphics",
              ROOT / "Tests/MacLab/PhysicalMouse.m", "-o", "physical-mouse")
         execute("physical-mouse")
