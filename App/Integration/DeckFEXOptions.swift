@@ -192,8 +192,19 @@ enum DeckFEXOptions {
     // The module reads exact names. An alternate spelling still blocks
     // default selection and must leave the process with its game.
     private static let names = Set(controls.map(\.name))
+
+    // Wine can also export ARM64EC call/return settings from global and
+    // per-game files. A WINE_HOST_ entry can hide the unprefixed variable.
+    // Restore these across sessions without adding them to tuning trials.
+    private static let callReturnNames: Set<String> = {
+        let keys = ["MADEIRA_FEX_CALLRET_ELIDE", "MADEIRA_FEX_CALLRET_RESERVE_KB", "MADEIRA_FEX_CALLRET_LEAN"]
+        return Set(keys + keys.map { "WINE_HOST_" + $0 })
+    }()
+    private static let sessionNames = names.union(callReturnNames)
+
     private static var launchNames: Set<String> {
-        var result = names.union(ProcessInfo.processInfo.environment.keys.filter { names.contains($0.uppercased()) })
+        let aliases = ProcessInfo.processInfo.environment.keys.filter { sessionNames.contains($0.uppercased()) }
+        var result = sessionNames.union(aliases)
         // Wine exports the session copy after this snapshot. Restore the
         // four launch-only values at the same boundaries as FEX overrides.
         if Bundle.main.object(forInfoDictionaryKey: "GLaDiOSRDR2FEXSeries") != nil {
@@ -214,7 +225,10 @@ enum DeckFEXOptions {
         return original
     }()
 
-    static let inheritedKeys = Set(inherited.keys.map { "env." + $0.uppercased() })
+    static let inheritedKeys = Set(inherited.keys.compactMap { key -> String? in
+        let name = key.uppercased()
+        return callReturnNames.contains(name) ? nil : "env." + name
+    })
 
     static var tuningEnvironment: [String: String] {
         inherited.filter { tuningKeys.contains("env." + $0.key.uppercased()) }.mapValues { String(cString: $0) }
