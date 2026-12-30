@@ -360,16 +360,6 @@ int WaitingEnds(void);
         link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/QuitFeedback.m",
              "-o", "quit-feedback")
         execute("quit-feedback")
-        storage = (source / "translation/Metal/ManagedStorage.m").read_text()
-        (source / "StorageSizing.inc").write_text(
-            storage[storage.index("static MTLResourceOptions shared("):].split("\n", 1)[0] + "\n" +
-            storage[storage.index("static void replace("):storage.index("static id createHeapBuffer(")])
-        link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "Metal",
-             ROOT / "Tests/MacLab/HeapSizing.m", "-o", "heap-sizing")
-        execute("heap-sizing")
-        link("-fobjc-arc", "-Itranslation/IOKit", "-framework", "Foundation",
-             ROOT / "Tests/MacLab/MetalRegistry.m", "-o", "metal-registry")
-        execute("metal-registry")
         for test in ("DirectTouch", "PlayerStartup", "PowerPort", "ManagedEntry", "ManagedNative", "SteamStatus", "MonoImports", "ModLog", "MonoLibraries", "ManagedHost", "MetalStartup", "Readback", "DesktopSession", "DesktopDevices", "CppOperators", "AudioFrames", "ImageList"):
             subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation",
                            str(ROOT / f"Tests/MacLab/{test}.m"), "-o", test], cwd=source, check=True)
@@ -387,6 +377,16 @@ int WaitingEnds(void);
                        str(ROOT / "Tests/MacLab/PackedRebases.c"), "-o", "packed"], cwd=source, check=True)
         execute("packed")
 
+        storage = (source / "translation/Metal/ManagedStorage.m").read_text()
+        (source / "StorageSizing.inc").write_text(
+            storage[storage.index("static MTLResourceOptions shared("):].split("\n", 1)[0] + "\n" +
+            storage[storage.index("static void replace("):storage.index("static id createHeapBuffer(")])
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "Metal",
+             ROOT / "Tests/MacLab/HeapSizing.m", "-o", "heap-sizing")
+        execute("heap-sizing")
+        link("-fobjc-arc", "-Itranslation/IOKit", "-framework", "Foundation",
+             ROOT / "Tests/MacLab/MetalRegistry.m", "-o", "metal-registry")
+        execute("metal-registry")
         product_src = folder / "product_src"
         prepare.sources(WORK / "archives", product_src, distribution=True)
         product.configure(product_src)
