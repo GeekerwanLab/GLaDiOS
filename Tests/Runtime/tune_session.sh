@@ -97,6 +97,24 @@ PY
 research_restart changed GLADIOS_FEX_SIMD=0
 echo "PASS: research trial identity across launcher restarts"
 
+# Preserve the build label and reviewed series while changing the profile.
+home="$temp/standard-choice"
+profiles="$home/Library/Application Support/GameConfigs"
+mkdir -p "$profiles"
+for profile in standard-apple-m1 standard; do
+    python3 -B - "$contents/Info.plist" "$profile" <<'PY'
+import plistlib, sys
+from pathlib import Path
+sys.path.insert(0, str(Path('Tools/Build').resolve()))
+from translator import STANDARD_SHA256
+path = Path(sys.argv[1])
+info = plistlib.loads(path.read_bytes())
+info.update(GLaDiOSFEXProfile=sys.argv[2], GLaDiOSFEXSeries=STANDARD_SHA256)
+path.write_bytes(plistlib.dumps(info))
+PY
+    research_restart standard-choice
+done
+
 # The same native ring as the HUD, two independent readers. Only the test
 # clock, the menu and system services are substitutes.
 for unit in BCDFrameRing BCDPauseGate; do

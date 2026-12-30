@@ -192,6 +192,10 @@ struct DeckTunePanel: View {
         }
         if let profile = state.profile, state.reference != nil {
             let choices = state.trialChoices(fex: fexContext)
+            if choices.needsFEXBaseline {
+                note(deckText("先启动游戏，用当前转译器测一次基准，再手选 FEX 试验。",
+                              "Run the game to measure a baseline with this translator before choosing an FEX test."))
+            }
             if choices.count > 0 {
                 row("options", deckText("选择下次试验", "Choose Next Test"), symbol: "slider.horizontal.3", value: deckText("\(choices.count) 项", "Options: \(choices.count)"),
                     detail: showOptions ? deckText("收起试验清单", "Hide Tests") : choices.detail) { showOptions.toggle() }

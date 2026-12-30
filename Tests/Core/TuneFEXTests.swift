@@ -71,6 +71,28 @@ final class TuneFEXTests: XCTestCase {
         XCTAssertNil(state.fex)
     }
 
+    func testManualChoiceNeedsCurrentTranslatorBeforePausing() throws {
+        let context = try XCTUnwrap(DeckTuneFEX.Context(build: "standard", series: series, bits: 64,
+                                                        keys: [], translatorIdentity: "current"))
+        var state = withWin()
+        for measured in [nil, "previous"] {
+            state.profile?.translatorIdentity = measured
+            let choices = state.trialChoices(fex: context)
+            XCTAssertTrue(choices.needsFEXBaseline)
+            XCTAssertNil(choices.manual)
+            XCTAssertEqual(choices.ordinary, state.candidates)
+            let before = state
+            state.change(.startFEX(.scalar, context))
+            XCTAssertEqual(state, before)
+        }
+        state.profile?.translatorIdentity = "current"
+        state = try JSONDecoder().decode(DeckTuneSearch.self, from: JSONEncoder().encode(state))
+        XCTAssertEqual(state.trialChoices(fex: context).manual, context)
+        state.change(.startFEX(.scalar, context))
+        XCTAssertEqual(state.fex?.stage, .baseline)
+        XCTAssertTrue(state.hold)
+    }
+
     func testTrialListAndCountShareOneFilteredSnapshot() throws {
         var state = withWin()
         var reads = 0

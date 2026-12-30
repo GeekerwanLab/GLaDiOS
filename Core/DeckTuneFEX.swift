@@ -79,15 +79,18 @@ enum DeckTuneFEX: String, CaseIterable, Codable {
         let series: String
         let available: [DeckTuneFEX]
         let snapshot: Snapshot
+        let translatorIdentity: String?
 
         // Defer the configuration reads until the bundled translator is known.
         init?(build: String?, series: String?, bits: Int, keys: Set<String>,
+              translatorIdentity: String? = nil,
               snapshot: @autoclosure () -> Snapshot? = Snapshot()) {
             guard build == "standard", let series, series == DeckTuneFEX.reviewedSeries,
                   bits == 32 || bits == 64, let snapshot = snapshot() else { return nil }
             self.series = series
             self.bits = bits
             self.snapshot = snapshot
+            self.translatorIdentity = translatorIdentity
             let taken = Set(keys.union(snapshot.settings.keys).map { $0.lowercased() })
             available = DeckTuneFEX.allCases.filter { $0.supports(bits) && !taken.contains($0.key.lowercased()) }
         }
@@ -172,11 +175,17 @@ extension DeckTuneSearch {
             choice == nil && confirmation == nil && approved == nil && misses == 0
     }
 
+    func needsFEXBaseline(_ context: DeckTuneFEX.Context) -> Bool {
+        guard let current = context.translatorIdentity else { return false }
+        return profile?.translatorIdentity != current
+    }
+
     // The count and the expanded list must describe the same snapshot.
     // Reading the live FEX context can touch both the game and global files.
     struct TrialChoices {
         let ordinary: [DeckTuneOption]
         let manual: DeckTuneFEX.Context?
+        var needsFEXBaseline = false
         var count: Int { ordinary.count + (manual?.available.count ?? 0) }
         var detail: String {
             guard let n = manual?.available.count, n > 0 else { return deckText("查看可选项、影响与已锁定的设置。", "Review available tests, their effects and locked settings.") }
@@ -186,8 +195,11 @@ extension DeckTuneSearch {
     }
 
     func trialChoices(fex context: @autoclosure () -> DeckTuneFEX.Context?) -> TrialChoices {
-        let manual = canSelectFEX ? context() : nil
-        return TrialChoices(ordinary: candidates, manual: manual?.bits == profile?.bits ? manual : nil)
+        guard canSelectFEX, let manual = context(), manual.bits == profile?.bits else {
+            return TrialChoices(ordinary: candidates, manual: nil)
+        }
+        let stale = needsFEXBaseline(manual)
+        return TrialChoices(ordinary: candidates, manual: stale ? nil : manual, needsFEXBaseline: stale)
     }
 
     mutating func judgeFEX(_ request: DeckTuneFEX.Request, sample: DeckTuneSample?,
