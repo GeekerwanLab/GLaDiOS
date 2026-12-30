@@ -652,7 +652,7 @@ private struct DeckMacControls: View {
                               showsLayouts: true, menuSendsEscape: escape == nil,
                               // A press starting in the center can drift to the
                               // edge of its button before it becomes a bar drag.
-                              minimumDragDistance: DeckPlayLayout.button / 2,
+                              minimumDragDistance: DeckPlayLayout.button / 2, keepPadTarget: true,
                               quickSwitch: (!DeckMacSession.clientPrompt || model.pointer.profile.style != .standard)
                                   && model.items.contains { $0.action.isPad },
                               escape: escape, obstacles: obstacles,
