@@ -2,6 +2,44 @@
 
 > SemVer tracking starts at [`VERSION`](VERSION) (starting at `0.2.0`). Historical pre-SemVer entries (`1023-*`) are preserved below in Chinese.
 
+## [v0.7.1] - 2027-01-01
+
+### 主要变化
+
+- Windows 和 Mac 游戏新增 8 套触控预设，共 11 套。每款游戏都能复制现有键位和灵敏度，或从空白方案开始。左手布局方向和赛车踏板标签已修正。已有自定义布局会保留，仍可在本机编辑和恢复。此版本移除了布局文件的导入、导出和分享。（[#325](https://github.com/GeekerwanLab/GLaDiOS/pull/325)）
+- 虚拟手柄自动隐藏后，点一次悬浮栏上的手柄按钮就能唤回。图标和无障碍提示也会跟随手柄的实际显示状态。（[#327](https://github.com/GeekerwanLab/GLaDiOS/pull/327)）
+- 开启云存档后，可在「开始游戏」下方查看 Steam 的同步文件数和进度，或 Epic 的传输进度。打开这一栏即可重试或处理存档冲突。启动前等待同步时，进度始终对应正在启动的游戏。（[#328](https://github.com/GeekerwanLab/GLaDiOS/pull/328)）
+- 在「游戏选项 › 推荐」中，打开「帧生成」下方的「超分」，可查看 MetalFX 分级超分和纯空域超分的适用条件。关闭分级超分后会恢复之前保存的纯空域倍率。（[#329](https://github.com/GeekerwanLab/GLaDiOS/pull/329)）
+- 修复 Steam 版《皇牌空战 8》启动器申请高地址缓冲区失败的问题。仅对这款游戏默认开启。若需关闭，请在游戏配置中写入 `env.MADEIRA_HIGH_VA_PAGES = 0` 后重启游戏。此项不增加设备可用内存，关卡中的稳定性仍在验证。（[#326](https://github.com/GeekerwanLab/GLaDiOS/pull/326)）
+- 修复 Steam 版《天国：拯救 2》同时安装两个游戏模块时的启动崩溃，减少马鬃闪蓝、地形暗闪和运动模糊重影。保留手动设置的启动参数和游戏画质。作者在 iPad mini 上验证了游戏 1.5.6 版的部分场景。（[#331](https://github.com/GeekerwanLab/GLaDiOS/pull/331)）
+
+### Highlights
+
+- Windows and Mac games now offer 11 touch presets, including eight new ones. Copy bindings and sensitivity from an existing preset or start with a blank layout for each game. Left-handed directions and racing pedal labels are fixed. Saved layouts remain available to edit and restore on this device. Layout file import, export and sharing have been removed. ([#325](https://github.com/GeekerwanLab/GLaDiOS/pull/325))
+- Tap the gamepad button on the floating bar once to bring back an auto-hidden gamepad. The icon and accessibility label now reflect whether the gamepad is visible. ([#327](https://github.com/GeekerwanLab/GLaDiOS/pull/327))
+- With cloud saves enabled, check Steam file counts and sync progress or Epic transfer progress below Play. Open the row to retry or resolve a save conflict. While a launch waits for sync, the progress stays with the game you started. ([#328](https://github.com/GeekerwanLab/GLaDiOS/pull/328))
+- In Game Options, open Upscaling below Frame Generation on Recommended or Quick Picks. The page explains when to use Two-Stage MetalFX Upscaling or Spatial Upscaling Only. Turning off two-stage upscaling restores the saved spatial scale. ([#329](https://github.com/GeekerwanLab/GLaDiOS/pull/329))
+- Fixed a high-address buffer allocation failure in the ACE COMBAT 8 Steam launcher. This compatibility setting is enabled by default only for this title. To disable it, add `env.MADEIRA_HIGH_VA_PAGES = 0` to the game configuration and restart the game. The device memory budget stays the same. Mission stability is still under review. ([#326](https://github.com/GeekerwanLab/GLaDiOS/pull/326))
+- Fixed a startup crash in the Steam version of Kingdom Come: Deliverance II when both game modules are installed. The update reduces blue flashes on horse manes, dark flashes on terrain and ghosting during motion blur. It preserves custom launch options and in-game graphics settings. The author tested selected scenes in version 1.5.6 on an iPad mini. ([#331](https://github.com/GeekerwanLab/GLaDiOS/pull/331))
+
+### 新功能 · Features
+- feat(menu): group upscaling below frame generation in Quick Picks (`a48caff`)
+- feat(cloud): show save progress on the game page and before play (`b55a66d`)
+- feat(controls): tune eleven touch presets and keep customization local (`cbc0613`)
+
+### 修复 · Bug Fixes
+- fix(d3d12): stabilize Kingdom Come Deliverance II startup and rendering (`362ef16`)
+- fix(controls): wake auto-hidden gamepads from the floating bar (`1cf10cb`)
+- fix(controls): correct left-handed directions and racing pedal labels (`a7af9c9`)
+
+### 构建与依赖 · Build, Dependencies & CI
+- chore(deps): pin bcd-1023-gladios04 and refresh notices (`ad58e43`)
+- build(wine): restore high guest pages from bcd-games (`f9ece9b`)
+
+### 测试与文档 · Tests and documentation
+- test(wine): reject incomplete high VA integrations (`3cb69ab`)
+- test(wine): check high guest pages with lazy ARM64 fault state (`d10500f`)
+
 ## [v0.7.0] - 2027-01-01
 
 ### 主要变化
