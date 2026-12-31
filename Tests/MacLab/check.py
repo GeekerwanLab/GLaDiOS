@@ -450,6 +450,12 @@ int WaitingEnds(void);
         resolver = native_guest[native_guest.index("static bool resolve(const char *symbol"):]
         assert (resolver.index("DeckAbsentDylib(") < resolver.index("*value = 0;")
                 < resolver.index("return weak;") < resolver.index("hook(name)"))
+        fallback = '    if (!pointer && !weak && named && host && !absent &&'
+        assert resolver.index("DeckDesktopFallback(name)") < resolver.index(fallback) < resolver.index("DeckMacMissingImport(name)")
+        (source / "CoherentLookup.inc").write_text(section(fallback, "    if (!pointer && !weak && [native_profile_identifier"))
+        link("-fobjc-arc", "-I.", "-Wno-deprecated-declarations", "-framework", "Foundation",
+             "-framework", "Security", ROOT / "Tests/MacLab/CoherentSecurity.m", "-o", "coherent-security")
+        execute("coherent-security")
         assert "if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-guest.base), &cleared)) goto done;" in native_guest
         assert "if (!DeckZeroFill(page, &guest.arena, (size_t)(page->address-base+library_offset[k][i])," in native_guest
         # Execute the configured named-library lookup on actual arm64
