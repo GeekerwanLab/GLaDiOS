@@ -16,12 +16,20 @@ source = (wine / "signal_arm64_ios.c").read_text()
 # integration, even when the feature is not required by the caller.
 high_files = [wine / name for name in ("DeckHighVA.h", "DeckHighVAWine.h", "DeckHighVAFault.h")]
 high_files.extend(host / name for name in ("check-high-va.py", "HighVA.c", "HighVAFault.c", "HighVAWine.c"))
-high_va = "deck_va_mach(" in source
+vm = (wine / "virtual_ios.c").read_text()
+fixture = host / "check-self-write.py"
+self_write = fixture.read_text() if fixture.is_file() else ""
+high_va = any("DeckHighVA" in part or "deck_va_" in part for part in (source, vm, self_write))
 if high_va or any(p.exists() for p in high_files) or "--require-high-va" in sys.argv[2:]:
-    assert high_va and all(p.is_file() for p in high_files), "Incomplete high VA runtime or host tests"
-    assert '#include "DeckHighVAFault.h"' in source
-    assert 'deck_va_mach(thread, &state, sf_peb,' in source
-    assert 'deck_va_fault(ctx, peb,' in source
+    complete = (all(p.is_file() for p in high_files)
+                and '#include "DeckHighVAFault.h"' in source
+                and 'deck_va_mach(thread, &state, sf_peb,' in source
+                and 'deck_va_fault(ctx, peb,' in source
+                and '#include "DeckHighVAWine.h"' in vm
+                and 'deck_va_retry(' in vm
+                and 'deck_va_copy(' in self_write)
+    if not complete:
+        raise RuntimeError("高地址运行时或测试不完整。 Incomplete high VA runtime or host tests")
     subprocess.run([sys.executable, "-B", host / "check-high-va.py"], check=True)
 
 
