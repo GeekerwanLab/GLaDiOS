@@ -27,10 +27,22 @@ This check covers Steam GTA V Enhanced (3240220) launched from the GLaDiOS libra
 
 The `608 MiB upper run` message identifies a two-gap layout with the default low-address margin and a 128 MiB executable window. Using the existing upper reservation leaves 496 MiB of the lower 624 MiB for region C. An existing two-region selection takes precedence.
 
+## 偶发的地址分配失败 · Intermittent allocation failures
+
+增强版的 Steam 游戏会话在 `env.MADEIRA_SC_PA_POOLS = 2` 时可使用以下两项临时默认值。它们保留原配置文件，尊重全局、单游戏和自动调优的显式选择。要单独回退某项，在单游戏配置中将对应键设为 `0` 后重启。删除该行可恢复默认行为。
+
+- 遇到 `[thr-create] FAILED at kernel stack`，检查前后的 1 MiB 分配与 `[stack-spill]` 记录。`env.MADEIRA_THREAD_STACK_SPILL = 1` 允许仅受 4 GiB 下界约束的请求在常用区间不足时由系统选择地址。保留游戏请求的用户栈大小。
+- 出现 `could NOT reserve the executable window` 后再报 `BAD POOL placement`，检查 `pool-window-cut` 记录。`pool-window-cut = 1` 允许在 JIT 选址前扣除主程序窗口。已保留窗口的会话沿用原分配流程。显式指定 `exe-window-mb` 或 `env.MADEIRA_NO_EXE_WINDOW` 时不添加这项默认值。
+
+Steam gameplay with `env.MADEIRA_SC_PA_POOLS = 2` can use two temporary defaults. Explicit global, game and auto-tune settings take precedence. Set either key to `0` in the game profile and restart to disable that default. Remove the line to restore it.
+
+- For `[thr-create] FAILED at kernel stack`, check nearby 1 MiB allocations and `[stack-spill]` events. With `env.MADEIRA_THREAD_STACK_SPILL = 1`, the OS can place requests constrained only by a 4 GiB floor when the usual range fills up. User stacks retain their requested size.
+- For `BAD POOL placement` after `could NOT reserve the executable window`, check `pool-window-cut` events. With `pool-window-cut = 1`, the JIT allocator excludes the image window when its reservation failed. A held window keeps the normal path. An explicit `exe-window-mb` or `env.MADEIRA_NO_EXE_WINDOW` suppresses this default.
+
 ## 真机验收 · Device check
 
-完全退出 GLaDiOS 后从游戏库启动。记录登录、启动游戏、游戏内页面就绪和故事模式就绪的时间。选择「故事」，确认序章或存档场景能响应暂停操作，再正常退出。复测时保留相同配置。分享结果前移除账号、设备标识和个人路径。
+完全退出 GLaDiOS 后从游戏库启动。记录登录、启动游戏、游戏内页面就绪和故事模式就绪的时间。在横屏悬浮菜单的「操控」页打开「虚拟手柄」，关掉菜单。确认左右两侧按键都在屏幕内。使用肩键选中「故事」后按 A，确认序章或存档场景能响应左摇杆和暂停键，再正常退出。复测时保留相同配置。分享结果前移除账号、设备标识和个人路径。
 
-Start from a closed app and record sign-in, game launch, in-game page readiness and story readiness separately. Select Story, check that the prologue or a saved scene responds to Pause, then exit normally. Repeat with the same profile. Remove account details, device identifiers and personal paths before sharing results.
+Start from a closed app and record sign-in, game launch, in-game page readiness and story readiness separately. In landscape, turn on the virtual controller in the controls menu and dismiss the menu. Check that buttons on both sides are visible. Use the shoulder buttons to highlight Story and press A. Check movement with the left stick and pause in the prologue or a saved scene, then exit normally. Repeat with the same profile. Remove account details, device identifiers and personal paths before sharing results.
 
 [主机回归和构建检查 · Host regression and build checks](构建.md)
