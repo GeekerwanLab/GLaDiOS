@@ -48,6 +48,7 @@ PY
 xcrun clang -std=c11 -O2 -Wall -Werror -I "$tmp" "$tests/PoolReadout.c" -o "$tmp/pool-readout"
 "$tmp/pool-readout"
 app="$native/app/Madeira"
+bash "$tests/log_writes.sh" "$app" "$tmp"
 bash "$tests/rdr2_session.sh" "$native"
 rdr2=$(python3 -B - "$native" <<'PY3'
 from pathlib import Path
