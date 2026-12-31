@@ -150,6 +150,19 @@ static void DeckUnlinkView(NSView *view) {
         // A child callback may have moved this whole subtree again.
         if (_window != w || [NSWindow ak_hasExited:w]) return;
     }""")
+    # Match setFrame:display: in a fixed viewport. Keep setFrameSize:
+    # dispatch without re-entering host layout and its scale callbacks.
+    change(appkit, "- (void)setContentSize:(NSSize)size { _contentRect.size=size; [_contentView setFrameSize:size]; }",
+           """- (void)setContentSize:(NSSize)size {
+    if (_processExited) return;
+    _contentRect.size = size;
+    if (!_contentView) return;
+    if (NSThread.isMainThread && _host && size.width > 0 && size.height > 0) {
+        CGRect bounds = _host.bounds;
+        if (!CGRectIsEmpty(bounds)) size = bounds.size;
+    }
+    [_contentView setFrameSize:size];
+}""")
     # Detach first. A child promoted to the root must not be disconnected
     # by the old tree after it has already moved into its new position.
     change(appkit, """    [_contentView.layer removeFromSuperlayer];
