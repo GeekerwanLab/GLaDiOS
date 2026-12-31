@@ -39,7 +39,11 @@ int main(void) {
         assert([pad.productCategory isEqual:GCProductCategoryXboxOne]);
         assert(pad.extendedGamepad == profile && pad.physicalInputProfile == profile);
         assert(!pad.haptics && pad.playerIndex == GCControllerPlayerIndexUnset);
+        assert(profile.controller == source && profile.controller.playerIndex == GCControllerPlayerIndexUnset);
+        profile.controller.playerIndex = GCControllerPlayerIndex2;
+        assert([guest current].playerIndex == GCControllerPlayerIndex2);
         pad.playerIndex = GCControllerPlayerIndex1;
+        assert(profile.controller.playerIndex == GCControllerPlayerIndex1);
         [profile.buttonA setValue:1];
         assert([guest current].extendedGamepad.buttonA.pressed);
         assert([guest controllers].firstObject.playerIndex == GCControllerPlayerIndex1);
@@ -60,6 +64,7 @@ int main(void) {
         GCController *replacement = [guest current];
         assert(replacement && replacement != pad && replacement.extendedGamepad == profile);
         assert(replacement.playerIndex == GCControllerPlayerIndexUnset && !profile.buttonA.pressed);
+        assert(next.playerIndex == GCControllerPlayerIndexUnset && source.playerIndex == GCControllerPlayerIndex1);
         assert([guest controllers].firstObject == replacement);
         puts("PASS: isolated Mac GameController symbols, discovery, Xbox identity and shared extended input");
     }

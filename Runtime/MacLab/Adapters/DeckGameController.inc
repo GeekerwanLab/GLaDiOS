@@ -11,8 +11,18 @@
 
 extern NSString *const GCProductCategoryXboxOne;
 
+// The writable snapshot belongs solely to this guest. Some games assign
+// the player on the enumerated device and read it back through the profile.
+// Keep one value on the snapshot without linking the real framework here.
+@protocol DeckSnapshotController
+@property(nonatomic) NSInteger playerIndex;
+@end
+@protocol DeckSnapshotProfile
+@property(nonatomic, readonly) id<DeckSnapshotController> controller;
+@end
+
 @interface DeckGuestController : AKStubObject
-@property(nonatomic, strong) id extendedGamepad;
+@property(nonatomic, strong) id<DeckSnapshotProfile> extendedGamepad;
 @property(atomic) NSInteger playerIndex;
 @end
 
@@ -35,6 +45,17 @@ extern NSString *const GCProductCategoryXboxOne;
 + (NSArray *)controllers {
     id controller = self.current;
     return controller ? @[controller] : @[];
+}
+- (NSInteger)playerIndex {
+    @synchronized (self) {
+        id<DeckSnapshotController> snapshot = self.extendedGamepad.controller;
+        return snapshot ? snapshot.playerIndex : -1;
+    }
+}
+- (void)setPlayerIndex:(NSInteger)index {
+    @synchronized (self) {
+        self.extendedGamepad.controller.playerIndex = index;
+    }
 }
 - (id)physicalInputProfile { return self.extendedGamepad; }
 - (NSString *)productCategory { return GCProductCategoryXboxOne; }

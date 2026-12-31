@@ -85,6 +85,8 @@ def menus(add, language):
     game_search("native-pad","外接手柄" if language=="zh-Hans" else "Native","down a wait down down wait",
                 "game.panel.choice.2",sample="native-pad-options",portrait=True)
     game_search("native-xbox","Xbox","down a wait","game.panel.choice.0",sample="native-pad-options")
+    game_search("native-keys","外接手柄映射为键鼠" if language=="zh-Hans" else "gamepad",
+                "down a wait down wait","game.panel.choice.1",sample="native-pad-options",portrait=True)
     game_search("nested","滤镜与实时调节","down a wait",PANEL+"presentfx",sample="detail-options")
     game_search("performance","性能探索","down a wait",PANEL+"performance.enable",sample="tuning")
     game_search("performance-back","性能探索","down a wait b wait",PANEL+"find.tuning.performance",sample="tuning")
@@ -371,7 +373,8 @@ def check_menu(name,report,ids):
         if name in ("options-find-empty","options-find-unavailable","options-find-no-lut",
                     "options-find-performance-absent"):
             verify(not targets(PANEL),actions)
-        if name in ("options-find-xbox","options-find-full-pad","options-find-native-pad","options-find-native-xbox"):
+        if name in ("options-find-xbox","options-find-full-pad","options-find-native-pad",
+                    "options-find-native-xbox","options-find-native-keys"):
             verify(PANEL+"find.deckMacPadKeys" in ids, ids)
             count = 3 if name.startswith("options-find-native-") else 2
             verify(targets("game.panel.choice.") == {str(i) for i in range(count)}, actions)

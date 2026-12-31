@@ -194,7 +194,7 @@ enum DeckGameAliases {
         "deckBar": DeckBarSearch.keywords,
         "deckMacSpatial": "Mac MetalFX 空域超分 超分辨率 放大 分辨率 画质 spatial upscaling upscale resolution",
         "deckMacBar": DeckBarSearch.keywords,
-        "deckMacPadKeys": "外接手柄直连 手柄映射为键鼠 键盘 鼠标 虚拟手柄 完整手柄 Xbox native controller map gamepads to keyboard and mouse full controller",
+        "deckMacPadKeys": "外接手柄直连 外接手柄映射为键鼠 键盘 鼠标 虚拟手柄 完整手柄 Xbox native controller map controller to keyboard and mouse gamepad full controller",
         "deckMacXbox": "手柄映射为键鼠 键盘 鼠标 虚拟手柄 完整手柄 Xbox map gamepads to keyboard and mouse full controller",
         "deckEarlyPad": "启动时预留玩家 1 手柄 reserve player 1 at launch",
         "hud": "性能浮窗 性能浮层 performance HUD overlay",
