@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 GeekerwanLab
+# Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+# Clang front-end instrumentation counts for the fixed synthetic training set.
+_ZN7FEXCore2IR17OpDispatchBuilder18CanHaveSideEffectsEPKNS_9X86Tables11X86InstInfoEPKNS2_11DecodedInstE
+# Func Hash:
+362685091142821843
+# Num Counters:
+4
+# Counter Values:
+69006
+69006
+5194
+10138
+
+_ZN7FEXCore2IR17OpDispatchBuilder20SetNewBlockIfChangedEy
+# Func Hash:
+45243473405457
+# Num Counters:
+3
+# Counter Values:
+12930
+0
+1440
+
+_ZN7FEXCore2IR17OpDispatchBuilder8FinishOpEyb
+# Func Hash:
+847679120256057862
+# Num Counters:
+6
+# Counter Values:
+69006
+2792
+12930
+2792
+0
+2792
+
+_ZN7FEXCore7Context11ContextImpl10GenerateIREPNS_4Core19InternalThreadStateEyby
+# Func Hash:
+460597161977094424
+# Num Counters:
+91
+# Counter Values:
+1440
+0
+0
+1440
+1440
+0
+0
+0
+0
+0
+0
+0
+1440
+1440
+0
+0
+1440
+0
+0
+1440
+1440
+1440
+1505
+0
+12930
+0
+0
+0
+0
+0
+69006
+0
+0
+0
+31019
+69006
+37987
+0
+0
+69006
+69006
+69006
+69006
+0
+69006
+69006
+69006
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+69006
+69006
+69006
+0
+0
+0
+0
+0
+0
+0
+0
+2792
+0
+0
+
+_ZN7FEXCore7Context11ContextImpl11CompileCodeEPNS_4Core19InternalThreadStateEyy
+# Func Hash:
+260390621021202121
+# Num Counters:
+31
+# Counter Values:
+1440
+0
+0
+0
+0
+0
+1440
+1440
+1440
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+_ZNK7FEXCore12IntervalListIyE8ContainsENS1_8IntervalE
+# Func Hash:
+406382430
+# Num Counters:
+5
+# Counter Values:
+12930
+0
+0
+0
+0

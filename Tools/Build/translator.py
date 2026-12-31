@@ -223,7 +223,7 @@ class ProfiledBuild:
                        cwd=build, env=env, check=True)
         fetch_inputs._verify(profile, self.targets[kind]['profile'])
 
-    def check_commands(self, build, kind):
+    def check_commands(self, build, kind, *, core_feedback=False):
         selected = set()
         # CMake can spell the same macOS scratch tree /tmp or /private/tmp.
         # Allow only the system aliases, keeping every path below them exact.
@@ -233,11 +233,16 @@ class ProfiledBuild:
                 private = Path('/private') / short.name
                 if build.is_relative_to(private) and short.resolve() == private:
                     roots.append(short / build.relative_to(private))
+        profiles = dict.fromkeys(self.sources, 'cold.profdata')
+        if core_feedback:
+            if kind != 'arm64ec' or 'Core/Core.cpp' in profiles:
+                raise ValueError('Unexpected Core.cpp feedback target')
+            profiles['Core/Core.cpp'] = 'core6.profdata'
         sources = {str(root.parent / 'FEX/FEXCore/Source/Interface' / name): name
-                   for root in roots for name in self.sources}
-        expected = [['-fprofile-instr-use=' + str(root / 'cold.profdata'),
-                     '-Werror=profile-instr-out-of-date', '-Werror=profile-instr-unprofiled']
-                    for root in roots]
+                   for root in roots for name in profiles}
+        expected = {name: [['-fprofile-instr-use=' + str(root / filename),
+                            '-Werror=profile-instr-out-of-date', '-Werror=profile-instr-unprofiled']
+                           for root in roots] for name, filename in profiles.items()}
         commands = check_apple_tune(build, kind, count=60)
         for row in commands:
             args = shlex.split(row['command'])
@@ -246,12 +251,42 @@ class ProfiledBuild:
                 continue
             source = sources.get(row['file'])
             if ('FEXCore_object.dir' not in Path(row['output']).parts or source in selected
-                    or source is None or flags not in expected):
+                    or source is None or flags not in expected[source]):
                 raise ValueError(f'Unexpected FEX profile options for {kind}: {source}')
             selected.add(source)
-        if selected != self.sources:
+        if selected != profiles.keys():
             raise ValueError(f'Missing profiled FEX sources for {kind}')
         return commands, roots
+
+    def core_objects(self, build, kind, *, core_feedback=False):
+        """Match each core object to the command and source that produced it."""
+        commands, roots = self.check_commands(build, kind, core_feedback=core_feedback)
+        prefixes = [str(root.parent / 'FEX/FEXCore/Source') + '/' for root in roots]
+
+        def source_name(path):
+            for prefix in prefixes:
+                if path.startswith(prefix):
+                    name = path[len(prefix):]
+                    if all(part not in ('', '.', '..') for part in name.split('/')):
+                        return name
+            raise ValueError(f'Unexpected FEX source path for {kind}: {path}')
+
+        for row in commands:
+            args = shlex.split(row['command'])
+            flags = [arg for arg in args if arg.startswith(('-flto', '-fthinlto', '-fno-lto'))]
+            obj = Path(row['output'])
+            if 'FEXCore_object.dir' not in obj.parts:
+                if flags:
+                    raise ValueError('Unexpected LTO outside FEXCore_object')
+                continue
+            if obj.is_absolute() or '..' in obj.parts or obj.as_posix() != row['output']:
+                raise ValueError('Unexpected FEX object path')
+            source = source_name(row['file'])
+            if args[-4:-1] != ['-o', row['output'], '-c'] or source_name(args[-1]) != source:
+                raise ValueError(f'Unexpected FEX compile command for {kind}: {obj.name}')
+            with (build / obj).open('rb') as stream:
+                header = stream.read(4)
+            yield source, obj, args, flags, header
 
     def check(self, build, kind, data):
         self.check_commands(build, kind)
@@ -277,33 +312,9 @@ class LTOBuild(ProfiledBuild):
 
     def check(self, build, kind, data):
         target = self.link_targets[kind]
-        commands, roots = self.check_commands(build, kind)
-        prefixes = [str(root.parent / 'FEX/FEXCore/Source') + '/' for root in roots]
-
-        def source_name(path):
-            for prefix in prefixes:
-                if path.startswith(prefix):
-                    name = path[len(prefix):]
-                    if all(part not in ('', '.', '..') for part in name.split('/')):
-                        return name
-            raise ValueError(f'Unexpected LTO source path for {kind}: {path}')
-
         sources = set()
-        for row in commands:
-            args = shlex.split(row['command'])
-            flags = [arg for arg in args if arg.startswith(('-flto', '-fthinlto', '-fno-lto'))]
-            obj = Path(row['output'])
-            if 'FEXCore_object.dir' not in obj.parts:
-                if flags:
-                    raise ValueError('Unexpected LTO outside FEXCore_object')
-                continue
-            if obj.is_absolute() or '..' in obj.parts or obj.as_posix() != row['output']:
-                raise ValueError('Unexpected FEX object path')
-            source = source_name(row['file'])
-            if args[-4:-1] != ['-o', row['output'], '-c'] or source_name(args[-1]) != source:
-                raise ValueError(f'Unexpected FEX compile command for {kind}: {obj.name}')
-            with (build / obj).open('rb') as stream:
-                bitcode = stream.read(4) == b'BC\xc0\xde'
+        for source, obj, _, flags, header in self.core_objects(build, kind):
+            bitcode = header == b'BC\xc0\xde'
             if flags != (['-flto=full'] if bitcode else []):
                 raise ValueError(f'Unexpected LTO mode for {kind}: {obj.name}')
             if bitcode:
@@ -356,6 +367,51 @@ class DefaultBuild:
 
     def check(self, build, kind, data):
         self.recipes[kind].check(build, kind, data)
+
+
+class CoreFeedbackBuild(DefaultBuild):
+    """Keep the default WoW64 recipe and extend only ARM64EC Core.cpp."""
+
+    profile = 'optimized-core-feedback'
+    extension_sha256 = '9447a5ea16a3abb36ed1d67785c7dcca35fab9fc76082ed92c220cbf5d20e2be'
+
+    def __init__(self):
+        super().__init__()
+        directory = Path(__file__).with_name('FEX')
+        plan = json.loads(SourceKit._read(directory / 'core6.json', self.extension_sha256))
+        if plan['base'] != self.series_sha256:
+            raise ValueError('Core feedback requires the pinned default build')
+        self.extra = plan
+        self.core_counts = SourceKit._read(directory / 'core6.txt', plan['counts'])
+        self.recipes['arm64ec'].script += b'\n' + SourceKit._read(directory / 'core6.cmake', plan['cmake'])
+        self.targets['arm64ec'] = dict(self.targets['arm64ec'], module=plan['module'])
+        self.series_sha256 = self.extension_sha256
+
+    def prepare(self, build, kind, mingw, env):
+        if kind == 'arm64ec':
+            fetch_inputs._verify(build.parent / 'FEX/FEXCore/Source/Interface/Core/Core.cpp', self.extra['source'])
+        super().prepare(build, kind, mingw, env)
+        if kind == 'arm64ec':
+            source = build / 'core6.txt'
+            source.write_bytes(self.core_counts)
+            profile = build / 'core6.profdata'
+            subprocess.run([mingw / 'llvm-profdata', 'merge', '-o', profile, source],
+                           cwd=build, env=env, check=True)
+            fetch_inputs._verify(profile, self.extra['profile'])
+
+    def check(self, build, kind, data):
+        if kind != 'arm64ec':
+            return super().check(build, kind, data)
+        seen = set()
+        disabled = ('@', '-Wno-profile-instr-', '-Wno-error=profile-instr-')
+        for source, _, args, flags, header in self.recipes[kind].core_objects(build, kind, core_feedback=True):
+            if flags or not header.startswith(b'A\xa6'):
+                raise ValueError('Expected native ARM64EC object')
+            if source in seen or '-w' in args or any(arg.startswith(disabled) for arg in args):
+                raise ValueError('Unexpected ARM64EC core feedback command')
+            seen.add(source)
+        if hashlib.sha256(data).hexdigest() != self.extra['module']:
+            raise ValueError('Unexpected ARM64EC core feedback translator')
 
 
 class LinkLifetimeKit(SourceKit):

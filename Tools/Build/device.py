@@ -370,6 +370,8 @@ def main():
                      help='Use selective link-time optimization for both targets (default: WoW64 only).')
     fex.add_argument('--fex-wide-lto', action='store_true',
                      help='Test full LTO on 53 ARM64EC and 57 WoW64 translator units.')
+    fex.add_argument('--fex-core-feedback', action='store_true',
+                     help='Try a separate six-function profile on ARM64EC Core.cpp, keeping WoW64 LTO.')
     fex.add_argument('--no-fex-lto', action='store_true',
                      help='Keep scheduling and profile feedback but disable link-time optimization for both targets.')
     fex.add_argument('--fex-link-lifetime', type=Path, metavar='CHECKOUT',
@@ -413,6 +415,8 @@ def main():
         kit = translator.LTOBuild()
     elif args.fex_wide_lto:
         kit = translator.WideLTOBuild()
+    elif args.fex_core_feedback:
+        kit = translator.CoreFeedbackBuild()
     elif args.no_fex_lto:
         kit = translator.ProfiledBuild()
     elif args.fex_link_lifetime:
@@ -437,7 +441,7 @@ def main():
     pair = rdr2_runtime.locked()
     rdr2_runtime.resolve(args.cache, args.offline, pair)
     # Rolling back only WoW64 LTO keeps the game-specific translator. The
-    # explicit dual-LTO trial subclasses ProfiledBuild and stays unpaired.
+    # explicit LTO and Core.cpp trials inherit these recipes but stay unpaired.
     paired = pair and type(kit) in (translator.DefaultBuild, translator.ProfiledBuild)
     secondary = rdr2_fex.resolve(args.cache, args.offline) if paired else None
     args.ea_font = resolve_font(args.cache, args.offline, args.ea_font)
