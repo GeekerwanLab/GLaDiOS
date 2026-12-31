@@ -121,7 +121,7 @@ import GameController
             target.topTarget = scenario == "recovery" || scenario == "recoveryKeys"
             target.canQuit = scenario != "noquit"
             target.declineQuit = scenario == "declineQuit"
-            let controller = UIViewController()
+            let controller = scenario == "edgeBar" ? DeckMacEdgePreview() : UIViewController()
             controller.view = UIView(frame: scene.coordinateSpace.bounds)
             target.frame = controller.view.bounds
             target.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -173,6 +173,13 @@ import GameController
             }
         }
     }
+}
+
+// Match the full-screen guest. A visible status bar can consume taps
+// above the toolbar before they reach this test window.
+private final class DeckMacEdgePreview: UIViewController {
+    override var prefersStatusBarHidden: Bool { true }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
 }
 
 private final class DeckMacSampleView: UIView, DeckInputTarget {
