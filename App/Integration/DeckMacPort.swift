@@ -94,6 +94,12 @@ extension DeckMacPorts {
     private static var trialNote: String { deckText("可在本机尝试运行。需要 ARM64 程序、Steam 登录和 JIT，部分游戏可能无法启动。",
             "You can try running this game here. An ARM64 executable, Steam sign-in and JIT are required. Some games may fail to start.") }
 
+    private static func localPlayNote(_ id: Int) -> String? {
+        guard id == 2868840 else { return nil }
+        return deckText("普通版将尝试本机单人模式。启动时需联网验证 Steam 授权并开启 JIT。本地进度可能与 Steam 存档分开。",
+                        "The standard build tries local single-player mode. Launching requires an online Steam license check and JIT. Local progress may be separate from Steam saves.")
+    }
+
     @MainActor private static func selection(_ game: SteamOwnedGame, _ offer: DeckMacOffer,
                                              _ id: UInt32) -> DeckMacInstall.Selection {
         let branch = SteamOwnedLibrary.shared.branchToDownload(game.id)
@@ -128,6 +134,8 @@ extension DeckMacPorts {
                 details.installWarning = DeckLanguage.sentences(selected, explanation)
             } else if choice.incompatible {
                 details.installWarning = DeckLanguage.sentences(selected, explanation, alternative)
+            } else if branch == SteamAppInfo.publicBranch, let note = localPlayNote(original.id) {
+                details.installWarning = DeckLanguage.sentences(selected, note)
             } else if let method = method(original, id: id) {
                 details.installWarning = DeckLanguage.sentences(selected, explanation, deckText("使用\(method)启动。", "Launches with \(method)."))
             } else {
@@ -225,7 +233,7 @@ extension DeckMacPorts {
                     SteamInstallPaths.isManaged(library: game.library)
                 details.storeNote = DeckLanguage.sentences(reason, alternative ? deckText("想试 Windows 版，请点「如何切换版本」。", "To try the Windows version, tap How to Switch Versions.") : "")
             } else {
-                details.storeNote = DeckLanguage.sentences(trialNote,
+                details.storeNote = DeckLanguage.sentences(localPlayNote(game.id) ?? trialNote,
                     deckText("点悬浮栏的菜单按钮，可调整操控或查看运行帮助。",
                              "Tap the menu on the floating bar to adjust controls or get help."))
             }
