@@ -62,7 +62,15 @@
 
 游戏使用 Unity Mono 或 Godot 的 .NET 脚本时，应用还会检查对应的程序集及启动配置。识别到受支持的目录结构后，应用可在设备上解释执行脚本。iOS 版运行库随 GLaDiOS 一起安装，游戏仍从当前账号的 Steam 游戏库下载。游戏自己的脚本、原生插件和数据不会打入通用安装包。新版本的引擎、桌面端专有接口和第三方插件仍可能需要额外适配。
 
-若游戏在首个窗口出现前中断，重新打开详情页可查看上次启动提示。系统拒绝游戏引擎额外申请的可执行内存时，请从应用切换器关闭 GLaDiOS。重新打开游戏详情后，可点「如何切换版本」了解 Windows 版的安装步骤。
+首次尝试新游戏时，应用会按安装内容自动选择兼容处理，无需手动指定引擎。读取资源时优先使用原文件名，找不到时才尝试大小写不同的唯一匹配。有多个候选时不会代选。应用不会为此改名、覆盖文件或调整游戏的存档位置。
+
+识别到 Unreal 的引擎目录和同一应用包内的项目资源包时，游戏查询自己当前工作目录的大小写规则会得到读取层使用的结果。这个处理不改变设备磁盘的格式。部分游戏还需要单独适配图形接口或桌面服务。《Stray》的显卡适配和《杀戮尖塔 2》的本机单人参数仍各自独立。
+
+如果游戏申请额外的可执行内存或初始化 .NET 失败，等待页会保留实时日志。游戏自行重试成功后，相应的 .NET 提示会消失。等待首个窗口超过 30 秒时，支持退出请求的游戏会显示「请求退出游戏」。
+
+若游戏未开窗就中断，或开窗后很快报错退出，可回到同一版本的游戏详情查看上次启动提示。悬浮栏出现或有帧率读数都无法单独证明已进入游戏。启动中断后可能需要从应用切换器关闭 GLaDiOS。重新打开游戏详情后，可点「如何切换版本」了解 Windows 版的安装步骤。
+
+For new games, GLaDiOS selects compatibility settings from the installed package. Read-only name matching never chooses between ambiguous spellings. Recognized Unreal layouts use the guest reader’s case handling for the current game directory. Special graphics and single-player settings stay specific to their original titles. The launch screen keeps the live log available during .NET startup retries. If a game exits with an error shortly after opening its first window, check the last launch message on its details page.
 
 #### Steam 初始化失败时
 
