@@ -13,11 +13,23 @@ bool DeckCaseLibrary(const GPFiles *files, const char *path, char *found, size_t
 
 #ifdef __OBJC__
 #import <Foundation/Foundation.h>
+#include <limits.h>
+#include <unistd.h>
 static inline DeckReadPolicy DeckReadPolicyForProgram(uint32_t app, NSString *program) {
     if (app == 1690940 && [program hasSuffix:@".app/Contents/MacOS/Mac_Runner"])
         return DeckReadRunner;
     if (app == 1332010 && [program hasSuffix:@"/Stray.app/Contents/MacOS/Stray-Mac-Shipping"])
         return DeckReadStray;
     return DeckReadDefault;
+}
+
+// Called only after the normal Steam image and dependency checks and chdir.
+// Match the POSIX namespace used by the loader, not a display or bundle name.
+static inline void DeckConfigureReadRoot(uint32_t app, NSString *program, NSDictionary *images) {
+    char physical[PATH_MAX];
+    if (!program || !images[program] || !getcwd(physical, sizeof physical)) return;
+    NSString *root = [NSString stringWithUTF8String:physical];
+    if (!root || ![program hasPrefix:[root stringByAppendingString:@"/"]]) return;
+    DeckSetReadRoot(physical, DeckReadPolicyForProgram(app, program));
 }
 #endif

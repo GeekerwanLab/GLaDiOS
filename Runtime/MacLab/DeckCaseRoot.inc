@@ -32,8 +32,19 @@ static size_t deckReadStart(const char *path) {
     // Foundation and realpath can spell the same container differently.
     if (deckHasContainerAlias(root) && !strncmp(path, root + 8, 5)) root += 8;
     size_t length = strlen(root);
-    if (strncmp(path, root, length) || path[length] != '/' || strstr(path + length, "/../")) return 0;
+    if (strncmp(path, root, length) || path[length] != '/') return 0;
+    const char *tail = path + length;
+    size_t count = strlen(tail);
+    if (strstr(tail, "/../") || (count >= 3 && !strcmp(tail + count - 3, "/.."))) return 0;
     return length;
+}
+
+// An exact spelling was already tried by the guest. When skipping the
+// inaccessible container parents, keep directory searches and the final
+// read inside the installation, including after resolving framework links.
+static bool deckReadTarget(const char *path) {
+    char resolved[PATH_MAX];
+    return realpath(path, resolved) && (!strcmp(resolved, deckReadRoot) || deckReadStart(resolved));
 }
 
 // GameMaker converts a /private/var resource path to an empty filename.

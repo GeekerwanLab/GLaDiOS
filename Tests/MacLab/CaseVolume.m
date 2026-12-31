@@ -50,6 +50,33 @@ static bool list(const char *path, void (*add)(const char *, void *), void *stat
     return true;
 }
 
+// A new game gets no special volume or GPU behavior. Only the exact
+// installation prefix can be skipped when the parent cannot be queried.
+static int containerExists(const char *path, void *context) {
+    if (strncmp(path, context, strlen(context))) return EACCES;
+    return !strcmp(strrchr(path, '/'), "/libAPEX.dylib") ? ENOENT : 0;
+}
+
+static void checkDefault(char *root) {
+    NSString *folder = [NSString stringWithUTF8String:root];
+    NSString *program = [folder stringByAppendingPathComponent:@"New.app/Contents/MacOS/New"];
+    NSString *neighbor = [folder stringByAppendingString:@"2/New.app/Contents/MacOS/New"];
+    const char *path = [folder stringByAppendingPathComponent:@"libAPEX.dylib"].fileSystemRepresentation;
+    char found[PATH_MAX];
+    GPFiles files = {containerExists, list, root};
+    DeckConfigureReadRoot(500, nil, nil);
+    DeckConfigureReadRoot(501, program, @{neighbor: @1});
+    DeckConfigureReadRoot(502, neighbor, @{neighbor: @1});
+    assert(!gp_case_insensitive(&files, path, found, sizeof found));
+    DeckConfigureReadRoot(503, program, @{program: @1});
+    assert(gp_case_insensitive(&files, path, found, sizeof found));
+    assert(!strcmp(strrchr(found, '/'), "/libApex.dylib"));
+    assert(!DeckCaseWorkingDirectory(root) && !DeckUsesStrayProfile());
+    assert(!DeckCaseLibrary(&files, "./libAPEX.dylib", found, sizeof found));
+    assert(listings == 1);
+    listings = 0;
+}
+
 static void checkLibrary(char *root) {
     char placed[PATH_MAX], found[PATH_MAX];
     assert((size_t)snprintf(placed, sizeof placed, "%s/libApex.dylib", root) < sizeof placed);
@@ -102,6 +129,7 @@ int main(void) {
         char physical[PATH_MAX];
         assert(realpath(root.fileSystemRepresentation, physical));
         assert(!chdir(physical));
+        checkDefault(physical);
         NSURL *url = [NSURL fileURLWithPath:root isDirectory:YES];
         NSURL *nested = [NSURL fileURLWithPath:bundle isDirectory:YES];
         NSURL *other = [NSURL fileURLWithPath:neighbor isDirectory:YES];

@@ -227,12 +227,9 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         if (sink) fclose(sink);
         return 3;
     }
-    // Select a case policy only after the executable and all supplemental
-    // paths have passed validation. Keep the guest root in physical form.
-    DeckReadPolicy policy = DeckReadPolicyForProgram(appID, program);
-    char physical[PATH_MAX];
-    if (policy != DeckReadDefault && getcwd(physical, sizeof physical))
-        DeckSetReadRoot(physical, policy);
+    // Even a previously unseen Steam game can have an inaccessible parent
+    // above its verified installation. Dedicated ports keep their own paths.
+    if (program) DeckConfigureReadRoot(appID, program, hashes);
     pool = (NativeCodeMemory){.executable = rx, .writable = rw, .size = length, .published = true};
     ng_set_profile_identifier(identifier);
     setenv("IDECK_MAC_DISPLAY", display, 1);
