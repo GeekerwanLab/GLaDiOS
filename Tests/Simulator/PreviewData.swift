@@ -34,6 +34,11 @@ import Foundation
                     details.groups[i].settings[j].locked = deckText("此游戏已锁定分辨率。", "This game locks the resolution.")
                 }
             }
+        case "xbox-options":
+            // Use the shared sample game to render the real Mac controller settings.
+            details.groups = [DeckGameOptions.macControls(1091500)]
+        case "native-pad-options":
+            details.groups = [DeckGameOptions.macControls(1145350)]
         case "detail-options":
             // Use real option names so text layout and search are exercised
             // even when the simulator cannot bring up the renderer.

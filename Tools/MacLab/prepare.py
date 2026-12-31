@@ -370,6 +370,29 @@ __attribute__((visibility("hidden"))) BOOL DeckApplicationLoopReady(void) {
     change(kit / "Screens.m", 'return @"iPad display";', 'return @"GLaDiOS";')
 
 
+def adapt_gamepad(directory: Path) -> None:
+    # Keep the pinned constants and isolated discovery notifications. Export
+    # the guest class symbols without registering duplicate iOS class names.
+    main = directory / "GameController.m"
+    shutil.copy(LAB / "Adapters/DeckGameController.inc", directory)
+    change(main, """@interface GCController : AKStubObject
+@end
+@implementation GCController
++ (NSArray *)controllers { return @[]; }
++ (id)current { return nil; }
+@end""", '#include "DeckGameController.inc"')
+    aliases = []
+    for name in ("GCController", "GCDualSenseGamepad", "GCDualShockGamepad"):
+        local = "DeckGuest" + name[2:]
+        if name != "GCController":
+            for token in ("@interface ", "@implementation "):
+                change(main, token + name, token + local)
+        for kind in ("CLASS", "METACLASS"):
+            prefix = "_OBJC_" + kind + "_$_"
+            aliases.append(f"-Wl,-alias,{prefix}{local},{prefix}{name}")
+    (directory / "ldflags").write_text(" ".join(aliases) + "\n")
+
+
 def adapt(runtime: Path, *, distribution=False) -> None:
     # Unity's native input plugin is an MH_BUNDLE. Treat it as a guest
     # library (no entry point), never as a standalone executable.
@@ -473,6 +496,7 @@ def adapt(runtime: Path, *, distribution=False) -> None:
     (runtime / "SpanCaller.inc").write_text(source[start:stop])
     translation = runtime.parent / "translation"
     adapt_display(translation)
+    adapt_gamepad(translation / "GameController")
     # The game uses a GameView without installing it as the initial first
     # responder. Its normal responder chain already leads on to the window.
     appkit = translation / "AppKit/AppKit.m"

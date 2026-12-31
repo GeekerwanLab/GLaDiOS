@@ -67,6 +67,13 @@ def main():
 
         common = ["xcrun", "--sdk", "macosx", "clang", "-arch", "arm64", "-Wall", "-Wextra",
                   "-Werror", "-O1", "-Iruntime", "-I" + str(prepare.LAB)]
+        controller = source / "translation/GameController"
+        subprocess.run(common + ["-fobjc-arc", "-framework", "Foundation", "-dynamiclib",
+                       "-Itranslation/AKSupport", "translation/AKSupport/AKSupport.m", controller / "GameController.m",
+                       *(controller / "ldflags").read_text().split(), "-o", "controller.dylib"], cwd=source, check=True)
+        subprocess.run(common + ["-fobjc-arc", "-framework", "Foundation", "-framework", "GameController",
+                       ROOT / "Tests/MacLab/GameController.m", "-o", "controller"], cwd=source, check=True)
+        execute("controller")
         subprocess.run(common + [str(ROOT / "Tests/MacLab/ZeroFill.c"), "-o", "zero-fill"], cwd=source, check=True)
         execute("zero-fill")
         subprocess.run(common + [str(ROOT / "Tests/MacLab/GLBuffer.c"), "-o", "gl-buffer"], cwd=source, check=True)

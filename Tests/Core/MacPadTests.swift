@@ -5,7 +5,7 @@ import XCTest
 @testable import DeckCore
 
 final class MacPadTests: XCTestCase {
-    func testNativeExceptForCompatibilityAndPerGameOptIn() throws {
+    func testNativeAndPerGameOptIn() throws {
         let suite = "org.gladios.macpad." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -19,7 +19,13 @@ final class MacPadTests: XCTestCase {
         DeckMacPad.setMapping(false, for: 42, defaults: defaults)
         XCTAssertFalse(DeckMacPad.mapsToKeys(42, defaults: defaults))
 
+        XCTAssertEqual(DeckMacPad.route(1091500, defaults: defaults), .xbox)
+        XCTAssertFalse(DeckMacPad.mapsToKeys(1091500, defaults: defaults))
+        DeckMacPad.setMapping(true, for: 1091500, defaults: defaults)
+        let restored = try XCTUnwrap(UserDefaults(suiteName: suite))
+        XCTAssertEqual(DeckMacPad.route(1091500, defaults: restored), .keyboard)
+        XCTAssertEqual(DeckMacPad.route(1086940, defaults: restored), .native)
         DeckMacPad.setMapping(false, for: 1091500, defaults: defaults)
-        XCTAssertTrue(DeckMacPad.mapsToKeys(1091500, defaults: defaults))
+        XCTAssertEqual(DeckMacPad.route(1091500, defaults: restored), .xbox)
     }
 }

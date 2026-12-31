@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
 
-/// The pinned runtime's GameController adapter hides all devices. Cyberpunk
-/// needs that workaround at startup. Other titles can use iOS controllers
-/// directly unless the player requests desktop controls for this game.
+/// Cyberpunk needs isolated controller discovery, even in gamepad mode.
+/// Other games keep their native devices unless the player opts into keys.
 enum DeckMacPad {
-    static func requiresMapping(_ game: UInt32) -> Bool { game == 1091500 }
+    enum Route { case native, xbox, keyboard }
+
+    static func supportsXbox(_ game: UInt32) -> Bool { game == 1091500 }
+
+    static func route(_ game: UInt32, defaults: UserDefaults = .standard) -> Route {
+        if mapsToKeys(game, defaults: defaults) { return .keyboard }
+        return supportsXbox(game) ? .xbox : .native
+    }
 
     private static func key(_ game: UInt32) -> String { "GLaDiOS.mac.pad.v1.\(game).keys" }
 
@@ -18,11 +24,10 @@ enum DeckMacPad {
     }
 
     static func mapsToKeys(_ game: UInt32, defaults: UserDefaults = .standard) -> Bool {
-        requiresMapping(game) || defaults.bool(forKey: key(game))
+        defaults.bool(forKey: key(game))
     }
 
     static func setMapping(_ enabled: Bool, for game: UInt32, defaults: UserDefaults = .standard) {
-        guard !requiresMapping(game) else { return }
         if enabled { defaults.set(true, forKey: key(game)) }
         else { defaults.removeObject(forKey: key(game)) }
     }

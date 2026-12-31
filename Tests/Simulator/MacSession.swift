@@ -126,7 +126,7 @@ import GameController
             target.frame = controller.view.bounds
             target.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             controller.view.addSubview(target)
-            let id: UInt32 = 42
+            let id: UInt32 = scenario == "xbox" ? 1091500 : 42
             let key = "GLaDiOS.mac.pad.v1.\(id)."
             defaults.removeObject(forKey: "GLaDiOS.pointer.v1.mac.\(id)")
             defaults.set(!defaults.bool(forKey: "DeckNoPad"), forKey: key + "visible")
@@ -150,6 +150,15 @@ import GameController
             window.makeKeyAndVisible()
             target.update()
             precondition(DeckMacSession.openedWindow && scene.keyWindow === window)
+            if scenario == "xbox" {
+                target.returnFromGame = { [weak window] in
+                    // No window-close notification precedes the main loop's return.
+                    DeckMacSession.gameReturned(in: scene)
+                    cover.finish()
+                    precondition(window?.isHidden == true && scene.keyWindow === original)
+                    precondition(DeckMacGamepad.guestProfile == nil && UIApplication.shared.isIdleTimerDisabled == before)
+                }
+            }
             if scenario == "controller" {
                 let config = GCVirtualController.Configuration()
                 config.isHidden = true
@@ -188,6 +197,7 @@ private final class DeckMacSampleView: UIView, DeckInputTarget {
     var topTarget = false
     var canQuit = true
     var declineQuit = false
+    var returnFromGame: (() -> Void)?
 
     func update() {
         if trace.superview == nil {
@@ -218,6 +228,7 @@ private final class DeckMacSampleView: UIView, DeckInputTarget {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { taps += 1; update() }
     func canRequestQuit() -> Bool { canQuit && window?.isKeyWindow == true }
     func requestQuit() {
+        if let returnFromGame { returnFromGame(); return }
         quits += 1
         update()
         // A reply for some other view must never reach this overlay.
