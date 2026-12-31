@@ -382,6 +382,19 @@ import XCTest
         XCTAssertEqual(trace()["down"], 1)
     }
 
+    func testStaleControlsWindowAfterForcedLandscape() {
+        app.launchEnvironment["DECK_TEST_VIEWPORT"] = "1"
+        launch()
+        XCTAssertEqual(trace()["stale"], 1)
+        XCTAssertEqual(trace()["fitted"], 1)
+        let size = app.frame.size
+        for (dy, event) in [(CGFloat(80), "menuTap"), (size.height - 80, "padTap")] {
+            point((size.width - 102) / size.width, dy / size.height).tap()
+            XCTAssertEqual(trace()[event], 1)
+        }
+        XCTAssertNil(trace()["down"])
+    }
+
     func testFullControllerAfterRotation() throws {
         launch(fullPad: true)
         defer { XCUIDevice.shared.orientation = .landscapeLeft }
