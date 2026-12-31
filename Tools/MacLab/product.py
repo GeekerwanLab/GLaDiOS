@@ -90,16 +90,24 @@ static void *hook(const char *name) {
     }""")
     # Keep the original syscall first. A differently cased name is a
     # compatibility fallback for reads, never a second write target.
+    change(guest, "static bool case_insensitive_files;",
+           'static bool case_insensitive_files;\n#include "DeckCaseVolume.inc"')
+    adapters = '        dispatch_process_block=dlsym(RTLD_DEFAULT,"AKDispatchProcessBlock");'
+    change(guest, adapters, "        DeckInstallStrayAdapters();\n" + adapters)
     paths = runtime / "GuestPaths.c"
     shutil.copy(LAB / "DeckCaseRoot.inc", runtime)
     change(paths, "static int real_exists(", '#include "DeckCaseRoot.inc"\n\nstatic int real_exists(')
     change(paths, "for (size_t start = 0; start < total;)",
            "for (size_t start = deckReadStart(path); start < total;)")
+    placed = "gl_placed(set,caller?&caller->image:&guest.image,caller?caller->path:guest.path,path,&index)"
+    change(guest, f"    if ({placed}) {{", f"""    char corrected[PATH_MAX];
+    if ({placed} ||
+        (case_insensitive_files && DeckCaseLibrary(NULL,path,corrected,sizeof corrected) &&
+         gl_placed(set,NULL,NULL,corrected,&index) && index)) {{""")
     # Keep the verified executable and its hash keys in POSIX form. Only
     # NSBundle and CFBundle present the alternate spelling to the runner.
     bundle = "            guest_bundle=[NSBundle bundleWithPath:bundle_path];"
-    change(guest, bundle, """            extern bool DeckUseRunnerBundleAlias(const char *);
-            if (DeckUseRunnerBundleAlias(bundle_path.fileSystemRepresentation))
+    change(guest, bundle, """            if (DeckUseRunnerBundleAlias(bundle_path.fileSystemRepresentation))
                 bundle_path = [bundle_path substringFromIndex:8];
 """ + bundle)
     for lookup in ("case_variant(path,found,sizeof found)", "case_variant_at(directory,path,found,sizeof found)"):

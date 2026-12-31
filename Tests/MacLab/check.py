@@ -215,6 +215,9 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                        "-framework", "Metal", str(ROOT / "Tests/MacLab/DepthFormats.m"), "-o", "depth"],
                        cwd=source, check=True)
         execute("depth")
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "Metal",
+             ROOT / "Tests/MacLab/TexelBuffer.m", "-o", "texel-buffer")
+        execute("texel-buffer")
         tasks = (source / "translation/AKSupport/Tasks.m").read_text()
         # Include the preparation result without registering any task hooks.
         (source / "Refusal.inc").write_text(tasks[tasks.index("static const char refusedKey;"):
@@ -374,6 +377,16 @@ int WaitingEnds(void);
                        str(ROOT / "Tests/MacLab/PackedRebases.c"), "-o", "packed"], cwd=source, check=True)
         execute("packed")
 
+        storage = (source / "translation/Metal/ManagedStorage.m").read_text()
+        (source / "StorageSizing.inc").write_text(
+            storage[storage.index("static MTLResourceOptions shared("):].split("\n", 1)[0] + "\n" +
+            storage[storage.index("static void replace("):storage.index("static id createHeapBuffer(")])
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "Metal",
+             ROOT / "Tests/MacLab/HeapSizing.m", "-o", "heap-sizing")
+        execute("heap-sizing")
+        link("-fobjc-arc", "-Itranslation/IOKit", "-framework", "Foundation",
+             ROOT / "Tests/MacLab/MetalRegistry.m", "-o", "metal-registry")
+        execute("metal-registry")
         product_src = folder / "product_src"
         prepare.sources(WORK / "archives", product_src, distribution=True)
         product.configure(product_src)
@@ -392,6 +405,10 @@ int WaitingEnds(void);
         subprocess.run(common + ["-I.", "runtime/GuestPaths.c", str(ROOT / "Tests/MacLab/CaseReads.c"),
                        "-o", "case-reads"], cwd=product_src, check=True)
         subprocess.run(["./case-reads"], cwd=product_src, check=True, timeout=10)
+        subprocess.run(common + ["-fobjc-arc", "-framework", "Foundation", "runtime/GuestPaths.c",
+                       source / "runtime/GuestMemory.c", source / "runtime/GuestImage.c", source / "runtime/GuestLink.c",
+                       str(ROOT / "Tests/MacLab/CaseVolume.m"), "-o", "case-volume"], cwd=product_src, check=True)
+        subprocess.run(["./case-volume"], cwd=product_src, check=True, timeout=10)
         # Preserve valid in-bundle links and ensure optional absence is
         # handled before either the host path resolver or its symbol hooks.
         opening = native_guest[native_guest.index("static void open_dependencies("):]

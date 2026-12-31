@@ -11,6 +11,7 @@
 #import "NativeCodeMemory.h"
 #import "NativeGuest.h"
 #import "GuestLink.h"
+#import "DeckCaseRoot.h"
 #import "DeckInput.h"
 #import "DeckLaunchEvent.h"
 
@@ -98,7 +99,6 @@ void DeckMacObserveException(NSException *error) {
 
 extern bool DeckMacSeal(NSString *, NSString *, NSDictionary *);
 extern bool DeckMacImagesReady(void);
-extern void DeckSetReadRoot(const char *);
 #if GLADIOS_MAC_STEAM_USB
 extern bool DeckUSBBegin(uint32_t app, NSDictionary *verified);
 extern void DeckUSBFinish(void);
@@ -189,10 +189,6 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
     if (program) {
         if (![supplemental isKindOfClass:NSArray.class] || supplemental.count > GL_MAX_LIBRARIES ||
             !DeckMacSeal(program, root, hashes)) return 7;
-        if (appID == 1690940 && [program hasSuffix:@".app/Contents/MacOS/Mac_Runner"]) {
-            char physical[PATH_MAX];
-            if (realpath(directory, physical)) DeckSetReadRoot(physical);
-        }
         if (managed && ![managed isKindOfClass:NSDictionary.class]) return 7;
         NSString *scripts = [program.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent
             stringByAppendingPathComponent:@"Resources/Data/Managed/mscorlib.dll"];
@@ -229,6 +225,12 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         if (sink) fclose(sink);
         return 3;
     }
+    // Select a case policy only after the executable and all supplemental
+    // paths have passed validation. Keep the guest root in physical form.
+    DeckReadPolicy policy = DeckReadPolicyForProgram(appID, program);
+    char physical[PATH_MAX];
+    if (policy != DeckReadDefault && getcwd(physical, sizeof physical))
+        DeckSetReadRoot(physical, policy);
     pool = (NativeCodeMemory){.executable = rx, .writable = rw, .size = length, .published = true};
     ng_set_profile_identifier(identifier);
     setenv("IDECK_MAC_DISPLAY", display, 1);
