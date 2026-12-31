@@ -9,7 +9,7 @@ GLaDiOS 原名 iDeck。两种显示名都可能是原安装。先用同版工具
 
 在本技能目录运行命令。先分清用户要做的阶段和操作系统。没有 IPA 也能检查设备。只在获准安装或升级后写入设备。部署不需要 Steam 登录。
 
-- **只问 JIT、配对或 VPN**　直接读[本机 JIT 设置与排障](references/jit.md)，跳过取包、签名和安装。按当前提示指导，保留原配对和 VPN。没有内置 VPN 时，国区可用 AmneziaWG，其他有供应的商店也可用 WireGuard。先核对助手选择，再验证连接和 JIT。用户同意只读诊断时可用 `scripts/jit_check.py --usb`。
+- **只问 JIT、配对或 VPN**　直接读[本机 JIT 设置与排障](references/jit.md)，跳过取包、签名和安装。按当前提示指导，保留原配对和 VPN。没有内置 VPN 时，国区可用 AmneziaWG，其他有供应的商店也可用 WireGuard。已有可信客户端支持本机环回时，可按指南手动测试「第三方 VPN 环回（实验性）」，不代为切换 VPN。先核对助手选择，再验证连接和 JIT。用户同意只读诊断时可用 `scripts/jit_check.py --usb`。
 - **Windows PC** 先读 [Windows 部署与自签](references/windows.md)，按其中的 PowerShell 命令操作。优先使用 `auto`。Windows 不运行下文的 Xcode 命令。
 - **Mac** 继续下文。两端使用同一通用 IPA。先核实用户要保留的原安装，切勿把安装者的签名资料写入技能、仓库或公共包。
 - **只有设备** 可以在新版「设置 › 支持 › 关于 GLaDiOS › 安装自检」查看安装状态。它不会签名、启动游戏或开启 VPN。

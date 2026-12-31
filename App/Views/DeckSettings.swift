@@ -79,7 +79,7 @@ extension BCDSettingsSection {
         case .controls: "控制器 手柄测试 摇杆 操控 鼠标 按键 映射 触屏 游戏悬浮栏 快捷栏 虚拟键鼠 触控方案 手势 自定义 组合键 框选 即时战略 角色扮演 视觉小说 翻页 热切换 gamepad controller gamepad test joystick stick mouse buttons mapping touchscreen floating bar shortcuts touch profiles virtual keyboard gestures box select RTS CRPG visual novel swipe hot swap"
         case .graphics: "画面 桌面和工具的屏幕方向 横屏 锁定横屏 横屏锁定 竖屏 自动旋转 跟随设备 帧数 限帧 实验性 超分 帧生成 插帧 性能浮层 screen resolution frame rate limit FPS HUD upscaling frame generation Lossless Scaling MetalFX Metal3 Metal4 Metal 4 experimental landscape desktop and tool orientation lock portrait rotate follow device"
         case .memory: "提高内存上限 内存授权 签名 续签 后台下载 后台声音 电池 Increased Memory Limit entitlement signing renewal RAM CPU sync background activity download audio battery"
-        case .jit: "即时编译 配对文件 本机通道 just in time pairing file LocalDevVPN WireGuard local tunnel"
+        case .jit: "即时编译 配对文件 本机通道 第三方 环回 just in time pairing file LocalDevVPN WireGuard local tunnel third-party loopback"
         case .recommended: "兼容性 推荐设置 compatibility recommendations settings"
         case .dock: "Dock"
         case .dotnet: "运行库 runtime dotnet framework"
