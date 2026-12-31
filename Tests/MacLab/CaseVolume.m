@@ -131,10 +131,16 @@ static void checkLibrary(char *root) {
 int main(void) {
     @autoreleasepool {
         NSString *stray = @"/Game/Stray.app/Contents/MacOS/Stray-Mac-Shipping";
-        NSString *runner = @"/Game/Deltarune.app/Contents/MacOS/Mac_Runner";
+        NSString *runner = @"/Game/DELTARUNE.app/Contents/MacOS/Mac_Runner";
         assert(DeckReadPolicyForProgram(1332010, stray) == DeckReadStray);
-        assert(DeckReadPolicyForProgram(1690940, runner) == DeckReadRunner);
-        assert(DeckReadPolicyForProgram(1690940, stray) == DeckReadDefault);
+        for (NSNumber *edition in @[@1671210, @1690940]) {
+            uint32_t app = edition.unsignedIntValue;
+            assert(DeckReadPolicyForProgram(app, runner) == DeckReadRunner);
+            assert(DeckReadPolicyForProgram(app, stray) == DeckReadDefault);
+            assert(DeckReadPolicyForProgram(app, nil) == DeckReadDefault);
+            assert(DeckReadPolicyForProgram(app, [runner stringByAppendingString:@".old"]) == DeckReadDefault);
+        }
+        assert(DeckReadPolicyForProgram(111, runner) == DeckReadDefault);
         assert(DeckReadPolicyForProgram(1332010, runner) == DeckReadDefault);
         assert(DeckReadPolicyForProgram(1332010, nil) == DeckReadDefault);
         assert(DeckReadPolicyForProgram(1332010, [stray stringByAppendingString:@".old"]) == DeckReadDefault);

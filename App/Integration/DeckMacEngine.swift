@@ -60,6 +60,14 @@ import Darwin
         return .init(imageBytes: bytes, libraries: libraries)
     }
 
+    // The separate USB lab runtime never exports this entry point.
+    typealias BindClient = @convention(c) (CFTypeRef) -> Bool
+    static let gameClient: BindClient? = {
+        guard let file = library, let handle = dlopen(file.path, RTLD_NOW | RTLD_LOCAL) else { return nil }
+        guard let address = dlsym(handle, "DeckBindGameClient") else { dlclose(handle); return nil }
+        return unsafeBitCast(address, to: BindClient.self)
+    }()
+
     static func open(packs: DeckMacStream?) throws -> DeckMacEngine {
         guard available, let file = library,
               let handle = dlopen(file.path, RTLD_NOW | RTLD_LOCAL),
@@ -75,7 +83,7 @@ import Darwin
     }
 
     func launch(_ id: UInt32, build: UInt32, root: URL, pool: Pool, mode: String, compact: Bool,
-                verified: DeckMacTrial.Verified?, didOpen: @escaping @MainActor () -> Void,
+                verified: DeckMacTrial.Verified?, player: UUID?, didOpen: @escaping @MainActor () -> Void,
                 played: @escaping @MainActor () -> Void,
                 report: @escaping @MainActor (DeckMacTrial.Startup.Issue) -> Void) async -> Int32 {
         returnIssue = nil
@@ -100,7 +108,7 @@ import Darwin
                         DeckMacSession.updateService(help.note, clientPrompt: help.clientPrompt)
                         if observation.claimRecent(blocked: monitor.persistent != nil) { played() }
                     }
-                    observation.start(startup, id: id, build: build, onChange: refresh)
+                    observation.start(startup, id: id, build: build, player: player, onChange: refresh)
                     DeckMacSession.firstWindow = {
                         observation.opened(keepingIssue: monitor.persistent != nil)
                         refresh()
@@ -160,10 +168,10 @@ import Darwin
                                        verified.supplemental as CFArray, verified.managed as CFDictionary)
                     if (!DeckMacSession.openedWindow && [8, 9].contains(status)) ||
                         (status == 11 && self?.missingInterface(for: status) != nil) {
-                        observation.record(.interface)
+                        observation.record(.interface, onReturn: true)
                     } else if let failure = observation.issueOnReturn(status, monitor: monitor) {
                         self?.returnIssue = failure
-                        if failure == .applicationMenu { observation.record(failure) }
+                        if failure == .applicationMenu { observation.record(failure, onReturn: true) }
                         LogStore.shared.log("[mac] return issue=\(failure.rawValue)")
                     }
                     result.resume(returning: status)

@@ -18,6 +18,63 @@ final class DeckSpaceLease: @unchecked Sendable {
     private var phantomLargeTail = false
     private var pending: WukongCheck.Result?
     private var recoveredHead, recoveredRun: EarlySpace?
+    private var macChecked = false
+    private var macSpace: EarlySpace?
+
+    // This is only a startup hint for DAVE build 27054572 in the default
+    // library. Launch still verifies every image, the depot and the license.
+    static let davePath = "wine/drive_c/Program Files (x86)/Steam/steamapps/common/Dave the Diver/DaveTheDiver.app/Contents"
+    static func daveInstalled(_ documents: URL) -> Bool {
+        let contents = documents.appendingPathComponent(davePath)
+        for (path, bytes) in [("MacOS/DAVE THE DIVER", 118_432),
+                              ("Frameworks/GameAssembly.dylib", 742_816_560),
+                              ("Frameworks/UnityPlayer.dylib", 60_922_080)] {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: contents.appendingPathComponent(path).path),
+                  attributes[.type] as? FileAttributeType == .typeRegular,
+                  (attributes[.size] as? NSNumber)?.intValue == bytes else { return false }
+        }
+        return true
+    }
+
+    // This Unity export needs one 414 MiB run. Library layout can consume
+    // the lower gap when a startup allocation blocked the constructor's
+    // placeholder. Preserve free space only until the ordinary pool census.
+    // Let PBZ finish its one pending measurement before taking any space.
+    func includeDave(documents: URL, base: Int = WukongCheck.base, probe: () -> WukongCheck.Result = {
+        WukongCheck.probe(imageMiB: 128)
+    }) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !returned, !macChecked, pending == nil else { return }
+        macChecked = true
+        guard max(amount, fallback?.amount ?? 0) < 414, Self.daveInstalled(documents) else { return }
+        let state = probe()
+        let m = WukongCheck.m, size = 416
+        guard state.status != .skipped, (0..<414).contains(state.prefix),
+              (624*m...(Int.max - 1024*m)).contains(base) else { return }
+        // EarlySpace's 384 MiB hint includes a 32 MiB margin. No MAP_FIXED,
+        // retries at smaller sizes or changes to an existing mapping.
+        var tops = [Int]()
+        if (size...624).contains(state.lower), (0...((624 - state.lower)*m)).contains(state.lowerSkip) {
+            tops.append(base - state.lowerSkip)
+        }
+        if (size...896).contains(state.followingUpper),
+           (0...((896 - state.followingUpper)*m)).contains(state.followingSkip) {
+            tops.append(base + 1024*m - state.followingSkip)
+        }
+        if (size...896).contains(state.leadingUpper), state.leadingUpper - state.prefix >= size {
+            tops.append(base + (128 + state.leadingUpper)*m)
+        }
+        for top in tops {
+            let candidate = EarlySpace(384, top: top)
+            if candidate.amount == size, candidate.end == top {
+                macSpace = candidate
+                break
+            }
+        }
+        summary += "macUnityEarlyMiB=\(state.prefix)\nmacUnityLowerMiB=\(state.lower)\n"
+            + "macUnityNextMiB=\(state.followingUpper)\nmacUnityStagedMiB=\(macSpace?.amount ?? 0)\n"
+    }
 
     // Steam's default PBZ entry is a folder. Its launcher can relocate, but
     // the actual 64-bit image needs a distinct fixed window, rounded to 16 MiB.
@@ -174,7 +231,7 @@ final class DeckSpaceLease: @unchecked Sendable {
     func arm() {
         lock.lock()
         defer { lock.unlock() }
-        guard !returned, observer == nil, automatic || amount > 0 || tail.amount > 0 || pending != nil
+        guard !returned, observer == nil, automatic || amount > 0 || tail.amount > 0 || pending != nil || macSpace != nil
             || recoveredHead != nil || recoveredRun != nil || (fallback?.amount ?? 0) > 0 else { return }
         observer = NotificationCenter.default.addObserver(forName: DeckPoolLayout.handoff,
                                                            object: nil, queue: nil) { [self] note in
@@ -203,6 +260,7 @@ final class DeckSpaceLease: @unchecked Sendable {
         let pbz = phantomUpper?.release() ?? true
         let run = recoveredRun?.release() ?? true
         let head = recoveredHead?.release() ?? true
-        return lo && hi && last && extra && pbz && run && head
+        let mac = macSpace?.release() ?? true
+        return lo && hi && last && extra && pbz && run && head && mac
     }
 }

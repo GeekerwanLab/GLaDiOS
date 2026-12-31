@@ -74,12 +74,55 @@
 
 For new games, GLaDiOS selects compatibility settings from the installed package. Read-only name matching never chooses between ambiguous spellings. Recognized Unreal layouts use the guest reader’s case handling for the current game directory. Driver information is matched to the active Metal device by its registry ID. The first launch may take time while shaders compile. Texture buffer adaptations and single-player arguments stay specific to their original titles. The launch screen keeps the live log available during .NET startup retries. If a game exits with an error shortly after opening its first window, check the last launch message on its details page.
 
+<a id="steam-on-device"></a>
+
+#### 用设备上的 Steam 账号启动单人模式 / On-device Steam single-player
+
+以下两个 Mac 公开版本支持设备端单人模式。已安装普通版 GLaDiOS 并设置好本机 JIT 后，下载游戏和每次启动都不需要 Mac。
+
+| 游戏 / Game | Steam App ID | Mac 公开构建 / Public build |
+| --- | --- | --- |
+| 潜水员戴夫 / DAVE THE DIVER | 1868140 | 27054572 |
+| 苏丹的游戏 / Sultan’s Game | 3117820 | 25901963 |
+
+1. 在 iPhone 或 iPad 的 GLaDiOS 里登录拥有该游戏的 Steam 账号。打开详情页，选择「Mac 版」并点「安装」。已有同版安装时无需重下。
+2. 保持联网，点「尝试运行」。按提示完成本机 JIT 设置。启动时会向 Steam 确认游戏授权和当前版本。若提示账号正在别处游戏，先在另一台设备上保存并退出。
+3. 在游戏菜单中可查看运行帮助。游戏只能使用本次授权范围内的单人功能。游戏内的 Steam 云存档、成就写入、创意工坊查询和联机功能不可用。GLaDiOS 的存档检查仍遵循原设置。启动会向 Steam 报告游玩状态，可能累计游玩时间。
+
+《苏丹的游戏》首次进入标题画面时可能询问是否收集数据。请自行选择。若《潜水员戴夫》提示无法取得分级所需的地区信息，请检查网络并重新登录 Steam。切换界面语言不会改变游戏地区或已安装的语言。
+
+若看到「可用的连续 JIT 内存不足」，请从应用切换器完全退出 GLaDiOS，再打开并点「尝试运行」。无需重新下载游戏。重新打开时，若检测到默认游戏库中已安装上表中的《潜水员戴夫》，GLaDiOS 会在显示游戏库前尝试为它保留一段连续地址空间。启动任意游戏时都会先归还这段空间，再按实际需求分配。
+
+**《潜水员戴夫》的操作和存档**
+
+- 在输入设备选择页和菜单中，用默认虚拟手柄的左摇杆移动，按 Y 确认（空格），按 B 返回。在船头看到「潜水」时，持续按住 Y 直到提示消失。入水后用左摇杆游动。可点按悬浮栏中的 **i** 查看操作说明。
+- 游戏会先读取自己的本地存档。GLaDiOS 另在应用的文稿目录下保留一份可备份的进度，路径为 `GLaDiOS/MacSaves/1868140/账号编号/`。首次启动时，若两边都没有该账号的目录，GLaDiOS 会复制这个账号在设备上已有的 Steam 存档。若已有一边，启动时只补齐缺少的目录，保留现有进度。
+- 每次启动后，GLaDiOS 首次改写或删除文稿目录中的某个存档前，会在 `Previous` 中保留一份副本。本地进度不会自动上传到 Steam 云。其他设备上的变化也不会自动覆盖这里的进度。
+- 换机或卸载应用前，退出游戏并备份文稿中的整个账号文件夹。在新设备上，首次运行游戏前将它放回相同位置。若准备存档失败，请保留原件，检查可用空间，等同步结束后重试。
+
+The two public Mac builds above support single-player startup on the device. No Mac or desktop Steam client is needed to download or launch them.
+
+1. Sign in to the Steam account that owns the game in GLaDiOS on your iPhone or iPad. Open the game page, select **Mac version** and tap **Install**. You can keep a matching installation.
+2. Stay online, tap **Try Running** and follow the on-device JIT instructions. GLaDiOS checks the license and build with Steam. If the account is playing elsewhere, save and quit on the other device first.
+3. Open the in-game menu for runtime help. In-game Steam Cloud, achievement updates, Workshop queries and multiplayer are unavailable. GLaDiOS keeps your existing save-check settings. Steam receives the playing status and may count playtime.
+
+Sultan’s Game may ask for your data collection preference at the title screen. Choose the option you prefer. If DAVE THE DIVER can’t get the region needed for its age rating, check your connection and sign in to Steam again. Switching interface languages does not change the game’s region or installed language.
+
+If you see “Not enough contiguous JIT memory,” close GLaDiOS from the app switcher, reopen it and tap **Try Running**. You can keep the installed game. When GLaDiOS detects the DAVE THE DIVER build listed above in the default library, it tries to reserve a contiguous range of addresses before displaying the library. It releases that range before allocating JIT memory for whichever game you launch.
+
+**DAVE THE DIVER controls and saves**
+
+- On the input selection screen and in menus, use the default virtual controller’s left stick to navigate, Y to confirm (Space) and B to go back. At the bow, hold Y until the Dive prompt disappears. Use the left stick to swim. Tap **i** in the floating toolbar for help.
+- The game reads its own local saves first. GLaDiOS also keeps a copy you can back up under `GLaDiOS/MacSaves/1868140/account-number/` in Documents. If neither account folder exists on first launch, GLaDiOS copies the current account’s existing Steam saves on this device. If one folder already exists, GLaDiOS copies it to the missing location and preserves the original.
+- Before changing or deleting an existing save in Documents for the first time each session, GLaDiOS saves a copy in `Previous`. Local progress does not upload to Steam Cloud. Changes from other devices do not replace this copy automatically.
+- Before changing devices or removing the app, quit the game and back up the entire account folder in Documents. On a new device, restore it to the same location before the first launch. If save preparation fails, keep the originals, check free space and retry after sync finishes.
+
 #### Steam 初始化失败时
 
 应用内 Steam 登录可用于下载游戏。部分游戏启动时还需要桌面 Steam 客户端，当前 iPad 和 iPhone 运行环境无法提供这项服务。如果界面出现橙色的圆形 **i** 图标，点按可查看本次运行提示。游戏能继续时仍可单机游玩。关闭提示后，可从「游戏菜单 → 工具 → Mac 游戏运行帮助」再次查看。
 
 - 若游戏显示自己的错误对话框，可先点对话框中的「退出」。游戏报告找不到运行中的客户端时，松开虚拟摇杆和按键即可点按手柄空白区域。若按键遮住目标，可在「操控」中关闭「显示虚拟手柄」。
-- 若一直停在加载画面，打开「游戏菜单 → 游戏」，查看是否有「请求退出游戏」。有进度时先保存。确认后，GLaDiOS 会按 Mac 应用的标准流程请求退出。游戏可以延迟或取消退出。若游戏完全无响应，请从应用切换器关闭 GLaDiOS，未保存的进度可能丢失。
+- 若一直停在加载画面，打开「游戏菜单 → 推荐」，查看是否有「请求退出游戏」。有进度时先保存。确认后，GLaDiOS 会按 Mac 应用的标准流程请求退出。游戏可以延迟或取消退出。若游戏完全无响应，请从应用切换器关闭 GLaDiOS，未保存的进度可能丢失。
 - 游戏出现窗口后仍可能退出。若游戏自带的 Steam 组件初始化失败，随后游戏在首个窗口出现后一分钟内以非零状态退出，且本次尚未计入最近游玩，详情页会保留提示。提示只关联本机安装的游戏和构建版本，不影响再次尝试。重新下载通常无法补齐桌面服务。
 
 通用启动会在窗口收到首次按键或鼠标点击后更新「最近游玩」。触控按键和直接点按游戏画面也会触发这类输入。为兼顾片头播放和外接手柄，未报告 Steam 或托管入口问题的游戏也能在开窗约 15 秒后计入。游戏报告没有运行中的桌面客户端或无法载入托管入口时，暂缓更新。
@@ -159,17 +202,31 @@ Mac 和 iPhone 都支持 ARM64。程序还要匹配操作系统、系统框架�
 | 赛博朋克 2077 · 27201887 | 本体含简中 | 70.66 GB | 片头、标题画面和用户协议页 |
 | 博德之门 3 · 27290467 | 按需含简中，验证暂停、续传和修复 | 9.55 GB（含启动预下载） | 片头、加载至 100% 和中文用户协议页，升级后冷启动可再次到达 |
 | 空洞骑士：丝之歌 · 27590378 | 本体 | 9.92 GB | 仅验证安装 |
-| 潜水员戴夫 · 27054572 | 本体 | 5.96 GB | 仅验证安装 |
+| 潜水员戴夫 · 27054572 | 本体 | 5.96 GB | 此次仅验证安装。参见[后续设备端复测](#steam-on-device) |
 | LIMBO · 18220724 | 本体，修复应用包大小写后续传 | 113 MB | 仅验证安装 |
 | Hades II · 25481925 | 本体 | 11.69 GB | 主菜单、选项、开场剧情、第一关移动、暂停和返回主菜单 |
 
 上述真机启动使用 GLaDiOS 开发测试构建，从游戏详情点「开始游戏」，由 Xcode 调试会话提供 JIT。手机自行下载游戏，测试未覆盖独立的本机 JIT 连接。《赛博朋克 2077》和《博德之门 3》的直装测试在协议页停止，需由玩家本人处理协议。《博德之门 3》未验证完整下载模式。
 
-《Hades II》测试时，虚拟手柄映射为键盘和鼠标。方向键选择菜单，A 确认，B 返回或暂停，左摇杆移动。游戏在测试机上使用本地存档，未验证 Steam 云存档和成就。桌面 Steam 客户端服务与 GLaDiOS 的 Steam 下载会话相互独立，依赖这些服务的游戏仍可能无法运行。
+《Hades II》测试时，虚拟手柄映射为键盘和鼠标。方向键选择菜单，A 确认，B 返回或暂停，左摇杆移动。游戏在测试机上使用本地存档，未验证 Steam 云存档和成就。其他依赖桌面 Steam 服务的游戏仍可能无法运行。
 
 另一次 iPhone 17 原位更新测试使用应用自带的本机 JIT 助手和内置连接。《Hades II》进入主菜单后，虚拟方向键可在菜单项之间切换。测试电脑通过 USB 操作界面和观察结果，未用 Xcode 附加游戏、转发游戏请求或从电脑提供运行文件。未做物理拔线复测。
 
-### iPad 上的启动结果
+### 设备端单人模式复测 / On-device single-player checks
+
+两台设备都使用普通构建、设备上的 Steam 账号和本机 JIT 助手。测试时关闭了桌面 Steam。电脑通过 USB 部署应用、操作界面并记录结果，未向游戏提供 JIT、Steam 服务或游戏文件。未做物理拔线复测。
+
+Both devices used a standard build, the signed-in Steam account and the on-device JIT helper. Desktop Steam was closed. The computer used USB for deployment, UI testing and diagnostics. It supplied no JIT, Steam service or game files. We did not test with the cable physically disconnected.
+
+在 iPad mini（A20 Pro）上关闭局域网传输后，从 Steam 重新获取《潜水员戴夫》（27054572）的清单和本体。9,085 个分块校验通过。冷启动后可进入标题画面和设置。使用独立测试存档验证了新游戏、序章对话、下潜、游动、正常退出和重新启动后继续游戏。未测试后续章节。
+
+On iPad mini (A20 Pro), DAVE THE DIVER (27054572) downloaded its manifest and base game from Steam with LAN transfers disabled. All 9,085 chunks passed verification. A cold start reached the title screen and settings. With separate test saves we started a new game, played through the opening dialogue, dived, swam, quit normally and resumed after restarting. We did not test later chapters.
+
+在 iPhone 18 Pro Max 上，关闭局域网传输，重新从 Steam 获取《苏丹的游戏》（25901963）的公开清单和游戏本体。6,929 个分块校验通过，3,972 个文件与同版原安装逐一匹配。冷启动后看到主菜单和数据收集选项，未代选、未读档。
+
+On iPhone 18 Pro Max, Sultan’s Game (25901963) downloaded its public manifest and base game from Steam with LAN transfers disabled. All 6,929 chunks passed verification. All 3,972 files matched the previous installation. A cold start reached the main menu with the data collection prompt open. No option was selected and no save was loaded.
+
+### iPad 上此前的启动结果
 
 在 iPad Pro（M4）上用 GLaDiOS 自带的 Steam 会话和本机 JIT 助手进行测试。电脑通过 USB 部署应用、操作界面和观察结果，未向游戏提供调试器、运行文件或 Steam 客户端。未做物理拔线复测。表中结果只对应列出的公开构建，供玩家参考。其他游戏也可从详情页发起尝试。
 
@@ -177,7 +234,7 @@ Mac 和 iPhone 都支持 ARM64。程序还要匹配操作系统、系统框架�
 | --- | --- | --- |
 | 逃离鸭科夫 · 24013657 | 中文标题、主菜单、设置往返、均衡难度开局、开场剧情、进入 3D 场景、左摇杆移动、暂停及返回主菜单 | 使用 macrun44。测试未保存新进度，未验证读档、后续关卡和长时间运行 |
 | 缺氧 · 27244950 | 完成程序集加载，继续处理语言资源和世界设置 | macrun49 已越过原来的 Mono 互斥锁错误。Steam 初始化失败后，游戏主动请求退出，退出码为 2，未进入主菜单 |
-| 苏丹的游戏 · 25901963 | 显示“梅姬祈祷中”，可从运行帮助请求退出，也能取消请求 | Steamworks 未能初始化，随后出现空引用，未进入主菜单。确认请求后游戏正常退出 |
+| 苏丹的游戏 · 25901963 | 显示“梅姬祈祷中”，可从运行帮助请求退出，也能取消请求 | 此前 Steamworks 初始化失败，随后出现空引用。参见[后续设备端复测](#steam-on-device) |
 | LIMBO · 18220724 | 启动器记录了游戏自身的 Steam 初始化失败 | 首个窗口出现前收到 SIGSEGV。重开应用后可查看启动提示 |
 | 极乐迪斯科 · 26155564 | 中文主菜单、设置、新游戏、开场对话、房间内移动与交互、暂停、返回菜单，重新打开后点「继续游戏」读回本地存档 | 从 Steam 直接安装。在测试的开局阶段会生成本地自动存档。未验证后续章节、联网、成就和云存档 |
 | 请出示证件 · 10817815 | 进入中文主菜单，打开设置并返回 | 未开始新局 |
@@ -258,6 +315,8 @@ bash Tools/Build/check.sh "$T/src"
 ```
 
 ### 通过配对的 Mac 验证启动
+
+带有 USB 测试开关的构建不包含上述设备端单人模式。验证独立下载和启动时，请使用普通构建。The USB lab build excludes the on-device single-player integration. Use the standard build for standalone testing.
 
 这个开关仅用于开发者自行构建的测试包。游戏和画面仍在 iPhone 或 iPad 上运行。USB 辅助程序在 Apple 芯片 Mac 上临时加载该游戏自带、签名和摘要均通过验证的 Steamworks 库，由正在运行的官方 Steam 客户端确认游戏和当前账号的授权。可能显示「游戏中」并累计 Steam 时长。普通构建没有此接口。
 

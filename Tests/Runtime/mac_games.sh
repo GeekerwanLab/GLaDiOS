@@ -40,7 +40,7 @@ xcrun swiftc Core/DeckLanguage.swift -parse-as-library -swift-version 5 \
     echo 'import CommonCrypto'
     sed -n '/^enum VDFParser {/,$p' "$app/SwiftSteam/Library/SteamLibraryFetcher.swift"
     sed -n '/^enum SteamInstallFiles {/,$p' "$app/SteamInstall.swift"
-    echo '@MainActor enum DepotDownloader {'
+    echo '@MainActor final class DepotDownloader {'
     sed -n '/^    static func hasPartialDownload(/,/^    }/p' "$app/SwiftSteam/Content/DepotDownloader.swift"
     sed -n '/^    struct DepotPlan:/,/^    \/\/ MARK: - Checking files on disk/p' "$app/SwiftSteam/Content/DepotDownloader.swift" |
         sed 's/private nonisolated static func prepare(/nonisolated static func prepare(/'
@@ -88,10 +88,10 @@ xcrun clang -fobjc-arc -IRuntime/MacLab -framework Foundation -framework Securit
             /^    private static func libraryEntryPending(/,/^    }/p' App/Integration/DeckMacPlayer.swift
     echo '}'
 } >"$out/MacLaunchFailure.swift"
-xcrun swiftc Core/DeckLanguage.swift -O -whole-module-optimization -parse-as-library Core/DeckMac{Game,Bundle,JIT,Packs}.swift Core/DeckSteamRecovery.swift App/Integration/DeckMac{Catalog,Port,Files,Sparse,Storage,Stream,Trial,Probe}.swift \
+xcrun swiftc Core/DeckLanguage.swift Core/DeckFileRoot.swift -O -whole-module-optimization -parse-as-library Core/DeckMac{Game,Bundle,JIT,Packs}.swift Core/DeckSteamRecovery.swift App/Integration/DeckMac{Catalog,Port,Files,Sparse,Storage,Stream,Trial,Probe,GameClient,Saves}.swift \
     "$app"/SwiftSteam/{Library/SteamAppInfo,Install/AppManifestWriter}.swift "$app/SteamKeyValues.swift" \
     "$app"/SwiftSteam/{Core/SteamError,Content/DepotManifest}.swift \
-    "$out/MacLaunchFailure.swift" "$out/SteamFiles.swift" "$out/packs.o" Tests/Runtime/SteamMac{,Files,Library,JIT,Packs,Sparse,Trial,Probe}.swift \
+    -DGLADIOS_TEST_GAME_CLIENT "$out/MacLaunchFailure.swift" "$out/SteamFiles.swift" "$out/packs.o" Tests/Runtime/SteamMac{,Files,Library,JIT,Packs,Sparse,Trial,Probe,Client,Session,Saves}.swift \
     -Xlinker -export_dynamic -o "$out/check"
 # A real universal Mac executable, an iOS arm64 control and a Mac library.
 # Only inspect these fixtures. Running an x86_64 target would require Rosetta.

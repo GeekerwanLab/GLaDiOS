@@ -9,7 +9,7 @@ import Darwin
 enum DeckMacTrial {
     enum Failure: String, LocalizedError {
         case changed, unsupported, architecture, intel64, intel32, script, source, installation, path, undeclared, integrity, dependencies, limit
-        case connection, secureConnection, license, session, rateLimit
+        case connection, secureConnection, license, session, rateLimit, owner, playingElsewhere, region, saveStorage
         var errorDescription: String? {
             switch self {
             case .changed: deckText("Steam 账号、安装或公开版本已变化。请刷新游戏库，检查更新后再试。",
@@ -26,6 +26,14 @@ enum DeckMacTrial {
                     "Steam timed out or disconnected. Reconnect and tap Try Running on the game page. No file repair is needed.")
             case .secureConnection: deckText("无法与 Steam 建立安全连接。请检查设备日期与时间，或换用可信网络后重试。无需修复游戏文件。",
                     "Couldn’t connect securely to Steam. Check the date and time or switch to a trusted network. No file repair is needed.")
+            case .owner: deckText("Steam 登录账号与安装记录不一致。请切回安装游戏的账号，刷新游戏库后再试。",
+                    "Your Steam account doesn’t match the installation. Sign in to the account that installed the game, then refresh your library.")
+            case .playingElsewhere: deckText("这个 Steam 账号正在其他设备上玩游戏。请先在那台设备上保存并退出游戏，再重试。",
+                    "This Steam account is playing on another device. Save and quit there before trying again.")
+            case .region: deckText("Steam 未返回游戏显示分级提示所需的地区信息。请检查网络连接，重新登录 Steam 后再试。",
+                    "Steam didn’t return the region needed for the game’s age rating. Check your connection and sign in to Steam again.")
+            case .saveStorage: deckText("无法在本机准备单人存档。请保留原存档，检查设备剩余空间和 GLaDiOS/MacSaves 文件夹后重试。",
+                    "Couldn’t prepare local single-player saves. Keep the original saves, check free space and the GLaDiOS/MacSaves folder, then try again.")
             case .session: deckText("Steam 登录已失效。请重新登录拥有这款游戏的账号，刷新游戏库后再试。",
                     "Your Steam session expired. Sign in again with the account that owns this game and refresh your library.")
             case .license: deckText("Steam 未返回所需内容包的授权信息。请确认当前账号拥有这款游戏并刷新游戏库。",
@@ -219,6 +227,8 @@ enum DeckMacTrial {
         let buildID: UInt32
         let folder: String
         let depots: [UInt32: UInt64]
+        let lastOwner: UInt64?
+        let installedLanguage: String?
 
         init?(_ state: SteamValue, appID: UInt32, folder: String, macDepots: [Int] = []) {
             guard appID > 0,
@@ -249,6 +259,8 @@ enum DeckMacTrial {
             self.buildID = build
             self.folder = folder
             self.depots = depots
+            lastOwner = state["LastOwner"]?.string.flatMap(UInt64.init)
+            installedLanguage = state["MountedConfig"]?["language"]?.string ?? state["UserConfig"]?["language"]?.string
         }
 
         func source(_ info: SteamAppInfo, licenses: Set<UInt32>? = nil) throws -> Source {
@@ -272,13 +284,18 @@ enum DeckMacTrial {
                       base.updateValue(gid, forKey: depot.depotID) == nil else { throw Failure.changed }
             }
             guard (1...16).contains(base.count) else { throw Failure.unsupported }
-            return Source(entry: entry, depots: base)
+            var source = Source(entry: entry, depots: base)
+            if DeckMacClientProfile.match(appID, build: buildID) != nil {
+                source.catalog = DeckMacDLC(info, mounted: depots, language: installedLanguage)
+            }
+            return source
         }
     }
 
     struct Source: Sendable {
         let entry: DeckMacGame.Entry
         let depots: [UInt32: UInt64]
+        var catalog: DeckMacDLC?
 
         /// Unity's desktop player can open these during scene loading,
         /// long after startup. Match a direct library or the single matching
@@ -632,6 +649,8 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     private var firstPress = false
     private var marked = false
     private var menuTest = false
+    private var player: UUID?
+    private var playerDisconnected = false
     private var exited = false
     private var exitIssue: Startup.Issue?
 
@@ -668,13 +687,13 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     var clientPrompt: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return visible && missingClient
+        return !exited && visible && missingClient
     }
 
     var checkingMenu: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return visible && menuTest
+        return !exited && visible && menuTest
     }
 
     private static var desktopLimit: String {
@@ -700,11 +719,23 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     func serviceHelp(blocked: Bool) -> (note: String?, clientPrompt: Bool) {
         lock.lock()
         defer { lock.unlock() }
-        guard visible else { return (nil, false) }
+        guard !exited, visible else { return (nil, false) }
         if menuTest {
             let notice = deckText("本次仅通过 USB 测试启动。请停在主菜单，不要开始游戏或读取存档。可直接点按键以外的空白区域。辅助程序不会转发云存档、写入成就或签发游戏会话票据。",
                 "This USB test only checks startup. Stay at the main menu. Don’t start a game or load a save. You can tap outside the buttons. The helper won’t forward cloud saves, write achievements or issue game session tickets.")
             return (notice, true)
+        }
+        if playerDisconnected {
+            return (deckText("本机的 Steam 会话已中断，存档功能可能不可用。请检查网络和账号，退出游戏后重新启动。",
+                             "The Steam session on this device ended. Saving may be unavailable. Check your connection and account, then quit and relaunch the game."), false)
+        }
+        if player != nil && steamResult == 0 {
+            if attempt?.id == 1868140 {
+                return (deckText("默认虚拟手柄用左摇杆移动，Y 确认（空格），B 返回。在船头按住 Y，直到「潜水」提示消失。首次运行会复制当前账号在本机已有的 Steam 存档。进度另存于 GLaDiOS/MacSaves，游戏内不会上传。成就写入和联机不可用。",
+                                 "Use the left stick to move, Y to confirm (Space) and B to go back. At the bow, hold Y until the Dive prompt disappears. On first launch, existing Steam saves on this device are copied for the current account. Progress stays in GLaDiOS/MacSaves. In-game uploads, achievement updates and multiplayer are unavailable."), false)
+            }
+            return (deckText("单人模式使用本机登录的 Steam 账号。游戏内的 Steam 云存档、成就写入和联机服务不可用。GLaDiOS 仍按原设置检查云存档。",
+                             "Single-player mode uses the Steam account signed in on this device. In-game Steam Cloud, achievement updates and multiplayer are unavailable. GLaDiOS still checks cloud saves according to your settings."), false)
         }
         if missingClient && !blocked { return (Self.clientHelp, true) }
         guard let result = steamResult, result != 0 else { return (nil, false) }
@@ -715,7 +746,7 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         return (note, false)
     }
 
-    func start(_ record: DeckMacTrial.Startup, id: UInt32, build: UInt32,
+    func start(_ record: DeckMacTrial.Startup, id: UInt32, build: UInt32, player: UUID? = nil,
                onChange: (@MainActor @Sendable () -> Void)? = nil) {
         lock.lock()
         defer { lock.unlock() }
@@ -729,18 +760,30 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         beforeClientFailure = nil
         firstPress = false
         menuTest = false
-        marked = false
+        self.player = player
+        playerDisconnected = false
         exited = false
+        marked = false
         exitIssue = nil
         runtimeFailure = nil
         steamResult = nil
         attempt = Attempt(record: record, id: id, build: build)
     }
 
+    // The client belongs to the host. Scope its notification to a single
+    // launch, independently of the numbered native runtime events.
+    func disconnected(_ id: UUID) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !exited, player == id, !playerDisconnected else { return }
+        playerDisconnected = true
+        requestRefresh()
+    }
+
     func opened(keepingIssue: Bool = false, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         lock.lock()
         defer { lock.unlock() }
-        guard let a = attempt, !visible, !exited else { return }
+        guard !exited, let a = attempt, !visible else { return }
         openedAt = time
         guard !keepingIssue, let last = a.record.lastIssue(Int(a.id), build: a.build) else { return }
         switch last {
@@ -759,12 +802,11 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
 
     // Main-thread stage updates and worker reports share the same lock.
     // A later Mono progress hint cannot erase a missing-client report.
-    func record(_ issue: DeckMacTrial.Startup.Issue) {
+    func record(_ issue: DeckMacTrial.Startup.Issue, onReturn: Bool = false) {
         lock.lock()
         defer { lock.unlock() }
-        // A failed menu is confirmed by the final return, which can follow
-        // the guest's exit notification before any window appeared.
-        guard let a = attempt, !exited || (!visible && issue == .applicationMenu) else { return }
+        // Only the synchronous launcher may finalize the return status.
+        guard let a = attempt, !exited || (onReturn && !visible) else { return }
         if issue == .interface && visible {
             exited = true
             guard earlyWindow else { return }
@@ -826,6 +868,9 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         attempt = nil
+        player = nil
+        playerDisconnected = false
+        exited = true
         onChange = nil
         missingClient = false
         beforeClientFailure = nil
@@ -906,10 +951,7 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     private func note(_ service: Int32, result: Int32) {
         lock.lock()
         defer { lock.unlock() }
-        guard let a = attempt else { return }
-        // Native Steam status can still update the visible help until
-        // teardown. No later input or client event can revive this run.
-        guard !exited || (visible && service == 1) else { return }
+        guard let a = attempt, !exited else { return }
         if service == 6 {
             if result == 1 && !visible { menuTest = true }
             return
@@ -931,10 +973,11 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         // Never infer failure from a blank window, elapsed time or a missing
         // optional service. Require the guest's own nonzero exit as well.
         if service == 3 {
-            guard result != 0, !marked else { return }
-            // The guest can exit on a worker before the main queue delivers
-            // its first press or timer. Neither can then establish play.
             exited = true
+            onChange = nil
+            generation &+= 1
+            refreshPending = false
+            guard result != 0, !marked else { return }
             guard let openedAt, (0...60).contains(ProcessInfo.processInfo.systemUptime - openedAt) else { return }
             let hint = coreFailure ?? (missingClient ? .steamClient : nativeHint)
             guard let issue = hint ?? (earlyWindow ? .earlyExit : nil) else { return }

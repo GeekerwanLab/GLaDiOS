@@ -389,9 +389,9 @@ enum DeckLayoutKind: String, CaseIterable {
             preferences.object(forKey: "iDeck.pad.visible") as? Bool ?? (game != 2868840)
         let saved = preferences.string(forKey: prefix + "style")
         let legacy = preferences.string(forKey: "iDeck.pad.style")
-        // The DELTARUNE demo expects arrow keys and Z/X/C. An explicit
+        // DELTARUNE and its demo expect arrow keys and Z/X/C. An explicit
         // per-game or legacy layout still wins over this first-run preset.
-        let initial: DeckLayoutKind = game == 1690940 ? .arrows : .xbox
+        let initial: DeckLayoutKind = (game == 1671210 || game == 1690940) ? .arrows : .xbox
         kind = DeckLayoutKind.allCases.first { $0.storage == saved } ??
             DeckLayoutKind(rawValue: saved ?? legacy ?? "") ?? initial
     }

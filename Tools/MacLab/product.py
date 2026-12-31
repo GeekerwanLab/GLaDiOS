@@ -311,6 +311,9 @@ def compile_engine(source: Path, dest: Path, simulator: bool, *, steam_usb=False
         emit(runtime / "DeckSteamExports.inc")
         files.append(LAB / "DeckSteamUSB.m")
         base.append("-DGLADIOS_MAC_STEAM_USB=1")
+    else:
+        files.append(LAB / "DeckGameClient.m")
+        base.append("-DGLADIOS_MAC_GAME_CLIENT=1")
 
     def compile_one(file):
         obj = objects / (file.name + ".o")
@@ -328,6 +331,7 @@ def compile_engine(source: Path, dest: Path, simulator: bool, *, steam_usb=False
     subprocess.run([*tools, "swiftc", "-target", target, "-sdk", sdkroot, "-O", "-parse-as-library",
                     "-emit-object", LAB / "DeckHadesWidgets.swift", "-o", widgets], check=True)
     subprocess.run([*tools, "clang++", *base, "-dynamiclib", "-install_name", "@rpath/" + ENGINE,
+                    *([] if steam_usb else ["-Wl,-exported_symbol,_DeckBindGameClient"]),
                     "-Wl,-exported_symbol,_DeckMacRun", "-Wl,-exported_symbol,_DeckBindSteamPacks",
                     "-Wl,-exported_symbol,_DeckMacInspect", "-Wl,-exported_symbol,_DeckMacInspectLibraries", "-Wl,-exported_symbol,_DeckMacRunTrial",
                     "-Wl,-exported_symbol,_DeckMacImportIssue", "-Wl,-exported_symbol,_DeckMacRunPlan", "-Wl,-exported_symbol,_DeckMacRunProduct",

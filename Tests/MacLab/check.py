@@ -366,6 +366,15 @@ int WaitingEnds(void);
         link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/QuitFeedback.m",
              "-o", "quit-feedback")
         execute("quit-feedback")
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/GameClient.m", "-o", "game-client")
+        for profile in ("dave", "sultan"):
+            execute("game-client", profile)
+        # With the client compiled in, other SDK providers must still see
+        # their own unmodified result and diagnostic buffer.
+        link("-fobjc-arc", "-I.", "-DGLADIOS_MAC_GAME_CLIENT=1", "-framework", "Foundation",
+             ROOT / "Runtime/MacLab/DeckGameClient.m", ROOT / "Tests/MacLab/SteamStatus.m",
+             "-o", "steam-unbound")
+        execute("steam-unbound")
         for usb in (0, 1):
             link("-fobjc-arc", f"-DGLADIOS_MAC_STEAM_USB={usb}", "-framework", "Foundation",
                  ROOT / "Tests/MacLab/LocalPlay.m", "-o", "local-play")
@@ -387,13 +396,10 @@ int WaitingEnds(void);
                        str(ROOT / "Tests/MacLab/PackedRebases.c"), "-o", "packed"], cwd=source, check=True)
         execute("packed")
 
-        storage = (source / "translation/Metal/ManagedStorage.m").read_text()
-        (source / "StorageSizing.inc").write_text(
-            storage[storage.index("static MTLResourceOptions shared("):].split("\n", 1)[0] + "\n" +
-            storage[storage.index("static void replace("):storage.index("static id createHeapBuffer(")])
-        link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "Metal",
-             ROOT / "Tests/MacLab/HeapSizing.m", "-o", "heap-sizing")
-        execute("heap-sizing")
+        link("-fobjc-arc", "-I.", "-Itranslation/AKSupport", "-framework", "Foundation", "-framework", "Metal",
+             "translation/Metal/ManagedStorage.m", ROOT / "Tests/MacLab/HeapSizing.m", "-o", "heap-sizing")
+        execute("heap-sizing", "--metal-managed-storage")
+        execute("heap-sizing", "--metal-managed-storage", "placement-first")
         link("-fobjc-arc", "-Itranslation/IOKit", "-framework", "Foundation",
              ROOT / "Tests/MacLab/MetalRegistry.m", "-o", "metal-registry")
         execute("metal-registry")

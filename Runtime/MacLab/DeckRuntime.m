@@ -20,12 +20,21 @@
 
 static NativeCodeMemory pool;
 static BOOL entered;
+#if GLADIOS_MAC_GAME_CLIENT
+extern void DeckGameClientEnd(void);
+#endif
 
 // A desktop player can open a window and then call exit() before control
 // returns to Swift. The loader owns process termination and the exit code.
 static void observeExit(int code, void *context) {
     (void)context;
-    if (code) DeckObserveService(DeckServiceExit, code);
+    // Close the observation before flushing. Workers can still complete
+    // requests while the game is exiting, including on a successful quit.
+    DeckObserveService(DeckServiceExit, code);
+#if GLADIOS_MAC_GAME_CLIENT
+    // A guest can call exit() without returning through the host's finally.
+    DeckGameClientEnd();
+#endif
 }
 
 // One launch on the main thread. No guest path, user-provided log text,
@@ -109,6 +118,8 @@ extern bool DeckMacImagesReady(void);
 #if GLADIOS_MAC_STEAM_USB
 extern bool DeckUSBBegin(uint32_t app, NSDictionary *verified);
 extern void DeckUSBFinish(void);
+#elif GLADIOS_MAC_GAME_CLIENT
+extern bool DeckGameClientBegin(uint32_t app, NSDictionary *verified);
 #endif
 extern int DeckMonoConfigure(NSString *, NSDictionary *, NSDictionary *);
 extern int DeckCLRConfigure(NSString *program, NSDictionary *hashes, NSDictionary *managed);
@@ -266,6 +277,8 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         }
 #if GLADIOS_MAC_STEAM_USB
         if (program && !DeckUSBBegin(appID, hashes)) return 12;
+#elif GLADIOS_MAC_GAME_CLIENT
+        if (program && !DeckGameClientBegin(appID, hashes)) return 13;
 #endif
         ok = ng_initialize(path.fileSystemRepresentation, frameworks.fileSystemRepresentation,
                            map.fileSystemRepresentation, sink, true);
@@ -277,6 +290,8 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         observingStartup = false;
 #if GLADIOS_MAC_STEAM_USB
         if (program) DeckUSBFinish();
+#elif GLADIOS_MAC_GAME_CLIENT
+        if (program) DeckGameClientEnd();
 #endif
         // Hooks and worker threads can outlive main. Retain the sink, but
         // always return to the host directory, including on an exception.

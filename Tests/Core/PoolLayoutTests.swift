@@ -4,6 +4,51 @@ import XCTest
 final class PoolLayoutTests: XCTestCase {
     typealias Plan = DeckPoolLayout
 
+    func testMacImageMustFitInOneMeasuredRun() {
+        let m: UInt = 1 << 20, base: UInt = 0x148000000
+        func needs(_ runs: [(UInt, UInt)], _ size: UInt = 336, request: Int = 414,
+                   start: UInt = 0x148000000) -> Bool {
+            Plan.needsMacWindow(requested: request << 20, earlyBase: start, earlySize: size*m, runs: runs)
+        }
+        // On iPad the stack separated these two runs. The second is not contiguous.
+        let actual = [(base, 336*m), (0x175000000, 176*m)]
+        XCTAssertTrue(needs(actual))
+        XCTAssertTrue(needs([(base, 286*m)]))
+        XCTAssertFalse(needs([(base, 286*m - 1)]))
+        XCTAssertFalse(needs([(base + 16384, 336*m)]))
+        XCTAssertFalse(needs([(base, 336*m), (0x180000000, 414*m)]))
+        XCTAssertFalse(needs([(base, 336*m), (base + m, m)]))
+        XCTAssertFalse(needs([(base - m, m), (base, 336*m)]))
+        XCTAssertFalse(needs(actual.reversed()))
+        XCTAssertFalse(needs(actual, 272))
+        XCTAssertFalse(needs(actual, 335))
+        XCTAssertFalse(needs(actual, start: base - m))
+        XCTAssertFalse(needs(actual, request: 0))
+        XCTAssertFalse(needs(actual, request: 336))
+        XCTAssertFalse(needs(actual, request: 513))
+        XCTAssertFalse(needs([(base, UInt.max)]))
+        XCTAssertFalse(needs([(base, 336*m), (UInt.max, 1)]))
+    }
+
+    #if canImport(Darwin)
+    func testOnlyExactNoAccessReservationIsEligible() {
+        var base: vm_address_t = 0
+        let size = vm_size_t(128 << 20)
+        let task = mach_task_self_
+        guard vm_allocate(task, &base, size, VM_FLAGS_ANYWHERE) == KERN_SUCCESS else {
+            return XCTFail("Could not make temporary test reservation")
+        }
+        defer { XCTAssertEqual(vm_deallocate(task, base, size), KERN_SUCCESS) }
+        XCTAssertFalse(Plan.isPrivateReservation(base: base, size: size))
+        XCTAssertEqual(vm_protect(task, base, size, 0, VM_PROT_NONE), KERN_SUCCESS)
+        XCTAssertTrue(Plan.isPrivateReservation(base: base, size: size))
+        XCTAssertFalse(Plan.isPrivateReservation(base: base, size: size / 2))
+        XCTAssertFalse(Plan.isPrivateReservation(base: base + size / 2, size: size / 2))
+        XCTAssertEqual(vm_protect(task, base, size / 2, 0, VM_PROT_READ), KERN_SUCCESS)
+        XCTAssertFalse(Plan.isPrivateReservation(base: base, size: size))
+    }
+    #endif
+
     func testPhantomCanKeepTheLargerBlockAfterTheStack() {
         let m: UInt = 1 << 20
         let start = 480 * m, end = 1024 * m

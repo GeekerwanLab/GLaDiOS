@@ -301,13 +301,22 @@ private final class InputFinger: UITouch {
         precondition(!DeckMacLayout(game: 2868840, preferences: defaults).visible)
         defaults.removeObject(forKey: visible)
         defaults.removeObject(forKey: "iDeck.pad.visible")
-        let demo = DeckMacLayout(game: 1690940, preferences: defaults)
-        demo.resize(size, .zero)
-        precondition(demo.kind == .arrows && demo.visible)
+        let editions: [UInt32] = [1671210, 1690940]
+        for game in editions {
+            let layout = DeckMacLayout(game: game, preferences: defaults)
+            layout.resize(size, .zero)
+            precondition(layout.kind == .arrows && layout.visible)
+            precondition(layout.items.contains { $0.action == .keyStick(.arrows) })
+            for key: Int32 in [0x5A, 0x58, 0x43] {
+                precondition(layout.items.contains { $0.action == .key(key) })
+            }
+            layout.choose(.xbox)
+            precondition(DeckMacLayout(game: game, preferences: defaults).kind == .xbox)
+        }
         precondition(DeckMacLayout(game: 111, preferences: defaults).kind == .xbox)
-        demo.choose(.xbox)
-        precondition(DeckMacLayout(game: 1690940, preferences: defaults).kind == .xbox)
-        defaults.removeObject(forKey: "GLaDiOS.mac.pad.v1.1690940.style")
+        for game in editions {
+            defaults.removeObject(forKey: "GLaDiOS.mac.pad.v1.\(game).style")
+        }
         let legacy = ControlPresetLayout.keyboard(for: screen)
         defaults.set(try! JSONEncoder().encode(legacy), forKey: "iDeck.pad.keyboard")
         defaults.set("键盘和鼠标", forKey: "iDeck.pad.style")
@@ -318,7 +327,7 @@ private final class InputFinger: UITouch {
             return layout
         }
         let first = load(111)
-        precondition(load(1690940).kind == .pc)
+        for game in editions { precondition(load(game).kind == .pc) }
         precondition(DeckLayoutKind.pc.rawValue == "键盘和鼠标" && DeckLayoutKind.pc.storage == "keyboard")
         precondition(first.kind.title == (DeckLanguage.isChinese ? "键盘和鼠标" : "Keyboard & Mouse"))
         precondition(Set(DeckLayoutKind.allCases.map(\.title)).count == 3)

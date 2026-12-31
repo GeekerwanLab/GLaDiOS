@@ -94,7 +94,17 @@ extension DeckMacPorts {
     private static var trialNote: String { deckText("可在本机尝试运行。需要 ARM64 程序、Steam 登录和 JIT，部分游戏可能无法启动。",
             "You can try running this game here. An ARM64 executable, Steam sign-in and JIT are required. Some games may fail to start.") }
 
-    private static func localPlayNote(_ id: Int) -> String? {
+    private static func localPlayNote(_ id: Int, build: UInt32) -> String? {
+        if let app = UInt32(exactly: id), DeckMacClientProfile.match(app, build: build) != nil {
+            let play = deckText("可在本机下载并进入单人模式，无需连接 Mac。请保持联网，登录拥有游戏的 Steam 账号并开启本机 JIT。",
+                                "Download and start single-player on this device without a Mac. Stay online, sign in to the Steam account that owns the game and enable on-device JIT.")
+            let limits = app == 1868140
+                ? deckText("进度另存于本机，不会上传到 Steam 云。成就写入和联机不可用。",
+                           "Progress is saved separately on this device and won’t upload to Steam Cloud. In-game achievement updates and multiplayer are unavailable.")
+                : deckText("游戏内不支持 Steam 云存档、成就写入或联机。",
+                           "In-game Steam Cloud, achievement updates and multiplayer are unavailable.")
+            return DeckLanguage.sentences(play, limits)
+        }
         guard id == 2868840 else { return nil }
         return deckText("普通版将尝试本机单人模式。启动时需联网验证 Steam 授权并开启 JIT。本地进度可能与 Steam 存档分开。",
                         "The standard build tries local single-player mode. Launching requires an online Steam license check and JIT. Local progress may be separate from Steam saves.")
@@ -134,7 +144,7 @@ extension DeckMacPorts {
                 details.installWarning = DeckLanguage.sentences(selected, explanation)
             } else if choice.incompatible {
                 details.installWarning = DeckLanguage.sentences(selected, explanation, alternative)
-            } else if branch == SteamAppInfo.publicBranch, let note = localPlayNote(original.id) {
+            } else if branch == SteamAppInfo.publicBranch, let note = localPlayNote(original.id, build: UInt32(exactly: original.buildID) ?? 0) {
                 details.installWarning = DeckLanguage.sentences(selected, note)
             } else if let method = method(original, id: id) {
                 details.installWarning = DeckLanguage.sentences(selected, explanation, deckText("使用\(method)启动。", "Launches with \(method)."))
@@ -233,7 +243,7 @@ extension DeckMacPorts {
                     SteamInstallPaths.isManaged(library: game.library)
                 details.storeNote = DeckLanguage.sentences(reason, alternative ? deckText("想试 Windows 版，请点「如何切换版本」。", "To try the Windows version, tap How to Switch Versions.") : "")
             } else {
-                details.storeNote = DeckLanguage.sentences(localPlayNote(game.id) ?? trialNote,
+                details.storeNote = DeckLanguage.sentences(localPlayNote(game.id, build: game.deckMacBuildID) ?? trialNote,
                     deckText("点悬浮栏的菜单按钮，可调整操控或查看运行帮助。",
                              "Tap the menu on the floating bar to adjust controls or get help."))
             }

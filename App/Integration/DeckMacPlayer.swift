@@ -80,6 +80,7 @@ import os
         let packs: DeckMacStream?
         let trial: DeckMacTrial.Verified?
         let cover: DeckMacLaunch
+        var client: DeckMacGameClient? = nil
     }
 
     // Also called when the common JIT coordinator returns a setup request
@@ -199,6 +200,7 @@ import os
             if case .trial(let record) = install.match {
                 guard scene.activationState == .foregroundActive, try install.current() else { throw DeckMacTrial.Failure.changed }
                 state.advance(.connecting, DeckMacLaunch.checkingVersion)
+                let request = DeckMacClientRequest(record).flatMap { DeckMacEngine.gameClient == nil ? nil : $0 }
                 let (source, manifests) = try await DeckMacTrial.lookup {
                     state.message = deckText("Steam 连接中断，正在重试…", "Steam disconnected. Retrying…")
                     try await Task.sleep(nanoseconds: 1_500_000_000)
@@ -206,9 +208,12 @@ import os
                         throw DeckMacTrial.Failure.changed
                     }
                 } request: {
-                    try await SteamOwnedLibrary.shared.deckTrialSource(record, owner: install.owner)
+                    try await DeckMacClientRequest.$current.withValue(request) {
+                        try await SteamOwnedLibrary.shared.deckTrialSource(record, owner: install.owner)
+                    }
                 }
                 try Task.checkCancellation()
+                try request?.checkDepots(source.depots.keys)
                 state.advance(.checking, deckText("正在检查处理器架构和运行库…", "Checking processor architecture and libraries…"))
                 let check = Task.detached(priority: .userInitiated) {
                     try source.verify(manifests: manifests, in: root, inspect: DeckMacEngine.inspect)
@@ -218,7 +223,20 @@ import os
                 try Task.checkCancellation()
                 guard let space = DeckMacCodeSpace(imageBytes: verified.imageBytes) else { throw DeckMacTrial.Failure.limit }
                 LogStore.shared.log("[mac] verified app=\(record.appID) build=\(record.buildID) files=\(verified.hashes.count) managed=\(verified.managed.count)")
-                return Prepared(space: space, packs: nil, trial: verified, cover: state)
+                var client: DeckMacGameClient?
+                if let request {
+                    guard let catalog = source.catalog else { throw DeckMacTrial.Failure.changed }
+                    state.message = deckText("正在核对单人游戏的 Steam 授权…",
+                                             "Checking the Steam license for single-player mode…")
+                    do {
+                        client = try await request.prepare(verified, content: catalog, owner: install.owner)
+                    } catch {
+                        try Task.checkCancellation()
+                        throw DeckMacTrial.lookupFailure(error)
+                    }
+                    try Task.checkCancellation()
+                }
+                return Prepared(space: space, packs: nil, trial: verified, cover: state, client: client)
             }
             guard let profile = install.match.profile, let space = DeckMacCodeSpace(imageBytes: profile.imageBytes) else {
                 throw SteamFileError.invalid(DeckMacSparse.Message.mismatch())
@@ -299,11 +317,29 @@ import os
                 failed(deckText("启动条件已变化。请确认游戏已安装并已登录 Steam，再点开始游戏。", "Launch conditions changed. Check that the game is installed and you’re signed in to Steam, then tap Play."), on: prepared.cover)
                 return
             }
-            begin(install, prepared: prepared, claimSession: claimSession)
+            var client: DeckMacGameClient?
+            if let game = prepared.client {
+                do {
+                    guard let bind = DeckMacEngine.gameClient else { throw DeckMacTrial.Failure.dependencies }
+                    prepared.cover.message = deckText("正在确认当前 Steam 账号…", "Confirming the current Steam account…")
+                    try await game.start(bind) {
+                        guard pending === prepared.cover, free, StikJITHelper.ready, try install.current(),
+                              prepared.cover.scene.activationState == .foregroundActive else { throw DeckMacTrial.Failure.changed }
+                    }
+                    client = game
+                } catch {
+                    DeckJITNetwork.shared.finish(reason: "mac.canceled")
+                    let cause = DeckMacTrial.lookupFailure(error)
+                    LogStore.shared.log("[mac] single-player preparation failed app=\(game.app) reason=\(cause.rawValue)")
+                    if pending === prepared.cover { failed(cause.localizedDescription, on: prepared.cover) }
+                    return
+                }
+            }
+            begin(install, prepared: prepared, client: client, claimSession: claimSession)
         }
     }
 
-    private static func begin(_ install: Install, prepared: Prepared, claimSession: () -> Void) {
+    private static func begin(_ install: Install, prepared: Prepared, client: DeckMacGameClient?, claimSession: () -> Void) {
         let library = LibraryModel.shared
         let progress = prepared.cover
         let scene = progress.scene
@@ -327,11 +363,15 @@ import os
                 lock.end(restoring: previousOrientation)
                 LibraryController.shared.configure(enabled: true, ownsInput: true)
                 GamepadInput.shared.endMacSession()
+                client?.finish()
                 SteamOwnedLibrary.shared.sessionChanged(active: false)
             }
             do {
                 let space = prepared.space
-                let pool = try await Task.detached(priority: .userInitiated) { try allocate(space) }.value
+                let singlePlayer = client != nil
+                let pool = try await Task.detached(priority: .userInitiated) {
+                    try allocate(space, singlePlayer: singlePlayer)
+                }.value
                 guard scene.activationState == .foregroundActive, try install.current() else {
                     throw SteamFileError.invalid(deckText("游戏安装或前台状态已变化。", "The installation changed or the app left the foreground."))
                 }
@@ -355,8 +395,9 @@ import os
                 defer { DeckMacSession.session = nil }
                 // Leave the main queue before entering AppKit's nested event
                 // loop. GCD cannot drain a second main-queue block from one.
+                try await client?.play()
                 let status = await engine.launch(id, build: install.match.buildID, root: install.root, pool: pool,
-                                                 mode: mode, compact: compact, verified: prepared.trial,
+                                                 mode: mode, compact: compact, verified: prepared.trial, player: client?.launchID,
                                                  didOpen: {
                                                     progress.windowPresented()
                                                     if prepared.trial == nil { markPlayed() }
@@ -395,6 +436,7 @@ import os
         case 7: deckText("启动前文件已变化。请校验 Mac 版安装。", "Files changed before launch. Verify the Mac installation.")
         case 8, 9: deckText("游戏需要的 macOS 接口或动态库暂不兼容。无需重新下载游戏。", "A required macOS interface or library isn’t supported yet. There’s no need to download the game again.")
         case 11: deckText("Mac 游戏因启动异常而中断。当前版本可能不兼容。", "The Mac game stopped because of a startup exception. This version may be incompatible.")
+        case 13: deckText("本机的 Steam 连接已中断。请检查网络并重新登录游戏所属的账号后再试。", "The Steam connection on this device was interrupted. Check your network and sign in to the account that owns the game, then try again.")
         case 12: deckText("本次 USB 测试未能连接到配对的 Mac。请核对测试版本和游戏，并在电脑上重新开始本次连接。", "Couldn’t connect to the paired Mac for this USB test. Check the build and game, then restart the connection on the Mac.")
         case 10: deckText("无法为这款游戏准备连续的 JIT 内存，或所需的动态库未能全部载入。", "Couldn’t reserve contiguous JIT memory or load all required libraries.")
         default: deckText("Mac 游戏启动中止（\(status)）。", "Mac game launch stopped (\(status)).")
@@ -403,9 +445,9 @@ import os
 
     // Use the same signed JIT helper and network cleanup as a Windows
     // launch. No additional debugger, port, pairing or desktop app.
-    nonisolated private static func allocate(_ profile: DeckMacCodeSpace) throws -> DeckMacEngine.Pool {
+    nonisolated private static func allocate(_ profile: DeckMacCodeSpace, singlePlayer: Bool) throws -> DeckMacEngine.Pool {
         let caption = StikJITHelper.announceRiskyRequest()
-        let pool = StikJITHelper.allocatePool(poolSize: profile.poolBytes)
+        let pool = StikJITHelper.allocatePool(poolSize: profile.poolBytes, macSinglePlayer: singlePlayer)
         if caption { StikJITHelper.clearRequestCaption() }
         StikJITHelper.detachDebugger()
         WireGuardLoopback.stopRelayAsync()

@@ -17,7 +17,8 @@ bool DeckCaseLibrary(const GPFiles *files, const char *path, char *found, size_t
 #include <limits.h>
 #include <unistd.h>
 static inline DeckReadPolicy DeckReadPolicyForProgram(uint32_t app, NSString *program) {
-    if (app == 1690940 && [program hasSuffix:@".app/Contents/MacOS/Mac_Runner"])
+    // DELTARUNE and its Chapters 1 & 2 demo use the same GameMaker entry point.
+    if ((app == 1671210 || app == 1690940) && [program hasSuffix:@".app/Contents/MacOS/Mac_Runner"])
         return DeckReadRunner;
     if (app == 1332010 && [program hasSuffix:@"/Stray.app/Contents/MacOS/Stray-Mac-Shipping"])
         return DeckReadStray;

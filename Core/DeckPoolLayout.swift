@@ -35,6 +35,45 @@ enum DeckPoolLayout {
         return profile
     }
 
+    // A Mac image must fit in one run. A short run at the end of our unused
+    // Windows reservation can be extended by returning just that reservation.
+    // Require both the constructor's record and a fresh measurement of the gap.
+    static func needsMacWindow(requested: Int, earlyBase: UInt, earlySize: UInt,
+                               runs: [(base: UInt, size: UInt)]) -> Bool {
+        let window: UInt = 128 << 20
+        guard (1...(512 << 20)).contains(requested), earlyBase == 0x140000000 + window,
+              earlySize >= 256 << 20, earlySize < UInt(requested), earlySize % (16 << 20) == 0,
+              earlySize + window >= UInt(requested) else { return false }
+        var end: UInt = 0, enough = false
+        for run in runs {
+            guard run.base >= end, run.size > 0, run.size < UInt(requested),
+                  run.base <= UInt.max - run.size else { return false }
+            end = run.base + run.size
+            if run.base < earlyBase, end > earlyBase - window { return false }
+            if run.base == earlyBase { enough = run.size + window >= UInt(requested) }
+        }
+        return enough
+    }
+
+    #if canImport(Darwin)
+    // A matching record alone is insufficient. vm_region_64 may return
+    // a different mapping starting above the requested address.
+    static func isPrivateReservation(base: vm_address_t, size: vm_size_t) -> Bool {
+        var address = base, length: vm_size_t = 0
+        var info = vm_region_basic_info_data_64_t()
+        var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<Int32>.size)
+        var object: mach_port_t = 0
+        defer { if object != 0 { mach_port_deallocate(mach_task_self_, object) } }
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: Int32.self, capacity: Int(count)) {
+                vm_region_64(mach_task_self_, &address, &length, VM_REGION_BASIC_INFO_64, $0, &count, &object)
+            }
+        }
+        return result == KERN_SUCCESS && address == base && length == size && size != 0
+            && info.protection == VM_PROT_NONE && info.shared == 0
+    }
+    #endif
+
     // An equal-size split can keep the entire lower run available for FEX.
     // Restrict this tie-break to the measured layout. All ordinary A/B fit
     // checks still apply, including alignment and the minimum size for B.
