@@ -2,6 +2,58 @@
 
 > SemVer tracking starts at [`VERSION`](VERSION) (starting at `0.2.0`). Historical pre-SemVer entries (`1023-*`) are preserved below in Chinese.
 
+## [v0.7.0] - 2027-01-01
+
+### 主要变化
+
+- 修复设备储存空间用尽、日志无法写入时，应用在显示游戏库前闪退的问题。腾出空间后，下一条日志会重新尝试写入，无需重启。([#322](https://github.com/GeekerwanLab/GLaDiOS/pull/322))
+- 修复《影之刃零》反复打开、关闭世界地图时可能卡死的问题。([#302](https://github.com/GeekerwanLab/GLaDiOS/pull/302))
+- Steam Mac 版《潜水员戴夫》（构建 27054572）和《苏丹的游戏》（构建 25901963）可以使用设备上已登录的 Steam 账号进入单人模式。启动需要联网和游戏授权。游戏内云存档上传、成就写入、创意工坊及联机仍不可用。([#319](https://github.com/GeekerwanLab/GLaDiOS/pull/319))
+- Steam Mac 版《赛博朋克 2077》可以识别外接手柄和屏幕上的「完整手柄」。在标题画面按手柄的 Menu 键继续。([#320](https://github.com/GeekerwanLab/GLaDiOS/pull/320))
+- Steam Mac 正式版《DELTARUNE》沿用试玩版的资源路径修复，默认显示方向键和 Z、X、C。已保存的个人布局仍然优先。([#315](https://github.com/GeekerwanLab/GLaDiOS/pull/315))
+- Mac 游戏新增「MetalFX 空域超分」，默认关闭，可在游戏选项或游戏内菜单的「显示」页按游戏开启。支持的画面最多放大到原宽高的 2 倍。《潜水员戴夫》等直接呈现画面的游戏仍显示原图，状态为「等待」。 ([#323](https://github.com/GeekerwanLab/GLaDiOS/pull/323))
+- 修正 Mac 游戏分配 Metal 堆内存时，系统误拒绝部分有效资源请求的问题。([#318](https://github.com/GeekerwanLab/GLaDiOS/pull/318))
+- 本地 ARM64EC D3D11 游戏可以复用更多已完成的动态缓冲区，减少连续写入时的重复分配。分段写入默认关闭，远程 Metal 和 32 位路径不变。([#321](https://github.com/GeekerwanLab/GLaDiOS/pull/321))
+- 内置 JIT 新增「第三方 VPN 环回（实验性）」，默认关闭。仅适用于能将 `10.7.0.1/32` 送回本机的可信 VPN。请先在 VPN 应用中连接，再到「设置 › JIT 与 VPN › 本地连接」开启并测试。GLaDiOS 会保留该连接。([#314](https://github.com/GeekerwanLab/GLaDiOS/pull/314))
+
+### Highlights
+
+- GLaDiOS can now open the library when storage is full and logging fails. After you free up space, the next log entry retries the write without a restart. ([#322](https://github.com/GeekerwanLab/GLaDiOS/pull/322))
+- Fixed a freeze when repeatedly opening and closing the world map in Phantom Blade Zero. ([#302](https://github.com/GeekerwanLab/GLaDiOS/pull/302))
+- The Steam Mac versions of DAVE THE DIVER (build 27054572) and Sultan’s Game (build 25901963) can start single-player sessions using the Steam account signed in on the device. Launch requires an internet connection and game ownership. In-game cloud uploads, achievement writes, Workshop and multiplayer remain unavailable. ([#319](https://github.com/GeekerwanLab/GLaDiOS/pull/319))
+- Cyberpunk 2077 for Steam on Mac recognizes a connected controller and the full on-screen gamepad as Xbox input. Press Menu at the title screen to continue. ([#320](https://github.com/GeekerwanLab/GLaDiOS/pull/320))
+- The full Steam Mac release of DELTARUNE now uses the demo’s resource path fix and defaults to the arrow keys and Z, X and C. Saved layouts still take priority. ([#315](https://github.com/GeekerwanLab/GLaDiOS/pull/315))
+- Mac games now offer per-game MetalFX Spatial Upscaling, off by default. Enable it under Display in Game Options or the in-game menu. Supported frames can scale up to 2× per axis. Games that present directly, such as DAVE THE DIVER, keep the original image and show a waiting status. ([#323](https://github.com/GeekerwanLab/GLaDiOS/pull/323))
+- Fixed a Metal heap allocation mismatch that could reject valid resource requests from Mac games. ([#318](https://github.com/GeekerwanLab/GLaDiOS/pull/318))
+- Local ARM64EC D3D11 games can reuse more completed dynamic buffers during bursts of writes. Slicing remains off by default. Remote Metal and 32-bit behavior is unchanged. ([#321](https://github.com/GeekerwanLab/GLaDiOS/pull/321))
+- Built-in JIT has an experimental third-party VPN loopback option, off by default. It requires a trusted VPN that routes `10.7.0.1/32` back to this device. Connect in your VPN app, then enable and test the option under Settings › JIT & VPN › Local Connection. GLaDiOS leaves that connection in place. ([#314](https://github.com/GeekerwanLab/GLaDiOS/pull/314))
+
+### Features
+- feat(mac): add per-game MetalFX spatial upscaling (`7d1a169`)
+- feat(jit): verify loopback over a user-managed third-party VPN (`38ad3e4`)
+
+### Performance
+- perf(dxmt): retain completed rename bursts within pressure budgets (`fc8a07e`)
+
+### Bug Fixes
+- fix(startup): keep GLaDiOS open when the log file cannot grow (`90547fb`)
+- fix(mac): expose one Xbox controller to Cyberpunk 2077 (`e67e379`)
+- fix(mac): start DAVE and Sultan with the device Steam session (`caa99f5`)
+- fix(mac): align Metal placement heaps with resource sizing (`1a31b80`)
+- fix(mac): apply DELTARUNE runner settings to the full Steam game (`331bf5d`)
+- fix(build): load the map fix from the shared runtime release (`782f55d`)
+- fix(launch): preserve SMC on steered aliases and non-exec sub-pages (`dadd6e4`)
+
+### Build, Dependencies & CI
+- chore(deps): pin dxmt-0.80-gladios03 and refresh notices (`f3eddf9`)
+- build(dxmt): restore buffer reuse from the verified release delta (`bd2a6ac`)
+- chore(deps): pin bcd-1023-gladios03 and refresh notices (`b588537`)
+
+### Documentation & Legal
+- test(dxmt): exercise local defaults and remote slice opt-in (`74f7830`)
+- legal(dxmt): complete reuse source, test and guide notices (`7aedf08`)
+- test(dxmt): verify constant buffer copies, command replay and shader reads in D3D11 (`09b0c99`)
+
 ## [v0.6.0] - 2026-12-31
 
 ### 主要变化
