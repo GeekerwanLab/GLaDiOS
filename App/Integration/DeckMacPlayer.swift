@@ -428,9 +428,9 @@ private extension DeckMacLaunch {
     func report(_ issue: DeckMacTrial.Startup.Issue) {
         let reason: String
         switch issue {
-        case .codeSpace: reason = deckText("系统拒绝了游戏引擎额外申请的可执行内存。", "The system denied the game engine’s request for more executable memory.")
         case .steamClient, .steamInit, .desktopGL: return
-        case .managedEntry, .coreCodeSpace, .coreCLR: reason = issue.returnNote
+        case .managedEntry: reason = issue.returnNote
+        case .codeSpace, .coreCodeSpace, .coreCLR: return // The waiting page tracks a possible retry.
         case .interface: reason = deckText("游戏需要的 macOS 接口或动态库暂不兼容。", "A required macOS interface or library isn’t supported yet.")
         case .interrupted, .unity, .monoLoading, .applicationMenu, .earlyExit: return
         }

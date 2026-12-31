@@ -264,6 +264,9 @@ import UIKit
                 "Still waiting for the game window. The first launch can take longer. Check the live log for details."))]
         }
         #if !IDECK_PREVIEW
+        if stage == .loading, !canceled, let issue = DeckMacLaunchObservation.shared.pendingRuntimeIssue {
+            info.notes = [.init(id: "mac", text: DeckLanguage.sentences(issue.returnNote, Self.waitingForWindow))]
+        }
         info.logLines = info.logShown ? BCDLiveSessionLog.lines(60) : []
         #endif
         if feed.info != info { feed.info = info }

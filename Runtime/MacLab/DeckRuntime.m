@@ -71,7 +71,13 @@ static void failedSelector(NSException *exception) {
 static BOOL hades;
 
 void DeckMacRuntimeIssue(int32_t kind, int32_t code) {
-    if (!NSThread.isMainThread) return;
+    if (!NSThread.isMainThread) {
+        // A managed startup can finish on a different thread from its
+        // first attempt. Record the result without waiting for the UI.
+        if (kind == 1 && code < 0) DeckObserveService(DeckServiceCoreCLR, code);
+        if (kind == 9 && code == 3) DeckObserveService(DeckServiceCoreCLR, 0);
+        return;
+    }
     Class<DeckSessionBridge> host = (Class)NSClassFromString(@"DeckMacSession");
     if ([host respondsToSelector:@selector(runtimeIssue:code:)]) [host runtimeIssue:kind code:code];
 }

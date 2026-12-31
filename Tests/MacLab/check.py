@@ -322,6 +322,8 @@ int WaitingEnds(void);
                        str(ROOT / "Tests/MacLab/Workspace.m"), "-o", "workspace"], cwd=source, check=True)
         execute("workspace")
         entry = (prepare.LAB / "DeckRuntime.m").read_text()
+        issue = entry.index("void DeckMacRuntimeIssue(int32_t kind, int32_t code) {")
+        (source / "RuntimeIssue.inc").write_text(entry[issue:entry.index("\n}", issue) + 2])
         (source / "LaunchIssue.inc").write_text(entry[entry.index("static char missingImport["):
                                                       entry.index("static BOOL hades;")])
         (source / "ObservedException.inc").write_text(entry[entry.index("static bool observingStartup;"):

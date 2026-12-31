@@ -55,13 +55,13 @@ extension SteamMacCheck {
         defer { try? FileManager.default.removeItem(at: folder) }
         let launch = DeckMacLaunchObservation.shared
         let startup = DeckMacTrial.Startup(directory: folder)
-        func worker(_ result: Int32) {
+        func worker(_ result: Int32, service: Int32 = 5) {
             // A real worker must finish without a synchronous hop to the
             // blocked UI. Check the marker before any queued refresh runs.
             let done = DispatchSemaphore(value: 0)
             Thread.detachNewThread {
                 precondition(!Thread.isMainThread)
-                DeckMacLaunchObservation.observe(5, result: result)
+                DeckMacLaunchObservation.observe(service, result: result)
                 done.signal()
             }
             precondition(done.wait(timeout: .now() + 3) == .success)
@@ -74,6 +74,39 @@ extension SteamMacCheck {
         var observed: [Bool] = []
         let refresh: @MainActor @Sendable () -> Void = { observed.append(launch.clientPrompt) }
         let end = 10 + DeckMacLaunchObservation.recentDelay
+        startup.begin(61, build: 103)
+        launch.start(startup, id: 61, build: 103)
+        launch.record(.codeSpace)
+        precondition(launch.pendingRuntimeIssue == .codeSpace)
+        worker(-27, service: 7)
+        launch.record(.codeSpace)
+        precondition(launch.pendingRuntimeIssue == .coreCLR)
+        worker(1, service: 7)
+        precondition(launch.pendingRuntimeIssue == .coreCLR)
+        launch.managedRuntimeReady()
+        precondition(launch.pendingRuntimeIssue == nil)
+        launch.record(.coreCodeSpace)
+        precondition(launch.pendingRuntimeIssue == .coreCodeSpace)
+        launch.opened(at: 10)
+        precondition(launch.pendingRuntimeIssue == nil && !launch.claimRecent(blocked: false, at: end))
+        worker(0, service: 7)
+        precondition(startup.lastIssue(61, build: 103) == nil && launch.claimRecent(blocked: false, at: end))
+        launch.stop()
+        worker(-27, service: 7)
+        precondition(startup.lastIssue(61, build: 103) == nil)
+        for opened in [true, false] {
+            startup.begin(61, build: 103)
+            launch.start(startup, id: 61, build: 103)
+            if opened { launch.opened(at: 10) }
+            startup.begin(61, build: 104, issue: .unity)
+            worker(-27, service: 7)
+            precondition(startup.lastIssue(61, build: 104) == .unity)
+            precondition(!launch.claimRecent(blocked: false, at: end))
+            worker(0, service: 7)
+            launch.stop()
+            precondition(startup.lastIssue(61, build: 104) == .unity)
+        }
+        startup.finish(61)
         for fromWorker in [false, true] {
             func check(_ result: Int32) {
                 if fromWorker { worker(result) }
@@ -425,6 +458,19 @@ extension SteamMacCheck {
         launch.record(.interface)
         precondition(last() == .interface && !launch.claimRecent(blocked: false, at: later))
         launch.stop()
+        for beforeWindow in [true, false] {
+            startup.begin(64, build: 110)
+            launch.start(startup, id: 64, build: 110)
+            if !beforeWindow { launch.opened() }
+            DeckMacLaunchObservation.observe(5, result: 0)
+            if beforeWindow { launch.opened() }
+            precondition(last() == .steamClient)
+            launch.record(.interface)
+            DeckMacLaunchObservation.observe(5, result: 1)
+            DeckMacLaunchObservation.observe(7, result: -27)
+            precondition(last() == .interface && !launch.claimRecent(blocked: false, at: later))
+            launch.stop()
+        }
         begin(age: 120)
         launch.record(.interface)
         precondition(last() == nil)
@@ -453,6 +499,17 @@ extension SteamMacCheck {
             launch.start(startup, id: 65, build: 112)
         }
         func last() -> DeckMacTrial.Startup.Issue? { startup.lastIssue(65, build: 112) }
+        for clientFirst in [true, false] {
+            begin()
+            if clientFirst { DeckMacLaunchObservation.observe(5, result: 0) }
+            launch.record(.codeSpace)
+            if !clientFirst { DeckMacLaunchObservation.observe(5, result: 0) }
+            launch.opened()
+            precondition(last() == .steamClient && !launch.claimRecent(blocked: false, at: later))
+            DeckMacLaunchObservation.observe(5, result: 1)
+            precondition(last() == nil && launch.claimRecent(blocked: false, at: later))
+            launch.stop()
+        }
         for failure: DeckMacTrial.Startup.Issue in [.coreCLR, .coreCodeSpace] {
             for visible in [true, false] {
                 begin()
@@ -484,8 +541,9 @@ extension SteamMacCheck {
         launch.opened()
         launch.record(.coreCLR)
         launch.record(.managedEntry)
+        DeckMacLaunchObservation.observe(7, result: -27)
         launch.managedRuntimeReady()
-        precondition(last() == .managedEntry)
+        precondition(last() == .managedEntry && launch.pendingRuntimeIssue == nil)
         launch.stop()
         startup.finish(65)
         print("Steam Mac: failed CoreCLR startup, successful retry and independent failures passed")

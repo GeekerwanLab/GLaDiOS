@@ -115,6 +115,7 @@ enum DeckMacTrial {
 
             var returnNote: String {
                 switch self {
+                case .codeSpace: deckText("系统拒绝了游戏引擎额外申请的可执行内存。", "The system denied the game engine’s request for more executable memory.")
                 case .earlyExit:
                     deckText("游戏显示首个窗口后很快返回了错误。", "The game returned an error shortly after opening its first window.")
                 case .coreCodeSpace:
@@ -664,7 +665,11 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     private var beforeClientFailure: Startup.Issue?
     private var generation: UInt64 = 0
     private var refreshPending = false
-    private var coreFailure: Startup.Issue?
+    private var runtimeFailure: Startup.Issue?
+    // A refused executable allocation alone can be optional.
+    private var coreFailure: Startup.Issue? {
+        runtimeFailure == .codeSpace ? nil : runtimeFailure
+    }
     // Control 21225456 opens a black window and can exit before the
     // first menu. Do not infer play from this build's window lifetime.
     private var needsInput: Bool { attempt?.id == 870780 && attempt?.build == 21225456 }
@@ -679,6 +684,15 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     private var earlyWindow: Bool {
         guard let openedAt, !marked, !firstPress, !menuTest else { return false }
         return (0..<Self.recentDelay).contains(ProcessInfo.processInfo.systemUptime - openedAt)
+    }
+
+    // The launch page already refreshes once per second while waiting for
+    // the first window. A failed attempt must not stop that timer or cover
+    // the live log and the game's own quit action during a retry.
+    var pendingRuntimeIssue: DeckMacTrial.Startup.Issue? {
+        lock.lock()
+        defer { lock.unlock() }
+        return attempt != nil && !visible && !exited ? runtimeFailure : nil
     }
 
     // A Unity splash screen is a window too. Count real guest interaction
@@ -762,7 +776,7 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         marked = false
         exited = false
         exitIssue = nil
-        coreFailure = nil
+        runtimeFailure = nil
         steamResult = nil
         attempt = Attempt(record: record, id: id, build: build)
     }
@@ -775,7 +789,14 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         guard !keepingIssue, let last = a.record.lastIssue(Int(a.id), build: a.build) else { return }
         switch last {
         case .interrupted, .unity, .monoLoading, .steamInit, .steamClient, .desktopGL, .codeSpace:
-            if !missingClient { a.record.finish(a.id) }
+            if missingClient {
+                // Opening a window supersedes a provisional allocation
+                // failure, even when a client check is still outstanding.
+                beforeClientFailure = initialStage
+                if last != .steamClient { a.record.begin(a.id, build: a.build, issue: .steamClient) }
+            } else {
+                a.record.finish(a.id)
+            }
         default: break // Independent engine failures survive a splash window.
         }
     }
@@ -785,12 +806,28 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     func record(_ issue: DeckMacTrial.Startup.Issue) {
         lock.lock()
         defer { lock.unlock() }
-        guard let a = attempt else { return }
+        guard let a = attempt, !exited else { return }
         if issue == .interface && visible {
             exited = true
-            guard earlyWindow, !FileManager.default.fileExists(atPath: a.record.file(a.id).path) else { return }
+            guard earlyWindow else { return }
+            // The transient client hint belongs to this attempt. Preserve
+            // independent failures and any other build's marker.
+            if FileManager.default.fileExists(atPath: a.record.file(a.id).path) {
+                guard beforeClientFailure != nil,
+                      a.record.lastIssue(Int(a.id), build: a.build) == .steamClient else { return }
+                beforeClientFailure = nil
+            }
         }
-        if issue == .coreCLR || issue == .coreCodeSpace { coreFailure = issue }
+        if issue == .coreCLR || issue == .coreCodeSpace || issue == .codeSpace {
+            let current = a.record.lastIssue(Int(a.id), build: a.build)
+            guard !marked, current != .managedEntry else { return }
+            if issue == .codeSpace && coreFailure != nil { return }
+            runtimeFailure = issue
+            // The in-memory observation still belongs to this attempt. A
+            // replacement marker for a newer build must survive the retry.
+            if current == nil && FileManager.default.fileExists(atPath: a.record.file(a.id).path) { return }
+        }
+        if issue == .managedEntry { runtimeFailure = nil }
         if issue == .monoLoading {
             initialStage = issue
             if missingClient || nativeHint != nil { return }
@@ -803,8 +840,8 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     func managedRuntimeReady() {
         lock.lock()
         defer { lock.unlock() }
-        guard let a = attempt, let prior = coreFailure, !exited else { return }
-        coreFailure = nil
+        guard let a = attempt, let prior = runtimeFailure, !exited else { return }
+        runtimeFailure = nil
         requestRefresh()
         guard a.record.lastIssue(Int(a.id), build: a.build) == prior else { return }
         if visible && !missingClient {
@@ -840,6 +877,11 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
 
     @objc(observeDesktopService:result:)
     static func observe(_ service: Int32, result: Int32) {
+        if service == 7 {
+            if result < 0 { shared.record(.coreCLR) }
+            if result == 0 { shared.managedRuntimeReady() }
+            return
+        }
         shared.note(service, result: result)
     }
 
