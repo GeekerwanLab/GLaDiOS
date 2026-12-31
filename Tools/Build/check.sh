@@ -302,6 +302,12 @@ xcrun swiftc Core/DeckLanguage.swift -parse-as-library "$tmp/EngineAdapter.swift
 "$tmp/adapter-tests"
 xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all Tests/Graphics/DeckCommands.c -o "$tmp/commands"
 "$tmp/commands"
+xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckUploadCopy.c -o "$tmp/upload-copy"
+"$tmp/upload-copy"
+xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckMotionTiles.c -o "$tmp/motion-tiles"
+"$tmp/motion-tiles"
 mkdir -p "$tmp/d3d12-opt-inc"
 python3 -B - "$native/madeira-d3d12/src/pe/madeira_d3d12.c" "$tmp/d3d12-opt-inc" <<'PY'
 from pathlib import Path
