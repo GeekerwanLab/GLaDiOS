@@ -11,7 +11,7 @@ import XCTest
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
                                "-BCDOrientation", portrait ? "portrait" : "landscape",
-                               "-DeckMacSample", scenario, "-DeckNoPad", ["hud", "profiles", "recovery", "recoveryKeys", "direct"].contains(scenario) ? "NO" : "YES"]
+                               "-DeckMacSample", scenario, "-DeckNoPad", ["hud", "profiles", "recovery", "recoveryKeys", "direct", "xbox"].contains(scenario) ? "NO" : "YES"]
         // A guest does not inherit the presentation of the library window.
         app.launchArguments += ["-bcd.interface.arcade.dark", "NO"]
         if scenario == "edgeBar" {
@@ -195,6 +195,42 @@ import XCTest
         snapshot("failureLogEN")
         back.tap()
         returned()
+    }
+
+    func testXboxControlsAndHelp() {
+        for language in ["zh-Hans", "en"] {
+            let english = language == "en"
+            start("xbox", system: language)
+            guest()
+            tap("session.bar.menu")
+            tap("menu.tab.controls")
+            let title = english ? "Xbox Controller Input" : "Xbox 手柄输入"
+            let route = app.staticTexts[title]
+            XCTAssertTrue(route.waitForExistence(timeout: 4))
+            // Start in the margin. A flick on the layout button can
+            // activate it, and compact screens may need a second scroll.
+            let list = app.scrollViews.containing(.any, identifier: "menu.row.layout").firstMatch
+            XCTAssertTrue(list.waitForExistence(timeout: 4))
+            for _ in 0..<4 {
+                if route.frame.maxY <= list.frame.intersection(app.frame).maxY - 24 { break }
+                let edge = list.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.85))
+                edge.press(forDuration: 0.08, thenDragTo: edge.withOffset(CGVector(dx: 0, dy: -list.frame.height * 0.65)),
+                           withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
+            XCTAssertTrue(list.frame.intersection(app.frame).contains(route.frame), "Input label \(route.frame), list \(list.frame)")
+            snapshot("xboxControls" + language)
+            tap("menu.tab.tools")
+            tap("menu.row.help")
+            let hint = english ? "share one Xbox controller" : "共用一个 Xbox 手柄"
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", hint)).firstMatch.waitForExistence(timeout: 4))
+            snapshot("xboxHelp" + language)
+            tap("menu.close")
+            guest()
+            tap("session.bar.menu")
+            tap("menu.row.quit")
+            tap("menu.confirm.quit")
+            returned()
+        }
     }
 
     func testEnglishMenuAndHUD() {

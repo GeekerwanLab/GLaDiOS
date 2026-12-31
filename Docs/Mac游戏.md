@@ -129,9 +129,25 @@ If you see “Not enough contiguous JIT memory,” close GLaDiOS from the app sw
 
 ### 外接手柄
 
-建议在启动游戏前连好手柄。默认由 Mac 游戏通过系统的 GameController 接口读取设备。游戏能否识别手柄、支持几名玩家取决于游戏自身。
+#### 《赛博朋克 2077》 / Cyberpunk 2077
 
-如果游戏只支持键鼠，或在游戏库能使用手柄、进入游戏却没反应，可在这款游戏的 **游戏选项 → 设置 → 操控** 中开启「外接手柄映射为键鼠」，下次启动生效。此时系统当前使用的手柄沿用下方「完整手柄」的键位，隐藏虚拟手柄后仍可操作。为避免重复输入，游戏不会同时读到原生手柄。为兼容《赛博朋克 2077》的启动流程，这款游戏始终使用键鼠映射。
+默认情况下，游戏把「完整手柄」和当前外接手柄识别为一个 Xbox 手柄。两根摇杆和扳机都保留模拟量。隐藏屏幕按键后，外接手柄仍可使用。
+
+1. 片头出现跳过提示时按 **B**。到标题画面后，按「完整手柄」右下角的 **☰（Menu）** 继续。
+2. 用方向键选择，**A** 确认，**B** 返回。在游戏的「设置 → 控制」中按 **X** 查看 Xbox 键位图，用 **LT / RT** 切换按键方案。
+3. 用悬浮栏的 Esc 后，轻按方向键即可切回 Xbox 提示。若仍显示键盘提示，请在 **游戏选项 → 设置 → 操控** 关闭「手柄映射为键鼠」，再重启游戏。开启此项可让两种手柄在下次启动时恢复旧版键鼠操作。
+
+By default, the game sees **Full Controller** and the active external gamepad as one Xbox controller. Both sticks and triggers retain their analog range. You can hide the on-screen buttons and keep using the external controller.
+
+1. Press **B** when the skip prompt appears during the intro. At the title screen, press **Menu (☰)** at the bottom right of Full Controller to continue.
+2. Use the D-pad to navigate, **A** to confirm and **B** to go back. In the game’s **Settings → Controls**, press **X** to see the Xbox button layout. Use **LT / RT** to change the control scheme.
+3. After using Esc on the floating bar, tap the D-pad to restore Xbox prompts. If you still see keyboard prompts, turn off **Game Options → Settings → Controls → Map Gamepads to Keyboard and Mouse** in GLaDiOS and restart the game. Turning it on restores the previous keyboard and mouse mapping for both controllers on the next launch.
+
+#### 其他 Mac 游戏
+
+其他 Mac 游戏默认通过系统的 GameController 接口读取外接手柄。建议在启动游戏前连好手柄。游戏能否识别手柄、支持几名玩家取决于游戏自身。
+
+如果游戏只支持键鼠，或在游戏库能使用手柄、进入游戏却没反应，可在这款游戏的 **游戏选项 → 设置 → 操控** 中开启「外接手柄映射为键鼠」，下次启动生效。此时系统当前使用的手柄沿用下方「完整手柄」的键位，隐藏虚拟手柄后仍可操作。为避免重复输入，游戏不会同时读到原生手柄。
 
 ### 虚拟手柄
 
@@ -141,7 +157,7 @@ If you see “Not enough contiguous JIT memory,” close GLaDiOS from the app sw
 
 需要点选、框选或翻页时，可从「操控」或四格图标打开[触控方案](触控方案.md)。选择方案后可从悬浮栏切回原手柄布局。
 
-- **完整手柄** 将触控按键映射为键鼠输入。A 是回车，Y 是空格，B 和悬浮栏展开后的 Esc 都向游戏发送 Esc 键。左摇杆对应 WASD，右摇杆移动光标，RT 和 LT 分别对应鼠标左键和右键。X、LB、RB 分别对应 E、Q、R。
+- **完整手柄** 在《赛博朋克 2077》中默认使用 Xbox 键位。其他 Mac 游戏或开启上述键鼠映射时，完整手柄发送键鼠输入。A 是回车，Y 是空格，B 和悬浮栏展开后的 Esc 都向游戏发送 Esc 键。左摇杆对应 WASD，右摇杆移动光标，RT 和 LT 分别对应鼠标左键和右键。X、LB、RB 分别对应 E、Q、R。
 - **方向键 + Z / X / C** 适用于用方向键移动的游戏。左侧摇杆发送方向键，右侧提供 Z、X、C 等按键。跳跃、攻击的具体键位请查看游戏内的控制设置。
 - **键盘和鼠标** 提供 WASD 摇杆、常用按键和鼠标左右键。点悬浮栏的手柄图标可隐藏虚拟手柄，直接点按游戏画面。Unity 会先更新光标再接收点击。
 
@@ -215,6 +231,16 @@ On iPad mini (A20 Pro), DAVE THE DIVER (27054572) downloaded its manifest and ba
 在 iPhone 18 Pro Max 上，关闭局域网传输，重新从 Steam 获取《苏丹的游戏》（25901963）的公开清单和游戏本体。6,929 个分块校验通过，3,972 个文件与同版原安装逐一匹配。冷启动后看到主菜单和数据收集选项，未代选、未读档。
 
 On iPhone 18 Pro Max, Sultan’s Game (25901963) downloaded its public manifest and base game from Steam with LAN transfers disabled. All 6,929 chunks passed verification. All 3,972 files matched the previous installation. A cold start reached the main menu with the data collection prompt open. No option was selected and no save was loaded.
+
+### 《赛博朋克 2077》手柄复测 / Cyberpunk 2077 controller tests
+
+在 iPhone 18 Pro Max 上，Steam Mac 版《赛博朋克 2077》（构建 `27201887`）用「完整手柄」两次冷启动进入主菜单，均正常退出并返回游戏库。测试覆盖方向键、A 和 B、LB 和 RB 切换设置标签、X 查看 Xbox 键位图、摇杆移动光标和滚动、扳机切换按键方案，以及键盘和 Xbox 提示之间的切换。
+
+另在同一台手机的独立测试程序中，用 Apple 的系统虚拟手柄验证外接输入的连接、断开和重连。未使用蓝牙实体手柄，未读档或测试游戏世界内的移动、战斗和驾驶。
+
+On iPhone 18 Pro Max, the Steam Mac build of Cyberpunk 2077 (`27201887`) reached the main menu with Full Controller on two cold starts. Both sessions exited normally to the library. We checked D-pad navigation, A and B, LB and RB for switching settings tabs, X for the Xbox layout, both sticks for cursor movement and scrolling, the triggers for changing control schemes, and switching between keyboard and Xbox prompts.
+
+A separate test app on the same phone used Apple’s virtual controller to check connection, disconnection and reconnection through the external controller input path. We did not test a physical Bluetooth controller, load a save or test movement, combat or driving in the game world.
 
 ### iPad 上此前的启动结果
 

@@ -63,10 +63,17 @@ private final class InputFinger: UITouch {
             }
         }
         let control = adapters(870780)
-        precondition(control == (DeckMacSession.mapsGamepad ? "GameController" : ""))
-        precondition(adapters(1091500) == "GameController:MetalFX" && DeckMacSession.mapsGamepad)
-        precondition(adapters(1086940) == "MetalFX" && !DeckMacSession.mapsGamepad)
-        precondition(adapters(1145350) == "MetalFX" && !DeckMacSession.mapsGamepad)
+        precondition(control == (DeckMacSession.padRoute == .keyboard ? "GameController" : ""))
+        precondition(adapters(1091500) == "GameController:MetalFX" && DeckMacSession.padRoute == .xbox)
+        xboxPad()
+        DeckMacPad.setMapping(true, for: 1091500)
+        precondition(adapters(1091500) == "GameController:MetalFX" && DeckMacSession.padRoute == .keyboard)
+        precondition(DeckMacGamepad.guestProfile == nil && DeckMacSession.xbox == nil)
+        precondition(DeckMacSession.controllerHelp.contains("WASD"))
+        DeckMacPad.setMapping(false, for: 1091500)
+        precondition(adapters(1086940) == "MetalFX" && DeckMacSession.padRoute == .native)
+        precondition(DeckMacGamepad.guestProfile == nil)
+        precondition(adapters(1145350) == "MetalFX" && DeckMacSession.padRoute == .native)
 
         let probe = InputProbe()
         let input = DeckTouch()
@@ -147,6 +154,98 @@ private final class InputFinger: UITouch {
         input.releaseButtons()
         precondition(probe.events.count == 1 && probe.events[0].hasSuffix(" true"))
         print("PASS Mac adapter selection, external pad, stick and trigger, shared holds, pause and teardown")
+    }
+
+    @MainActor private static func xboxPad() {
+        let probe = InputProbe(), input = DeckTouch()
+        input.target = probe
+        input.gamepad = DeckMacSession.xbox
+        let pad = DeckMacGamepad.guestProfile!
+        precondition(pad.controller?.isSnapshot == true)
+        precondition(!GCController.controllers().contains { $0.extendedGamepad === pad })
+        precondition(DeckMacSession.controllerHelp.contains("Xbox"))
+        let item = BCDTouchItem(id: UUID(), x: 0.5, y: 0.3, scale: 1, action: .pad("A"), padLink: nil)
+        let owner = UUID()
+        input.configure([item])
+        func touch(_ sample: GamepadSample?) {
+            input.touch(owner: owner, control: item.id, value: sample)
+        }
+        // The guest observes native button callbacks and continuous axes.
+        // Do not let keyboard, pointer or a second device leak into the game.
+        var edges = [Bool]()
+        var buttonEvents = 0
+        pad.valueChangedHandler = { profile, element in
+            if element === profile.buttonA { buttonEvents += 1 }
+        }
+        pad.buttonA.valueChangedHandler = { _, _, down in edges.append(down) }
+        for (name, mask) in TouchPadAction.buttons {
+            touch(TouchPadAction.sample(name))
+            precondition(GamepadSample.physical(pad).buttons == mask, name)
+            touch(nil)
+        }
+        let full = GamepadSample(buttons: 0x5389, lt: 28, rt: 191, lx: -32768, ly: 6500, rx: 32767, ry: -1337)
+        touch(full)
+        precondition(GamepadSample.physical(pad) == full)
+        input.configure([item])
+        precondition(GamepadSample.physical(pad) == GamepadSample())
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        precondition(edges == [true, false, true, false])
+        precondition(buttonEvents == edges.count, "Missing profile callbacks: \(buttonEvents)/\(edges.count)")
+        pad.valueChangedHandler = nil
+        pad.buttonA.valueChangedHandler = nil
+
+        let device = GCController.withExtendedGamepad()
+        let external = device.extendedGamepad!
+        external.buttonA.setValue(1)
+        external.leftThumbstick.setValueForXAxis(0.16, yAxis: -0.08)
+        external.rightThumbstick.setValueForXAxis(-0.7, yAxis: 0.4)
+        external.leftTrigger.setValue(0.07)
+        input.follow(external)
+        let hardware = GamepadSample.physical(external)
+        precondition(hardware == GamepadSample.physical(pad))
+        touch(full)
+        precondition(GamepadSample.physical(pad) == .merge(physical: hardware, touch: full))
+        // Holding A across a layout or visibility change must not release it.
+        input.configure([])
+        precondition(GamepadSample.physical(pad) == hardware && pad.buttonA.isPressed)
+        input.mappingPaused = true
+        precondition(GamepadSample.physical(pad) == GamepadSample())
+        input.mappingPaused = false
+        precondition(GamepadSample.physical(pad) == GamepadSample())
+        external.buttonA.setValue(0)
+        external.rightThumbstick.setValueForXAxis(0, yAxis: 0)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        external.buttonX.setValue(1)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        precondition(pad.buttonX.isPressed && !pad.buttonA.isPressed)
+        input.follow(nil)
+        precondition(GamepadSample.physical(pad) == GamepadSample())
+
+        input.configure([item])
+        touch(full)
+        let other = InputProbe(), inactive = DeckTouch()
+        other.testWindow.receivesInput = false
+        inactive.target = other
+        inactive.gamepad = input.gamepad
+        inactive.configure([])
+        inactive.interrupt()
+        precondition(GamepadSample.physical(pad) == full)
+        probe.testWindow.receivesInput = false
+        input.interrupt()
+        precondition(GamepadSample.physical(pad) == GamepadSample())
+        touch(full)
+        precondition(GamepadSample.physical(pad) == GamepadSample())
+        probe.expect([])
+        probe.testWindow.receivesInput = true
+        input.send(.key(0x46, down: true))
+        input.releaseButtons()
+        probe.expect(["key 3 true", "key 3 false"])
+        // A delayed touch cancellation cannot re-enter a retired game.
+        touch(full)
+        _ = DeckMacGamepad.prepare(enabled: false)
+        touch(nil)
+        precondition(GamepadSample.physical(pad) == full && DeckMacGamepad.guestProfile == nil)
+        print("PASS Mac Xbox profile, button and profile callbacks, analog input, shared holds, menu, focus and teardown")
     }
 
     @MainActor private static func pointerTakeover() {

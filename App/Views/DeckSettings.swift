@@ -190,6 +190,7 @@ enum DeckGameAliases {
         "deckBar": DeckBarSearch.keywords,
         "deckMacBar": DeckBarSearch.keywords,
         "deckMacPadKeys": "外接手柄映射为键鼠 键盘 鼠标 map controller to keyboard and mouse gamepad",
+        "deckMacXbox": "手柄映射为键鼠 虚拟手柄 完整手柄 Xbox map gamepads to keyboard and mouse full controller",
         "deckEarlyPad": "启动时预留玩家 1 手柄 reserve player 1 at launch",
         "hud": "性能浮窗 性能浮层 performance HUD overlay",
         "sound.volume": "游戏音量 声音 sound volume audio",

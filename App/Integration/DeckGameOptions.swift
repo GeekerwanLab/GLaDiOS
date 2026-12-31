@@ -38,13 +38,16 @@ struct DeckGameOptions {
     static var presetsTitle: String { deckText("游戏预设", "Game Presets") }
 
     static func macControls(_ game: UInt32) -> BCDGameSettingGroup {
-        let required = DeckMacPad.requiresMapping(game)
-        let row = BCDGameSetting(id: "deckMacPadKeys", title: deckText("外接手柄映射为键鼠", "Map Controller to Keyboard and Mouse"),
-            kind: required ? .info : .toggle,
-            value: required ? deckText("已启用", "Enabled") : (DeckMacPad.mapsToKeys(game) ? "1" : "0"),
-            defaultValue: required ? deckText("已启用", "Enabled") : "0",
-            note: (required ? deckText("为避免这款游戏启动时崩溃，手柄通过键鼠操作游戏。", "This game uses keyboard and mouse input from your controller to prevent a crash at startup. ") :
-                deckText("默认由游戏直接读取手柄。游戏不支持手柄时可开启映射，下次启动生效。", "Games read the controller directly by default. For games without controller support, turn on mapping and restart the game. ")) +
+        let xbox = DeckMacPad.supportsXbox(game)
+        let row = BCDGameSetting(id: "deckMacPadKeys",
+            title: xbox ? deckText("手柄映射为键鼠", "Map Gamepads to Keyboard and Mouse") :
+                deckText("外接手柄映射为键鼠", "Map Controller to Keyboard and Mouse"),
+            kind: .toggle,
+            deckSearchAlias: xbox ? DeckGameAliases.keywords["deckMacXbox"] : nil,
+            value: DeckMacPad.mapsToKeys(game) ? "1" : "0", defaultValue: "0",
+            note: xbox ? deckText("默认将「完整手柄」和外接手柄合为一个 Xbox 手柄。开启后，两者都改用键鼠映射。下次启动游戏生效。",
+                                   "Full Controller and your external controller act as one Xbox controller by default. Turn this on to use keyboard and mouse controls for both the next time you start the game.") :
+                deckText("默认由游戏直接读取手柄。游戏不支持手柄时可开启映射，下次启动生效。", "Games read the controller directly by default. For games without controller support, turn on mapping and restart the game. ") +
                 deckText("左摇杆控制 WASD，右摇杆移动鼠标，左右扳机分别为右键和左键，A 确认，B 返回。", "Use the left stick for WASD and the right stick to move the pointer. The left trigger right-clicks and the right trigger left-clicks. Press A to confirm or B to go back."))
         let bar = BCDGameSetting(id: "deckMacBar", title: deckText("游戏悬浮栏", "Floating Bar"), kind: .choice([
             BCDGameChoice(value: "", label: DeckPlayVisibility.global

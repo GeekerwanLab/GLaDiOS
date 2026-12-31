@@ -60,12 +60,12 @@ NS_SWIFT_UI_ACTOR
 // The pinned runtime's MetalFX entry hides the system framework. Control
 // links it as a required library, so let the native framework answer the
 // game's capability checks. Do not force a scaler or change game settings.
-static inline const char *DeckMacAdapterNames(uint32_t game, BOOL mapToKeys) {
-    if (game == 870780) return mapToKeys ? "GameController" : "";
-    return mapToKeys ? "GameController:MetalFX" : "MetalFX";
+static inline const char *DeckMacAdapterNames(uint32_t game, BOOL isolateControllers) {
+    if (game == 870780) return isolateControllers ? "GameController" : "";
+    return isolateControllers ? "GameController:MetalFX" : "MetalFX";
 }
 
-// Only the keyboard/mouse route needs the adapter that hides native pads.
+// Both desktop mapping and the single Xbox profile isolate iOS discovery.
 static inline const char *DeckMacAdapters(Class<DeckSessionBridge> host, uint32_t game) {
     return DeckMacAdapterNames(game, [host prepareGamepadForGame:game]);
 }
