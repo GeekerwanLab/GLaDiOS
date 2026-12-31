@@ -41,6 +41,11 @@ class ReleaseTests(unittest.TestCase):
         self.file.write_text(json.dumps(self.lock))
         return runtime.locked(self.file)
 
+    def test_checked_in_release_pair(self):
+        pair = runtime.locked()
+        self.assertEqual(set(pair), {runtime.BCD, runtime.DXMT})
+        self.assertIn('libdxmt_combined.a', pair[runtime.DXMT]['release_assets'])
+
     def test_signal_and_store_check_affect_the_restored_fingerprint(self):
         root = self.path.resolve()
         initial = runtime.fingerprint(root, runtime.BCD)
@@ -64,18 +69,25 @@ class ReleaseTests(unittest.TestCase):
                 'tag': 'example.1', 'sha256': {runtime.SUMS: 'a' * 64, runtime.INDEX: 'b' * 64,
                                                runtime.DELTA: runtime.REVIEWED[name]},
             }
-            if name == runtime.BCD:
-                with self.assertRaises(ValueError):
-                    self.load()
+            with self.assertRaises(ValueError):
+                self.load()  # Partial pair, or DXMT without the reuse delta.
+        dep = self.pins[runtime.DXMT]
+        dep['release_assets'].extend([runtime.REUSE_DELTA, runtime.REUSE_INDEX, runtime.PE_ARCHIVE])
+        pin = dep['rdr2_runtime']
+        pin['sha256'].update({runtime.REUSE_DELTA: runtime.REUSE_REVIEWED, runtime.REUSE_INDEX: 'c' * 64})
         self.assertEqual(self.load(), self.pins)
+        for missing in (runtime.REUSE_DELTA, runtime.REUSE_INDEX, runtime.PE_ARCHIVE):
+            assets = [p for p in dep['release_assets'] if p != missing]
+            with self.subTest(missing=missing), patch.dict(dep, release_assets=assets), self.assertRaises(ValueError):
+                self.load()
         for key, value in (('repo', 'elsewhere/repo'), ('commit', 'HEAD'), ('branch', 'another')):
             with patch.dict(dep, {key: value}), self.assertRaises(ValueError):
                 self.load()
-        pin = dep['rdr2_runtime']
         with patch.dict(pin, tag='../unlocked'), self.assertRaises(ValueError):
             self.load()
-        with patch.dict(pin['sha256'], {runtime.DELTA: '0' * 64}), self.assertRaises(ValueError):
-            self.load()
+        for delta in (runtime.DELTA, runtime.REUSE_DELTA):
+            with patch.dict(pin['sha256'], {delta: '0' * 64}), self.assertRaises(ValueError):
+                self.load()
         del dep['rdr2_runtime']
         with self.assertRaises(ValueError):
             self.load()
@@ -123,6 +135,108 @@ class ReleaseTests(unittest.TestCase):
             data[runtime.DELTA] += b'changed'
             with self.assertRaises(ValueError):
                 prepare()
+
+    def test_dxmt_pins_both_deltas_but_only_caches_source_assets(self):
+        commit = '1' * 40
+        refs = {name: ('example.1', commit) for name in self.pins}
+        releases = {name: {'example.bin': b'library'} for name in refs}
+        dxmt = releases[runtime.DXMT]
+        dxmt[runtime.PE_ARCHIVE] = b'modules'
+        for name, delta, index, base, paths in (
+            (runtime.BCD, runtime.DELTA, runtime.INDEX, runtime.BASE[runtime.BCD], runtime.FILES[runtime.BCD]),
+            (runtime.DXMT, runtime.DELTA, runtime.INDEX, runtime.BASE[runtime.DXMT], runtime.FILES[runtime.DXMT]),
+            (runtime.DXMT, runtime.REUSE_DELTA, runtime.REUSE_INDEX, runtime.REUSE_BASE, runtime.REUSE_FILES),
+        ):
+            files = {p: {'before': None, 'after': 'a' * 40} for p in sorted(paths)}
+            data = releases[name]
+            data[delta] = ''.join(f'diff --git a/{p} b/{p}\nnew file mode 100644\nindex '
+                                  + '0' * 40 + '..' + 'a' * 40 + '\n' for p in files).encode()
+            data[index] = json.dumps({'schema_version': 1, 'repo': self.pins[name]['repo'], 'commit': commit,
+                                      'base': base, 'files': files}).encode()
+
+        def prepare():
+            for name, data in releases.items():
+                directory = self.path / name
+                directory.mkdir(exist_ok=True)
+                for path, raw in data.items():
+                    (directory / path).write_bytes(raw)
+                sums = ''.join(f'{runtime.digest(raw)}  {path}\n' for path, raw in data.items())
+                (directory / runtime.SUMS).write_text(sums)
+            pin_rdr2.prepare(self.lock, self.path, refs)
+
+        reviewed = {name: runtime.digest(data[runtime.DELTA]) for name, data in releases.items()}
+        with patch.dict(runtime.REVIEWED, reviewed), \
+                patch.object(runtime, 'REUSE_REVIEWED', runtime.digest(dxmt[runtime.REUSE_DELTA])):
+            prepare()
+            dep = self.pins[runtime.DXMT]
+            hashes = dep['rdr2_runtime']['sha256']
+            self.assertEqual(set(hashes), {runtime.SUMS, runtime.DELTA, runtime.INDEX,
+                                           runtime.REUSE_DELTA, runtime.REUSE_INDEX})
+            cache = self.path / 'rdr2' / runtime.DXMT / hashes[runtime.SUMS]
+            cache.mkdir(parents=True)
+            directory = self.path / runtime.DXMT
+            for asset in hashes:
+                (cache / asset).write_bytes((directory / asset).read_bytes())
+            resolved = runtime.resolve(self.path, True, {runtime.DXMT: dep})[runtime.DXMT]
+            incomplete = dict(resolved)
+            del incomplete[runtime.REUSE_INDEX]
+            with self.assertRaises(ValueError):
+                runtime.verify_release(runtime.DXMT, dep, incomplete)
+            for delta in (runtime.DELTA, runtime.REUSE_DELTA):
+                self.assertEqual(resolved[delta], dxmt[delta])
+                sums = resolved[runtime.SUMS].replace(hashes[delta].encode(), b'0' * 64)
+                with patch.dict(hashes, {runtime.SUMS: runtime.digest(sums)}), self.assertRaises(ValueError):
+                    runtime.verify_release(runtime.DXMT, dep, {**resolved, runtime.SUMS: sums})
+            (cache / runtime.REUSE_INDEX).unlink()
+            with self.assertRaises(ValueError):
+                runtime.resolve(self.path, True, {runtime.DXMT: dep})
+            (directory / runtime.PE_ARCHIVE).write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                pin_rdr2.prepare(self.lock, self.path, refs)
+            # Even a rehashed manifest must describe the correct parent and paths.
+            for index in (runtime.INDEX, runtime.REUSE_INDEX):
+                original = json.loads(dxmt[index])
+                for invalid in ({'base': '0' * 40}, {'commit': '9' * 40}, {'files': {}}):
+                    raw = json.dumps({**original, **invalid}).encode()
+                    with self.subTest(index=index, invalid=invalid), patch.dict(dxmt, {index: raw}), \
+                            self.assertRaises(ValueError):
+                        prepare()
+
+    def test_dxmt_reuse_verifies_git_blobs_before_and_after_apply(self):
+        root = self.path.resolve()
+        rel = 'src/dxmt/dxmt_dynamic.cpp'
+        target = root / rel
+        target.parent.mkdir(parents=True)
+
+        def blob(raw):
+            return subprocess.check_output(['git', 'hash-object', '--stdin'], input=raw).decode().strip()
+
+        before, after = blob(b'old\n'), blob(b'new\n')
+        delta = (f'diff --git a/{rel} b/{rel}\nindex {before}..{after} 100644\n'
+                 f'--- a/{rel}\n+++ b/{rel}\n@@ -1 +1 @@\n-old\n+new\n').encode()
+        manifest = {'files': {rel: {'before': before, 'after': after}}}
+        data = {runtime.REUSE_DELTA: delta, runtime.REUSE_INDEX: json.dumps(manifest).encode()}
+        with patch.object(runtime, 'REUSE_FILES', {rel}), \
+                patch.object(runtime, 'REUSE_REVIEWED', runtime.digest(delta)):
+            other = root / 'outside.cpp'
+            other.write_bytes(b'old\n')
+            target.symlink_to(other)
+            with self.assertRaises(ValueError):
+                runtime.install_reuse(root, os.environ, data)
+            target.unlink()
+            target.write_bytes(b'stale\n')
+            with self.assertRaises(ValueError):
+                runtime.install_reuse(root, os.environ, data)
+            target.write_bytes(b'old\n')
+            runtime.install_reuse(root, os.environ, data)
+            self.assertEqual(target.read_bytes(), b'new\n')
+            with self.assertRaises(ValueError):
+                runtime.install_reuse(root, os.environ, data)
+            target.write_bytes(b'old\n')
+            manifest['files'][rel]['after'] = 'a' * 40
+            data[runtime.REUSE_INDEX] = json.dumps(manifest).encode()
+            with self.assertRaises(ValueError):
+                runtime.install_reuse(root, os.environ, data)
 
     def test_no_download_offline_no_replacement_of_changed_bytes(self):
         path = self.path / 'test'
