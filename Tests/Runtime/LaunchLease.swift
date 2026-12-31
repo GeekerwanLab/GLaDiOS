@@ -107,9 +107,100 @@ import Foundation
         for n in [0,63,64,150,293,311] { precondition(!WukongCheck.sameImageLayout(Data(data.prefix(n)))) }
     }
 
+    static func mac() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let contents = dir.appendingPathComponent(DeckSpaceLease.davePath)
+        let manager = FileManager.default
+        func fixture(_ path: String, _ size: UInt64) throws {
+            let url = contents.appendingPathComponent(path)
+            try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: url)
+            let file = try FileHandle(forWritingTo: url)
+            defer { try? file.close() }
+            try file.truncate(atOffset: size)
+        }
+        let blank = { DeckSpaceLease(state: .init(status: .skipped), size: 0) }
+        blank().includeDave(documents: dir) { fatalError("absent game") }
+        try fixture("MacOS/DAVE THE DIVER", 118_432)
+        try fixture("Frameworks/GameAssembly.dylib", 742_816_560)
+        try fixture("Frameworks/UnityPlayer.dylib", 60_922_079)
+        blank().includeDave(documents: dir) { fatalError("different build") }
+        let player = contents.appendingPathComponent("Frameworks/UnityPlayer.dylib")
+        let other = contents.appendingPathComponent("other")
+        try fixture("other", 60_922_080)
+        try manager.removeItem(at: player)
+        try manager.createSymbolicLink(at: player, withDestinationURL: other)
+        precondition(!DeckSpaceLease.daveInstalled(dir))
+        try manager.removeItem(at: player)
+        try manager.moveItem(at: other, to: player)
+        precondition(DeckSpaceLease.daveInstalled(dir))
+
+        guard let arena = mmap(nil, 1700*m, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0),
+              arena != MAP_FAILED else { fatalError("no Mac test arena") }
+        let start = Int(bitPattern: arena), base = start + 640*m, high = base + 1024*m
+        func hole(_ lo: Int, _ n: Int) {
+            precondition(munmap(UnsafeMutableRawPointer(bitPattern: lo), n*m) == 0)
+        }
+        hole(base - 624*m, 472)
+        hole(base + 128*m, 416)
+        hole(high - 448*m, 448)
+        defer {
+            hole(start, 16)
+            hole(base - 152*m, 280)
+            hole(base + 544*m, 32)
+            hole(high, 36)
+        }
+        func check(_ state: WukongCheck.Result, at top: Int?, pending: Bool = false) {
+            let lease = blank()
+            if pending {
+                lease.includePhantom(.init(status: .blocked), base: base)
+                lease.includeDave(documents: dir, base: base) { fatalError("PBZ recheck first") }
+                lease.arm()
+                lease.recheckPhantom(base: base) { .init(status: .blocked) }
+            }
+            lease.includeDave(documents: dir, base: base) { state }
+            lease.includeDave(documents: dir, base: base) { fatalError("more than one probe") }
+            lease.arm()
+            if let top {
+                precondition(lease.summary.contains("macUnityStagedMiB=416\n"))
+                precondition(EarlySpace(384, top: top).amount == 0)
+                let flags = DeckPoolLayout.handBack()
+                precondition(!flags.split && !flags.phantomLargeTail && !lease.giveBack())
+                precondition(EarlySpace(384, top: top).amount == 416)
+            } else {
+                precondition(!lease.summary.contains("macUnityStagedMiB=416\n"))
+                precondition(lease.giveBack())
+            }
+            lease.includeDave(documents: dir, base: base) { fatalError("already returned") }
+        }
+        let low = base - 152*m
+        check(.init(status: .blocked, lower: 472, lowerSkip: 152*m), at: low, pending: true)
+        check(.init(status: .tight, lower: 472, lowerSkip: 152*m, prefix: 336), at: low)
+        check(.init(status: .room, lower: 472, lowerSkip: 152*m, prefix: 416), at: nil)
+        check(.init(status: .skipped, lower: 472, lowerSkip: 152*m), at: nil)
+        check(.init(status: .unknown, lower: 472, lowerSkip: Int.max), at: nil)
+        check(.init(status: .tight, leadingUpper: 386, followingUpper: 269), at: nil)
+        check(.init(status: .room, leadingUpper: 416), at: base + 544*m)
+        let blocker = EarlySpace.exact(4, top: low)
+        precondition(blocker.amount == 4)
+        check(.init(status: .blocked, lower: 472, lowerSkip: 152*m), at: nil)
+        check(.init(status: .blocked, lower: 472, lowerSkip: 152*m,
+                    followingUpper: 432, followingSkip: 16*m), at: high - 16*m)
+        precondition(EarlySpace.exact(4, top: low).amount == 0)
+        precondition(blocker.release())
+        let shared = blank()
+        shared.includePhantom(.init(status: .room, lower: 472, lowerSkip: 152*m, upper: 448, held: 480), base: base)
+        precondition(shared.summary.contains("pbzStagedMiB=472"))
+        shared.includeDave(documents: dir, base: base) { fatalError("unnecessary second lease") }
+        precondition(shared.giveBack())
+        print("Mac Unity launch staging, identity, PBZ sharing, handoff and fallback passed")
+    }
+
     static func main() {
         geometry()
         try! defaults()
+        try! mac()
         let bytes = 1700*m
         guard let arena = mmap(nil, bytes, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0),
               arena != MAP_FAILED else { fatalError("no test arena") }

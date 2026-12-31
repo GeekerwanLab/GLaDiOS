@@ -32,7 +32,7 @@ static bool DeckObserveBooleanInit(void) {
 static void *DeckServiceSymbol(const GuestLinkSet *set, const char *symbol, void *value) {
     if (!set || !symbol || !value) return value;
     bool modern = !strcmp(symbol, "SteamInternal_SteamAPI_Init");
-#if !GLADIOS_MAC_STEAM_USB
+#if !GLADIOS_MAC_STEAM_USB && !GLADIOS_MAC_GAME_CLIENT
     if (!modern && strcmp(symbol, "SteamAPI_Init")) return value;
 #endif
     const GuestLibrary *lib = gl_library_at(set, (uintptr_t)value);
@@ -44,6 +44,11 @@ static void *DeckServiceSymbol(const GuestLinkSet *set, const char *symbol, void
 #if GLADIOS_MAC_STEAM_USB
     extern void *DeckUSBResolve(const char *, const char *, void *);
     value = DeckUSBResolve(lib->path, symbol, value);
+#elif GLADIOS_MAC_GAME_CLIENT
+    extern void *DeckGameResolve(const char *, const char *, void *);
+    value = DeckGameResolve(lib->path, symbol, value);
+#endif
+#if GLADIOS_MAC_STEAM_USB || GLADIOS_MAC_GAME_CLIENT
     if (!value || (!modern && strcmp(symbol, "SteamAPI_Init"))) return value;
 #endif
     if (modern) {

@@ -88,10 +88,47 @@ extension SteamMacCheck {
         precondition(!windows.deckMacInstall && windows.installWarning?.contains(mode) == false)
     }
 
+    @MainActor private static func checkIndependentPlay(_ id: UInt32, build: UInt32) throws {
+        var game = SteamOwnedGame(product(id: id))
+        game.buildID = Int(build)
+        let account = SteamOwnedLibrary.shared
+        let previous = account.owned, oldChoice = DeckMacInstall.windowsRequested(id)
+        defer {
+            account.owned = previous
+            DeckMacInstall.preferWindows(oldChoice, for: id)
+        }
+        account.owned = game
+        DeckMacInstall.preferWindows(false, for: id)
+        let mode = deckText("无需连接 Mac", "without a Mac")
+        let limitation = deckText("成就写入", "achievement updates")
+        var download = BCDGameDetails()
+        _ = DeckMacPorts.downloadInfo(game, into: &download)
+        precondition(download.deckMacInstall && download.installWarning?.contains(mode) == true)
+        precondition(download.installWarning?.contains(limitation) == true)
+        let local = deckText("进度另存于本机", "saved separately on this device")
+        precondition(download.installWarning?.contains(local) == (id == 1868140))
+        var installed = DockGame(id: game.id, deckMac: true, deckMacBuildID: build)
+        var details = BCDGameDetails()
+        DeckMacPorts.details(installed, bytes: nil, into: &details)
+        precondition(details.deckMacNeedsJIT && details.storeNote?.contains(mode) == true)
+        precondition(details.storeNote?.contains(local) == (id == 1868140))
+        precondition(details.storeNote?.contains("Steam") == true && details.storeNote?.contains("JIT") == true)
+        installed.deckMacBuildID += 1
+        var different = BCDGameDetails()
+        DeckMacPorts.details(installed, bytes: nil, into: &different)
+        precondition(different.storeNote?.contains(mode) == false)
+        DeckMacInstall.preferWindows(true, for: id)
+        var windows = BCDGameDetails()
+        _ = DeckMacPorts.downloadInfo(game, into: &windows)
+        precondition(!windows.deckMacInstall && windows.installWarning?.contains(mode) == false)
+    }
+
     @MainActor static func testLibrary(in root: URL) throws {
         let account = SteamOwnedLibrary.shared
         account.folder = root.appendingPathComponent("library")
         try checkLocalPlayOffer()
+        try checkIndependentPlay(1868140, build: 27054572)
+        try checkIndependentPlay(3117820, build: 25901963)
         // No class or Apple Silicon flag required to offer Mac content.
         var info = product(id: 912_345)
         info.deckOSExtended = ""
