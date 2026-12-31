@@ -409,6 +409,24 @@ extension SteamMacCheck {
         func last() -> DeckMacTrial.Startup.Issue? { startup.lastIssue(64, build: 110) }
         func exit(_ code: Int32) { DeckMacLaunchObservation.observe(3, result: code) }
 
+        startup.begin(64, build: 110)
+        launch.start(startup, id: 64, build: 110)
+        exit(1)
+        launch.opened(at: now - 20)
+        DeckMacLaunchObservation.observe(4, result: 1)
+        precondition(last() == .interrupted && !launch.claimRecent(blocked: false, at: later))
+        var failedMenu = DeckMacTrial.Startup.Monitor()
+        _ = failedMenu.failure(kind: 12, code: 1)
+        precondition(launch.issueOnReturn(6, monitor: failedMenu) == .applicationMenu)
+        launch.record(.applicationMenu)
+        precondition(last() == .applicationMenu)
+        launch.stop()
+        begin(age: 20)
+        exit(2)
+        DeckMacLaunchObservation.observe(5, result: 0)
+        precondition(last() == nil && !launch.clientPrompt && !launch.claimRecent(blocked: false, at: later))
+        launch.stop()
+
         begin()
         precondition(last() == nil && launch.issueOnReturn(6, monitor: .init()) == nil)
         exit(0)

@@ -784,7 +784,7 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     func opened(keepingIssue: Bool = false, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         lock.lock()
         defer { lock.unlock() }
-        guard let a = attempt, !visible else { return }
+        guard let a = attempt, !visible, !exited else { return }
         openedAt = time
         guard !keepingIssue, let last = a.record.lastIssue(Int(a.id), build: a.build) else { return }
         switch last {
@@ -806,7 +806,9 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     func record(_ issue: DeckMacTrial.Startup.Issue) {
         lock.lock()
         defer { lock.unlock() }
-        guard let a = attempt, !exited else { return }
+        // A failed menu is confirmed by the final return, which can follow
+        // the guest's exit notification before any window appeared.
+        guard let a = attempt, !exited || (!visible && issue == .applicationMenu) else { return }
         if issue == .interface && visible {
             exited = true
             guard earlyWindow else { return }
@@ -949,6 +951,9 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard let a = attempt else { return }
+        // Native Steam status can still update the visible help until
+        // teardown. No later input or client event can revive this run.
+        guard !exited || (visible && service == 1) else { return }
         if service == 6 {
             if result == 1 && !visible { menuTest = true }
             return
@@ -970,11 +975,11 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         // Never infer failure from a blank window, elapsed time or a missing
         // optional service. Require the guest's own nonzero exit as well.
         if service == 3 {
-            guard result != 0, !marked, !exited, let openedAt else { return }
+            guard result != 0, !marked else { return }
             // The guest can exit on a worker before the main queue delivers
             // its first press or timer. Neither can then establish play.
             exited = true
-            guard (0...60).contains(ProcessInfo.processInfo.systemUptime - openedAt) else { return }
+            guard let openedAt, (0...60).contains(ProcessInfo.processInfo.systemUptime - openedAt) else { return }
             let hint = coreFailure ?? (missingClient ? .steamClient : nativeHint)
             guard let issue = hint ?? (earlyWindow ? .earlyExit : nil) else { return }
             if FileManager.default.fileExists(atPath: a.record.file(a.id).path) {
