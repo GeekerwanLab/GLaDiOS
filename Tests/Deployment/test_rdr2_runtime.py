@@ -46,13 +46,20 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(set(pair), {runtime.BCD, runtime.DXMT})
         self.assertIn('libdxmt_combined.a', pair[runtime.DXMT]['release_assets'])
 
-    def test_signal_and_store_check_affect_the_restored_fingerprint(self):
+    def test_wine_sources_and_host_checks_affect_the_restored_fingerprint(self):
         root = self.path.resolve()
         initial = runtime.fingerprint(root, runtime.BCD)
-        for rel in ('build/ntdll-unix/signal_arm64_ios.c', 'tests/host/check-anon-store-flush.py'):
+        paths = (
+            'build/ntdll-unix/virtual_ios.c', 'build/ntdll-unix/signal_arm64_ios.c',
+            'build/ntdll-unix/DeckHighVA.h', 'build/ntdll-unix/DeckHighVAWine.h',
+            'build/ntdll-unix/DeckHighVAFault.h', 'tests/host/check-anon-store-flush.py',
+            'tests/host/check-self-write.py', 'tests/host/check-high-va.py',
+            'tests/host/HighVA.c', 'tests/host/HighVAFault.c', 'tests/host/HighVAWine.c',
+        )
+        for rel in paths:
             with self.subTest(path=rel):
                 target = root / rel
-                target.parent.mkdir(parents=True)
+                target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(b'original')
                 before = runtime.fingerprint(root, runtime.BCD)
                 self.assertNotEqual(before, initial)

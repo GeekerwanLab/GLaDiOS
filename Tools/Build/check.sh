@@ -24,7 +24,7 @@ for check in alias-release anon-adjacent self-write pool-low-images lean-diag ct
     python3 -B "$native/tests/host/check-$check.py"
 done
 python3 -B "$tests/check_jit_alias_slots.py" "$native"
-python3 -B "$tests/check_fault_state.py" "$native"
+python3 -B "$tests/check_fault_state.py" "$native" --require-high-va
 python3 -B "$tests/check_reclaim_exec_alias.py" "$native"
 python3 -B "$tests/check_wine_returns.py" "$native"
 python3 -B "$tests/Translation/check_environment.py" "$native" "${@:2}"

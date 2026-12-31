@@ -35,7 +35,7 @@ REUSE_FILES = {
 # changes from the specified parents. No branch tips are used at build time.
 BASE = {BCD: '4441268cf4202ee3c38382567f2b51f1ef32bb21', DXMT: 'e7ec22603d0c480759bddfa77fa123d86fd319a5'}
 REVIEWED = {
-    BCD: '5bd1182a54cf9b16bdce09f106429aa5a0555bf1e98bda578416f71d13290c92',
+    BCD: 'a92d52b51fcef62ce29b259dad7eeb54ba5227fafe44aa0386987935dd140111',
     DXMT: '7ac587e93fb717dda979ea52dca6035d90f90b7d7a9bcc6703c81c5bb550bd85',
 }
 FILES = {
@@ -45,10 +45,13 @@ FILES = {
         'app/Madeira/WineProcessBridge.m', 'app/Madeira/Winios/DeckRDRFocus.h',
         'app/Madeira/Winios/Winios.m', 'build/ntdll-unix/loader_ios.c',
         'build/ntdll-unix/process_ios.c', 'build/ntdll-unix/signal_arm64_ios.c',
-        'build/ntdll-unix/virtual_ios.c',
+        'build/ntdll-unix/virtual_ios.c', 'build/ntdll-unix/DeckHighVA.h',
+        'build/ntdll-unix/DeckHighVAFault.h', 'build/ntdll-unix/DeckHighVAWine.h',
         'build/tools/autotune_rules.py', PE,
+        'tests/host/HighVA.c', 'tests/host/HighVAFault.c', 'tests/host/HighVAWine.c',
         'tests/host/check-anon-store-flush.py', 'tests/host/check-dock-game-end.py',
-        'tests/host/check-helper-memory.py', 'tests/host/check-session-end.py',
+        'tests/host/check-helper-memory.py', 'tests/host/check-high-va.py',
+        'tests/host/check-self-write.py', 'tests/host/check-session-end.py',
         'tests/host/check-swap-cap.py', 'tests/host/check-swap-coverage.py',
     },
     DXMT: {'src/winemetal/unix/DeckPipelineArchive.h', 'src/winemetal/unix/winemetal_unix.c'},
@@ -57,14 +60,10 @@ FILES = {
 # the repository blobs in the manifest. Cover both command recorder layouts.
 RESTORED = {
     BCD: {
-        '4f931e74f529057787e608a807fab301321d3ccb7f3ee67127b8d63351266b8d':
-            'bbc4425b7ebfcceb6b6ac91b4b6a99b389ec2553b75cd66a0b82431fd2ca9341',
-        'a76dae1fab3a1417fb7d5fa52b5d6bb1b9d0f80f94cdea5f9060d4614ea225b8':
-            'acbc078581bc7c2727a32dd80740e87496b140abbb37342d4cd0f513f2b5cf31',
-        'b35e20705da958c2d7a623943931b9af60d7516d5ecb1b0ba21c710fb9d269e8':
-            'b415c780e713e8b575fc1ec20357824b7d1868d130428bf25efeddf9b02db236',
-        '40f1a7156f5e9299c2596a45d8d74b6258b19f0d34c6a50fceba07e344cb4258':
-            'eaf8c75205e6f814572ddbce5691fbb1ef1ad2873574d344cf3475a8c7b8c8fd',
+        '838a74bd6c61c0faf9d20dfa12a198974050ed89baf9180e37cd4041030fe042':
+            'de315ce8141c4f7d5eb45913ff81403b05308d75ab4de7382e1430a42efda2d0',
+        'de4581c5c93cf12c22868562bf0be1897ec0e3738ddc0468ead8922e9a15c977':
+            'f76d1351149bda8776ba7412dcedb3966262eb9c6103dd6b3bb7ebe8810a396a',
     },
     DXMT: {
         'a927d0aad2382e991668359dbacd8d180f71f386728c6659f7eb0e0224b3a27d':

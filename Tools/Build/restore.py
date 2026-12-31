@@ -206,7 +206,7 @@ def apply_wine_host(native, env):
     # need Wave 8's alias bounds and the per-thread StoreRetry fields.
     signal = 'build/ntdll-unix/signal_arm64_ios.c'
     fixtures = ['tests/host/check-' + name + '.py' for name in
-                ('alias-release', 'anon-adjacent', 'lean-diag', 'pool-low-images', 'self-write')]
+                ('alias-release', 'anon-adjacent', 'lean-diag', 'pool-low-images')]
     for name, expected in (
         ('JITAliasSlots.patch', ['build/ntdll-unix/virtual_ios.c']),
         ('FaultState.patch', [signal]),
