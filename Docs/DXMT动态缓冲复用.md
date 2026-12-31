@@ -95,3 +95,22 @@ bash Tools/Build/check.sh "$(cd "$SRC" && pwd -P)"
 基准默认交替执行 5 轮，每轮预热 6 次、计时 180 次。若未提供 `--original`，用同一个程序关闭新策略作对照。`cpu` 替代底层存储，`metal` 真正创建共享 Metal 缓冲区，`upload` 再写入每个缓冲区。每行计时仅包含主机上的分配、更新和回收循环。`mean_ms`、`p50_ms`、`p99_ms` 使用单调时钟，`mean_thread_ms` 统计执行循环的线程平均 CPU 时间，不包含其他线程和 GPU 时间。存活数与 Metal 分配量在每轮更新结束时采样，不包括轮内瞬时峰值。结果不可换算为 iPhone 游戏 FPS。
 
 实现位于 [DeckDynamicReuse.hpp](../Runtime/Graphics/DeckDynamicReuse.hpp) 和 [OptDXMTDynamicReuse.patch](../Runtime/Graphics/OptDXMTDynamicReuse.patch)。[还原脚本](../Tools/Build/restore.py)在 Wave 10 后校验八个修改目标并应用。无需手改上游目录或依赖锁。
+
+## D3D11 端到端验证
+
+主机用例用替代对象检查队列，下面两个可选的 x64 Windows 程序还会经过游戏使用的 D3D11 入口、编码器和实际存储。使用项目锁定的 llvm-mingw 工具链，将其 bin 目录加入 PATH。在仓库根目录编译，产物保留在本机。
+
+```sh
+src=Tests/Graphics/DynamicReusePE
+out=$(mktemp -d)
+mkdir "$out/reuse" "$out/draw"
+x86_64-w64-mingw32-clang -std=c11 -O2 -Wall -Wextra -Werror -mwindows -static -Wl,--no-insert-timestamp \
+  -o "$out/reuse/ReuseProbe.exe" "$src/ReuseProbe.c" -ld3d11 -ldxguid -ldxgi -luser32
+x86_64-w64-mingw32-clang -std=c11 -O2 -Wall -Wextra -Werror -mwindows -static -Wl,--no-insert-timestamp \
+  -o "$out/draw/DrawProbe.exe" "$src/DrawProbe.c" -ld3dcompiler_47 -ld3d11 -ldxguid -ldxgi -luser32
+```
+
+在测试设备上分别从可写的独立目录启动，分辨率设为 960 × 540。每轮将各自的 `result.csv` 另存，程序遇到已有结果会退出。保持 `DXMT_DYN_KEEP=4096`，先设置 `DXMT_DYN_BURST=0`，再删除该项，最后加上 `DXMT_DYN_SLICES=8`，每次冷启动。在分段组确认日志的 `[dyn-slices]` 中 `pages` 和 `subwrites` 确实增长。
+
+- [ReuseProbe.c](../Tests/Graphics/DynamicReusePE/ReuseProbe.c) 每批全量更新同一个 7168 字节常量缓冲区 64 至 4096 次。抽取 8 次拷贝，隔 1 或 3 帧逐字回读。最后分别检查重复执行延迟命令列表和紧随其后的即时更新。通过时最后两行依次为 `deferred,64,0` 和 `end,0,10240,0`。每组 128 批，比较时舍弃前 16 批。`wall_us` 包含生成数据、更新和提交拷贝所用的时间，不含 Present 或下一批前的回读等待。
+- [DrawProbe.c](../Tests/Graphics/DynamicReusePE/DrawProbe.c) 将同一份常量缓冲区绑定给顶点和像素着色器，连续更新和绘制，中途不重新绑定。覆盖 4096、4112、7168、8192、8208 和 16384 字节，逐像素检查跨帧写入的首、中、尾部常量。通过时最后一行为 `end,0,110592,0`。
