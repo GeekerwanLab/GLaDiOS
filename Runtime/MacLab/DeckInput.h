@@ -55,6 +55,7 @@ NS_SWIFT_UI_ACTOR
     NS_SWIFT_NAME(attach(to:input:));
 @optional
 @property(class, nonatomic, readonly, nullable) UIWindowScene *deckLaunchScene;
+@property(class, nonatomic, readonly) BOOL usesUnrealReads;
 @end
 
 // The pinned runtime's MetalFX entry hides the system framework. Control

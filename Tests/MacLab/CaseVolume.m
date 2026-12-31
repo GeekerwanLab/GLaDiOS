@@ -4,12 +4,22 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #include <assert.h>
+#include <dlfcn.h>
 #include <unistd.h>
 #include "GuestLink.h"
 
 static bool guestCaller, case_insensitive_files = true;
 static bool inside(const void *address, size_t size) { return guestCaller && address && size == 1; }
+static unsigned metalLookups;
+static void *lookup(void *handle, const char *name) {
+    assert(handle == RTLD_DEFAULT);
+    assert(!strcmp(name, "DeckEnableStrayRegistry") || !strcmp(name, "DeckEnableStrayBuffers"));
+    ++metalLookups;
+    return NULL;
+}
+#define dlsym lookup
 #include "DeckCaseVolume.inc"
+#undef dlsym
 
 // Simulate a case-sensitive volume even on a default macOS installation.
 // Use the actual Foundation URL class and the product's installed method.
@@ -64,11 +74,11 @@ static void checkDefault(char *root) {
     const char *path = [folder stringByAppendingPathComponent:@"libAPEX.dylib"].fileSystemRepresentation;
     char found[PATH_MAX];
     GPFiles files = {containerExists, list, root};
-    DeckConfigureReadRoot(500, nil, nil);
-    DeckConfigureReadRoot(501, program, @{neighbor: @1});
-    DeckConfigureReadRoot(502, neighbor, @{neighbor: @1});
+    DeckConfigureReadRoot(500, nil, nil, NO);
+    DeckConfigureReadRoot(501, program, @{neighbor: @1}, NO);
+    DeckConfigureReadRoot(502, neighbor, @{neighbor: @1}, NO);
     assert(!gp_case_insensitive(&files, path, found, sizeof found));
-    DeckConfigureReadRoot(503, program, @{program: @1});
+    DeckConfigureReadRoot(503, program, @{program: @1}, NO);
     assert(gp_case_insensitive(&files, path, found, sizeof found));
     assert(!strcmp(strrchr(found, '/'), "/libApex.dylib"));
     assert(!DeckCaseWorkingDirectory(root) && !DeckUsesStrayProfile());
@@ -86,7 +96,7 @@ static void checkLibrary(char *root) {
     const char *path = "../libAPEX.dylib";
     DeckSetReadRoot(root, DeckReadRunner);
     assert(!DeckCaseLibrary(&files, path, found, sizeof found));
-    DeckSetReadRoot(root, DeckReadStray);
+    DeckSetReadRoot(root, DeckReadUnreal);
     for (const char **bad = (const char *[]){"../libApex.dylib", "../libAPEX.txt", "libAPEX.dylib",
             "@rpath/libAPEX.dylib", "/libAPEX.dylib", "../../Game2/libAPEX.dylib", NULL}; *bad; ++bad)
         assert(!DeckCaseLibrary(&files, *bad, found, sizeof found));
@@ -104,6 +114,8 @@ static void checkLibrary(char *root) {
     set.libraries[0].path = placed;
     set.count = 1;
     assert(gl_placed(&set, NULL, NULL, found, &index) && index == 1);
+    DeckSetReadRoot(root, DeckReadStray);
+    assert(DeckCaseLibrary(&files, path, found, sizeof found) && !strcmp(found, placed));
     assert(!unlink(placed));
     assert(!gl_placed(&set, NULL, NULL, found, &index));
 }
@@ -112,12 +124,18 @@ int main(void) {
     @autoreleasepool {
         NSString *stray = @"/Game/Stray.app/Contents/MacOS/Stray-Mac-Shipping";
         NSString *runner = @"/Game/Deltarune.app/Contents/MacOS/Mac_Runner";
-        assert(DeckReadPolicyForProgram(1332010, stray) == DeckReadStray);
-        assert(DeckReadPolicyForProgram(1690940, runner) == DeckReadRunner);
-        assert(DeckReadPolicyForProgram(1690940, stray) == DeckReadDefault);
-        assert(DeckReadPolicyForProgram(1332010, runner) == DeckReadDefault);
-        assert(DeckReadPolicyForProgram(1332010, nil) == DeckReadDefault);
-        assert(DeckReadPolicyForProgram(1332010, [stray stringByAppendingString:@".old"]) == DeckReadDefault);
+        assert(DeckReadPolicyForProgram(1332010, stray, NO) == DeckReadStray);
+        assert(DeckReadPolicyForProgram(1690940, runner, NO) == DeckReadRunner);
+        assert(DeckReadPolicyForProgram(1690940, stray, NO) == DeckReadDefault);
+        assert(DeckReadPolicyForProgram(1332010, runner, NO) == DeckReadDefault);
+        assert(DeckReadPolicyForProgram(1332010, nil, NO) == DeckReadDefault);
+        assert(DeckReadPolicyForProgram(1332010, [stray stringByAppendingString:@".old"], NO) == DeckReadDefault);
+        assert(DeckReadPolicyForProgram(1332010, stray, YES) == DeckReadStray);
+        assert(DeckReadPolicyForProgram(1690940, runner, YES) == DeckReadRunner);
+        assert(DeckReadPolicyForProgram(9, stray, YES) == DeckReadUnreal);
+        assert(DeckReadPolicyForProgram(9, @"/Game/New.APP/Contents/MacOS/Client", YES) == DeckReadUnreal);
+        assert(DeckReadPolicyForProgram(9, @"/Game/New/Contents/MacOS/Client", YES) == DeckReadDefault);
+        assert(DeckReadPolicyForProgram(9, @"/Game/Standalone", YES) == DeckReadDefault);
         NSString *directory = NSFileManager.defaultManager.currentDirectoryPath;
         NSString *root = [directory stringByAppendingPathComponent:@"Game"];
         NSString *bundle = [root stringByAppendingPathComponent:@"Stray.app"];
@@ -136,15 +154,19 @@ int main(void) {
         NSURLResourceKey key = NSURLVolumeSupportsCaseSensitiveNamesKey;
         Method method = class_getInstanceMethod(object_getClass(url), @selector(getResourceValue:forKey:error:));
         IMP original = method_setImplementation(method, (IMP)resource);
-        DeckInstallStrayAdapters();
+        DeckInstallGameAdapters();
         guestCaller = true;
         check(url, key, YES);
         DeckSetReadRoot(physical, DeckReadRunner);
-        DeckInstallStrayAdapters();
+        DeckInstallGameAdapters();
         check(url, key, YES);
-        DeckSetReadRoot(physical, DeckReadStray);
-        DeckInstallStrayAdapters();
-        DeckInstallStrayAdapters();
+        NSString *program = [[NSString stringWithUTF8String:physical]
+            stringByAppendingPathComponent:@"Unknown.app/Contents/MacOS/Game-Mac-Shipping"];
+        DeckConfigureReadRoot(9, program, @{program: @1}, YES);
+        assert(DeckUsesUnrealReads() && !DeckUsesStrayProfile());
+        DeckInstallGameAdapters();
+        DeckInstallGameAdapters();
+        assert(!metalLookups);
         assert(!DeckUseRunnerBundleAlias(bundle.fileSystemRepresentation));
         check(url, key, NO);
         check(url, NSURLIsDirectoryKey, YES);
@@ -169,6 +191,9 @@ int main(void) {
         assert(!chdir(bundle.fileSystemRepresentation));
         check(nested, key, NO);
         checkLibrary(physical);
+        DeckInstallGameAdapters();
+        assert(metalLookups == 2);
+        check(nested, key, NO);
         check(url, key, YES);
         assert(!chdir(neighbor.fileSystemRepresentation));
         check(other, key, YES);

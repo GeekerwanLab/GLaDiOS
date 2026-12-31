@@ -49,6 +49,7 @@ enum BCDTouchFeel {
     static weak var deckLaunchScene: UIWindowScene?
     #endif
     static var usesPlayerMenu = false
+    @objc static var usesUnrealReads = false
     static var separatesTouchHover = false
     private(set) static var openedWindow = false
     static var firstWindow: (() -> Void)?

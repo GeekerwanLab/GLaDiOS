@@ -491,9 +491,95 @@ extension SteamMacCheck {
         print("Steam Mac: failed CoreCLR startup, successful retry and independent failures passed")
     }
 
+    private static func testEngineSelection() {
+        for name in ["Example", "A New Game", "小岛"] {
+            let prefix = "Release/" + name + ".app/Contents/"
+            let player = prefix + "Frameworks/UnityPlayer.dylib"
+            func select(_ files: [String], libraries: [String] = [], godot: Bool = false,
+                        root: String? = nil) -> DeckMacTrial.Engine {
+                var layout = DeckMacTrial.Source.Layout(prefix: root ?? prefix)
+                for path in files {
+                    layout.include(.init(filename: path, size: 1, flags: 0, chunks: []))
+                }
+                return layout.engine(linked: libraries, godot: godot)
+            }
+            for stage in ["UE", "UE4"] {
+                let third = prefix + stage + "/Engine/Binaries/ThirdParty"
+                let library = third + "/Audio/Mac/libAudio.dylib"
+                let pack = prefix + stage + "/" + name + "/Content/Paks/base.pak"
+                let files = [library, pack]
+                precondition(select(files) == .unreal && select([pack, library]) == .unreal)
+                precondition(select(files + [prefix + stage + "/Engine/Content/Paks/Base.pak"]) == .unreal)
+                precondition(select(files, libraries: [player]) == .unity)
+                precondition(select(files, godot: true) == .godot)
+                precondition(select(files, root: "") == .generic)
+                precondition(select([pack]) == .generic && select([library]) == .generic)
+                precondition(select([library, "Other.app/Contents/" + pack.dropFirst(prefix.count)]) == .generic)
+                precondition(select([library, pack + ".old"]) == .generic)
+                precondition(select([third, pack]) == .generic)
+                precondition(select(files + [prefix + stage + "/Second/Content/Paks/More.pak"]) == .generic)
+                let different = stage == "UE" ? "UE4" : "UE"
+                let wrong = pack.replacingOccurrences(of: "/" + stage + "/", with: "/" + different + "/")
+                precondition(select([library, wrong]) == .generic)
+                precondition(select(files + [wrong]) == .generic)
+                var layout = DeckMacTrial.Source.Layout(prefix: prefix)
+                layout.include(.init(filename: third, size: 0, flags: 0x40, chunks: []))
+                layout.include(.init(filename: pack, size: 0, flags: 0, chunks: []))
+                precondition(layout.engine(linked: [], godot: false) == .generic)
+                layout.include(.init(filename: pack, size: 3, flags: 0, chunks: []))
+                precondition(layout.engine(linked: [], godot: false) == .unreal)
+            }
+        }
+        print("Steam Mac: engine selection, renamed titles and unrelated packages passed")
+    }
+
+    private static func testShippingBundle(in directory: URL) throws {
+        let prefix = "New.app/Contents/", entry = "Client"
+        let source = DeckMacTrial.Source(entry: .application("New.app"), depots: [1: 11])
+        let binary = try Data(contentsOf: directory.appendingPathComponent("Test.app/Contents/MacOS/Test"))
+        let info = try PropertyListSerialization.data(fromPropertyList: ["CFBundleExecutable": entry],
+                                                       format: .binary, options: 0)
+        var manifest = DepotManifest(depotID: 1, manifestGID: 11, creationTime: 0,
+                                     totalUncompressedSize: 0, totalCompressedSize: 0)
+        func add(_ name: String, _ bytes: Data) throws {
+            let path = prefix + name, url = directory.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try bytes.write(to: url, options: .withoutOverwriting)
+            let chunk = DepotManifest.ChunkEntry(sha: Data(Insecure.SHA1.hash(data: bytes)), crc: 0,
+                offset: 0, compressedSize: 0, uncompressedSize: UInt32(bytes.count))
+            manifest.files.append(.init(filename: path, size: UInt64(bytes.count), flags: 0, chunks: [chunk]))
+        }
+        func verify() throws -> DeckMacTrial.Verified {
+            try source.verify(manifests: [manifest], in: directory) { _, extra in
+                precondition(extra.isEmpty)
+                return .init(imageBytes: 1024 * 1024, libraries: [])
+            }
+        }
+        try add("Info.plist", info)
+        try add("MacOS/" + entry, binary)
+        try add("UE/Engine/Binaries/ThirdParty/Audio/Mac/libAudio.dylib", Data([1]))
+        try add("UE/New/Content/Paks/base.pak", Data([2]))
+        let selected = try verify()
+        precondition(selected.engine == .unreal && selected.hashes.count == 2 && selected.managed.isEmpty)
+        // Neither a file left on disk nor a changed executable can opt in.
+        let pack = manifest.files.removeLast()
+        let partial = try verify()
+        precondition(partial.engine == .generic && partial.hashes == selected.hashes)
+        manifest.files.append(pack)
+        var changed = binary
+        changed[changed.count - 1] ^= 1
+        try changed.write(to: directory.appendingPathComponent(prefix + "MacOS/" + entry))
+        do {
+            _ = try verify()
+            preconditionFailure("modified shipping executable")
+        } catch DeckMacTrial.Failure.integrity {}
+    }
+
     /// The iOS container may be /var/... to Foundation but /private/var/...
     /// to GuestLink. Use the same physical names as its realpath() calls.
     static func testTrial(in directory: URL) throws {
+        testEngineSelection()
         var monitor = DeckMacTrial.Startup.Monitor()
         precondition(monitor.failure(kind: 0, code: -1) == nil)
         precondition(monitor.failure(kind: 1, code: 0) == nil)
@@ -771,7 +857,7 @@ extension SteamMacCheck {
         let result = try check(manifest, [library])
         precondition(Set(result.hashes.keys) == Set(names.map(physical)))
         precondition(result.executable == physical(names[1]))
-        precondition(result.supplemental.isEmpty && !result.usesPlayerMenu)
+        precondition(result.supplemental.isEmpty && !result.usesPlayerMenu && result.engine == .generic)
 
         // Only bytes read while verifying the Steam chunk may select
         // this layout. A menu never becomes a loadable library.
@@ -790,7 +876,7 @@ extension SteamMacCheck {
             managedGame.files.append(.init(filename: path, size: UInt64(bytes.count), flags: 0, chunks: [chunk]))
         }
         let player = try check(managedGame, [physical(unity), physical(mono)])
-        precondition(player.supplemental == [physical(mono)] && player.usesPlayerMenu)
+        precondition(player.supplemental == [physical(mono)] && player.usesPlayerMenu && player.engine == .unity)
         precondition(player.hashes.count == 4 && player.hashes[physical(nib)] == nil)
         do {
             _ = try check(managedGame, [physical(unity)])
@@ -831,6 +917,7 @@ extension SteamMacCheck {
         managedGame.files.append(.init(filename: flatNib, size: old.size, flags: 0, chunks: old.chunks))
         let flat = try check(managedGame, [physical(unity), physical(mono)])
         precondition(flat.usesPlayerMenu && flat.hashes == player.hashes)
+        try testShippingBundle(in: directory)
         print("Steam Mac: loader paths, dependency bounds and authenticated chunks passed")
     }
 }

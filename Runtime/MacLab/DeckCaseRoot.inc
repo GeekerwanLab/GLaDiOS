@@ -18,6 +18,10 @@ void DeckSetReadRoot(const char *directory, DeckReadPolicy policy) {
     strlcpy(deckReadRoot, directory, sizeof deckReadRoot);
 }
 
+bool DeckUsesUnrealReads(void) {
+    return deckReadPolicy == DeckReadUnreal || deckReadPolicy == DeckReadStray;
+}
+
 bool DeckUsesStrayProfile(void) {
     return deckReadPolicy == DeckReadStray;
 }
@@ -60,17 +64,17 @@ bool DeckUseRunnerBundleAlias(const char *path) {
 // The engine may chdir into the bundle before probing its volume.
 bool DeckCaseWorkingDirectory(const char *path) {
     char physical[PATH_MAX], current[PATH_MAX];
-    return DeckUsesStrayProfile() && path && *path == '/' &&
+    return DeckUsesUnrealReads() && path && *path == '/' &&
            realpath(path, physical) && (!strcmp(physical, deckReadRoot) || deckReadStart(physical)) &&
            getcwd(current, sizeof current) && !strcmp(physical, current);
 }
 
-// A relative dlopen from Stray spells the PhysX library differently from
-// its actual name. Resolve the directory exactly (including "..") before
+// A relative dlopen can spell an engine library differently from its
+// actual name. Resolve the directory exactly (including "..") before
 // listing anything. Only the leaf can vary, and the caller must still find
 // the resulting full path in the set of already placed images.
 bool DeckCaseLibrary(const GPFiles *files, const char *path, char *found, size_t size) {
-    if (!DeckUsesStrayProfile() || !path || *path == '/' || *path == '@') return false;
+    if (!DeckUsesUnrealReads() || !path || *path == '/' || *path == '@') return false;
     const char *leaf = strrchr(path, '/');
     if (!leaf || strlen(leaf) <= 7 || strcmp(leaf + strlen(leaf) - 6, ".dylib")) return false;
     char directory[PATH_MAX], physical[PATH_MAX];

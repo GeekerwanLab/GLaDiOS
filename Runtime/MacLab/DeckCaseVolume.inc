@@ -31,9 +31,10 @@ static void DeckInstallCaseVolume(void) {
 
 // The adapters are separate images. Register after the signed dependencies
 // are loaded, before any guest entry point. No host environment switch.
-static void DeckInstallStrayAdapters(void) {
+static void DeckInstallGameAdapters(void) {
+    if (DeckUsesUnrealReads()) DeckInstallCaseVolume();
+    // A shared file layout says nothing about shaders or driver metadata.
     if (!DeckUsesStrayProfile()) return;
-    DeckInstallCaseVolume();
     void (*registry)(void) = dlsym(RTLD_DEFAULT, "DeckEnableStrayRegistry");
     void (*buffers)(bool (*)(const void *, size_t)) = dlsym(RTLD_DEFAULT, "DeckEnableStrayBuffers");
     if (registry) registry();

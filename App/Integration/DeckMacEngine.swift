@@ -87,8 +87,9 @@ import Darwin
                 defer { DeckMacSession.firstWindow = nil }
                 if let verified {
                     let startup = DeckMacTrial.Startup.current
-                    let unity = verified.hashes.keys.contains { $0.hasSuffix("/Frameworks/UnityPlayer.dylib") }
+                    let unity = verified.engine == .unity
                     DeckMacSession.separatesTouchHover = unity
+                    LogStore.shared.log("[mac] engine=\(verified.engine.rawValue)")
                     startup.begin(id, build: build, issue: unity ? .unity : .interrupted)
                     var monitor = DeckMacTrial.Startup.Monitor()
                     let observation = DeckMacLaunchObservation.shared
@@ -150,8 +151,10 @@ import Darwin
                         recentTimer?.invalidate()
                         observation.stop()
                         DeckMacSession.issueHandler = nil
+                        DeckMacSession.usesUnrealReads = false
                         DeckMacSession.updateService(nil)
                     }
+                    DeckMacSession.usesUnrealReads = verified.engine == .unreal
                     let status = trial(id, path, pool.rx, pool.rw, pool.length, mode,
                                        verified.executable, verified.hashes as CFDictionary,
                                        verified.supplemental as CFArray, verified.managed as CFDictionary)

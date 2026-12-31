@@ -409,6 +409,11 @@ private final class InputFinger: UITouch {
     }
 
     @MainActor static func main() {
+        let bridge: DeckSessionBridge.Type = DeckMacSession.self
+        precondition(bridge.usesUnrealReads == false)
+        DeckMacSession.usesUnrealReads = true
+        precondition(bridge.usesUnrealReads == true)
+        DeckMacSession.usesUnrealReads = false
         if let requested = CommandLine.arguments.last, requested == "en" || requested == "zh-Hans" {
             precondition(DeckLanguage.current.rawValue == requested)
             precondition(DeckLabLanguage.usesChinese == (requested == "zh-Hans"))

@@ -93,7 +93,7 @@ static void *hook(const char *name) {
     change(guest, "static bool case_insensitive_files;",
            'static bool case_insensitive_files;\n#include "DeckCaseVolume.inc"')
     adapters = '        dispatch_process_block=dlsym(RTLD_DEFAULT,"AKDispatchProcessBlock");'
-    change(guest, adapters, "        DeckInstallStrayAdapters();\n" + adapters)
+    change(guest, adapters, "        DeckInstallGameAdapters();\n" + adapters)
     paths = runtime / "GuestPaths.c"
     shutil.copy(LAB / "DeckCaseRoot.inc", runtime)
     change(paths, "static int real_exists(", '#include "DeckCaseRoot.inc"\n\nstatic int real_exists(')
