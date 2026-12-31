@@ -363,6 +363,134 @@ extension SteamMacCheck {
         print("Steam Mac: launch interface failure, recovery, service evidence and scoped returns passed")
     }
 
+    private static func testEarlyExit(_ startup: DeckMacTrial.Startup) {
+        let launch = DeckMacLaunchObservation.shared
+        let now = ProcessInfo.processInfo.systemUptime
+        let later = now + DeckMacLaunchObservation.recentDelay
+        func begin(age: TimeInterval = 0, usb: Bool = false) {
+            startup.begin(64, build: 110)
+            launch.start(startup, id: 64, build: 110)
+            if usb { DeckMacLaunchObservation.observe(6, result: 1) }
+            launch.opened(at: now - age)
+        }
+        func last() -> DeckMacTrial.Startup.Issue? { startup.lastIssue(64, build: 110) }
+        func exit(_ code: Int32) { DeckMacLaunchObservation.observe(3, result: code) }
+
+        begin()
+        precondition(last() == nil && launch.issueOnReturn(6, monitor: .init()) == nil)
+        exit(0)
+        precondition(last() == nil && launch.issueOnReturn(0, monitor: .init()) == nil)
+        launch.stop()
+        begin()
+        exit(1)
+        guard let issue = last() else { preconditionFailure("lost early exit after first window") }
+        precondition(issue == .earlyExit && launch.issueOnReturn(6, monitor: .init()) == issue)
+        precondition(issue.note.contains(deckText("首个窗口", "first window")) && !issue.note.contains("Steam"))
+        precondition(issue.returnNote != issue.note && !issue.returnNote.isEmpty)
+        precondition(launch.issueOnReturn(0, monitor: .init()) == nil)
+        precondition(!launch.claimRecent(blocked: false, at: later))
+        DeckMacLaunchObservation.observe(4, result: 1)
+        precondition(!launch.claimRecent(blocked: false, at: later))
+        launch.stop()
+        begin()
+        precondition(last() == nil && launch.claimRecent(blocked: false, at: later))
+        exit(2)
+        precondition(last() == nil)
+        launch.stop()
+
+        // A press can be the game's own Exit button. If the guest returns
+        // before delivery of the queued refresh, it must not claim play.
+        begin()
+        DeckMacLaunchObservation.observe(4, result: 1)
+        exit(-1)
+        precondition(!launch.claimRecent(blocked: false, at: later) && last() == nil)
+        launch.stop()
+        begin(age: DeckMacLaunchObservation.recentDelay)
+        exit(2)
+        precondition(last() == nil && !launch.claimRecent(blocked: false, at: later))
+        launch.stop()
+        begin(usb: true)
+        exit(1)
+        precondition(last() == nil && !launch.claimRecent(blocked: false, at: later))
+        launch.stop()
+
+        for name in ["-[NSWindow resize:]", "+[NSView make]"] {
+            precondition(DeckMacTrial.Startup.interfaceName(for: 11, candidate: name) == name)
+            precondition(DeckMacTrial.Startup.interfaceName(for: 6, candidate: name) == nil)
+        }
+        precondition(DeckMacTrial.Startup.interfaceName(for: 8, candidate: "NSView") == "NSView")
+        precondition(DeckMacTrial.Startup.interfaceName(for: 11, candidate: "NSView") == nil)
+        precondition(DeckMacTrial.Startup.interfaceName(for: 11, candidate: nil) == nil)
+        begin()
+        launch.record(.interface)
+        precondition(last() == .interface && !launch.claimRecent(blocked: false, at: later))
+        launch.stop()
+        begin(age: 120)
+        launch.record(.interface)
+        precondition(last() == nil)
+        launch.stop()
+        begin()
+        launch.record(.managedEntry)
+        launch.record(.interface)
+        exit(2)
+        precondition(last() == .managedEntry)
+        launch.stop()
+        begin()
+        startup.begin(64, build: 111, issue: .unity)
+        launch.record(.interface)
+        exit(2)
+        precondition(last() == nil && startup.lastIssue(64, build: 111) == .unity)
+        launch.stop()
+        startup.finish(64)
+        print("Steam Mac: early exit, delayed refresh, explicit interface failure and marker ownership passed")
+    }
+
+    private static func testManagedRetry(_ startup: DeckMacTrial.Startup) {
+        let launch = DeckMacLaunchObservation.shared
+        let later = ProcessInfo.processInfo.systemUptime + DeckMacLaunchObservation.recentDelay + 1
+        func begin() {
+            startup.begin(65, build: 112, issue: .unity)
+            launch.start(startup, id: 65, build: 112)
+        }
+        func last() -> DeckMacTrial.Startup.Issue? { startup.lastIssue(65, build: 112) }
+        for failure: DeckMacTrial.Startup.Issue in [.coreCLR, .coreCodeSpace] {
+            for visible in [true, false] {
+                begin()
+                if visible { launch.opened() }
+                launch.record(failure)
+                if !visible { launch.opened() }
+                precondition(last() == failure && !launch.claimRecent(blocked: false, at: later))
+                launch.managedRuntimeReady()
+                precondition(last() == nil && launch.claimRecent(blocked: false, at: later))
+                launch.stop()
+            }
+            begin()
+            launch.record(failure)
+            precondition(launch.issueOnReturn(6, monitor: .init()) == failure)
+            launch.opened()
+            DeckMacLaunchObservation.observe(3, result: 1)
+            launch.managedRuntimeReady()
+            precondition(last() == failure && launch.issueOnReturn(6, monitor: .init()) == failure)
+            precondition(!failure.returnNote.contains(deckText("上次", "last time")))
+            launch.stop()
+        }
+        begin()
+        launch.record(.coreCLR)
+        DeckMacLaunchObservation.observe(5, result: 0)
+        launch.managedRuntimeReady()
+        precondition(last() == .steamClient)
+        DeckMacLaunchObservation.observe(5, result: 1)
+        precondition(last() == .unity)
+        launch.opened()
+        launch.record(.coreCLR)
+        launch.record(.managedEntry)
+        launch.managedRuntimeReady()
+        precondition(last() == .managedEntry)
+        launch.stop()
+        startup.finish(65)
+        print("Steam Mac: failed CoreCLR startup, successful retry and independent failures passed")
+    }
+
     /// The iOS container may be /var/... to Foundation but /private/var/...
     /// to GuestLink. Use the same physical names as its realpath() calls.
     static func testTrial(in directory: URL) throws {
@@ -380,6 +508,8 @@ extension SteamMacCheck {
 
         let startup = DeckMacTrial.Startup(directory: directory)
         testApplicationMenu(startup)
+        testEarlyExit(startup)
+        testManagedRetry(startup)
         startup.begin(55, build: 123)
         precondition(startup.lastIssue(55, build: 123) == .interrupted)
         precondition(startup.lastIssue(55, build: 124) == nil)
@@ -442,7 +572,11 @@ extension SteamMacCheck {
         precondition(startup.lastIssue(58, build: 223) == nil)
         DeckMacLaunchObservation.observe(1, result: 0)
         DeckMacLaunchObservation.observe(3, result: 2)
-        precondition(startup.lastIssue(58, build: 223) == nil)
+        precondition(startup.lastIssue(58, build: 223) == .earlyExit)
+        launch.stop()
+        startup.begin(58, build: 223)
+        launch.start(startup, id: 58, build: 223)
+        launch.opened()
         DeckMacLaunchObservation.observe(1, result: 1)
         DispatchQueue.global().sync { DeckMacLaunchObservation.observe(3, result: 2) }
         launch.opened()

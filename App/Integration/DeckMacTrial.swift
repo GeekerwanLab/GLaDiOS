@@ -101,12 +101,26 @@ enum DeckMacTrial {
 
         init(directory: URL) { self.directory = directory }
 
+        // An invalid-argument exception can leave an earlier import name
+        // in the slot. Only a selector validated by the runtime belongs to it.
+        static func interfaceName(for status: Int32, candidate: @autoclosure () -> String?) -> String? {
+            guard status == 8 || status == 11, let name = candidate() else { return nil }
+            guard status == 8 || ((name.hasPrefix("-[") || name.hasPrefix("+[")) && name.hasSuffix("]")) else { return nil }
+            return name
+        }
+
         enum Issue: Int32 {
             case interrupted = 0, coreCLR, codeSpace, unity = 4, coreCodeSpace, interface, steamClient, managedEntry, monoLoading
-            case steamInit, desktopGL, applicationMenu
+            case steamInit, desktopGL, applicationMenu, earlyExit
 
             var returnNote: String {
                 switch self {
+                case .earlyExit:
+                    deckText("游戏显示首个窗口后很快返回了错误。", "The game returned an error shortly after opening its first window.")
+                case .coreCodeSpace:
+                    deckText("系统拒绝了额外的 JIT 内存请求，游戏的 .NET 运行时初始化失败。", "The system denied a request for more JIT memory, so the game’s .NET runtime couldn’t start.")
+                case .coreCLR:
+                    deckText("游戏的 .NET 运行时初始化失败。", "The game’s .NET runtime couldn’t start.")
                 case .steamInit:
                     deckText("游戏的 Steam 组件未能初始化，随后启动中断。部分游戏需要桌面 Steam 客户端。",
                              "Steamworks failed to initialize and the game stopped. Some games require the Steam desktop client.")
@@ -121,6 +135,8 @@ enum DeckMacTrial {
 
             var note: String {
                 switch self {
+                case .earlyExit: deckText("上次启动时，游戏显示首个窗口后很快返回了错误。可再次尝试。",
+                        "Last time, the game returned an error shortly after opening its first window. You can try again.")
                 case .interrupted: deckText("上次在显示游戏窗口前启动中断。可能存在兼容性问题，仍可再次尝试。",
                         "The last launch stopped before a game window appeared. There may be a compatibility issue. You can try again.")
                 case .coreCLR: deckText("上次启动时游戏自带的 .NET 运行时初始化失败。当前版本可能不兼容，仍可再次尝试。",
@@ -596,12 +612,22 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     private var beforeClientFailure: Startup.Issue?
     private var generation: UInt64 = 0
     private var refreshPending = false
+    private var coreFailure: Startup.Issue?
     // Control 21225456 opens a black window and can exit before the
     // first menu. Do not infer play from this build's window lifetime.
     private var needsInput: Bool { attempt?.id == 870780 && attempt?.build == 21225456 }
     private var firstPress = false
     private var marked = false
     private var menuTest = false
+    private var exited = false
+    private var exitIssue: Startup.Issue?
+
+    // Use the existing grace period for automatic Recent entries. A window
+    // alone says nothing about whether the game has rendered or failed.
+    private var earlyWindow: Bool {
+        guard let openedAt, !marked, !firstPress, !menuTest else { return false }
+        return (0..<Self.recentDelay).contains(ProcessInfo.processInfo.systemUptime - openedAt)
+    }
 
     // A Unity splash screen is a window too. Count real guest interaction
     // straight away, with a fallback for cutscenes and hardware controllers
@@ -610,8 +636,8 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     func claimRecent(blocked: Bool, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard let openedAt, !blocked, !missingClient, !marked, !menuTest,
-              firstPress || (!needsInput && (steamResult ?? 0) == 0 && time - openedAt >= Self.recentDelay)
+        guard let openedAt, !blocked, !missingClient, !marked, !menuTest, !exited,
+              firstPress || (!needsInput && coreFailure == nil && nativeHint == nil && time - openedAt >= Self.recentDelay)
         else { return false }
         marked = true
         return true
@@ -682,6 +708,9 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         firstPress = false
         menuTest = false
         marked = false
+        exited = false
+        exitIssue = nil
+        coreFailure = nil
         steamResult = nil
         attempt = Attempt(record: record, id: id, build: build)
     }
@@ -705,6 +734,11 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard let a = attempt else { return }
+        if issue == .interface && visible {
+            exited = true
+            guard earlyWindow, !FileManager.default.fileExists(atPath: a.record.file(a.id).path) else { return }
+        }
+        if issue == .coreCLR || issue == .coreCodeSpace { coreFailure = issue }
         if issue == .monoLoading {
             initialStage = issue
             if missingClient || nativeHint != nil { return }
@@ -712,13 +746,31 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         a.record.begin(a.id, build: a.build, issue: issue)
     }
 
+    // A successful CoreCLR retry supersedes only its own failure. Restore
+    // pending service evidence if the client check raced the retry.
+    func managedRuntimeReady() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let a = attempt, let prior = coreFailure, !exited else { return }
+        coreFailure = nil
+        requestRefresh()
+        guard a.record.lastIssue(Int(a.id), build: a.build) == prior else { return }
+        if visible && !missingClient {
+            a.record.finish(a.id)
+        } else {
+            if missingClient { beforeClientFailure = initialStage }
+            a.record.begin(a.id, build: a.build, issue: missingClient ? .steamClient : (nativeHint ?? initialStage))
+        }
+    }
+
     // Resolve only this attempt's evidence. A generic nonzero exit does
     // not establish that Steam failed, even if a previous attempt did.
     func issueOnReturn(_ status: Int32, monitor: DeckMacTrial.Startup.Monitor) -> DeckMacTrial.Startup.Issue? {
         lock.lock()
         defer { lock.unlock() }
-        guard status == 6, !visible, attempt != nil else { return nil }
-        if let persistent = monitor.persistent { return persistent }
+        guard status == 6, attempt != nil else { return nil }
+        if visible { return exited && !menuTest ? (monitor.persistent ?? exitIssue) : nil }
+        if let persistent = monitor.persistent ?? coreFailure { return persistent }
         if monitor.menuFailed { return .applicationMenu }
         return missingClient ? .steamClient : nativeHint
     }
@@ -824,10 +876,20 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         // Never infer failure from a blank window, elapsed time or a missing
         // optional service. Require the guest's own nonzero exit as well.
         if service == 3 {
-            guard result != 0, !marked, let openedAt,
-                  (0...60).contains(ProcessInfo.processInfo.systemUptime - openedAt),
-                  let nativeHint, !FileManager.default.fileExists(atPath: a.record.file(a.id).path) else { return }
-            a.record.begin(a.id, build: a.build, issue: nativeHint)
+            guard result != 0, !marked, !exited, let openedAt else { return }
+            // The guest can exit on a worker before the main queue delivers
+            // its first press or timer. Neither can then establish play.
+            exited = true
+            guard (0...60).contains(ProcessInfo.processInfo.systemUptime - openedAt) else { return }
+            let hint = coreFailure ?? (missingClient ? .steamClient : nativeHint)
+            guard let issue = hint ?? (earlyWindow ? .earlyExit : nil) else { return }
+            if FileManager.default.fileExists(atPath: a.record.file(a.id).path) {
+                guard a.record.lastIssue(Int(a.id), build: a.build) == issue else { return }
+            } else {
+                a.record.begin(a.id, build: a.build, issue: issue)
+            }
+            beforeClientFailure = nil
+            exitIssue = issue
             return
         }
         guard !visible, !missingClient, let last = a.record.lastIssue(Int(a.id), build: a.build) else { return }
