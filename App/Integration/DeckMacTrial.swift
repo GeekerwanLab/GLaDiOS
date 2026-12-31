@@ -403,49 +403,6 @@ enum DeckMacTrial {
                 classes.isSuperset(of: ["NSIBObjectData", "NSCustomObject", "NSNibOutletConnector", "NSMenuItem"])
         }
 
-        // A packaged Unreal project can use any executable name. Match
-        // its staged engine and project together in the selected bundle.
-        // Use only the manifest. Never scan the disk or parse a pak.
-        struct Layout {
-            private let prefix: String
-            private var engineRoot: Substring?
-            private var project: Substring?
-            private var packRoot: Substring?
-            private var ambiguous = false
-
-            init(prefix: String) { self.prefix = prefix }
-
-            // The caller already checked manifest paths, including implicit
-            // directories. Some engines store the actual libraries elsewhere.
-            mutating func include(_ file: DepotManifest.FileEntry) {
-                guard !ambiguous, !prefix.isEmpty, file.filename.hasPrefix(prefix) else { return }
-                let path = file.filename.dropFirst(prefix.count)
-                guard path.hasPrefix("UE/") || path.hasPrefix("UE4/") else { return }
-                let parts = path.split(separator: "/", maxSplits: 5, omittingEmptySubsequences: false)
-                guard parts.count >= 4 else { return }
-                if parts[1] == "Engine" {
-                    guard parts[2] == "Binaries", parts[3] == "ThirdParty",
-                          parts.count > 4 || file.isDirectory else { return }
-                    if let engineRoot, engineRoot != parts[0] { ambiguous = true }
-                    engineRoot = parts[0]
-                } else if parts.count == 5, parts[2] == "Content", parts[3] == "Paks",
-                          !file.isDirectory, file.linkTarget == nil, file.size > 0,
-                          parts[4].count > 4, parts[4].hasSuffix(".pak") {
-                    if let packRoot, packRoot != parts[0] || project != parts[1] { ambiguous = true }
-                    packRoot = parts[0]
-                    project = parts[1]
-                }
-            }
-
-            func engine(linked: [String], godot: Bool) -> Engine {
-                if linked.contains(where: { $0 == "Frameworks/UnityPlayer.dylib" ||
-                    $0.hasSuffix("/Frameworks/UnityPlayer.dylib") }) { return .unity }
-                if godot { return .godot }
-                if !ambiguous, let engineRoot, engineRoot == packRoot { return .unreal }
-                return .generic
-            }
-        }
-
         /// Only the data-only native inspector enumerates the transitive images.
         /// Never interpret framework names from the UI or a local JSON sidecar.
         func verify(manifests: [DepotManifest], in directory: URL,
@@ -485,11 +442,14 @@ enum DeckMacTrial {
             guard let physical = String(validatingUTF8: resolved) else { throw Failure.path }
             let loaderRoot = physical + "/"
             var index = [String: DepotManifest.FileEntry]()
-            var layout = Layout(prefix: prefix)
+            var layout = DeckMacGame.EngineLayout(prefix: prefix)
             for manifest in manifests {
                 for file in manifest.files where prefix.isEmpty || file.filename.hasPrefix(prefix) {
-                    layout.include(file)
-                    guard !file.isDirectory, file.linkTarget == nil else { continue }
+                    if file.isDirectory || file.linkTarget != nil {
+                        layout.include(file.filename, file.isDirectory ? .directory : .link)
+                        continue
+                    }
+                    layout.include(file.filename, .file(file.size))
                     guard file.flags & DepotManifest.customExecutableFlag == 0 else { throw Failure.unsupported }
                     guard index.updateValue(file, forKey: file.filename) == nil else { throw Failure.source }
                 }
@@ -593,10 +553,6 @@ enum DeckMacTrial {
         let libraries: [String]
     }
 
-    enum Engine: String, Sendable {
-        case generic, unity, godot, unreal
-    }
-
     /// Ephemeral, scoped to a single launch. The runtime rechecks each opened
     /// file before its bytes can be used after the JIT helper returns.
     struct Verified: Sendable {
@@ -606,7 +562,7 @@ enum DeckMacTrial {
         let supplemental: [String]
         let usesPlayerMenu: Bool
         let managed: [String: String]
-        let engine: Engine
+        let engine: DeckMacGame.Engine
     }
 
     private static func verify(_ file: DepotManifest.FileEntry, in root: URL,

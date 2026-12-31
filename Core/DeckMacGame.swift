@@ -64,6 +64,60 @@ enum DeckMacGame {
         }
     }
 
+    enum Engine: String, Sendable {
+        case generic, unity, godot, unreal
+    }
+
+    // A packaged Unreal project can use any executable name. Match
+    // its staged engine and project together in the selected bundle.
+    // Use only the manifest. Never scan the disk or parse a pak.
+    struct EngineLayout {
+        enum Kind: Equatable {
+            case directory, link, file(UInt64)
+        }
+        private let stagedPrefix: String
+        private let offset: Int
+        private var engineRoot: Substring?
+        private var project: Substring?
+        private var packRoot: Substring?
+        private var ambiguous = false
+
+        init(prefix: String) {
+            stagedPrefix = prefix + "UE"
+            offset = prefix.count
+        }
+
+        // The caller already checked manifest paths, including implicit
+        // directories. Some engines store the actual libraries elsewhere.
+        mutating func include(_ filename: String, _ kind: Kind) {
+            guard !ambiguous, offset > 0, filename.hasPrefix(stagedPrefix) else { return }
+            let path = filename.dropFirst(offset)
+            guard path.hasSuffix(".pak") || path.hasPrefix("UE/Engine/") || path.hasPrefix("UE4/Engine/") else { return }
+            let parts = path.split(separator: "/", maxSplits: 5, omittingEmptySubsequences: false)
+            guard parts.count >= 4, parts[0] == "UE" || parts[0] == "UE4" else { return }
+            if parts[1] == "Engine" {
+                guard parts[2] == "Binaries", parts[3] == "ThirdParty",
+                      parts.count > 4 || kind == .directory else { return }
+                if let engineRoot, engineRoot != parts[0] { ambiguous = true }
+                engineRoot = parts[0]
+            } else if parts.count == 5, parts[2] == "Content", parts[3] == "Paks",
+                      case let .file(size) = kind, size > 0,
+                      parts[4].count > 4, parts[4].hasSuffix(".pak") {
+                if let packRoot, packRoot != parts[0] || project != parts[1] { ambiguous = true }
+                packRoot = parts[0]
+                project = parts[1]
+            }
+        }
+
+        func engine(linked: [String], godot: Bool) -> Engine {
+            if linked.contains(where: { $0 == "Frameworks/UnityPlayer.dylib" ||
+                $0.hasSuffix("/Frameworks/UnityPlayer.dylib") }) { return .unity }
+            if godot { return .godot }
+            if !ambiguous, let engineRoot, engineRoot == packRoot { return .unreal }
+            return .generic
+        }
+    }
+
     enum Platform: String, Codable, Sendable {
         case windows, macos
     }

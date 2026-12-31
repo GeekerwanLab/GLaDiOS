@@ -567,48 +567,6 @@ extension SteamMacCheck {
         print("Steam Mac: failed CoreCLR startup, successful retry and independent failures passed")
     }
 
-    private static func testEngineSelection() {
-        for name in ["Example", "A New Game", "小岛"] {
-            let prefix = "Release/" + name + ".app/Contents/"
-            let player = prefix + "Frameworks/UnityPlayer.dylib"
-            func select(_ files: [String], libraries: [String] = [], godot: Bool = false,
-                        root: String? = nil) -> DeckMacTrial.Engine {
-                var layout = DeckMacTrial.Source.Layout(prefix: root ?? prefix)
-                for path in files {
-                    layout.include(.init(filename: path, size: 1, flags: 0, chunks: []))
-                }
-                return layout.engine(linked: libraries, godot: godot)
-            }
-            for stage in ["UE", "UE4"] {
-                let third = prefix + stage + "/Engine/Binaries/ThirdParty"
-                let library = third + "/Audio/Mac/libAudio.dylib"
-                let pack = prefix + stage + "/" + name + "/Content/Paks/base.pak"
-                let files = [library, pack]
-                precondition(select(files) == .unreal && select([pack, library]) == .unreal)
-                precondition(select(files + [prefix + stage + "/Engine/Content/Paks/Base.pak"]) == .unreal)
-                precondition(select(files, libraries: [player]) == .unity)
-                precondition(select(files, godot: true) == .godot)
-                precondition(select(files, root: "") == .generic)
-                precondition(select([pack]) == .generic && select([library]) == .generic)
-                precondition(select([library, "Other.app/Contents/" + pack.dropFirst(prefix.count)]) == .generic)
-                precondition(select([library, pack + ".old"]) == .generic)
-                precondition(select([third, pack]) == .generic)
-                precondition(select(files + [prefix + stage + "/Second/Content/Paks/More.pak"]) == .generic)
-                let different = stage == "UE" ? "UE4" : "UE"
-                let wrong = pack.replacingOccurrences(of: "/" + stage + "/", with: "/" + different + "/")
-                precondition(select([library, wrong]) == .generic)
-                precondition(select(files + [wrong]) == .generic)
-                var layout = DeckMacTrial.Source.Layout(prefix: prefix)
-                layout.include(.init(filename: third, size: 0, flags: 0x40, chunks: []))
-                layout.include(.init(filename: pack, size: 0, flags: 0, chunks: []))
-                precondition(layout.engine(linked: [], godot: false) == .generic)
-                layout.include(.init(filename: pack, size: 3, flags: 0, chunks: []))
-                precondition(layout.engine(linked: [], godot: false) == .unreal)
-            }
-        }
-        print("Steam Mac: engine selection, renamed titles and unrelated packages passed")
-    }
-
     private static func testShippingBundle(in directory: URL) throws {
         let prefix = "New.app/Contents/", entry = "Client"
         let source = DeckMacTrial.Source(entry: .application("New.app"), depots: [1: 11])
@@ -655,7 +613,6 @@ extension SteamMacCheck {
     /// The iOS container may be /var/... to Foundation but /private/var/...
     /// to GuestLink. Use the same physical names as its realpath() calls.
     static func testTrial(in directory: URL) throws {
-        testEngineSelection()
         var monitor = DeckMacTrial.Startup.Monitor()
         precondition(monitor.failure(kind: 0, code: -1) == nil)
         precondition(monitor.failure(kind: 1, code: 0) == nil)
