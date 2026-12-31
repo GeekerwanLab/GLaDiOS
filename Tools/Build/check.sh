@@ -15,6 +15,10 @@ xcrun swiftc -parse-as-library Core/DeckPoolLayout.swift \
     Runtime/Base/LocalChinese/{EarlySpace,WukongCheck}.swift Runtime/Launch/DeckSpaceLease.swift \
     "$tests/LaunchLease.swift" -o "$tmp/lease"
 "$tmp/lease"
+xcrun swiftc -swift-version 6 -parse-as-library Core/{DeckLanguage,DeckLoopbackEndpoint,DeckVPNPlan}.swift \
+    App/Integration/DeckJITNetwork.swift "$tests/ThirdPartyVPN.swift" -o "$tmp/third-party-vpn"
+mkdir "$tmp/vpn-home"
+HOME="$tmp/vpn-home" CFFIXED_USER_HOME="$tmp/vpn-home" "$tmp/third-party-vpn"
 python3 -B "$native/tests/host/check-anon-store-flush.py"
 for check in alias-release anon-adjacent self-write pool-low-images lean-diag ctx-fp thread-sample-syscall; do
     python3 -B "$native/tests/host/check-$check.py"

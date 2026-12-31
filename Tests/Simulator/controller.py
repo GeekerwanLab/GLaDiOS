@@ -734,6 +734,9 @@ def main():
         end="settings.directory.search",section="memory")
     for mode,(flag,_) in prompts.items():
         add(mode,"settings.jit.enable","noop",flags="-DeckJITOff YES -DeckConfigured YES "+flag,section="jit")
+    for name, keys in [("third-party-vpn","a wait down wait"), ("third-party-off","a wait a wait")]:
+        add(name,"settings.jit.thirdParty",keys,flags="-DeckJITOff YES -DeckConflict YES",
+            section="jit",portrait=True)
     add("cpu-left","settings.memory.background-cpu","left",section="memory",end="settings.list.memory")
     add("cpu-confirm","settings.memory.background-cpu","a right a left",section="memory",end="settings.list.memory")
     add("cpu-touch","settings.memory.background-cpu","a touch",section="memory")
@@ -900,6 +903,17 @@ def main():
                 verify(list(dict.fromkeys(ids))==[seed]+[PANEL+k for k in order],ids)
             elif name in prompts:
                 verify(path[0]["prompt"]==prompts[name][1],path[0])
+            elif name in ("third-party-vpn", "third-party-off"):
+                active = name == "third-party-vpn"
+                expected = "开启 JIT" if args.system_language == "zh-Hans" else "Enable JIT"
+                verify(path[0]["prompt"] == prompts["conflict"][1], path[0])
+                verify(path[-1]["prompt"] == (expected if active else path[0]["prompt"]), path)
+                actions = set(report["actions"])
+                test = "thirdParty.test" if active else "vpn.test"
+                verify({"settings.jit.thirdParty", "settings.jit."+test} <= actions, actions)
+                if active: verify(last == "settings.jit.thirdParty.test", ids)
+                for control in ("autoVPN", "shortcut", "wg"):
+                    verify(("settings.jit."+control in actions) != active, actions)
             if section and (name.startswith(("page-","start-","end-","vertical-")) or name=="portrait"):
                 verify(last.startswith("settings."+section+"."),ids)
             memory_settings=name in ("memory-guide","memory-back")

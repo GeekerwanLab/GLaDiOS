@@ -4,6 +4,36 @@ import Foundation
 /// The app link only means that LocalDevVPN has been asked to act. It does
 /// not acknowledge anything about the tunnel, which can still be starting.
 enum DeckVPNPlan {
+    static let thirdPartyKey = "GLaDiOS.JIT.thirdPartyLoopback.v1"
+
+    // A user-managed route is never classified as .local. That value lets
+    // the regular launch flow take ownership and disconnect a VPN.
+    struct ReflectedRoute: Equatable, Sendable {
+        let interface: String
+        let address: String
+
+        init?(interface: String, address: String, isVPN: Bool) {
+            guard isVPN, !interface.isEmpty, interface != "?", !address.isEmpty,
+                  address != "0.0.0.0", address != DeckLoopback.peer else { return nil }
+            self.interface = interface
+            self.address = address
+        }
+
+        enum Failure: Error { case missingVPN, noReflection, changed, noService }
+
+        /// Only a connection reflected back into this process can qualify a
+        /// nonstandard VPN route. Check again around the fixed device service.
+        static func verify(current: () -> Self?, reflect: (String) -> Bool,
+                           service: (Self) -> Bool) throws -> Self {
+            guard let route = current() else { throw Failure.missingVPN }
+            guard reflect(route.address) else { throw Failure.noReflection }
+            guard current() == route else { throw Failure.changed }
+            guard service(route) else { throw Failure.noService }
+            guard current() == route else { throw Failure.changed }
+            return route
+        }
+    }
+
     enum Route: Equatable, Sendable {
         case direct, local, otherVPN, unknown
 
@@ -186,10 +216,10 @@ enum DeckJITPrompt: Equatable {
 
     static func action(builtIn: Bool, paired: Bool, busy: Bool, connected: Bool,
                        automatic: Bool, available: Bool, conflict: Bool,
-                       manualProvider: Bool) -> Self {
+                       manualProvider: Bool, thirdParty: Bool = false) -> Self {
         if busy { return .busy }
         if builtIn && !paired { return .pair }
-        if !builtIn { return .enable }
+        if !builtIn || thirdParty { return .enable }
         if conflict { return .occupied }
         if connected { return .enable }
         if automatic && available { return .connectAutomatically }
@@ -217,7 +247,8 @@ enum DeckJITPrompt: Equatable {
         case .pair:deckText("请先在「设备配对」中配对此设备，或导入本机的配对文件。", "Pair this device under Device Pairing or import its pairing file first.")
         case .needsVPN:deckText("请在本页的本地连接设置中准备好 LocalDevVPN 或 WireGuard，再开启 JIT。",
                 "Set up LocalDevVPN or WireGuard under Local Connection on this page before enabling JIT.")
-        case .occupied:deckText("当前有其他 VPN 占用连接。请自行暂停它，返回本页后再试。", "Another VPN is active. Pause it, then return here and try again.")
+        case .occupied:deckText("其他 VPN 正在使用中。若支持本机环回，可在「本地连接」打开「第三方 VPN 环回」。否则请暂停该 VPN 后再试。",
+            "Another VPN is active. If it supports local loopback, enable Third-party VPN Loopback under Local Connection. Otherwise, pause that VPN and try again.")
         }
     }
 }
