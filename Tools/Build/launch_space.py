@@ -49,7 +49,7 @@ def integrate(read, replace):
             '                profile.applyEnvironment(dockGame: keepInstallScript ? nil : dockGame)')
     replace('Library', '    func applyEnvironment() {', '    func applyEnvironment(dockGame: Int? = nil) {')
     replace('Library','            let pairs = try MadeiraConfig.applyGame(gameConfigText)', '''            let applied: String?
-            if steamAppID == 2358720 || (steamAppID == DeckPoolLayout.phantomID && steamAppID == dockGame) {
+            if DeckPoolLayout.usesLaunchDefaults(steamAppID, dockGame: dockGame) {
                 let active = getenv("MADEIRA_CFG_GAME").map { URL(fileURLWithPath: String(cString: $0)) }
                 applied = DeckPoolLayout.settings(gameConfigText, steamID: steamAppID,
                                                   active: active, global: MadeiraConfig.url, dockGame: dockGame)
