@@ -69,13 +69,13 @@ struct DeckMenuSearch {
 /// A shortcut opens the original setting, with a separate focus ID so Back
 /// can distinguish the shortcut from the row inside its full category.
 enum DeckGameShortcut: String, CaseIterable {
-    case resolution, fps, framegen, orientation, hud, touch
+    case resolution, fps, framegen, upscaling, orientation, hud, touch
     case volume = "sound.volume"
 
     var id: String { "quick." + rawValue }
     var group: String {
         switch self {
-        case .resolution, .fps, .framegen, .orientation: "display"
+        case .resolution, .fps, .framegen, .upscaling, .orientation: "display"
         case .hud, .touch: "controls"
         case .volume: "sound"
         }
@@ -102,7 +102,7 @@ enum DeckGameSubmenu: String, CaseIterable {
 
     func title(in language: DeckLanguage) -> String {
         switch self {
-        case .upscaling: deckText("MetalFX 进阶调节", "Advanced MetalFX", in: language)
+        case .upscaling: deckText("超分", "Upscaling", in: language)
         case .effects: deckText("滤镜与实时调节", "Effects & Live Tuning", in: language)
         case .touchLayout: deckText("触控布局与外观", "Touch Layout & Appearance", in: language)
         case .controller: deckText("手柄兼容性", "Controller Compatibility", in: language)
@@ -111,7 +111,7 @@ enum DeckGameSubmenu: String, CaseIterable {
 
     func contains(_ key: String) -> Bool {
         switch self {
-        case .upscaling: key.hasPrefix("bcd-fx-") && key != "bcd-fx-mode"
+        case .upscaling: key == "metalfx-upscale" || key.hasPrefix("bcd-fx-")
         case .effects: ["postfx-preset", "postfx-lut", "presentfx"].contains(key)
         case .touchLayout: ["opacity", "size", "controls.follow"].contains(key)
         case .controller: ["env.MADEIRA_PAD_MODE", "deckEarlyPad", "padauto", "sdl-no-rawinput"].contains(key)
@@ -124,7 +124,8 @@ enum DeckGameSubmenu: String, CaseIterable {
 
     static func priority(in group: String) -> [String] {
         switch group {
-        case "display": ["resolution", "fps", "framegen", "orientation", "scaling"]
+        case "display": ["resolution", "fps", "framegen", upscaling.id, "orientation", "scaling"]
+        case upscaling.id: ["bcd-fx-mode", "metalfx-upscale"]
         case "controls": ["touch", "deckBar", "controller", "binds", "hud"]
         default: []
         }

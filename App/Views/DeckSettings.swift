@@ -141,7 +141,7 @@ private enum DeckSettingsLinks {
             [("resolution", "分辨率 画面尺寸 resolution screen size"),
              ("frame-cap", "帧率上限 帧数 限帧 FPS frame rate limit frame cap"),
              ("orientation", "桌面和工具的屏幕方向 横屏 竖屏 自动旋转 跟随设备 锁定横屏 desktop and tool orientation screen orientation landscape portrait rotate"),
-             ("metalfx", "MetalFX 超分辨率 upscaling"),
+             ("metalfx", DeckSpatialSearch.keywords),
              ("hud", "性能浮窗 性能浮层 performance HUD overlay")],
         .controls:
             [("deckBar", DeckBarSearch.keywords),
@@ -176,12 +176,22 @@ private enum DeckBarSearch {
     static let keywords = "显示游戏悬浮栏 悬浮窗 浮动菜单 快捷栏 游戏内菜单 floating bar toolbar shortcuts in-game menu game overlay"
 }
 
+private enum DeckSpatialSearch {
+    // Technical names are often typed without a space before Chinese text.
+    static let keywords = "MetalFX 纯空域超分 空域超分 空域放大 超分辨率 MetalFX超分 MetalFX纯空域超分 MetalFX空域超分 spatial upscaling upscale"
+}
+
 // Search both languages even when the current label is supplied by a live
 // game backend (and therefore absent from the bundled string table).
 enum DeckGameAliases {
     static let keywords: [String: String] = [
         "fps": "帧率上限 限帧 帧数 FPS frame rate cap limit",
         "framegen": "帧生成 插帧 frame generation interpolation",
+        "deck.options.upscaling": "超分 超分辨率 MetalFX超分 MetalFX 进阶调节 MetalFX进阶调节 upscaling upscale advanced MetalFX",
+        "bcd-fx-mode": "MetalFX 分级超分 MetalFX分级超分 时域超分 时域重建 DLSS XeSS two-stage temporal upscaling reconstruction",
+        "metalfx-upscale": DeckSpatialSearch.keywords + " 适配屏幕 适应屏幕 only fit to screen",
+        "bcd-fx-source": "时域输入 游戏自带时域超分 DLSS XeSS temporal input in-game upscaling",
+        "bcd-fx-spatial": "空域倍率 第二段 spatial scale second stage",
         "resolution": "屏幕分辨率 画质 resolution screen size",
         "postfx-preset": "画面滤镜 视觉效果 后处理 预设 visual effects postfx preset filter",
         "postfx-lut": "调色 色彩查找表 滤镜 3D LUT .cube color grading",
@@ -192,7 +202,7 @@ enum DeckGameAliases {
         "orientation": "屏幕方向 横屏 竖屏 旋转 orientation landscape portrait rotate",
         "touch": "触控 触屏 虚拟按键 touch controls",
         "deckBar": DeckBarSearch.keywords,
-        "deckMacSpatial": "Mac MetalFX 空域超分 超分辨率 放大 分辨率 画质 spatial upscaling upscale resolution",
+        "deckMacSpatial": DeckSpatialSearch.keywords + " Mac 放大 分辨率 画质 resolution",
         "deckMacBar": DeckBarSearch.keywords,
         "deckMacPadKeys": "外接手柄映射为键鼠 键盘 鼠标 map controller to keyboard and mouse gamepad",
         "deckMacXbox": "手柄映射为键鼠 虚拟手柄 完整手柄 Xbox map gamepads to keyboard and mouse full controller",

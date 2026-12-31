@@ -43,6 +43,8 @@ CASES = {
     "settings-light": ("home", "light", LIGHT + ["-DeckSettings", "YES"]),
     "options-light": ("home", "light", LIGHT + ["-DeckOpenID", GAME]),
     "options-dark": ("home", "dark", DARK + ["-DeckOpenID", GAME]),
+    "options-upscaling-light": ("home", "light", LIGHT + ["-DeckOpenID", GAME]),
+    "options-upscaling-dark": ("home", "dark", DARK + ["-DeckOpenID", GAME, "-DeckFactSample", "automatic"]),
     "files-from-light": ("home", "dark", LIGHT + ["-DeckOpenID", GAME, "-DeckFiles", "YES"]),
     "files-from-dark": ("home", "dark", DARK + ["-DeckOpenID", GAME, "-DeckFiles", "YES"]),
     "fx-from-light": ("home", "dark", LIGHT + ["-DeckOpenID", GAME, "-DeckFX", "YES"]),
@@ -88,7 +90,10 @@ def main():
             if sheet:
                 walk = ["-DeckWalk", "wait,wait,wait," + token, "-DeckGap", "300"]
             if options:
-                walk = ["-DeckWalk", "x,wait," + "down," * 6 + "wait," + token,
+                upscaling = name.startswith("options-upscaling-")
+                target = "bcd-fx-mode" if upscaling else "cloud"
+                path = "down," * 3 + "a," if upscaling else "down," * 7
+                walk = ["-DeckWalk", "x,wait," + path + "wait," + token,
                         "-DeckSeed", "game.main", "-DeckGap", "255"]
             sim("launch", "--terminate-running-process", args.device, app,
                 "-AppleLanguages", f"({args.system_language})", "-AppleLocale", locale,
@@ -103,8 +108,8 @@ def main():
             step = json.loads(trace.read_bytes())["steps"][-1]
             if step["language"] != args.system_language:
                 raise RuntimeError("Check the preview language override")
-            if options and step["id"] != PANEL + "cloud":
-                raise RuntimeError("Options did not open or focus the cloud row")
+            if options and step["id"] != PANEL + target:
+                raise RuntimeError(f"Options did not focus {target} in {name}")
             if name.startswith("files-") and not step["filesOpen"]:
                 raise RuntimeError("File manager did not open")
             if name.startswith("fx-") and not step["id"].startswith("ideck.fx."):

@@ -401,6 +401,50 @@ import XCTest
         }
     }
 
+    func testRecommendedUpscaling() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let quick = "game.panel.row.quick.upscaling"
+        let staged = "game.panel.row.bcd-fx-mode"
+        let spatial = "game.panel.row.metalfx-upscale"
+        for language in ["zh-Hans", "en"] {
+            let english = language == "en"
+            launch(language, game: true)
+            button("detail.options").tap()
+            XCTAssertTrue(button("game.panel.tab.recommended").isSelected)
+            let link = button(quick)
+            XCTAssertTrue(link.label.contains(english ? "Upscaling" : "超分"), link.label)
+            XCTAssertGreaterThan(link.frame.midY, button("game.panel.row.quick.framegen").frame.midY)
+            link.tap()
+            let first = button(staged)
+            let second = button(spatial)
+            XCTAssertTrue(first.label.contains(english ? "Two-Stage MetalFX Upscaling" : "MetalFX 分级超分"), first.label)
+            XCTAssertTrue(second.label.contains(english ? "Spatial Upscaling Only" : "纯空域超分"), second.label)
+            XCTAssertLessThan(first.frame.midY, second.frame.midY)
+            captureScreen("Upscaling \(language)")
+            second.tap()
+            let fit = button("game.panel.choice.1")
+            XCTAssertTrue(fit.label.contains(english ? "Fit to Screen" : "适配屏幕"), fit.label)
+            fit.tap()
+            button(staged).tap()
+            let balanced = button("game.panel.choice.3")
+            XCTAssertTrue(balanced.label.contains(english ? "Balanced" : "均衡"), balanced.label)
+            balanced.tap()
+            XCTAssertTrue(button(staged).label.contains(english ? "Balanced" : "均衡"))
+            XCTAssertFalse(app.buttons[spatial].exists)
+            captureScreen("Saved spatial setting \(language)")
+            button(staged).tap()
+            button("game.panel.choice.0").tap()
+            button(spatial).tap()
+            XCTAssertTrue(button("game.panel.choice.1").isSelected)
+            button("game.panel.back").tap()
+            button("game.panel.back").tap()
+            XCTAssertTrue(button("game.panel.tab.recommended").isSelected)
+            XCTAssertTrue(button(quick).label.contains(english ? "Fit to Screen" : "适配屏幕"))
+            app.terminate()
+        }
+    }
+
     func testWelcomeSettingsAndRelaunch() {
         continueAfterFailure = false
         launch("zh-Hans")
