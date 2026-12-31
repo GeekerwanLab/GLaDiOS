@@ -193,6 +193,7 @@ xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" -c "$app/Winios/WiniosGa
 xcrun swiftc -O -parse-as-library -I "$app/Winios" -import-objc-header "$tmp/TouchSwitch.h" \
     "$tmp/TouchGamepad.swift" "$tests/TouchSwitch.swift" "$tmp/TouchSwitch.o" -o "$tmp/touch-switch"
 "$tmp/touch-switch"
+python3 -B "$root/Tests/Controls/visibility.py" "$native"
 python3 -B "$native/tests/host/check-bcd-turbo.py" --require-swift --skip-preview
 bash "$tests/touch_turbo.sh" "$app"
 xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" "$tests/NFSWindow.c" \
