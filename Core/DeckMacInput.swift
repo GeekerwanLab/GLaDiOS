@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
 
-/// Cyberpunk needs isolated controller discovery, even in gamepad mode.
-/// Other games keep their native devices unless the player opts into keys.
+/// The existing keyboard toggle and the new direct route are per game.
+/// Keep the legacy 0/1 choice values independent of the interface language.
 enum DeckMacPad {
-    enum Route { case native, xbox, keyboard }
+    enum Route: String { case xbox = "0", keyboard = "1", native = "native" }
 
-    static func supportsXbox(_ game: UInt32) -> Bool { game == 1091500 }
+    // Cyberpunk cannot handle native iOS keyboard and mouse notifications.
+    static func permitsNative(_ game: UInt32) -> Bool { game != 1091500 }
 
     static func route(_ game: UInt32, defaults: UserDefaults = .standard) -> Route {
         if mapsToKeys(game, defaults: defaults) { return .keyboard }
-        return supportsXbox(game) ? .xbox : .native
+        if permitsNative(game), defaults.bool(forKey: nativeKey(game)) { return .native }
+        return .xbox
     }
 
     private static func key(_ game: UInt32) -> String { "GLaDiOS.mac.pad.v1.\(game).keys" }
+    private static func nativeKey(_ game: UInt32) -> String { "GLaDiOS.mac.pad.v1.\(game).native" }
 
     static func barOverride(_ game: UInt32, defaults: UserDefaults = .standard) -> Bool? {
         defaults.object(forKey: "GLaDiOS.mac.pad.v1.\(game).bar") as? Bool
@@ -27,9 +30,12 @@ enum DeckMacPad {
         defaults.bool(forKey: key(game))
     }
 
-    static func setMapping(_ enabled: Bool, for game: UInt32, defaults: UserDefaults = .standard) {
-        if enabled { defaults.set(true, forKey: key(game)) }
+    static func setRoute(_ route: Route, for game: UInt32, defaults: UserDefaults = .standard) {
+        guard route != .native || permitsNative(game) else { return }
+        if route == .keyboard { defaults.set(true, forKey: key(game)) }
         else { defaults.removeObject(forKey: key(game)) }
+        if route == .native { defaults.set(true, forKey: nativeKey(game)) }
+        else { defaults.removeObject(forKey: nativeKey(game)) }
     }
 }
 

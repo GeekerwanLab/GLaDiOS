@@ -188,8 +188,8 @@ def integrate(replace, read):
                 DeckMacPad.setBar(value.isEmpty ? nil : on, for: gameID)
             }
         case "deckMacPadKeys":
-            if let id = appID(game), let gameID = UInt32(exactly: id) {
-                DeckMacPad.setMapping(on, for: gameID)
+            if let id = appID(game), let gameID = UInt32(exactly: id), let route = DeckMacPad.Route(rawValue: value) {
+                DeckMacPad.setRoute(route, for: gameID)
             }
         case "language":''')
     replace("BCDGamePage", '    var canRepair = false', '''    var deckMacInstall = false

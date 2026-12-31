@@ -613,8 +613,8 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     private var beforeClientFailure: Startup.Issue?
     private var generation: UInt64 = 0
     private var refreshPending = false
-    // Control 21225456 opens a black window and can exit before the
-    // first menu. Do not infer play from this build's window lifetime.
+    // Control 21225456 can spend the entire delay on its splash screen.
+    // Keep requiring a real press, including when using the Xbox profile.
     private var needsInput: Bool { attempt?.id == 870780 && attempt?.build == 21225456 }
     private var firstPress = false
     private var marked = false
@@ -684,8 +684,8 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         }
         if player != nil && steamResult == 0 {
             if attempt?.id == 1868140 {
-                return (deckText("默认虚拟手柄用左摇杆移动，Y 确认（空格），B 返回。在船头按住 Y，直到「潜水」提示消失。首次运行会复制当前账号在本机已有的 Steam 存档。进度另存于 GLaDiOS/MacSaves，游戏内不会上传。成就写入和联机不可用。",
-                                 "Use the left stick to move, Y to confirm (Space) and B to go back. At the bow, hold Y until the Dive prompt disappears. On first launch, existing Steam saves on this device are copied for the current account. Progress stays in GLaDiOS/MacSaves. In-game uploads, achievement updates and multiplayer are unavailable."), false)
+                return (deckText("使用 Xbox 手柄时请按游戏提示操作。使用键鼠映射时，左摇杆移动，Y 确认（空格），B 返回。在船头按住 Y，直到「潜水」提示消失。首次运行会复制当前账号在本机已有的 Steam 存档。进度另存于 GLaDiOS/MacSaves，游戏内不会上传。成就写入和联机不可用。",
+                                 "For Xbox Controller, follow the in-game prompts. With Keyboard and Mouse, use the left stick to move, Y to confirm (Space) and B to go back. At the bow, hold Y until the Dive prompt disappears. On first launch, existing Steam saves on this device are copied for the current account. Progress stays in GLaDiOS/MacSaves. In-game uploads, achievement updates and multiplayer are unavailable."), false)
             }
             return (deckText("单人模式使用本机登录的 Steam 账号。游戏内的 Steam 云存档、成就写入和联机服务不可用。GLaDiOS 仍按原设置检查云存档。",
                              "Single-player mode uses the Steam account signed in on this device. In-game Steam Cloud, achievement updates and multiplayer are unavailable. GLaDiOS still checks cloud saves according to your settings."), false)
@@ -786,6 +786,10 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     @objc(observeDesktopService:result:)
     static func observe(_ service: Int32, result: Int32) {
         shared.note(service, result: result)
+    }
+
+    func controllerPressed() {
+        note(4, result: 1) // DeckServiceFirstPress
     }
 
     // Called under lock. Coalesce bursts, then read the latest state on

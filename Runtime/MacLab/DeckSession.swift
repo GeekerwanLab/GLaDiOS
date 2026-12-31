@@ -39,11 +39,11 @@ enum BCDTouchFeel {
 
     fileprivate static let windowWillClose = Notification.Name("GLaDiOSMacWindowWillClose")
 
-    /// Cyberpunk can return from its main loop without closing its AppKit
+    /// A game can return from its main loop without closing its AppKit
     /// windows. Retire every attached input surface before UIKit transfers
     /// focus, so that no final pad or key event re-enters the exited game.
     static func gameReturned(in scene: UIWindowScene) {
-        guard let game = controlGame, DeckMacPad.supportsXbox(game) else { return }
+        guard controlGame != nil, padRoute != .native else { return }
         let windows = scene.windows.filter { window in
             window.rootViewController?.viewIfLoaded?.subviews.contains { $0 is DeckMacSurface } == true
         }

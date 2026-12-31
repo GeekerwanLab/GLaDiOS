@@ -134,7 +134,7 @@ import GameController
             defaults.removeObject(forKey: "GLaDiOS.mac.hud.v1.\(id)")
             defaults.set(true, forKey: "iDeck.playBar.folded")
             DeckMacPad.setBar(scenario != "notice" && scenario != "hidden" && scenario != "controller", for: id)
-            DeckMacPad.setMapping(scenario == "controller", for: id)
+            DeckMacPad.setRoute(scenario == "controller" ? .keyboard : (scenario == "xbox" ? .xbox : .native), for: id)
             DeckMacSession.session = DeckMacSessionInfo(id: id, title: game.title, mode: "1210x834", defaults: .off)
             precondition(DeckPlayerScenes().isEmpty)
             DeckMacSession.deckLaunchScene = scene

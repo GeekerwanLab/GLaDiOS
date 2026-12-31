@@ -97,7 +97,7 @@ On supported devices, GLaDiOS scales the final Metal image, including the game�
 
 **《潜水员戴夫》的操作和存档**
 
-- 在输入设备选择页和菜单中，用默认虚拟手柄的左摇杆移动，按 Y 确认（空格），按 B 返回。在船头看到「潜水」时，持续按住 Y 直到提示消失。入水后用左摇杆游动。可点按悬浮栏中的 **i** 查看操作说明。
+- 使用 Xbox 手柄时请按游戏提示操作。若游戏不响应，选择「键鼠映射」并重启游戏。在此模式下，用左摇杆移动，按 Y 确认（空格），按 B 返回。在船头看到「潜水」时，持续按住 Y 直到提示消失。入水后用左摇杆游动。可点按悬浮栏中的 **i** 查看操作说明。
 - 游戏会先读取自己的本地存档。GLaDiOS 另在应用的文稿目录下保留一份可备份的进度，路径为 `GLaDiOS/MacSaves/1868140/账号编号/`。首次启动时，若两边都没有该账号的目录，GLaDiOS 会复制这个账号在设备上已有的 Steam 存档。若已有一边，启动时只补齐缺少的目录，保留现有进度。
 - 每次启动后，GLaDiOS 首次改写或删除文稿目录中的某个存档前，会在 `Previous` 中保留一份副本。本地进度不会自动上传到 Steam 云。其他设备上的变化也不会自动覆盖这里的进度。
 - 换机或卸载应用前，退出游戏并备份文稿中的整个账号文件夹。在新设备上，首次运行游戏前将它放回相同位置。若准备存档失败，请保留原件，检查可用空间，等同步结束后重试。
@@ -114,7 +114,7 @@ If you see “Not enough contiguous JIT memory,” close GLaDiOS from the app sw
 
 **DAVE THE DIVER controls and saves**
 
-- On the input selection screen and in menus, use the default virtual controller’s left stick to navigate, Y to confirm (Space) and B to go back. At the bow, hold Y until the Dive prompt disappears. Use the left stick to swim. Tap **i** in the floating toolbar for help.
+- Follow the in-game prompts for Xbox Controller. If the game does not respond, select **Keyboard and Mouse** and restart the game. In this mode, use the left stick to navigate, Y to confirm (Space) and B to go back. At the bow, hold Y until the Dive prompt disappears. Use the left stick to swim. Tap **i** in the floating toolbar for help.
 - The game reads its own local saves first. GLaDiOS also keeps a copy you can back up under `GLaDiOS/MacSaves/1868140/account-number/` in Documents. If neither account folder exists on first launch, GLaDiOS copies the current account’s existing Steam saves on this device. If one folder already exists, GLaDiOS copies it to the missing location and preserves the original.
 - Before changing or deleting an existing save in Documents for the first time each session, GLaDiOS saves a copy in `Previous`. Local progress does not upload to Steam Cloud. Changes from other devices do not replace this copy automatically.
 - Before changing devices or removing the app, quit the game and back up the entire account folder in Documents. On a new device, restore it to the same location before the first launch. If save preparation fails, keep the originals, check free space and retry after sync finishes.
@@ -127,7 +127,7 @@ If you see “Not enough contiguous JIT memory,” close GLaDiOS from the app sw
 - 若一直停在加载画面，打开「游戏菜单 → 推荐」，查看是否有「请求退出游戏」。有进度时先保存。确认后，GLaDiOS 会按 Mac 应用的标准流程请求退出。游戏可以延迟或取消退出。若游戏完全无响应，请从应用切换器关闭 GLaDiOS，未保存的进度可能丢失。
 - 游戏出现窗口后仍可能退出。若游戏自带的 Steam 组件初始化失败，随后游戏在首个窗口出现后一分钟内以非零状态退出，且本次尚未计入最近游玩，详情页会保留提示。提示只关联本机安装的游戏和构建版本，不影响再次尝试。重新下载通常无法补齐桌面服务。
 
-通用启动会在窗口收到首次按键或鼠标点击后更新「最近游玩」。触控按键和直接点按游戏画面也会触发这类输入。为兼顾片头播放和外接手柄，未报告 Steam 或托管入口问题的游戏也能在开窗约 15 秒后计入。游戏报告没有运行中的桌面客户端或无法载入托管入口时，暂缓更新。
+通用启动会在窗口收到首次按键或鼠标点击后更新「最近游玩」。触控按键、直接点按游戏画面，以及游戏读取 Xbox 手柄后的首次按键都能触发更新。为兼顾片头播放和外接手柄，未报告 Steam 或托管入口问题的游戏也能在开窗约 15 秒后计入。游戏报告没有运行中的桌面客户端或无法载入托管入口时，暂缓更新。
 
 《控制》终极合辑 Mac 版的 Steam 构建 `21225456` 在兼容性测试中出现了持续超过 15 秒的黑色窗口，随后异常退出。这个构建需要收到游戏输入才会计入「最近游玩」。仅打开窗口或在 GLaDiOS 菜单中操作不会更新游玩时间。
 
@@ -141,25 +141,37 @@ If you see “Not enough contiguous JIT memory,” close GLaDiOS from the app sw
 
 ### 外接手柄
 
+打开 **游戏选项 → 设置 → 操控 → 手柄输入方式**，为当前 Mac 游戏选择输入方式。下次启动游戏时生效。原先已开启键鼠映射的游戏会保留该设置。
+
+- **Xbox 手柄**（默认）将「完整手柄」和当前外接手柄合为一个 Xbox 手柄。隐藏屏幕按键后，外接手柄仍可操作。游戏是否显示 Xbox 按键提示取决于它的手柄支持。
+- **键鼠映射** 适用于仅支持键鼠或不响应手柄的游戏。两种手柄都发送下方的键鼠操作。
+- **外接手柄直连** 让游戏直接读取系统手柄，例如在需要分别识别多个手柄时使用。建议在启动前连接。此时屏幕上的「完整手柄」发送键鼠操作。《赛博朋克 2077》无法处理部分系统设备通知，保留 Xbox 手柄和键鼠映射两种方式。
+
+Choose **Game Options → Settings → Controls → Controller Input** for each Mac game. Changes take effect on the next launch. Games that already used keyboard and mouse mapping keep that setting.
+
+- **Xbox Controller** is the default. Full Controller and the active external gamepad share one Xbox controller. Hiding the on-screen buttons leaves the external controller active. Button prompts depend on the game.
+- **Keyboard and Mouse** maps both controllers to keys and mouse input. Try it for games that ignore controllers.
+- **Native Controller** lets the game detect connected controllers individually. Connect them before launching. Full Controller still sends keys and mouse input. Cyberpunk 2077 only offers the first two options because it cannot handle some device notifications.
+
 #### 《赛博朋克 2077》 / Cyberpunk 2077
 
 默认情况下，游戏把「完整手柄」和当前外接手柄识别为一个 Xbox 手柄。两根摇杆和扳机都保留模拟量。隐藏屏幕按键后，外接手柄仍可使用。
 
 1. 片头出现跳过提示时按 **B**。到标题画面后，按「完整手柄」右下角的 **☰（Menu）** 继续。
 2. 用方向键选择，**A** 确认，**B** 返回。在游戏的「设置 → 控制」中按 **X** 查看 Xbox 键位图，用 **LT / RT** 切换按键方案。
-3. 用悬浮栏的 Esc 后，轻按方向键即可切回 Xbox 提示。若仍显示键盘提示，请在 **游戏选项 → 设置 → 操控** 关闭「手柄映射为键鼠」，再重启游戏。开启此项可让两种手柄在下次启动时恢复旧版键鼠操作。
+3. 用悬浮栏的 Esc 后，轻按方向键即可切回 Xbox 提示。如果仍显示键盘提示，在「手柄输入方式」中选择「Xbox 手柄」并重启游戏。
 
 By default, the game sees **Full Controller** and the active external gamepad as one Xbox controller. Both sticks and triggers retain their analog range. You can hide the on-screen buttons and keep using the external controller.
 
 1. Press **B** when the skip prompt appears during the intro. At the title screen, press **Menu (☰)** at the bottom right of Full Controller to continue.
 2. Use the D-pad to navigate, **A** to confirm and **B** to go back. In the game’s **Settings → Controls**, press **X** to see the Xbox button layout. Use **LT / RT** to change the control scheme.
-3. After using Esc on the floating bar, tap the D-pad to restore Xbox prompts. If you still see keyboard prompts, turn off **Game Options → Settings → Controls → Map Gamepads to Keyboard and Mouse** in GLaDiOS and restart the game. Turning it on restores the previous keyboard and mouse mapping for both controllers on the next launch.
+3. After using Esc on the floating bar, tap the D-pad to restore Xbox prompts. If keyboard prompts persist, select **Xbox Controller** under **Controller Input** and restart the game.
 
-#### 其他 Mac 游戏
+#### 键鼠映射 / Keyboard and mouse mapping
 
-其他 Mac 游戏默认通过系统的 GameController 接口读取外接手柄。建议在启动游戏前连好手柄。游戏能否识别手柄、支持几名玩家取决于游戏自身。
+用左摇杆控制 WASD，右摇杆移动指针。RT 单击鼠标左键，LT 单击右键。A、B、Y 对应回车、Esc 和空格，X、LB、RB 对应 E、Q、R。
 
-如果游戏只支持键鼠，或在游戏库能使用手柄、进入游戏却没反应，可在这款游戏的 **游戏选项 → 设置 → 操控** 中开启「外接手柄映射为键鼠」，下次启动生效。此时系统当前使用的手柄沿用下方「完整手柄」的键位，隐藏虚拟手柄后仍可操作。为避免重复输入，游戏不会同时读到原生手柄。
+The left stick sends WASD and the right stick moves the pointer. RT left-clicks and LT right-clicks. A, B and Y send Return, Esc and Space. X, LB and RB send E, Q and R.
 
 ### 虚拟手柄
 
@@ -169,7 +181,7 @@ By default, the game sees **Full Controller** and the active external gamepad as
 
 需要点选、框选或翻页时，可从「操控」或四格图标打开[触控方案](触控方案.md)。选择方案后可从悬浮栏切回原手柄布局。
 
-- **完整手柄** 在《赛博朋克 2077》中默认使用 Xbox 键位。其他 Mac 游戏或开启上述键鼠映射时，完整手柄发送键鼠输入。A 是回车，Y 是空格，B 和悬浮栏展开后的 Esc 都向游戏发送 Esc 键。左摇杆对应 WASD，右摇杆移动光标，RT 和 LT 分别对应鼠标左键和右键。X、LB、RB 分别对应 E、Q、R。
+- **完整手柄** 默认发送 Xbox 手柄输入。若游戏只支持键鼠，按上方说明选择「键鼠映射」。
 - **方向键 + Z / X / C** 适用于用方向键移动的游戏。左侧摇杆发送方向键，右侧提供 Z、X、C 等按键。跳跃、攻击的具体键位请查看游戏内的控制设置。
 - **键盘和鼠标** 提供 WASD 摇杆、常用按键和鼠标左右键。点悬浮栏的手柄图标可隐藏虚拟手柄，直接点按游戏画面。Unity 会先更新光标再接收点击。
 
