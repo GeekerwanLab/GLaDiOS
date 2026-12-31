@@ -158,6 +158,44 @@ import XCTest
         XCTAssertNil(action["extras"])
     }
 
+    func testMacBarKeepsEscAndIconButtons() throws {
+        var icons = [String: Data]()
+        for language in ["zh-Hans", "en"] {
+            launch(mac: true, language: language)
+            let esc = app.buttons["session.bar.menu"]
+            let fold = app.buttons["session.bar.fold"]
+            XCTAssertTrue(esc.waitForExistence(timeout: 5))
+            XCTAssertEqual(esc.label, language == "en" ? "Send Esc" : "发送 Esc 键")
+            XCTAssertEqual(fold.label, language == "en" ? "Collapse Floating Bar" : "收起悬浮栏")
+            // Compare the same idle state in both languages on the probe's solid background.
+            Thread.sleep(forTimeInterval: 4)
+            for id in ["fold", "keyboard", "pad", "layouts", "edit", "help", "menu"] {
+                let button = app.buttons["session.bar." + id]
+                XCTAssertTrue(button.isHittable, id)
+                XCTAssertEqual(button.frame.size, CGSize(width: 44, height: 44), id)
+                let pixels = try XCTUnwrap(button.screenshot().image.pngData())
+                if let first = icons[id] { XCTAssertEqual(pixels, first, id) }
+                icons[id] = pixels
+            }
+            // The first tap must both restore the bar and send a single key press.
+            esc.tap()
+            XCTAssertEqual(trace()["macKeyDown"], 1)
+            XCTAssertEqual(trace()["macKeyUp"], 1)
+            // Sample a different icon so the pressed button's animation cannot pass the test.
+            let active = try XCTUnwrap(fold.screenshot().image.pngData())
+            XCTAssertNotEqual(active, icons["fold"])
+            Thread.sleep(forTimeInterval: 4)
+            XCTAssertEqual(fold.screenshot().image.pngData(), icons["fold"])
+            fold.tap()
+            XCTAssertTrue(app.buttons["session.bar.keyboard"].waitForNonExistence(timeout: 3))
+            XCTAssertEqual(fold.label, language == "en" ? "Expand Floating Bar" : "展开悬浮栏")
+            esc.tap()
+            XCTAssertEqual(trace()["macKeyDown"], 2)
+            XCTAssertEqual(trace()["macKeyUp"], 2)
+            app.terminate()
+        }
+    }
+
     func testMacBoxSelectionAndHover() {
         launch(mac: true, language: "zh-Hans")
         func select(_ style: String) {

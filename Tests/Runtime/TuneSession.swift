@@ -41,7 +41,12 @@ struct GameProfile {
     let windowsPath: String
     static let directory: URL? = URL(fileURLWithPath: CommandLine.arguments[1])
     var url: URL? { Self.directory?.appendingPathComponent("game.cfg") }
-    var text: String { (try? String(contentsOf: url!, encoding: .utf8)) ?? "" }
+    // Only the synchronous read-count probe uses this counter.
+    static var countedReads = 0
+    var text: String {
+        if CommandLine.arguments.last == "profile-reads" { Self.countedReads += 1 }
+        return (try? String(contentsOf: url!, encoding: .utf8)) ?? ""
+    }
     var values: [String: String] { MadeiraConfig.parse(text) }
 }
 
@@ -252,6 +257,32 @@ struct LogStore {
         print("PASS: approval releases only the matching repair, performance waits for its result")
     }
 
+    static func checkProfileReads() throws {
+        fexBuild = "standard"
+        fexSeries = DeckTuneFEX.reviewedSeries
+        let url = GameProfile(windowsPath: path).url!
+        let state = AutoTune.state(path)
+        precondition(AutoTuneAsk.layer(state, path).isEmpty)
+        var identities: [String] = []
+        for value in ["0", "1", "0"] {
+            let text = own + "# local\renv.GLADIOS_FEX_SIMD = " + value + "\n"
+            try Data(text.utf8).write(to: url, options: .atomic)
+            GameProfile.countedReads = 0
+            let plan = DeckTuneLive.prepare(entry, state: state, blockedKeys: [])!
+            precondition(GameProfile.countedReads == 1, "prepare must read the current profile exactly once")
+            GameProfile.countedReads = 0
+            let choices = DeckTuneLive.fexChoices(entry)!
+            precondition(GameProfile.countedReads == 1, "manual choices must read the current profile exactly once")
+            precondition(choices.snapshot.original == plan.run.profile.fingerprint)
+            precondition(choices.snapshot.settings[DeckTuneFEX.simd.key] == DeckTuneFEX.Setting(value))
+            precondition(!choices.available.contains(.simd))
+            precondition(plan.run.profile.protected.contains(.hints))
+            identities.append(plan.run.profile.fingerprint)
+        }
+        precondition(identities[0] != identities[1] && identities[0] == identities[2])
+        print("PASS: one fresh profile read per prepare and manual query, including edits and restores")
+    }
+
     static func main() throws {
         repairApproval()
         defaults.setVolatileDomain([AutoTune.globalKey: true, AutoTuneAsk.key: false], forName: UserDefaults.argumentDomain)
@@ -266,6 +297,7 @@ struct LogStore {
         }
         if CommandLine.arguments.last == "inherited" { try inheritedFEX(); return }
         DeckFEXOptions.captureInheritedEnvironment()
+        if CommandLine.arguments.last == "profile-reads" { try checkProfileReads(); return }
         receipts()
         var installer = entry
         installer.windowsPath = #"C:\setup.exe"#

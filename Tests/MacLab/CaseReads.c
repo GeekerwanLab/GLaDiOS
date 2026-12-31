@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -17,10 +18,14 @@
 // GuestPaths resolver sees the synthetic listing. Every retry uses libc.
 static const char *exact = "Data.Bin", *asked = "data.bin", *missing = "absent/data.bin";
 static bool ambiguous, denied, case_insensitive_files = true, trace_guest;
+static bool container_test;
 static int calls, searches, recovered;
+#include "DeckCaseRoot.h"
 static int exists(const char *path, void *context) {
     (void)context;
     const char *last = strrchr(path, '/');
+    if (container_test && (!strcmp(path, "/private") || !strcmp(path, "/var") ||
+                           (last && !strcmp(last, "/Restricted")))) return EACCES;
     return !strcmp(last ? last + 1 : path, asked) ? ENOENT : 0;
 }
 static bool list(const char *path, void (*found)(const char *, void *), void *state, void *context) {
@@ -33,6 +38,45 @@ static bool search(const char *path, char *output, size_t size) {
     ++searches;
     const GPFiles fs = {exists, list, NULL};
     return gp_case_insensitive(&fs, path, output, size);
+}
+static void check_container(void) {
+    container_test = true;
+    const char *path = "/private/var/mobile/Games/Demo/data.bin";
+    char output[PATH_MAX];
+    assert(!search(path, output, sizeof output));
+    DeckSetReadRoot("/private/var/mobile/Games/Demo", DeckReadRunner);
+    assert(search(path, output, sizeof output));
+    assert(!strcmp(output, "/private/var/mobile/Games/Demo/Data.Bin"));
+    assert(search(path + 8, output, sizeof output));
+    assert(!strcmp(output, "/var/mobile/Games/Demo/Data.Bin"));
+    assert(!search("/private/var/mobile/Games/Demo2/data.bin", output, sizeof output));
+    assert(!search("/private/var/mobile/Games/Demo/../Other/data.bin", output, sizeof output));
+    assert(!search("/private/var/mobile/Games/Demo/Restricted/data.bin", output, sizeof output));
+    assert(!search(path, output, 8));
+    ambiguous = true;
+    assert(!search(path, output, sizeof output));
+    ambiguous = false;
+}
+static void check_bundle_alias(void) {
+    // /tmp and /var have the same /private alias on Darwin. Use the
+    // former so this check also runs without a simulator or installed app.
+    char temp[] = "/tmp/deck-case.XXXXXX";
+    assert(mkdtemp(temp));
+    char *root = realpath(temp, NULL);
+    assert(root && !strncmp(root, "/private/tmp/", 13));
+    char bundle[PATH_MAX], link[PATH_MAX];
+    assert((size_t)snprintf(bundle, sizeof bundle, "%s/Demo.app", root) < sizeof bundle);
+    assert((size_t)snprintf(link, sizeof link, "%s/Link.app", root) < sizeof link);
+    assert(!mkdir(bundle, 0700) && !symlink(bundle, link));
+    assert(!DeckUseRunnerBundleAlias(bundle));
+    DeckSetReadRoot(root, DeckReadRunner);
+    assert(DeckUseRunnerBundleAlias(bundle));
+    assert(!DeckUseRunnerBundleAlias(bundle + 8));
+    assert(!DeckUseRunnerBundleAlias(link));
+    assert(!unlink(link) && !rmdir(bundle));
+    assert(!DeckUseRunnerBundleAlias(bundle));
+    assert(!rmdir(temp));
+    free(root);
 }
 static const char *request(const char *path) {
     ++calls;
@@ -158,5 +202,7 @@ int main(void) {
     assert(fd >= 0 && calls == 2 && recovered == 1);
     close(fd);
     close(dir);
-    puts("PASS: exact calls, read-only case retries, ambiguity, no-follow, trailing slash and directories");
+    check_container();
+    check_bundle_alias();
+    puts("PASS: exact calls, read-only case retries, ambiguity, no-follow, container roots and bundle aliases");
 }

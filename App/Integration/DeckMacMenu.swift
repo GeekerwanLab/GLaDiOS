@@ -297,7 +297,16 @@ import GameController
             if let service = layout?.serviceNote {
                 notes.append(.init(id: "steam", title: service, kind: .note(.warm)))
             }
-            notes.append(.init(id: "touch", title: deckText("隐藏虚拟手柄即可直接点按游戏。完整手柄的左摇杆发送 WASD，右摇杆移动指针。", "Hide the virtual controller to tap the game directly. In Full Controller, the left stick sends WASD and the right stick moves the pointer."),
+            let controls: String
+            if let layout, layout.showsBar && layout.offersTouchSwitch {
+                controls = layout.touchSwitchHelp
+            } else {
+                controls = deckText("在「操控」里切换「显示虚拟手柄」，可显示或隐藏按键。",
+                                    "Use Show Virtual Controller under Controls to show or hide the buttons.")
+            }
+            notes.append(.init(id: "touch", title: controls, kind: .note(.normal)))
+            notes.append(.init(id: "sticks", title: deckText("完整手柄的左摇杆发送 WASD，右摇杆移动指针，RT 发送鼠标左键。",
+                               "In Full Controller, the left stick sends WASD, the right stick moves the pointer and RT left-clicks."),
                                kind: .note(.normal)))
             if let profile = layout?.pointer.profile, profile.style != .standard {
                 notes.append(.init(id: "profile", title: profile.style.title, symbol: "hand.tap", kind: .note(.normal)))
@@ -305,8 +314,8 @@ import GameController
                     notes.append(.init(id: "gesture.\(index)", title: binding, kind: .note(.normal)))
                 }
             }
-            notes.append(.init(id: "pointer", title: deckText("在「操控」或悬浮栏四格图标下打开「触控方案」，可试用和更改手势。",
-                                 "Open Touch Profiles under Controls or the grid on the floating bar to practice and customize gestures."),
+            notes.append(.init(id: "pointer", title: deckText("从「操控」或悬浮栏的四格图标打开「触控方案」，可试用和更改手势。",
+                                 "Open Touch Profiles under Controls or tap the grid icon on the floating bar to practice and customize gestures."),
                                kind: .note(.soft)))
             notes.append(.init(id: "bar", title: DeckPlayVisibility.hint, kind: .note(.soft)))
             notes.append(.init(id: "quit", title: deckText("菜单不会暂停游戏。请先在游戏内保存，再退出。若停止响应，可从应用切换器关闭 GLaDiOS。", "This menu doesn’t pause the game. Save in the game before quitting. If the game stops responding, close GLaDiOS in the app switcher."),

@@ -85,7 +85,9 @@ func jit_task_map_range(_ low: inout UInt64, _ high: inout UInt64) -> Bool {
             "GLADIOS_FEX_MOVMSKPS": [-1, 0], "GLADIOS_FEX_BLEND_MASK": [0],
             "GLADIOS_FEX_WOW64_ABSOLUTE_LOADS": [49, 0], "GLADIOS_FEX_SCALAR_MASK": [48, 49, 0],
             "GLADIOS_FEX_NARROW_COMPARE": [0], "GLADIOS_FEX_MOVZX_SHR": [-1, 0],
-            "GLADIOS_FEX_SHIFT_ALU": [48, 0], "GLADIOS_FEX_PRODUCT_ALU": [49, 0]
+            "GLADIOS_FEX_SHIFT_ALU": [48, 0], "GLADIOS_FEX_PRODUCT_ALU": [49, 0],
+            "MADEIRA_FEX_CALLRET_ELIDE": [48, 0], "MADEIRA_FEX_CALLRET_RESERVE_KB": [0],
+            "MADEIRA_FEX_CALLRET_LEAN": [-1, 0], "Wine_Host_Madeira_Fex_CallRet_Lean": [49, 0]
         ]
         for (name, value) in original {
             value.withUnsafeBufferPointer { precondition(setenv(name, $0.baseAddress!, 1) == 0) }
@@ -111,6 +113,9 @@ func jit_task_map_range(_ low: inout UInt64, _ high: inout UInt64) -> Bool {
         // Simulate exported game values and a launch aborted before the
         // normal end callback. The following launch must restore its inputs.
         for option in DeckFEXOptions.controls { setenv(option.name, "0", 1) }
+        for name in original.keys where !name.hasPrefix("GLADIOS_FEX_") {
+            setenv(name, "changed", 1)
+        }
         precondition(env(Policy.gl) == "zink" && env(Policy.gdi) == "1" && env(Policy.gc) == "400000000")
         reset()
         let direct = LibraryEntry(relativePath: relative, steamAppID: 77, steamProgram: "Bin/Render.exe",

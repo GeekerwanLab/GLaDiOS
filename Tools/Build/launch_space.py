@@ -7,6 +7,42 @@ def integrate(read, replace):
     name = 'StikJITHelper'
     def edit(old, new):
         replace(name, old, new)
+    # The library can occupy the start of Wine's high band long before the
+    # JIT request. Stage the *same* inaccessible mapping that Wine expects.
+    # Ownership passes to the existing alias machinery without an unmap gap.
+    edit('    private static var scHoldTaken = false', '''    private static var scHoldTaken = false
+    private static var scHoldStaged = false
+
+    // Called once, before artwork, Steam metadata and SwiftUI start allocating.
+    // An installed game is only a hint. The effective launch settings below
+    // still decide whether Wine can use this range.
+    static func stageSocialClubSpace() {
+        guard !scHoldStaged, !scHoldTaken,
+              let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let manifest = "wine/drive_c/Program Files (x86)/Steam/steamapps/appmanifest_1174180.acf"
+        guard FileManager.default.fileExists(atPath: docs.appendingPathComponent(manifest).path) else { return }
+        var address = scLayout2Hold
+        guard vm_allocate(mach_task_self_, &address, scLayout2HoldSize, VM_FLAGS_FIXED) == KERN_SUCCESS else { return }
+        guard address == scLayout2Hold,
+              vm_protect(mach_task_self_, address, scLayout2HoldSize, 0, VM_PROT_NONE) == KERN_SUCCESS else {
+            vm_deallocate(mach_task_self_, address, scLayout2HoldSize)
+            return
+        }
+        scHoldStaged = true
+    }''')
+    edit('        guard v.hasPrefix("2") else { return 0x7000000000 }', '''        if scHoldStaged {
+            if v.hasPrefix("2") {
+                scHoldStaged = false
+                scHoldTaken = true
+                LogStore.shared.log("[sc-cef] layout 2: adopted early libcef hold before JIT allocation")
+                return scLayout2Alias
+            }
+            // Give other games, the desktop and installers their normal first fit.
+            let kr = vm_deallocate(mach_task_self_, scLayout2Hold, scLayout2HoldSize)
+            if kr == KERN_SUCCESS { scHoldStaged = false }
+            else { LogStore.shared.log("[sc-cef] early libcef hold release failed", level: .error) }
+        }
+        guard v.hasPrefix("2") else { return 0x7000000000 }''')
     # This value comes from the real game call site. It is nil for a
     # dependencies-only session, standalone installs and the Windows desktop.
     replace('ContentView', '                profile.applyEnvironment()',

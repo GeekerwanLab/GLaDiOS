@@ -6,13 +6,20 @@ import XCTest
 @MainActor final class MacSessionGestures: XCTestCase {
     private let app = XCUIApplication(bundleIdentifier: "local.ideck.preview")
 
-    private func start(_ scenario: String, portrait: Bool = false, system: String = "zh-Hans", rotate: Bool = false) {
+    private func start(_ scenario: String, portrait: Bool = false, system: String = "zh-Hans",
+                       rotate: Bool = false, nearStick: Bool = false) {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
                                "-BCDOrientation", portrait ? "portrait" : "landscape",
-                               "-DeckMacSample", scenario, "-DeckNoPad", ["hud", "profiles", "recovery", "recoveryKeys"].contains(scenario) ? "NO" : "YES"]
+                               "-DeckMacSample", scenario, "-DeckNoPad", ["hud", "profiles", "recovery", "recoveryKeys", "direct"].contains(scenario) ? "NO" : "YES"]
         // A guest does not inherit the presentation of the library window.
         app.launchArguments += ["-bcd.interface.arcade.dark", "NO"]
+        if scenario == "edgeBar" {
+            app.launchArguments += ["-bcdMenuButtonX", "0.5", "-bcdMenuButtonY", "0"]
+        }
+        if nearStick {
+            app.launchArguments += ["-bcdMenuButtonX", "0.15", "-bcdMenuButtonY", "0.78"]
+        }
         if rotate {
             XCUIDevice.shared.orientation = .portrait
             app.launchArguments += ["-BCDOrientationLock", "landscape"]
@@ -330,6 +337,78 @@ import XCTest
         XCTAssertFalse(app.buttons["start.cancel"].exists)
     }
 
+    func testIPadToolbarClearsTheTopEdge() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        start("edgeBar", system: "en")
+        guest()
+        try XCTSkipUnless(app.frame.width >= 720 && app.frame.height >= 360)
+        let menu = app.buttons["session.bar.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 4))
+        let frame = menu.frame
+        XCTAssertGreaterThanOrEqual(frame.minY - app.frame.minY, 32)
+        XCTAssertEqual(frame.height, 44, accuracy: 1)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let center = origin.withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
+        center.tap()
+        tap("menu.row.resume")
+        guest()
+        XCTAssertTrue(menu.waitForExistence(timeout: 4))
+        // The former toolbar position must not keep an invisible touch target.
+        origin.withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: 24)).tap()
+        guest("Esc 0 · Tap 1 · Quit 0")
+    }
+
+    func testFloatingBarDistinguishesPressFromDrag() {
+        start("play")
+        guest()
+        let menu = app.buttons["session.bar.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 4))
+        let original = menu.frame
+        let sign: CGFloat = original.midX > app.frame.midX ? -1 : 1
+        func move(_ button: XCUIElement, _ distance: CGFloat) {
+            let frame = button.frame
+            let point = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
+            point.press(forDuration: 0.03, thenDragTo: point.withOffset(CGVector(dx: distance, dy: 0)),
+                        withVelocity: 90, thenHoldForDuration: 0.01)
+        }
+        func settled(at expected: CGFloat) {
+            // The release animation can still be restoring the button scale.
+            let deadline = Date(timeIntervalSinceNow: 2)
+            while abs(menu.frame.midX - expected) > 2 && Date() < deadline {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.04))
+            }
+            XCTAssertEqual(menu.frame.midX, expected, accuracy: 2)
+        }
+        // The endpoint remains well inside this button. The same gesture
+        // over a longer distance should move the bar without invoking it.
+        move(menu, sign * 12)
+        XCTAssertTrue(app.buttons["menu.row.resume"].waitForExistence(timeout: 3))
+        tap("menu.close")
+        XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        XCTAssertEqual(menu.frame.midX, original.midX, accuracy: 1)
+        move(menu, sign * 60)
+        XCTAssertFalse(app.buttons["menu.row.resume"].exists)
+        settled(at: original.midX + sign * 60)
+        move(menu, -sign * 60)
+        settled(at: original.midX)
+        guest()
+    }
+
+    func testFloatingBarExpandsWithControllerVisible() {
+        start("profiles")
+        guest()
+        let fold = app.buttons["session.bar.fold"]
+        XCTAssertTrue(fold.waitForExistence(timeout: 4))
+        let point = fold.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        point.press(forDuration: 0.03, thenDragTo: point.withOffset(CGVector(dx: 12, dy: 0)),
+                    withVelocity: 90, thenHoldForDuration: 0.01)
+        XCTAssertTrue(app.buttons["session.bar.keyboard"].waitForExistence(timeout: 3))
+        tap("session.bar.menu")
+        tap("menu.close")
+        guest()
+    }
+
     func testMenuIsNotEscape() {
         start("flow")
         guest()
@@ -346,6 +425,63 @@ import XCTest
         tap("session.bar.escape")
         guest("Esc 2 · Tap 0 · Quit 0")
     }
+    private func directSwitch(_ locale: String) {
+        let en = locale == "en"
+        start("direct", system: locale)
+        guest()
+        let pad = button("session.bar.pad", en ? "Switch to Touch" : "切到触控")
+        let fold = app.buttons["session.bar.fold"]
+        let menu = app.buttons["session.bar.menu"]
+        XCTAssertTrue(pad.isHittable && fold.isHittable && menu.isHittable)
+        XCTAssertFalse(app.buttons["session.bar.edit"].exists)
+        let spot = app.coordinate(withNormalizedOffset: CGVector(dx: 0.176, dy: 0.336))
+        spot.tap()
+        guest()
+        snapshot("controllerSwitch" + locale)
+        pad.tap()
+        button("session.bar.pad", en ? "Switch to Controller" : "切回虚拟手柄")
+        guest()
+        menu.tap()
+        tap("menu.tab.tools")
+        tap("menu.row.help")
+        let hint = en ? "The controller is hidden. Tap the controller icon" : "手柄已隐藏。点悬浮栏的手柄图标"
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", hint)).firstMatch.waitForExistence(timeout: 4))
+        tap("menu.close")
+        guest()
+        spot.tap()
+        guest("Esc 0 · Tap 1 · Quit 0")
+        pad.tap()
+        button("session.bar.pad", en ? "Switch to Touch" : "切到触控")
+        spot.tap()
+        guest("Esc 0 · Tap 1 · Quit 0")
+        fold.tap()
+        XCTAssertTrue(app.buttons["session.bar.edit"].waitForExistence(timeout: 3))
+        fold.tap()
+        XCTAssertTrue(app.buttons["session.bar.edit"].waitForNonExistence(timeout: 3))
+        menu.tap()
+        tap("menu.row.resume")
+        guest("Esc 0 · Tap 1 · Quit 0")
+    }
+    func testPadToggleKeepsTheAvoidedBarInPlace() {
+        start("direct", system: "en", nearStick: true)
+        guest()
+        let pad = button("session.bar.pad", "Switch to Touch")
+        let before = pad.frame
+        // A coordinate relative to the moving button would hide this bug.
+        let spot = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: before.midX - app.frame.minX, dy: before.midY - app.frame.minY))
+        spot.tap()
+        let restore = button("session.bar.pad", "Switch to Controller").frame
+        guest()
+        spot.tap()
+        guest()
+        button("session.bar.pad", "Switch to Touch")
+        XCTAssertEqual(restore.midX, before.midX, accuracy: 1)
+        XCTAssertEqual(restore.midY, before.midY, accuracy: 1)
+    }
+
+    func testDirectSwitchEN() { directSwitch("en") }
+    func testDirectSwitchZH() { directSwitch("zh-Hans") }
 
     func testControlAndHUD() {
         start("steam", portrait: true)
@@ -497,10 +633,18 @@ import XCTest
     func testHiddenBarAfterKeyboard() { recoverBar("recoveryKeys") }
 
     func testHiddenBarKeepsClientNoticeWithoutBlockingTheGame() {
-        start("notice")
+        for system in ["zh-Hans", "en"] {
+            checkHiddenBarNotice(system: system)
+        }
+    }
+
+    private func checkHiddenBarNotice(system: String) {
+        start("notice", system: system)
         guest()
         XCTAssertFalse(app.buttons["session.bar.menu"].exists)
         tap("session.bar.help")
+        let fallback = system == "en" ? "Show Virtual Controller under Controls" : "在「操控」里切换「显示虚拟手柄」"
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", fallback)).firstMatch.waitForExistence(timeout: 4))
         tap("menu.back")
         tap("menu.close")
         XCTAssertFalse(app.buttons["session.bar.menu"].exists)
@@ -604,6 +748,8 @@ import XCTest
         tap("menu.tab.tools")
         tap("menu.row.help")
         let binding = english ? "Swipe Up · Wheel Up" : "上划 · 滚轮向上"
+        let hint = english ? "Tap the hand icon on the floating bar" : "点悬浮栏的手指图标"
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", hint)).firstMatch.waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts[binding].firstMatch.waitForExistence(timeout: 5))
         snapshot(english ? "touchHelpEN" : "touchHelpZH")
         tap("menu.close")

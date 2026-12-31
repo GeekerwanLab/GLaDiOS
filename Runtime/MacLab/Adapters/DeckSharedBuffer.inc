@@ -1,6 +1,7 @@
 // Some iOS buffer classes implement didModifyRange: but abort if called.
 // CPU writes to Shared storage are already visible to Metal at submission.
 // Leave all other storage modes and the original buffer class hierarchy alone.
+extern void DeckTrackTexelBufferClass(Class cls);
 static char deckRangeInstalled;
 typedef void (*DeckBufferRange)(id, SEL, NSRange);
 static void allowModifiedRange(id<MTLBuffer> buffer) {
@@ -9,6 +10,7 @@ static void allowModifiedRange(id<MTLBuffer> buffer) {
     if (objc_getAssociatedObject(cls, &deckRangeInstalled)) return;
     @synchronized(cls) {
         if (objc_getAssociatedObject(cls, &deckRangeInstalled)) return;
+        DeckTrackTexelBufferClass(cls);
         SEL sel = NSSelectorFromString(@"didModifyRange:");
         Method method = class_getInstanceMethod(cls, sel);
         DeckBufferRange original = method ? (DeckBufferRange)method_getImplementation(method) : NULL;

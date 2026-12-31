@@ -107,6 +107,13 @@ class BuildInputTests(unittest.TestCase):
                          ['--fex-wide-lto', '--standard-fex', folder], ['--fex-wide-lto', '--source-fex', folder],
                          ['--fex-wide-lto', '--research-fex', folder, '--variant', 'scalar'],
                          ['--fex-wide-lto', '--variant', 'vector'],
+                         ['--fex-core-feedback', '--fex-apple-tune'],
+                         ['--fex-core-feedback', '--template-fex'], ['--fex-core-feedback', '--fex-lto'],
+                         ['--fex-core-feedback', '--fex-wide-lto'], ['--fex-core-feedback', '--no-fex-lto'],
+                         ['--fex-core-feedback', '--fex-link-lifetime', folder],
+                         ['--fex-core-feedback', '--source-fex', folder], ['--fex-core-feedback', '--standard-fex', folder],
+                         ['--fex-core-feedback', '--research-fex', folder, '--variant', 'scalar'],
+                         ['--fex-core-feedback', '--variant', 'vector'],
                          ['--no-fex-lto', '--fex-lto'], ['--no-fex-lto', '--template-fex'],
                          ['--no-fex-lto', '--fex-apple-tune'], ['--no-fex-lto', '--variant', 'vector'],
                          ['--no-fex-lto', '--fex-link-lifetime', folder],
@@ -165,6 +172,7 @@ class BuildInputTests(unittest.TestCase):
                                        (['--no-fex-lto'], 'optimized', device.translator.ProfiledBuild),
                                        (['--fex-lto'], 'optimized-lto', device.translator.LTOBuild),
                                        (['--fex-wide-lto'], 'optimized-wide-lto', device.translator.WideLTOBuild),
+                                       (['--fex-core-feedback'], 'optimized-core-feedback', device.translator.CoreFeedbackBuild),
                                        (['--template-fex'], None, None)):
             with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
                 stack.enter_context(patch.object(sys, 'argv', ['device.py', '--offline', '--windows-kit',

@@ -79,15 +79,18 @@ enum DeckTuneFEX: String, CaseIterable, Codable {
         let series: String
         let available: [DeckTuneFEX]
         let snapshot: Snapshot
+        let translatorIdentity: String?
 
         // Defer the configuration reads until the bundled translator is known.
         init?(build: String?, series: String?, bits: Int, keys: Set<String>,
+              translatorIdentity: String? = nil,
               snapshot: @autoclosure () -> Snapshot? = Snapshot()) {
             guard build == "standard", let series, series == DeckTuneFEX.reviewedSeries,
                   bits == 32 || bits == 64, let snapshot = snapshot() else { return nil }
             self.series = series
             self.bits = bits
             self.snapshot = snapshot
+            self.translatorIdentity = translatorIdentity
             let taken = Set(keys.union(snapshot.settings.keys).map { $0.lowercased() })
             available = DeckTuneFEX.allCases.filter { $0.supports(bits) && !taken.contains($0.key.lowercased()) }
         }
@@ -131,6 +134,7 @@ enum DeckTuneFEX: String, CaseIterable, Codable {
 
         func valid(in context: Context?, search: DeckTuneSearch) -> Bool {
             guard let context, context.bits == search.profile?.bits, context.series == series,
+                  !search.needsBaseline(for: context.translatorIdentity),
                   snapshot?.settings == context.snapshot.settings,
                   context.available.contains(option), (0...1).contains(misses),
                   search.hold, search.reference != nil, !search.capped,
@@ -185,8 +189,11 @@ extension DeckTuneSearch {
         }
     }
 
-    func trialChoices(fex context: @autoclosure () -> DeckTuneFEX.Context?) -> TrialChoices {
+    func trialChoices(for translator: String? = nil,
+                      fex context: @autoclosure () -> DeckTuneFEX.Context?) -> TrialChoices {
+        guard !needsBaseline(for: translator) else { return TrialChoices(ordinary: [], manual: nil) }
         let manual = canSelectFEX ? context() : nil
+        guard !needsBaseline(for: manual?.translatorIdentity) else { return TrialChoices(ordinary: [], manual: nil) }
         return TrialChoices(ordinary: candidates, manual: manual?.bits == profile?.bits ? manual : nil)
     }
 

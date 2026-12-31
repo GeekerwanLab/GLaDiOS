@@ -112,12 +112,49 @@ static void writeSettings(const char *path, unsigned mask, unsigned keys) {
     assert(!fclose(file));
 }
 
+static void checkCallReturnSessions() {
+    constexpr const char *keys[] = {
+        "MADEIRA_FEX_CALLRET_ELIDE", "MADEIRA_FEX_CALLRET_RESERVE_KB", "MADEIRA_FEX_CALLRET_LEAN",
+        "Madeira_Fex_CallRet_Elide", "WINE_HOST_MADEIRA_FEX_CALLRET_RESERVE_KB",
+    };
+    auto matches = [&](unsigned index, const char *value) {
+        const char *actual = getenv(keys[index]);
+        return actual && !strcmp(actual, value);
+    };
+    for (auto key : keys) unsetenv(key);
+    endSession();
+    FILE *global = fopen("bcd.cfg", "w");
+    assert(global);
+    fprintf(global, "env.%s = 256\nenv.%s = 1\n", keys[1], keys[2]);
+    assert(!fclose(global));
+    FILE *game = fopen("return.cfg", "w");
+    assert(game);
+    fprintf(game, "env.%s = 0\renv. %s = 64\nenv.%s = 0\nenv.%s = \n", keys[0], keys[1], keys[3], keys[4]);
+    assert(!fclose(game));
+    setenv("MADEIRA_CFG_GAME", "return.cfg", 1);
+    loadSettings();
+    assert(matches(0, "0") && matches(1, "64") && matches(2, "1"));
+    assert(matches(3, "0") && matches(4, ""));
+    unsetenv("MADEIRA_CFG_GAME");
+    assert(!remove("return.cfg"));
+    endSession();
+    for (auto key : keys) assert(!getenv(key));
+    loadSettings();
+    assert(!getenv(keys[0]) && matches(1, "256") && matches(2, "1"));
+    assert(!getenv(keys[3]) && !getenv(keys[4]));
+    assert(!remove("bcd.cfg"));
+    endSession();
+    loadSettings();
+    for (auto key : keys) assert(!getenv(key));
+    endSession();
+}
+
 int main() {
     @autoreleasepool {
         unsetenv("MADEIRA_ENV_LOCKED");
         unsetenv("MADEIRA_CFG_GAME");
         for (auto key : names) unsetenv(key);
-        endSession();
+        checkCallReturnSessions();
         loadSettings();
         // Check the raw requests too. A stray scalar-mask request with no
         // scalar prerequisite would otherwise disappear in the PE policy.

@@ -6,7 +6,7 @@ import Foundation
     static func facts(_ details: inout BCDGameDetails, game: BCDGame) {
         guard game.id == "steam.2358720" else { return }
         switch UserDefaults.standard.string(forKey: "DeckFactSample") {
-        case "tuning", "tuningEmpty", "tuningAsk", "tuningFEX", "tuningFEX32":
+        case "tuning", "tuningEmpty", "tuningAsk", "tuningReplaced", "tuningFEX", "tuningFEX32":
             details.tuning = DeckTunePreview.tuning
             details.program = "\(DeckTunePreview.bits)-bit · Direct3D 12"
         case "download":

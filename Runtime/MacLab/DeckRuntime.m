@@ -11,10 +11,12 @@
 #import "NativeCodeMemory.h"
 #import "NativeGuest.h"
 #import "GuestLink.h"
+#import "DeckCaseRoot.h"
 #import "DeckInput.h"
 #import "DeckLaunchEvent.h"
 
 #include "DeckModLog.inc"
+#include "DeckLocalPlay.inc"
 
 static NativeCodeMemory pool;
 static BOOL entered;
@@ -209,6 +211,7 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         }
         ng_set_libraries(NULL, paths, count);
         DeckConfigureModLog(appID, program, hashes, NSHomeDirectory());
+        DeckConfigureLocalPlay(appID, program, hashes, managed);
     } else if (![path.stringByResolvingSymlinksInPath isEqual:path] ||
                (appID == 1091500 && !archiveNames(root))) return 3;
     NSString *frameworks = NSBundle.mainBundle.privateFrameworksPath;
@@ -224,6 +227,12 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         if (sink) fclose(sink);
         return 3;
     }
+    // Select a case policy only after the executable and all supplemental
+    // paths have passed validation. Keep the guest root in physical form.
+    DeckReadPolicy policy = DeckReadPolicyForProgram(appID, program);
+    char physical[PATH_MAX];
+    if (policy != DeckReadDefault && getcwd(physical, sizeof physical))
+        DeckSetReadRoot(physical, policy);
     pool = (NativeCodeMemory){.executable = rx, .writable = rw, .size = length, .published = true};
     ng_set_profile_identifier(identifier);
     setenv("IDECK_MAC_DISPLAY", display, 1);

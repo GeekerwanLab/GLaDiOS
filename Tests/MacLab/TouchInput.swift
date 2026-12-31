@@ -23,6 +23,8 @@ private final class InputFinger: UITouch {
     var onKeyDown: (() -> Void)?
     var onPoint: (() -> Void)?
     private(set) var controllerActive = false
+    private(set) var mousePauses = [Bool]()
+    func setMousePaused(_ paused: Bool) { mousePauses.append(paused) }
     func canRequestQuit() -> Bool { false }
     func requestQuit() { preconditionFailure("unexpected quit") }
     func setControllerActive(_ active: Bool) { controllerActive = active }
@@ -126,6 +128,7 @@ private final class InputFinger: UITouch {
         let stick = BCDTouchItem(id: UUID(), x: 0.5, y: 0.3, scale: 1, action: .pad("LS"), padLink: nil)
         input.configure([stick])
         input.follow(pad)
+        precondition(probe.mousePauses == [true, false])
         input.touch(owner: UUID(), control: stick.id, value: TouchPadAction.sample("LS", x: 1))
         input.interrupt()
         probe.expect(["key 2 true", "key 2 false"])
@@ -281,6 +284,30 @@ private final class InputFinger: UITouch {
         defer { defaults.removePersistentDomain(forName: name) }
         let size = CGSize(width: 874, height: 402)
         let screen = ControlPresetScreen(width: size.width, height: size.height, left: 0, right: 0, top: 0, bottom: 0)
+        // A fresh local card game must receive the first tap without a trip
+        // through the controller menu. Do not write over a player's choice.
+        let cards = DeckMacLayout(game: 2868840, preferences: defaults)
+        cards.resize(size, .zero)
+        precondition(!cards.visible && !cards.touch.hasController && cards.offersTouchSwitch)
+        let visible = "GLaDiOS.mac.pad.v1.2868840.visible"
+        precondition(defaults.object(forKey: visible) == nil)
+        precondition(DeckMacLayout(game: 111, preferences: defaults).visible)
+        cards.setVisible(true)
+        precondition(cards.touch.hasController && DeckMacLayout(game: 2868840, preferences: defaults).visible)
+        defaults.removeObject(forKey: visible)
+        defaults.set(true, forKey: "iDeck.pad.visible")
+        precondition(DeckMacLayout(game: 2868840, preferences: defaults).visible)
+        cards.setVisible(false)
+        precondition(!DeckMacLayout(game: 2868840, preferences: defaults).visible)
+        defaults.removeObject(forKey: visible)
+        defaults.removeObject(forKey: "iDeck.pad.visible")
+        let demo = DeckMacLayout(game: 1690940, preferences: defaults)
+        demo.resize(size, .zero)
+        precondition(demo.kind == .arrows && demo.visible)
+        precondition(DeckMacLayout(game: 111, preferences: defaults).kind == .xbox)
+        demo.choose(.xbox)
+        precondition(DeckMacLayout(game: 1690940, preferences: defaults).kind == .xbox)
+        defaults.removeObject(forKey: "GLaDiOS.mac.pad.v1.1690940.style")
         let legacy = ControlPresetLayout.keyboard(for: screen)
         defaults.set(try! JSONEncoder().encode(legacy), forKey: "iDeck.pad.keyboard")
         defaults.set("键盘和鼠标", forKey: "iDeck.pad.style")
@@ -291,6 +318,7 @@ private final class InputFinger: UITouch {
             return layout
         }
         let first = load(111)
+        precondition(load(1690940).kind == .pc)
         precondition(DeckLayoutKind.pc.rawValue == "键盘和鼠标" && DeckLayoutKind.pc.storage == "keyboard")
         precondition(first.kind.title == (DeckLanguage.isChinese ? "键盘和鼠标" : "Keyboard & Mouse"))
         precondition(Set(DeckLayoutKind.allCases.map(\.title)).count == 3)

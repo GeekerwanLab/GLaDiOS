@@ -107,6 +107,11 @@ static CGImageRef DeckCreateFirstBitmap(CGImageSourceRef source) {
 
 @implementation NSBitmapImageRep (DeckBitmap)
 + (instancetype)imageRepWithData:(NSData *)data {
+    return [[self alloc] initWithData:data];
+}
+// Some runners load a BMP splash through the initializer, even if its
+// resource filename ends in .png. Check the bytes with the same decoder.
+- (instancetype)initWithData:(NSData *)data {
     @autoreleasepool {
         if (![data isKindOfClass:NSData.class] || !data.length || data.length > DeckMaxImageBytes) return nil;
         CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
@@ -115,9 +120,9 @@ static CGImageRef DeckCreateFirstBitmap(CGImageSourceRef source) {
         CFRelease(source);
         if (!image) return nil;
         // The adapter copies into its own top-first, premultiplied RGBA8 storage.
-        NSBitmapImageRep *rep = [[self alloc] initWithCGImage:image];
+        self = [self initWithCGImage:image];
         CGImageRelease(image);
-        return rep;
+        return self;
     }
 }
 @end

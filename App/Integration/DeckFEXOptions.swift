@@ -103,6 +103,16 @@ enum DeckFEXOptions {
         return keys
     }()
 
+    // A local build ID can be reused with another translator. The app can
+    // also change its default requests without replacing the Windows DLL.
+    static let tuningContext: [String] = {
+        let keys = ["GLaDiOSFEXProfile", "GLaDiOSFEXSeries",
+                    "GLaDiOSRDR2FEXProfile", "GLaDiOSRDR2FEXSeries"]
+        let modules = keys.map { Bundle.main.object(forInfoDictionaryKey: $0) as? String ?? "" }
+        return modules + [defaultKeys.sorted().joined(separator: ","),
+                          configurationKeys.sorted().joined(separator: ",")]
+    }()
+
     // An explicit setting can change the workload of an ordinary tuning
     // run even when the app never requests that setting by default.
     static let tuningKeys: Set<String> = {
@@ -182,10 +192,22 @@ enum DeckFEXOptions {
     // The module reads exact names. An alternate spelling still blocks
     // default selection and must leave the process with its game.
     private static let names = Set(controls.map(\.name))
+
+    // Wine can also export ARM64EC call/return settings from global and
+    // per-game files. A WINE_HOST_ entry can hide the unprefixed variable.
+    // Restore these across sessions without adding them to tuning trials.
+    private static let callReturnNames: Set<String> = {
+        let keys = ["MADEIRA_FEX_CALLRET_ELIDE", "MADEIRA_FEX_CALLRET_RESERVE_KB", "MADEIRA_FEX_CALLRET_LEAN"]
+        return Set(keys + keys.map { "WINE_HOST_" + $0 })
+    }()
+    private static let sessionNames = names.union(callReturnNames)
+
     private static var launchNames: Set<String> {
-        var result = names.union(ProcessInfo.processInfo.environment.keys.filter { names.contains($0.uppercased()) })
-        // Wine exports the session copy after this snapshot. Restore the
-        // four launch-only values at the same boundaries as FEX overrides.
+        let aliases = ProcessInfo.processInfo.environment.keys.filter { sessionNames.contains($0.uppercased()) }
+        var result = sessionNames.union(aliases)
+        // Wine exports the session copy after this snapshot. A small RDR2
+        // desktop may need the extended mode table even without the FEX kit.
+        result.insert("MADEIRA_EXTENDED_MODES")
         if Bundle.main.object(forInfoDictionaryKey: "GLaDiOSRDR2FEXSeries") != nil {
             result.formUnion(["MADEIRA_POOL_HEAD_RESERVE_MB", "MADEIRA_BG_QOS_DELAY_S",
                               "MADEIRA_ARENA_GUARD", "MADEIRA_DOCK_END_AFTER_CLEAN_EXIT"])
@@ -204,7 +226,10 @@ enum DeckFEXOptions {
         return original
     }()
 
-    static let inheritedKeys = Set(inherited.keys.map { "env." + $0.uppercased() })
+    static let inheritedKeys = Set(inherited.keys.compactMap { key -> String? in
+        let name = key.uppercased()
+        return callReturnNames.contains(name) ? nil : "env." + name
+    })
 
     static var tuningEnvironment: [String: String] {
         inherited.filter { tuningKeys.contains("env." + $0.key.uppercased()) }.mapValues { String(cString: $0) }

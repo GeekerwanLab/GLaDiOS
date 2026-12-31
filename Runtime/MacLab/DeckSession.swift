@@ -356,6 +356,20 @@ enum DeckLayoutKind: String, CaseIterable {
 
     private var hitMap = DeckPadHitMap()
 
+    // Help and the floating bar must describe the same action, including
+    // when a desktop-client prompt temporarily takes its place.
+    var offersTouchSwitch: Bool {
+        (!DeckMacSession.clientPrompt || pointer.profile.style != .standard) &&
+            items.contains { $0.action.isPad }
+    }
+
+    var touchSwitchHelp: String {
+        visible ? deckText("点悬浮栏的手指图标隐藏按键，点手柄图标切回。",
+                           "Tap the hand icon on the floating bar to hide the controls. Tap the controller icon to bring them back.") :
+                  deckText("手柄已隐藏。点悬浮栏的手柄图标可恢复按键。",
+                           "The controller is hidden. Tap the controller icon on the floating bar to bring it back.")
+    }
+
     func hitsControl(_ point: CGPoint, in size: CGSize) -> Bool {
         hitMap.contains(point, in: size, scale: scale,
                         swipe: DeckStickPreferences.shared.value.mode == .swipe, items: items)
@@ -368,12 +382,17 @@ enum DeckLayoutKind: String, CaseIterable {
         pointer = DeckPointerPreferences(defaults: preferences)
         pointer.select(game.map { "mac." + String($0) } ?? "lab")
         prefix = game.map { "GLaDiOS.mac.pad.v1." + String($0) + "." } ?? "iDeck.pad."
+        // Slay the Spire 2 uses pointer taps for menus and cards. A full
+        // virtual controller would consume them, even between the buttons.
         visible = preferences.object(forKey: prefix + "visible") as? Bool ??
-            preferences.object(forKey: "iDeck.pad.visible") as? Bool ?? true
+            preferences.object(forKey: "iDeck.pad.visible") as? Bool ?? (game != 2868840)
         let saved = preferences.string(forKey: prefix + "style")
         let legacy = preferences.string(forKey: "iDeck.pad.style")
+        // The DELTARUNE demo expects arrow keys and Z/X/C. An explicit
+        // per-game or legacy layout still wins over this first-run preset.
+        let initial: DeckLayoutKind = game == 1690940 ? .arrows : .xbox
         kind = DeckLayoutKind.allCases.first { $0.storage == saved } ??
-            DeckLayoutKind(rawValue: saved ?? legacy ?? "") ?? .xbox
+            DeckLayoutKind(rawValue: saved ?? legacy ?? "") ?? initial
     }
 
     func resize(_ size: CGSize, _ safe: UIEdgeInsets) {
@@ -505,16 +524,17 @@ private struct DeckMacControls: View {
         offersQuit = model.serviceNote != nil && model.touch.target?.canRequestQuit() == true
         acknowledged = model.serviceNote
         let profile = model.pointer.profile
-        if profile.style == .standard {
-            paragraphs.append(deckText("点悬浮栏的手柄图标可隐藏按键、直接触摸画面。点四格图标选择触控方案或布局，点滑杆图标添加按键。",
-                    "Tap the controller on the floating bar to hide the buttons and use direct touch. Tap the grid to choose a touch profile or layout, or the sliders to add buttons."))
+        if model.offersTouchSwitch {
+            paragraphs.append(model.touchSwitchHelp)
         } else {
-            if model.touch.hasController {
-                paragraphs.append(deckText("点手指图标切到触控，点手柄图标切回。", "Tap the hand to switch to touch or the controller to switch back."))
-            }
-            paragraphs.append(([profile.style.title] + profile.gestureHelp).joined(separator: "\n"))
-            paragraphs.append(deckText("点悬浮栏的四格图标，在「触控方案」里修改手势。", "Tap the grid on the floating bar and choose Touch Profiles to edit gestures."))
+            paragraphs.append(deckText("展开悬浮栏，点手柄图标可显示或隐藏按键。",
+                                       "Expand the floating bar and tap the controller icon to show or hide the buttons."))
         }
+        if profile.style != .standard {
+            paragraphs.append(([profile.style.title] + profile.gestureHelp).joined(separator: "\n"))
+        }
+        paragraphs.append(deckText("点四格图标选择触控方案或布局，点滑杆图标添加按键。",
+                                   "Tap the grid icon to choose a touch profile or layout. Tap the sliders to add buttons."))
         paragraphs.append(offersQuit
             ? deckText("若一直卡在加载画面，可以请求游戏正常退出。游玩中请先保存进度。",
                     "If loading stalls, you can ask the game to quit normally. Save your progress first if you’re playing.")
@@ -593,7 +613,7 @@ private struct DeckMacControls: View {
                         .accessibilityIdentifier("mac.hud")
                     if model.overlay.showsLog && !model.movingHUD {
                         DeckMacLiveLog(feed: model.overlay.log, area: model.area)
-                            .padding(.top, model.insets.top + 56)
+                            .padding(.top, (model.showsBar || needsHelp ? barInsets.top : model.insets.top) + 56)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             .allowsHitTesting(false)
                     }
@@ -637,6 +657,16 @@ private struct DeckMacControls: View {
 
     private var needsHelp: Bool { model.serviceNote != nil && model.serviceNote != acknowledged }
 
+    // A full-screen iPad guest can hide the status bar and report no top
+    // inset. Leave compact windows their existing row above the shoulders.
+    private var barInsets: EdgeInsets {
+        var edges = model.insets
+        if UIDevice.current.userInterfaceIdiom == .pad && model.scale == 1 {
+            edges.top = max(edges.top, 32)
+        }
+        return edges
+    }
+
     private func playBar(_ bounds: CGRect, noticeOnly: Bool = false) -> some View {
         #if IDECK_MAC_LAB
         let escape: (() -> Void)? = nil
@@ -648,9 +678,12 @@ private struct DeckMacControls: View {
         let layouts: () -> Void = { model.overlay.open(tab: .controls, page: "layout") }
         #endif
         let obstacles = model.visible ? DeckPlayLayout.controls(model.items, scale: model.scale, area: bounds) : []
-        let bar = DeckPlayBar(viewport: model.area, insets: model.insets, visible: model.visible,
+        let bar = DeckPlayBar(viewport: model.area, insets: barInsets, visible: model.visible,
                               showsLayouts: true, menuSendsEscape: escape == nil,
-                              quickSwitch: model.pointer.profile.style != .standard && model.items.contains { $0.action.isPad },
+                              // A press starting in the center can drift to the
+                              // edge of its button before it becomes a bar drag.
+                              minimumDragDistance: DeckPlayLayout.button / 2, keepPadTarget: true,
+                              quickSwitch: model.offersTouchSwitch,
                               escape: escape, obstacles: obstacles,
                               report: { model.bar = $0 }, keyboard: {
                                   model.touch.pointer.cancel()

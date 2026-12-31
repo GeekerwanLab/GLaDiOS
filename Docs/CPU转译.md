@@ -11,6 +11,7 @@
 | `--no-fex-lto` | 1023 原始源码与[基础编译配置](../Tools/Build/FEX/build.json) | 两个目标只用排程和反馈 | 原版 |
 | `--fex-lto` | 1023 原始源码与[链接优化配置](../Tools/Build/FEX/lto.json) | 在默认配置上另给 ARM64EC 两个单元启用链接时优化 | 原版 |
 | `--fex-wide-lto` | 1023 原始源码与[扩展链接配置](../Tools/Build/FEX/wide.json) | 试验 ARM64EC 53 个、WoW64 57 个单元的链接时优化 | 原版 |
+| `--fex-core-feedback` | 1023 原始源码与[独立反馈清单](../Tools/Build/FEX/core6.json) | ARM64EC 仅为 Core.cpp 增加六条函数反馈，WoW64 沿用普通版 | 原版 |
 | `--template-fex` | 原 iv 模板 | 隐藏这些设置 | 原版 |
 | `--fex-link-lifetime CHECKOUT` | 原始 1023 与[块链接页回收清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/f1e64bf5b7815bd1a5eb8ec9cd0da82039dbefa4/GLaDiOS/1023/research/block-links-lifetime/series.json) | 基础配置不加链接优化，另测最终回收，不提供指令开关 | 原版 |
 | `--standard-fex CHECKOUT` | [标准候选清单](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/blob/25494c627e21037bca6afbc3294c4cffea4fe9db/GLaDiOS/1023/standard/series.json) | 默认关闭，可独立开启 | 保留原版文件名、版本与失效逻辑 |
@@ -41,7 +42,7 @@ python3 -B Tools/Build/device.py --build fexiv02 --template-fex
 
 ### 按目标选择链接时优化
 
-普通版和只关闭链接优化的 `--no-fex-lto` 版都保留[指定游戏的专用转译器](RDR2.md)。从 Steam Dock 启动《荒野大镖客 2》时，两者默认选用相同的专用模块。`--fex-lto`、`--fex-wide-lto`、回收试验与其他显式试验包不附带第二套 DLL。对照链接优化或回收成本时请用其他游戏。
+普通版和只关闭链接优化的 `--no-fex-lto` 版都保留[指定游戏的专用转译器](RDR2.md)。从 Steam Dock 启动《荒野大镖客 2》时，两者默认选用相同的专用模块。`--fex-lto`、`--fex-wide-lto`、`--fex-core-feedback`、回收试验与其他显式试验包不附带第二套 DLL。做对照时请用其他游戏。
 
 普通版在 WoW64 的 57 个核心单元启用完整 LTO，保留磁盘缓存、解释器回退和浮点状态三个单元的原生对象。ARM64EC 的两个 DLL 沿用基础配置的成品。给 `device.py` 加上 `--fex-lto` 可让 ARM64EC 的寄存器分配和 IR 属性查询也一起优化。对照时保持同一个提交、缓存和其余参数，另选构建号。
 
@@ -55,6 +56,18 @@ python3 -B Tools/Build/device.py --build fexwide01 --fex-wide-lto
 两套目标的编译选项、位码来源与成品摘要分别检查。若链接优化校验失败，构建会停止。要单独撤销链接时优化，可用 `--no-fex-lto` 重新构建。这些选择只影响打包。见[适用范围与验证](../Tools/Build/FEX/README.md#链接时优化)。
 
 在 Mac 上，用 Darwin 转译核心对照[原有排程和反馈版](https://github.com/GeekerwanLab/GLaDiOS/pull/153)的 Apple 链接程序。测量同一批入口的首遍转译加 1、8、64、256 或 1,024 遍重查的线程 CPU 时间。WoW64 对应的主机配置在两种输入（DLL、EXE）和两种排列（顺序、打乱）下，20 项中位节时为 4.15% 至 7.42%。单看第一次重查，合计慢 1.14%。x64 两单元版在打乱的 DLL 输入重查 1,024 遍后合计慢 1.97%，因此保留为试验。链接时优化可能增加打包耗时和内存需求。不能用这些耗时推算手机游戏帧率。
+
+### 单独验证 Core.cpp 的分支反馈
+
+在同一个提交上，先按普通配置打包，再换一个构建号进行对照。
+
+~~~sh
+python3 -B Tools/Build/device.py --build fexcore01 --fex-core-feedback
+~~~
+
+这个选择保留普通版的五个反馈单元和 WoW64 链接优化。只有 ARM64EC 的 `Core.cpp` 加载[另外六条函数记录](../Tools/Build/FEX/README.md#独立的-corecpp-反馈)。包内标识为 `optimized-core-feedback`，`GLaDiOSFEXSeries` 记录独立清单摘要。它与其他转译器构建参数互斥，不增加游戏内开关。移除参数并换构建号即可恢复普通配置。
+
+主机转译核心在部分首译任务中执行的指令较少，热运行的总体指令数未见明确改善。实际耗时还受代码布局、缓存和设备状态影响。请分开测试首次转译、重复查找和预热后的运行时间。
 
 ### 共享表关闭时回收块链接页
 
@@ -218,7 +231,7 @@ python3 -B Tests/Runtime/Translation/check.py --research-fex "$RESEARCH_FEX" --v
 
 构建器检查补丁的目标文件、模板 DLL 摘要、架构、Wine 内置标志、混合架构元数据和导入导出。两个目标都通过后才写入临时应用目录。封包阶段核对三份模块的 SHA-256。安装模板、引擎缓存、`engine.lock.json`、签名身份与依赖版本保持原样。
 
-在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 对普通构建为 `optimized-wow64-lto`，对 `--no-fex-lto` 为 `optimized`，对 `--fex-lto` 为 `optimized-lto`，对 `--fex-wide-lto` 为 `optimized-wide-lto`。其余构建使用 `block-links-lifetime`、`standard`、`standard-apple-m1`、`experimental` 或 `research-*`。`GLaDiOSFEXSeries` 记录对应清单的 SHA-256。普通构建使用 `default.json`，其中固定了每个目标的编译清单摘要。两种标准候选的清单摘要相同。`--template-fex` 不写这两个字段。
+在 IPA 的 `Payload/Madeira.app/Info.plist` 中，`GLaDiOSFEXProfile` 对普通构建为 `optimized-wow64-lto`，对 `--no-fex-lto` 为 `optimized`，对 `--fex-lto` 为 `optimized-lto`，对 `--fex-wide-lto` 为 `optimized-wide-lto`，对 `--fex-core-feedback` 为 `optimized-core-feedback`。其余构建使用 `block-links-lifetime`、`standard`、`standard-apple-m1`、`experimental` 或 `research-*`。`GLaDiOSFEXSeries` 记录对应清单的 SHA-256。普通构建使用 `default.json`，其中固定了每个目标的编译清单摘要。两种标准候选的清单摘要相同。`--template-fex` 不写这两个字段。
 
 ## 运行时开关
 

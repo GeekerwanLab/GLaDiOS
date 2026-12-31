@@ -2,6 +2,78 @@
 
 > SemVer tracking starts at [`VERSION`](VERSION) (starting at `0.2.0`). Historical pre-SemVer entries (`1023-*`) are preserved below in Chinese.
 
+## [v0.6.0] - 2026-12-31
+
+### 主要变化
+
+- 在游戏库用手柄快速连按或折返时，当前筛选项会保持在屏幕内。超长合集名仍可通过无障碍标签完整读取。
+- 悬浮栏闲置 3 秒后淡出，第一次点按就能操作。Mac 游戏的 Esc 键与菜单分开。iPad 使用全尺寸控件时，悬浮栏会避开屏幕顶边。
+- 修复 Mac 游戏缩放窗口、切换布局或回到前台后出现的误触、卡键和鼠标失效。双指唤回悬浮栏时，手势不会误点游戏。菜单打开时，外接鼠标也不会操作背后的游戏。
+- Mac 游戏启动期间提出的停止请求会保留到游戏可以处理时。Steam 提示会区分桌面客户端缺失和初始化失败，并保留 USB 启动测试的限制说明。
+- 修复 Steam Mac 版《DELTARUNE》第一、二章试玩版的启动、画面和触控。Steam 版《荒野大镖客：救赎 2》会在载入游戏库前尝试为 Social Club 预留虚拟地址，必要时为本次启动补回 960 × 720 显示模式。已有的手动设置优先。
+- 修复 iPad 上 Steam Mac 版《Stray》（构建 12863654）的文件系统大小写报错和开场黑屏。作者在 iPad mini 上验证了开场移动与互动。标题画面的猫轮廓仍有暗块，开场亮处偶见黑点。后续章节、存读档和云同步尚未验证。
+- Steam Mac 版《杀戮尖塔 2》在普通版中会尝试游戏自带的本机单人模式。首次启动默认用触摸操作，保留已有手柄设置。仍需联网验证 Steam 授权并开启 JIT，**本地进度可能与 Steam 存档分开**。目前仅验证到主菜单和退出。
+- 更换转译器后，调优会先测量当前版本的基准。启动准备和手动选择时减少重复读取游戏配置，上一局的调用返回栈设置不会带到下一局。
+- 从 Steam 启动《极品飞车：最高通缉》2012 版时，EA 启动预设会保留更多写法的显式返回栈设置，包括 0 和自定义预留量。
+- 从源码构建时可用 `--fex-core-feedback` 试验 ARM64EC 的六个函数优化。公开包沿用原有转译器设置。
+
+### Highlights
+
+- Focused library filters stay visible when you hold a direction or quickly reverse it on the controller. Long collection names keep their full accessibility labels.
+- The floating bar fades after three seconds of inactivity. The first tap still works. Mac games keep Esc separate from the menu, and full-size iPad controls leave room at the top of the screen.
+- Fixed stray taps, stuck keys and lost mouse input when resizing Mac game windows, switching layouts or returning to the foreground. The two-finger gesture that brings back the floating bar no longer clicks the game. Mouse input stays out of the game while the menu is open.
+- Mac games now keep stop requests made during startup until the game can respond. Steam guidance distinguishes a missing desktop client from an initialization failure and preserves the limits shown during USB startup tests.
+- Fixed startup, rendering and touch input in the Steam Mac demo of DELTARUNE Chapters 1 and 2. For the Steam edition of Red Dead Redemption 2, the app tries to reserve virtual address space for Social Club before loading the library. It restores the 960 × 720 mode for the session when needed and respects manual overrides.
+- Fixed the case-sensitive file system warning and black screen at the start of Stray on iPad (Steam Mac build 12863654). The contributor tested movement and interaction in the opening scene on iPad mini. Dark tiles remain around the cat silhouette on the title screen, and occasional dark specks appear in bright areas of the opening scene. Later chapters, saves and cloud sync remain untested.
+- For the Steam Mac edition of Slay the Spire 2, the standard build tries the game’s local single-player mode. It starts with direct touch and respects saved controller preferences. You still need JIT and an online Steam license check. **Local progress may be separate from Steam saves.** Testing covered reaching the main menu and quitting.
+- Tuning measures a new baseline after a translator change. Launch preparation and manual selection read the game profile fewer times. Call and return stack settings no longer carry over from the previous Windows game.
+- The EA launch preset for Need for Speed Most Wanted (2012) on Steam recognizes more ways of specifying return stack settings, including zero and custom reserve sizes.
+- Source builds can opt in to six-function profile feedback for ARM64EC with `--fex-core-feedback`. The downloadable packages keep the existing translator settings.
+
+### 新功能 · Features
+
+- feat(controls): dim the floating bar when idle and keep Mac Esc (`1c64a7e`)
+
+### 性能 · Performance
+
+- perf(fex): offer separate feedback for ARM64EC Core.cpp (`26d837c`)
+- perf(tune): read the game profile once per FEX planning call (`c2195a4`)
+
+### 修复 · Bug Fixes
+
+- fix(library): keep focused filters visible during rapid navigation (`9c3c891`)
+- fix(mac): start Slay the Spire 2 with direct touch by default (`58c0c82`)
+- fix(mac): launch verified Slay the Spire 2 in local mode (`db2e713`)
+- fix(mac): run Stray through Unreal startup and render the opening scene (`61f64fd`)
+- fix(rdr2): reserve Social Club space before library load and restore missing display modes (`e8058b4`)
+- fix(fex): respect explicit return settings on EA launches (`a3ae6e0`)
+- fix(mac): keep Steam guidance specific to the launch mode (`f08e92b`)
+- fix(fex): restore call-return settings between Windows sessions (`545257f`)
+- fix(mac): run the DELTARUNE Chapters 1 and 2 demo on iOS (`1e6ddf1`)
+- fix(mac): keep the iPad floating bar clear of the top edge (`efc4512`)
+- fix(mac): show how to reach game controls behind the virtual pad (`c9864a3`)
+- fix(mac): share mouse presses with mapped controller buttons (`9ec7e2a`)
+- fix(mac): route mouse callbacks to the focused game window (`31d694f`)
+- fix(tune): wait for a current baseline before confirming any test (`2ccb100`)
+- fix(mac): keep the touch switch in place when the pad hides (`83a6d20`)
+- fix(mac): suspend game mouse input while the menu is open (`8e26ae2`)
+- fix(mac): distinguish floating bar taps from deliberate drags (`25a38a4`)
+- fix(mac): deliver window clicks to nested content views (`f18fc37`)
+- fix(mac): supply and transfer the initial window content view (`93bc3bb`)
+- fix(fex): wait for this translator's baseline before manual selection (`38812b5`)
+- fix(fex): isolate tuning measurements across translator builds (`fd31de9`)
+- fix(mac): keep late key releases within their original layout (`91e04e2`)
+- fix(mac): reserve menu recovery touches for the floating bar (`eca1261`)
+- fix(mac): wait for event delivery before offering to quit (`0e38f38`)
+- fix(mac): preserve stop requests made during application launch (`257f3fe`)
+- fix(mac): drop old stick contacts when the layout resets (`6142d89`)
+
+### 测试与文档 · Tests and documentation
+
+- test(mac): group Stray adapter checks before product setup (`b12fe1e`)
+- docs(mac): explain local progress and verified menu startup (`6707d14`)
+- test(tune): cover ordinary controls after a translator change (`3c31af8`)
+
 ## [v0.5.0] - 2026-12-30
 
 ### 主要变化

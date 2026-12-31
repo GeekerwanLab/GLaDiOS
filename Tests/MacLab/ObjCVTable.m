@@ -6,11 +6,26 @@
 #include <assert.h>
 #include <dlfcn.h>
 #include "GuestFixups.h"
+#include "DeckRunnerBinding.h"
 
 typedef struct { const GuestImage *image; void *const *host; } GuestBinder;
-static int absent;
-#define ABSENT_LIBRARY ((void *)&absent)
+static int absentSentinel;
+#define ABSENT_LIBRARY ((void *)&absentSentinel)
 static NSString *native_profile_identifier = @"steam-macos";
+static struct { GuestImage image; } guest;
+static NSBundle *guest_bundle;
+
+@interface FixtureBundle : NSObject
+@property(copy) NSString *bundleIdentifier;
+@property(copy) NSDictionary *infoDictionary;
+@end
+@implementation FixtureBundle @end
+
+// Stand in for the signed adapter without loading a game or requiring a GPU.
+static int entry;
+void *DeckRunnerGLImport(const char *name) {
+    return !strcmp(name, "glBegin") ? &entry : NULL;
+}
 
 // Isolate the named host lookup after hooks and carried libraries declined.
 // A miss must not count as success on the strength of a null address alone.
@@ -21,6 +36,32 @@ static bool resolve(const char *symbol, int ordinal, bool weak, bool lazy, uint6
 #include "NamedHost.inc"
     *value = (uintptr_t)pointer;
     return pointer || weak;
+}
+
+static void testRunner(void *host) {
+    FixtureBundle *bundle = [FixtureBundle new];
+    bundle.bundleIdentifier = @"com.tobyfox.deltarune";
+    bundle.infoDictionary = @{@"CFBundleExecutable":@"Mac_Runner", @"NSPrincipalClass":@"YYApplication"};
+    guest_bundle = (id)bundle;
+    guest.image.dylib_count = 1;
+    guest.image.dylibs[0] = "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL";
+    void *handles[] = { host };
+    GuestBinder binder = { &guest.image, handles };
+    uint64_t value = 0;
+    assert(resolve("_glBegin", 1, false, false, &value, &binder) && value == (uintptr_t)&entry);
+    assert(!resolve("_glUnknown", 1, false, false, &value, &binder));
+    handles[0] = ABSENT_LIBRARY;
+    assert(!resolve("_glBegin", 1, false, false, &value, &binder));
+    handles[0] = host;
+    native_profile_identifier = @"other";
+    assert(!resolve("_glBegin", 1, false, false, &value, &binder));
+    native_profile_identifier = @"steam-macos";
+    bundle.bundleIdentifier = @"org.example.other";
+    assert(!resolve("_glBegin", 1, false, false, &value, &binder));
+    bundle.bundleIdentifier = @"com.tobyfox.deltarune";
+    guest.image.dylibs[0] = "@rpath/OpenGL";
+    assert(!resolve("_glBegin", 1, false, false, &value, &binder));
+    guest_bundle = nil;
 }
 
 int main(int argc, char **argv) {
@@ -66,6 +107,7 @@ int main(int argc, char **argv) {
         assert(resolve(symbol, slot+1, true, false, &value, &binder) && !value);
         handles[slot] = dlopen("/usr/lib/libz.1.dylib", RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
         assert(handles[slot] && !resolve(symbol, slot+1, false, false, &value, &binder));
+        testRunner(handles[slot]);
         dlclose(handles[slot]);
         dlclose(objc);
         gi_destroy(&image);

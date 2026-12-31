@@ -16,6 +16,7 @@ import GameController
     var mappingPaused = false {
         didSet {
             guard mappingPaused != oldValue else { return }
+            target?.setMousePaused?(mappingPaused)
             if mappingPaused { releaseButtons() }
             waitingForRelease = external != nil
             updateOwnership(force: true)

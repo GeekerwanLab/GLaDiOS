@@ -11,6 +11,47 @@ import product
 from run import WORK
 
 
+def window_content(source: Path) -> None:
+    # Exercise the pinned methods without creating UIApplication or a
+    # native window. Only the fixture host replaces the connected scene.
+    kit = (source / "translation/AppKit/AppKit.m").read_text()
+
+    def section(begin, end):
+        start = kit.index(begin)
+        return kit[start:kit.index(end, start)]
+
+    header = (source / "translation/AppKit/AppKit.h").read_text()
+    types = header[header.index("typedef NS_ENUM(NSUInteger, NSEventType)"):
+                   header.index("typedef NS_OPTIONS(NSUInteger, NSEventModifierFlags)")]
+    (source / "Events.inc").write_text(types)
+    start = header.index("- (void)keyDown:(NSEvent *)e;")
+    (source / "MouseDeclarations.inc").write_text(header[start:header.index("@end", start)])
+    (source / "MouseMethods.inc").write_text(section("#define PASS(sel)", "@end"))
+    (source / "WindowEvents.inc").write_text(section("- (void)sendEvent:(NSEvent *)e {", "@end"))
+    events = section("- (void)ak_drain {", "- (void)stop:")
+    events += section("- (void)postEvent:(NSEvent *)e atStart:", "- (NSEvent *)nextEventMatchingMask:")
+    (source / "ApplicationEvents.inc").write_text(events)
+    views = (source / "translation/AppKit/DeckViews.m").read_text()
+    (source / "ViewLogic.inc").write_text(views.removeprefix('#import "DeckViews.h"'))
+    link, = [line for line in header.splitlines() if line.endswith(" NSResponder *nextResponder;")]
+    (source / "ResponderContent.inc").write_text(link + "\n")
+    (source / "WindowRoot.inc").write_text(section("@interface NSWindow (ContentLayer)", "@end") + "@end\n")
+    view = section("- (instancetype)initWithFrame:(NSRect)frame {", "- (void)setHidden:(BOOL)hidden {")
+    view += section("- (void)ak_geometryChanged {", "- (BOOL)isFlipped {")
+    view += section("- (NSView *)superview {", "- (NSArray<NSTrackingArea *> *)trackingAreas {")
+    view += section("- (NSArray<NSTrackingArea *> *)trackingAreas {", "- (void)addTrackingArea:")
+    (source / "ViewContent.inc").write_text(view)
+    start = kit.index("@implementation NSWindow {")
+    window = kit[kit.index("\n", start):kit.index("+ (BOOL)ak_hasExited:", start)]
+    window += section("- (instancetype)initWithContentRect:(NSRect)r styleMask:(NSUInteger)m "
+                      "backing:(NSUInteger)b defer:(BOOL)d screen:", "- (void)ak_applyWindowAppearance {")
+    window += section("- (NSResponder *)firstResponder {", "- (UIView *)ak_hostView {")
+    window += section("- (void)ak_contentLayerChanged {", "- (void)ak_hostBoundsChanged:(CGRect)b {")
+    window += "- (void)attachHost:(FixtureHost *)host {\n    _host = host;\n"
+    window += section("        [self ak_applyWindowAppearance];", "        if(AKWindowInputDiagnostics())")
+    (source / "WindowContent.inc").write_text(window + "}\n")
+
+
 def main():
     subprocess.run([sys.executable, "-B", str(ROOT / "Tests/MacLab/test_steam_usb.py")],
                    cwd=ROOT, check=True, timeout=45)
@@ -79,6 +120,11 @@ def main():
         def link(*args):
             subprocess.run(common + list(args), cwd=source, check=True)
 
+        window_content(source)
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "QuartzCore",
+             "-framework", "CoreGraphics", ROOT / "Tests/MacLab/WindowContent.m", "-o", "window-content")
+        execute("window-content")
+
         for output, name in ((codec, "@rpath/libCodec.dylib"), (outside, str(outside))):
             link("-dynamiclib", "support.c", "-install_name", name, "-o", output)
         link("-dynamiclib", "player.c", "-weak_library", codec,
@@ -123,6 +169,11 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                   "-Wno-deprecated-declarations", "translation/AppKit/AppKit.m", "translation/AppKit/DeckViews.m"]
         subprocess.run(appkit, cwd=source, check=True)
         prepare.configure_bg3(source)
+        window_content(source)
+        link("-fobjc-arc", "-I.", "-Itranslation/AppKit", "-DTEST_CONTENT_EVENTS=1",
+             "-framework", "Foundation", "-framework", "QuartzCore", "-framework", "CoreGraphics",
+             ROOT / "Tests/MacLab/WindowContent.m", "-o", "window-events")
+        execute("window-events")
         # Use the prepared image and cursor implementations, with no AppKit
         # dependency and no system pointer or screen access on the host.
         cursors = source / "cursor-fixture"
@@ -164,6 +215,9 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                        "-framework", "Metal", str(ROOT / "Tests/MacLab/DepthFormats.m"), "-o", "depth"],
                        cwd=source, check=True)
         execute("depth")
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "Metal",
+             ROOT / "Tests/MacLab/TexelBuffer.m", "-o", "texel-buffer")
+        execute("texel-buffer")
         tasks = (source / "translation/AKSupport/Tasks.m").read_text()
         # Include the preparation result without registering any task hooks.
         (source / "Refusal.inc").write_text(tasks[tasks.index("static const char refusedKey;"):
@@ -171,8 +225,6 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
         subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation",
                        str(ROOT / "Tests/MacLab/TaskPipes.m"), "-o", "pipes"], cwd=source, check=True)
         execute("pipes")
-        views = (source / "translation/AppKit/DeckViews.m").read_text()
-        (source / "ViewLogic.inc").write_text(views.removeprefix('#import "DeckViews.h"'))
         story = (source / "translation/AppKit/Storyboards.m").read_text()
         (source / "TagReader.inc").write_text(story[story.index("@interface AKNibReader"):
                                                    story.index("// AppKit classes whose iOS namesakes")])
@@ -276,6 +328,25 @@ int WaitingEnds(void);
                        str(ROOT / "Tests/MacLab/MetalStartup.m"), "-o", "akMetal.dylib"], cwd=source, check=True)
         viewport = (prepare.LAB / "Adapters/DeckViewport.inc").read_text()
         (source / "DirectTouch.inc").write_text(viewport[:viewport.index("- (void)layoutTouchControlsIn:")])
+        mouse = application.index("- (void)mouseConnected:")
+        watch = application.index("selector:@selector(lockChanged:)")
+        watch = application.index("\n", watch) + 1
+        (source / "MouseWatch.inc").write_text(application[watch:application.index("[self addGestureRecognizer:", watch)])
+        handlers = application[mouse:application.index("// On the mouse's own queue:", mouse)]
+        gate = application.index("- (void)deckMouseAction:")
+        fields = application.index("    _Atomic(unsigned) _deckMouseEpoch;")
+        (source / "PhysicalMouseState.inc").write_text(
+            application[fields:application.index("    __weak UITouch *_deckFinger;", fields)])
+        start = application.index("static BOOL AKTouchesAreIndirect(")
+        contacts = application[start:application.index("// UIKit's modifiers", start)]
+        start = application.index("- (void)touchButton:(unsigned)button pressed:")
+        mapped = application[start:application.index("- (void)touchCamera:(BOOL)pressed", start)]
+        (source / "PhysicalMouse.inc").write_text(
+            handlers + application[gate:application.index("- (void)postMouse:", gate)] + contacts + mapped)
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "CoreGraphics",
+             ROOT / "Tests/MacLab/PhysicalMouse.m", "-o", "physical-mouse")
+        execute("physical-mouse")
+        execute("physical-mouse", "main")
         # Run the actual application and view paths together, substituting
         # a counter for the final process exit.
         kit = (source / "translation/AppKit/AppKit.m").read_text()
@@ -283,11 +354,16 @@ int WaitingEnds(void);
         (source / "FeedbackTermination.inc").write_text(kit[start:kit.index("- (void)postEvent:", start)])
         start = kit.index("- (BOOL)deckCanRequestQuit {")
         (source / "FeedbackView.inc").write_text(kit[start:kit.index("- (void)layoutTouchControlsIn:", start)])
+        views = (source / "ViewLogic.inc").read_text()
         start = views.index("BOOL DeckModalTouch(")
         (source / "FeedbackModal.inc").write_text(views[start:views.index("BOOL DeckHandlePointer(", start)])
         link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/QuitFeedback.m",
              "-o", "quit-feedback")
         execute("quit-feedback")
+        for usb in (0, 1):
+            link("-fobjc-arc", f"-DGLADIOS_MAC_STEAM_USB={usb}", "-framework", "Foundation",
+                 ROOT / "Tests/MacLab/LocalPlay.m", "-o", "local-play")
+            execute("local-play")
         for test in ("DirectTouch", "PlayerStartup", "PowerPort", "ManagedEntry", "ManagedNative", "SteamStatus", "MonoImports", "ModLog", "MonoLibraries", "ManagedHost", "MetalStartup", "Readback", "DesktopSession", "DesktopDevices", "CppOperators", "AudioFrames", "ImageList"):
             subprocess.run(common + ["-fobjc-arc", "-I.", "-framework", "Foundation",
                            str(ROOT / f"Tests/MacLab/{test}.m"), "-o", test], cwd=source, check=True)
@@ -305,6 +381,16 @@ int WaitingEnds(void);
                        str(ROOT / "Tests/MacLab/PackedRebases.c"), "-o", "packed"], cwd=source, check=True)
         execute("packed")
 
+        storage = (source / "translation/Metal/ManagedStorage.m").read_text()
+        (source / "StorageSizing.inc").write_text(
+            storage[storage.index("static MTLResourceOptions shared("):].split("\n", 1)[0] + "\n" +
+            storage[storage.index("static void replace("):storage.index("static id createHeapBuffer(")])
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "Metal",
+             ROOT / "Tests/MacLab/HeapSizing.m", "-o", "heap-sizing")
+        execute("heap-sizing")
+        link("-fobjc-arc", "-Itranslation/IOKit", "-framework", "Foundation",
+             ROOT / "Tests/MacLab/MetalRegistry.m", "-o", "metal-registry")
+        execute("metal-registry")
         product_src = folder / "product_src"
         prepare.sources(WORK / "archives", product_src, distribution=True)
         product.configure(product_src)
@@ -323,6 +409,10 @@ int WaitingEnds(void);
         subprocess.run(common + ["-I.", "runtime/GuestPaths.c", str(ROOT / "Tests/MacLab/CaseReads.c"),
                        "-o", "case-reads"], cwd=product_src, check=True)
         subprocess.run(["./case-reads"], cwd=product_src, check=True, timeout=10)
+        subprocess.run(common + ["-fobjc-arc", "-framework", "Foundation", "runtime/GuestPaths.c",
+                       source / "runtime/GuestMemory.c", source / "runtime/GuestImage.c", source / "runtime/GuestLink.c",
+                       str(ROOT / "Tests/MacLab/CaseVolume.m"), "-o", "case-volume"], cwd=product_src, check=True)
+        subprocess.run(["./case-volume"], cwd=product_src, check=True, timeout=10)
         # Preserve valid in-bundle links and ensure optional absence is
         # handled before either the host path resolver or its symbol hooks.
         opening = native_guest[native_guest.index("static void open_dependencies("):]

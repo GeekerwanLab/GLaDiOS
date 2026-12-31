@@ -76,6 +76,126 @@ def change(file: Path, before: str, after: str) -> None:
     file.write_text(text.replace(before, after))
 
 
+def adapt_window_content(appkit: Path) -> None:
+    # AppKit supplies an ordinary content view even for a deferred window.
+    # A game may add its own render view to it before the host is visible.
+    initializer = ("- (instancetype)initWithContentRect:(NSRect)r styleMask:(NSUInteger)m "
+                   "backing:(NSUInteger)b defer:(BOOL)d {")
+    change(appkit, initializer, "static const char deckInitialContent;\n" + initializer)
+    change(appkit, "        _processSlot=SIZE_MAX;", """        _processSlot=SIZE_MAX;
+        NSView *initial = [[NSView alloc] initWithFrame:(CGRect){CGPointZero, r.size}];
+        objc_setAssociatedObject(initial, &deckInitialContent, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        self.contentView = initial;""")
+    # Explicit views retain the existing GameView fallback. The window
+    # itself remains the first responder for its plain default root.
+    change(appkit, "- (NSResponder *)firstResponder { return _firstResponder ?: self; }",
+           """- (NSResponder *)firstResponder {
+    if (_firstResponder) return _firstResponder;
+    if (_contentView && !objc_getAssociatedObject(_contentView, &deckInitialContent)) return _contentView;
+    return self;
+}""")
+    # A child retained by the guest can outlive the old root and its
+    # responder link. Keep that link non-owning and zero it on release.
+    change(appkit.with_suffix(".h"), "@property (assign) NSResponder *nextResponder;",
+           "@property (weak) NSResponder *nextResponder;")
+    change(appkit, "@interface NSWindow (ContentLayer)", """@interface NSWindow (ContentLayer)
+- (void)deckUnlinkRoot:(NSView *)view;
+- (void)deckForgetFocus:(NSView *)view;""")
+    # A move is not an explicit removal. Unlink from the old parent
+    # without sending a second window change through the whole subtree.
+    change(appkit, "- (void)addSubview:(NSView *)v {", """static BOOL DeckCanMoveView(NSView *view) {
+    // Never query an override belonging to a retired window.
+    for (Class cls = object_getClass(view); cls; cls = class_getSuperclass(cls))
+        if (cls == NSView.class) return ![NSWindow ak_hasExited:view->_window];
+    if (view) AKLog(@"Incompatible view class %@", NSStringFromClass(object_getClass(view)));
+    return NO;
+}
+static void DeckUnlinkView(NSView *view) {
+    NSView *parent = view->_superview;
+    if (parent) {
+        [view->_layer removeFromSuperlayer];
+        [parent->_subviews removeObjectIdenticalTo:view];
+        view->_superview = nil;
+        if (view.nextResponder == parent) view.nextResponder = nil;
+    } else [view->_window deckUnlinkRoot:view];
+}
+- (void)addSubview:(NSView *)v {""")
+    change(appkit, "    if(!v) return;\n    for(NSView *ancestor=self;",
+           "    if ([NSWindow ak_hasExited:_window] || !DeckCanMoveView(v)) return;\n    for(NSView *ancestor=self;")
+    change(appkit, "    [v removeFromSuperview];", """    BOOL reorder = v->_superview == self;
+    __attribute__((objc_precise_lifetime)) NSView *moving = v;
+    if (reorder) [_subviews removeObjectIdenticalTo:v];
+    else DeckUnlinkView(moving);""")
+    change(appkit, " v.nextResponder = self; v.window = _window;", """
+    if (!reorder) {
+        if (v->_window || _window) v.window = _window;
+        if (v->_superview != self || [NSWindow ak_hasExited:_window]) return;
+        v.nextResponder = self;
+    }
+    if (next && next->_superview != self) next = nil;""")
+    change(appkit, """    [_layer removeFromSuperlayer];
+    if (_superview) [_superview->_subviews removeObject:self]; _superview = nil;
+    [self ak_geometryChanged];""", """    if ([NSWindow ak_hasExited:_window]) return;
+    __attribute__((objc_precise_lifetime)) NSView *view = self;
+    if (!_superview && !_window) return;
+    DeckUnlinkView(view);
+    if (_window) view.window = nil;
+    else [view ak_geometryChanged];""")
+    change(appkit, """    _window = w;
+    for (NSView *v in _subviews) v.window = w;""", """    if (_window && _window != w) [_window deckForgetFocus:self];
+    _window = w;
+    for (NSView *v in _subviews.copy) {
+        if (v->_superview != self) continue;
+        v.window = w;
+        // A child callback may have moved this whole subtree again.
+        if (_window != w || [NSWindow ak_hasExited:w]) return;
+    }""")
+    # Detach first. A child promoted to the root must not be disconnected
+    # by the old tree after it has already moved into its new position.
+    change(appkit, """    [_contentView.layer removeFromSuperlayer];
+    NSView *old = _contentView;
+    _contentView = v; v.window = self; v.nextResponder = self;
+    if (old != v) { old.window = nil; }
+    if (!v.layer) v.wantsLayer = YES;
+    if (_host) [self ak_attach];
+    [v ak_geometryChanged];""", """    if (_processExited || v == _contentView || (v && !DeckCanMoveView(v))) return;
+    __attribute__((objc_precise_lifetime)) NSView *incoming = v;
+    NSView *old = _contentView;
+    [self deckUnlinkRoot:old];
+    old.window = nil;
+    if (!incoming || _contentView || _processExited) return;
+    DeckUnlinkView(incoming);
+    if (_contentView || _processExited) return;
+    _contentView = v;
+    CGRect bounds = _host ? _host.bounds : (CGRect){CGPointZero, _contentRect.size};
+    if (!CGRectEqualToRect(v.frame, bounds)) v.frame = bounds;
+    if (_contentView != v || _processExited) return;
+    v.window = self;
+    if (_contentView != v || _processExited) return;
+    v.nextResponder = self;
+    if (!v.layer && !objc_getAssociatedObject(v, &deckInitialContent)) v.wantsLayer = YES;
+    if (_host && v.layer && v.layer.superlayer != _host.layer) [self ak_attach];
+    [v ak_geometryChanged];
+}
+- (void)deckForgetFocus:(NSView *)view {
+    if (_firstResponder == view) _firstResponder = nil;
+}
+- (void)deckUnlinkRoot:(NSView *)view {
+    if (_processExited || !view || _contentView != view) return;
+    NSView *old = _contentView;
+    _contentView = nil;
+    [old.layer removeFromSuperlayer];
+    if (objc_getAssociatedObject(old, &deckInitialContent))
+        objc_setAssociatedObject(old, &deckInitialContent, nil, OBJC_ASSOCIATION_ASSIGN);
+    if (old.nextResponder == self) old.nextResponder = nil;""")
+    change(appkit, "        if (_contentView) { [self ak_attach]; [_contentView ak_geometryChanged]; }",
+           """        if (_contentView) {
+            if (_contentView.layer) [self ak_attach];
+            else _contentView.wantsLayer = YES;
+            [_contentView ak_geometryChanged];
+        }""")
+
+
 def adapt_display(translation: Path) -> None:
     """Expose one monitor to both APIs and leave the entire scene to the game."""
     support = translation / "AKSupport/AKSupport.m"
@@ -110,11 +230,50 @@ __attribute__((constructor)) static void deckMonitor(void) {
            "        // GLaDiOS places controls on the parent, outside the guest transform.")
     change(main, "    AKTouchControls *_touchControls;", """    AKTouchControls *_touchControls;
     BOOL _deckControllerActive;
+    _Atomic(unsigned) _deckMouseEpoch;
+    BOOL _deckMouseFocused;
+    unsigned _deckRawButtons, _deckPointerButtons, _deckMappedButtons;
+    __weak UITouch *_deckPointers[2];
     __weak UITouch *_deckFinger;
     NSTimer *_deckPressTimer;
     CGPoint _deckPressAt;""")
     press = "    [self postMouse:r ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown at:_last button:r];"
-    change(main, press, "    if (!r && [self deckSchedulePress:t.anyObject]) return;\n" + press)
+    change(main, press, """    if (!r && [self deckSchedulePress:t.anyObject]) return;
+    if (t.anyObject.type == UITouchTypeIndirectPointer) {
+        if ((_deckMouseEpoch & 1) || !self.window.isKeyWindow || !self.nsWindow) return;
+        _deckPointers[r] = t.anyObject;
+        _deckPointerButtons |= 1u << r;
+    }
+""" + press)
+    # Swift already combines the mapped fingers and triggers. Share
+    # their first down and last up with the physical button on this view.
+    change(main, "    if (button == 1) [self touchCamera:pressed];", """    if (button < 2) {
+        unsigned bit = 1u << button;
+        if (pressed) {
+            if ((_deckMappedButtons & bit) || (_deckMouseEpoch & 1) || !self.nsWindow) return;
+            _deckMappedButtons |= bit;
+        } else {
+            if (!(_deckMappedButtons & bit)) return;
+            _deckMappedButtons &= ~bit;
+        }
+        if (button == 1) [self touchCamera:pressed];
+        if ((_deckPointerButtons | _deckRawButtons) & bit) return;
+        if (!self.nsWindow) {
+            if (button) _pressedRight = NO;
+            else _pressedLeft = NO;
+            return;
+        }
+    }""")
+    change(main, "if(r?_pressedRight:_pressedLeft)return; _last =", """if (r ? _pressedRight : _pressedLeft) {
+        unsigned bit = 1u << r;
+        if (t.anyObject.type == UITouchTypeIndirectPointer && (_deckMappedButtons & bit) &&
+            !((_deckRawButtons | _deckPointerButtons) & bit)) {
+            _deckPointers[r] = t.anyObject;
+            _deckPointerButtons |= bit;
+        }
+        return;
+    }
+    _last =""")
     # Unity may close the window from the key-down callback itself. UIKit
     # then resigns key status synchronously, after Unity has dropped its
     # input state. Do not re-enter that window with a synthetic key-up.
@@ -123,8 +282,52 @@ __attribute__((constructor)) static void deckMonitor(void) {
         postNotificationName:@"GLaDiOSMacWindowWillClose" object:_uiWindow];
 ''' + closing)
     start = "- (BOOL)handleTrackpadTouches:(NSSet<UITouch *> *)touches event:(UIEvent *)event {"
-    change(main, start, start + "\n    if ([self deckConsumesContact:touches]) return YES;")
+    change(main, start, start + """
+    if (AKTouchesAreIndirect(touches)) {
+        if (touches.count == 1) return [self deckConsumesPointer:touches.anyObject];
+        for (UITouch *touch in touches) [self deckConsumesPointer:touch];
+        return YES;
+    }
+    if ([self deckConsumesContact:touches]) return YES;""")
+    change(main, "- (BOOL)wantsPointerLock { return ", "- (BOOL)wantsPointerLock { return !(_deckMouseEpoch & 1) && ")
+    change(main, "    _cursorLayer.hidden=!(_softwareCursor", "    _cursorLayer.hidden=(_deckMouseEpoch & 1) || !(_softwareCursor")
+    hover = "- (void)moveHoverTo:(CGPoint)point inside:(BOOL)inside {"
+    change(main, hover, hover + "\n    if (_deckMouseEpoch & 1) return;")
+    change(main, "        for(GCMouse *mouse in GCMouse.mice)[self installMouse:mouse];",
+           """        for (NSString *name in @[UIWindowDidBecomeKeyNotification, UIWindowDidResignKeyNotification])
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(deckMouseFocus:) name:name object:nil];""")
+    change(main, "    _nsWindow = window;", "    _nsWindow = window;\n    [self deckMouseFocus:nil];")
+    change(main, "- (void)mouseConnected:(NSNotification *)notification { [self installMouse:notification.object]; [self captureChanged:nil]; }",
+           """- (void)mouseConnected:(NSNotification *)notification {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf mouseConnected:notification]; });
+        return;
+    }
+    if (!self.window.isKeyWindow || !self.nsWindow) return;
+    [self installMouse:notification.object];
+    [self captureChanged:nil];
+}""")
+    # Keep the pinned mouse queue and its low-latency cursor. Balance
+    # pending movement even when the menu discards a queued callback.
     code = main.read_text()
+    a = code.index("    void (^onMain)(dispatch_block_t)")
+    b = code.index("    mouse.mouseInput.mouseMovedHandler", a)
+    change(main, code[a:b], """    __weak AKHostView *weakSelf = self;
+    void (^onMain)(dispatch_block_t) = ^(dispatch_block_t action) {
+        [weakSelf deckMouseAction:action queued:own motion:CGPointZero];
+    };
+""")
+    a = code.index("        if(own) [weakSelf rawMouseDrawnX:")
+    b = code.index("            if(!view.window.isKeyWindow", a)
+    change(main, code[a:b], """        [weakSelf deckMouseAction:^{
+            AKHostView *view=weakSelf; if(!view)return;
+""")
+    motion = "            [view rawMouseMovedX:dx y:dy];"
+    change(main, motion + "\n        });", motion + "\n        } queued:own motion:CGPointMake(dx, dy)];")
+    a = code.index("- (void)rawButton:(NSInteger)button pressed:")
+    b = code.index("- (void)postMouse:", a)
+    change(main, code[a:b], (LAB / "Adapters/DeckPhysicalMouse.inc").read_text() + "\n")
     a = code.index("- (void)installTouchControls {")
     b = code.index("- (UIView *)hitTest:", a)
     change(main, code[a:b], (LAB / "Adapters/DeckViewport.inc").read_text() + "\n")
@@ -273,7 +476,7 @@ def adapt(runtime: Path, *, distribution=False) -> None:
     # The game uses a GameView without installing it as the initial first
     # responder. Its normal responder chain already leads on to the window.
     appkit = translation / "AppKit/AppKit.m"
-    change(appkit, "return _firstResponder ?: self;", "return _firstResponder ?: _contentView ?: self;")
+    adapt_window_content(appkit)
     change(appkit, "+ (NSPoint)mouseLocation { return mouseScreenLocation; }",
            """+ (NSPoint)mouseLocation { return mouseScreenLocation; }
 + (NSEventModifierFlags)modifierFlags { return NSApp.currentEvent.modifierFlags; }""")
@@ -337,13 +540,19 @@ extern void DeckInstallDepthFormats(void);
 extern void DeckTrackDepthTexture(id<MTLTexture> texture);""")
     change(storage, "        replace(device,@selector(newHeapWithDescriptor:),",
            "        DeckInstallDepthFormats();\n        replace(device,@selector(newHeapWithDescriptor:),")
+    shutil.copy(LAB / "Adapters/DeckHeapStorage.inc", metal)
+    sizing = "void AKInstallManagedStorage(Class device) {"
+    change(storage, sizing, '#include "DeckHeapStorage.inc"\n' + sizing)
+    change(storage, "        DeckInstallDepthFormats();",
+           "        DeckInstallDepthFormats();\n        DeckInstallHeapSizing(device);")
     for owner in ("heap", "device"):
         create = f"{owner}Texture({owner},selector,sharedTexture(descriptor));"
         change(storage, "    return " + create, "    id texture = " + create +
                "\n    DeckTrackDepthTexture(texture);\n    return texture;")
+    shutil.copy(LAB / "Adapters/DeckTexelBuffer.inc", metal)
     shutil.copy(LAB / "Adapters/DeckReadback.inc", metal)
     encoder = "static void hookBlitEncoderClass(Class cls) {"
-    change(metal / "BCTextures.m", encoder, '#include "DeckReadback.inc"\n' + encoder +
+    change(metal / "BCTextures.m", encoder, '#include "DeckTexelBuffer.inc"\n#include "DeckReadback.inc"\n' + encoder +
            '\n    deckTrackReadback(cls);')
     change(metal / "Devices.m", "        AKInstallBCTextureFallback(device);",
            """        extern void DeckInstallReadback(id<MTLDevice>);
@@ -431,6 +640,21 @@ def configure_bg3(source: Path) -> None:
     shutil.copy(LAB / "Adapters/DeckPower.inc", io)
     change(io / "Registry.m", "static BOOL tracing, macIdentity;",
            '#include "DeckPower.inc"\nstatic BOOL tracing, macIdentity;')
+    shutil.copy(LAB / "Adapters/DeckMetalRegistry.inc", io)
+    registry = io / "Registry.m"
+    search = "CFTypeRef IORegistryEntrySearchCFProperty("
+    change(registry, search, '#include "DeckMetalRegistry.inc"\n' + search)
+    lookup = "    CFTypeRef value = real ? real(entry, plane, key, allocator, options) : NULL;"
+    change(registry, lookup, lookup + """
+    if (key && CFEqual(key, CFSTR("IOMatchCategory")) && plane && !strcmp(plane, "IOService") &&
+        !options && deckMetalEntry(entry)) {
+        if (value) CFRelease(value);
+        return CFRetain(CFSTR("IOAccelerator"));
+    }""")
+    read = "    kern_return_t result = real ? real(entry, properties, allocator, options) : KERN_FAILURE;"
+    change(registry, read, read + """
+    if (result == KERN_SUCCESS && properties && *properties && deckMetalEntry(entry))
+        deckMetalProperties(*properties);""")
     tasks = kit.parent / "AKSupport/Tasks.m"
     anchor = "    objc_setAssociatedObject(task, &refusedKey,"
     change(tasks, anchor, """    // No child can close a refused task's output pipes. Release their
@@ -454,6 +678,11 @@ def configure_bg3(source: Path) -> None:
     change(kit / "Storyboards.m", "    [self viewWillAppear];\n    [self viewDidAppear];",
            "    [self viewWillAppear];\n    [self viewWillLayout];\n    [self viewDidLayout];\n    [self viewDidAppear];")
     main = kit / "AppKit.m"
+    shutil.copy(LAB / "Adapters/DeckWindowAlpha.inc", kit)
+    appearance = "- (id)backgroundColor { return _backgroundColor; }"
+    change(main, appearance, '#include "DeckWindowAlpha.inc"\n' + appearance)
+    attach = "        _host = vc.host; _host.nsWindow = self;"
+    change(main, attach, attach + "\n        [self ak_applyWindowAlpha];")
     shutil.copy(LAB / "Adapters/DeckWindowVisibility.inc", kit)
     change(main, "#pragma mark - NSWindow\n", '#pragma mark - NSWindow\n#include "DeckWindowVisibility.inc"\n')
     change(main, "- (NSUInteger)occlusionState { return self.isVisible && "
@@ -490,8 +719,18 @@ def configure_bg3(source: Path) -> None:
     change(main, code[start:end], """- (NSPoint)ak_originInWindow { return DeckWindowOrigin(self); }
 - (NSPoint)convertPoint:(NSPoint)p fromView:(NSView *)v { return DeckConvertPoint(p, v, self); }
 - (NSPoint)convertPoint:(NSPoint)p toView:(NSView *)v { return DeckConvertPoint(p, self, v); }""")
-    change(main, "    if (_processExited) return;\n    switch (e.type) {",
-           "    if (_processExited || DeckHandlePointer(self, e)) return;\n    switch (e.type) {")
+    shutil.copy(LAB / "Adapters/DeckContentEvents.inc", kit)
+    change(main, '#include "DeckWindowVisibility.inc"', '#include "DeckWindowVisibility.inc"\n#include "DeckContentEvents.inc"')
+    change(main, "    if (_firstResponder == view) _firstResponder = nil;",
+           "    DeckForgetContentPress(self, view);\n    if (_firstResponder == view) _firstResponder = nil;")
+    change(main, "    if (_processExited) return;\n    switch (e.type) {", """    if (_processExited) return;
+    if (DeckHandlePointer(self, e)) {
+        DeckForgetContentPress(self, nil);
+        return;
+    }
+    BOOL initial = _contentView && objc_getAssociatedObject(_contentView, &deckInitialContent);
+    if (DeckContentEvent(self, _contentView, initial, e)) return;
+    switch (e.type) {""")
     change(main, "    if (!_touchControls.trackpadEnabled) return NO;",
            "    if (!_touchControls.trackpadEnabled || DeckModalTouch(self.nsWindow)) return NO;")
     controls = kit / "Controls.m"
@@ -507,12 +746,6 @@ def configure_bg3(source: Path) -> None:
     change(controls, "        button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;\n    }\n    button.configuration",
            "        button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;\n"
            "    } else [self deck_applyImage:configuration to:button];\n    button.configuration")
-    change(main, "    if(!v) return;\n    for(NSView *ancestor=self;",
-           """    if(![v isKindOfClass:NSView.class]) {
-        if (v) AKLog(@"Incompatible view class %@", NSStringFromClass(v.class));
-        return;
-    }
-    for(NSView *ancestor=self;""")
     change(main, """    // No nib loading: a guest relying on MainMenu.nib for its delegate is not supported yet.
     [[NSApplication sharedApplication] run];
     return 0;""", """    extern int DeckApplicationMain(void);
@@ -534,6 +767,9 @@ def configure_bg3(source: Path) -> None:
     change(main, anchor, anchor + '\n    DeckObserveInput(e);')
     change(main, '        _active=NO; [self ak_notify:', '        DeckObserveInput(nil);\n        _active=NO; [self ak_notify:')
     shutil.copy(LAB / "Adapters/DeckCursors.inc", kit)
+    with (kit / "ldflags").open("a") as flags:
+        flags.write(" -framework OpenGLES\n")
+    shutil.copy(LAB / "Adapters/DeckRunnerGL.inc", kit)
     for name in ("DeckCocoa.m", "DeckMacDisplay.m", "DeckMacWebView.m", "DeckPasteboardItem.inc",
                  "DeckDesktopEvents.m", "DeckDesktopGL.m", "DeckDisplayLink.m", "DeckDesktopOptions.m", "DeckDesktopAccessibility.m"):
         shutil.copy(LAB / "Adapters" / name, kit)

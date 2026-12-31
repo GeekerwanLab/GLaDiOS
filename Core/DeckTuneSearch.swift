@@ -91,6 +91,9 @@ struct DeckTuneSearch: Codable, Equatable {
     // Keep this optional so games that never ran manual trials encode as before.
     // Only explicitly resuming or selecting an ordinary trial releases the queue.
     private var pausedByFEX: Bool?
+    // Failures and misses pause only the current search. Older records
+    // don't identify the cause, so keep their pause on a profile change.
+    private var pausedByTrial: Bool?
     var fexHistory: [DeckTuneEvent]?
 
     var activeRun: UUID? { inFlight ?? fex?.running }
@@ -102,6 +105,13 @@ struct DeckTuneSearch: Codable, Equatable {
     var kept: [DeckTuneOption] { wins.map(\.option) }
     var reference: DeckTuneSample? { wins.last?.sample ?? baseline }
     var latest: DeckTuneEvent? { records.last }
+    // The selected module is known even in builds without manual FEX tests.
+    // Temporary launch overrides are intentionally outside this comparison.
+    func needsBaseline(for translator: String?) -> Bool {
+        guard let translator, reference != nil else { return false }
+        return profile?.translatorIdentity != translator
+    }
+
     var capped: Bool { goal == .speed && reference?.nearCap == true }
     var candidates: [DeckTuneOption] {
         guard let profile, let base = reference, !capped else { return [] }
@@ -144,7 +154,8 @@ struct DeckTuneSearch: Codable, Equatable {
         baseline = nil
         wins = []
         tried = []
-        hold = pausedByFEX == true
+        hold = pausedByFEX == true || (hold && pausedByTrial != true)
+        pausedByTrial = nil
     }
 
     /// An unscored overlay must never be silently applied on another launch.
@@ -175,8 +186,10 @@ struct DeckTuneSearch: Codable, Equatable {
         }
         switch action {
         case .startFEX(let option, let context):
-            guard canSelectFEX, context.bits == profile?.bits, context.available.contains(option) else { return }
+            guard canSelectFEX, context.bits == profile?.bits, !needsBaseline(for: context.translatorIdentity),
+                  context.available.contains(option) else { return }
             hold = true
+            pausedByTrial = nil
             pausedByFEX = true
             fex = DeckTuneFEX.Experiment(option: option, series: context.series, snapshot: context.snapshot)
         case .approveFEX(let request):
@@ -192,6 +205,7 @@ struct DeckTuneSearch: Codable, Equatable {
             clearPlan()
         case .hold:
             hold.toggle()
+            pausedByTrial = nil
             pausedByFEX = nil
             approved = nil
             misses = 0
@@ -216,12 +230,15 @@ struct DeckTuneSearch: Codable, Equatable {
                 tried.removeAll { $0 == .tessellation }
             }
             approved = nil
-        case .restart: resetSearch()
+        case .restart:
+            hold = false
+            resetSearch()
         case .undo:
             guard !wins.isEmpty else { return }
             wins.removeLast()
             clearPlan()
             hold = true
+            pausedByTrial = nil
         case .skip:
             guard let option = next else { return }
             tried.append(option)
@@ -234,6 +251,7 @@ struct DeckTuneSearch: Codable, Equatable {
             choice = option
             approved = option
             hold = false
+            pausedByTrial = nil
             pausedByFEX = nil
         }
     }
@@ -340,6 +358,7 @@ struct DeckTuneSearch: Codable, Equatable {
                 tried.append(trial)
                 clearPlan()
                 hold = true
+                pausedByTrial = true
                 return (.rejected, reason + DeckTuneReason.revertTrial.archived)
             }
             resetSearch()
@@ -403,6 +422,7 @@ struct DeckTuneSearch: Codable, Equatable {
         confirmation = nil
         if misses >= 1 {
             hold = true
+            pausedByTrial = true
             clearPlan()
             return (.skipped, reason + DeckTuneReason.paused.archived)
         }

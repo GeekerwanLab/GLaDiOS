@@ -629,17 +629,42 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         return visible && menuTest
     }
 
-    var manualHelp: String? {
+    private static var desktopLimit: String {
+        deckText("普通版支持登录下载，但不含桌面 Steam 客户端。重装游戏也不会安装它。",
+                 "The standard version supports downloads after sign-in. It has no Steam desktop client, and reinstalling the game won’t add one.")
+    }
+
+    // With the managed client prompt, idle controls let a tap through.
+    private static var clientHelp: String {
+        DeckLanguage.sentences(
+            deckText("未检测到桌面 Steam 客户端。若需退出，请松开摇杆和按键，再返回游戏点「退出」。",
+                     "No Steam desktop client detected. To exit, release the sticks and buttons, then return to the game and tap Exit."),
+            hideControls, desktopLimit)
+    }
+
+    private static var hideControls: String {
+        deckText("若点不到「退出」，在「操控」中关闭「显示虚拟手柄」。",
+                 "If you can’t tap Exit, turn off Show Virtual Controller under Controls.")
+    }
+
+    // Choose the message and touch policy together. A client check during
+    // an isolated menu test must not replace the USB restrictions.
+    func serviceHelp(blocked: Bool) -> (note: String?, clientPrompt: Bool) {
         lock.lock()
         defer { lock.unlock() }
-        if visible && menuTest {
-            return deckText("本次仅通过 USB 测试启动。请停在主菜单，不要开始游戏或读取存档。可直接点按键以外的空白区域。辅助程序不会转发云存档、写入成就或签发游戏会话票据。",
+        guard visible else { return (nil, false) }
+        if menuTest {
+            let notice = deckText("本次仅通过 USB 测试启动。请停在主菜单，不要开始游戏或读取存档。可直接点按键以外的空白区域。辅助程序不会转发云存档、写入成就或签发游戏会话票据。",
                 "This USB test only checks startup. Stay at the main menu. Don’t start a game or load a save. You can tap outside the buttons. The helper won’t forward cloud saves, write achievements or issue game session tickets.")
+            return (notice, true)
         }
-        guard visible, let result = steamResult, result != 0 else { return nil }
+        if missingClient && !blocked { return (Self.clientHelp, true) }
+        guard let result = steamResult, result != 0 else { return (nil, false) }
         let reason = result == 2 ? deckText("游戏未找到桌面 Steam 客户端。", "The game couldn’t find the Steam desktop client.") : deckText("游戏的 Steam 组件初始化失败。", "The game’s Steam component failed to initialize.")
-        return DeckLanguage.sentences(reason, deckText("应用内登录可下载游戏，无法提供桌面客户端的全部服务。能进入游戏时可继续单机游玩。若一直停在加载画面，可能需要桌面 Steam 客户端，反复修复文件通常无效。",
-                "Signing in here enables downloads. Some desktop services are unavailable. You can keep playing offline if the game starts. If it stays on the loading screen, it may need the desktop Steam client. Repeated repairs are unlikely to help."))
+        let note = DeckLanguage.sentences(reason,
+            deckText("若游戏允许，可继续单机游玩。", "You can play offline if the game allows it."),
+            Self.hideControls, Self.desktopLimit)
+        return (note, false)
     }
 
     func start(_ record: DeckMacTrial.Startup, id: UInt32, build: UInt32,

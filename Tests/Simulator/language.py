@@ -40,8 +40,8 @@ def check_touch(device, output):
                         "-resultBundlePath", result, "test"], check=True, timeout=900)
         summary = json.loads(subprocess.check_output(["xcrun", "xcresulttool", "get", "test-results",
                                                       "summary", "--path", result]))
-        verify(summary.get("passedTests", 0) >= 7 and summary.get("failedTests") == 0
-               and summary.get("skippedTests", 0) == 0, "Check all seven menu and language touch tests")
+        verify(summary.get("passedTests", 0) >= 8 and summary.get("failedTests") == 0
+               and summary.get("skippedTests", 0) == 0, "Check all eight menu and language touch tests")
 
 
 def main():
