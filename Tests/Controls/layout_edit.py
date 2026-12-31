@@ -13,6 +13,15 @@ view, presets, library = ((app / f"{name}.swift").read_text()
                           for name in ("ContentView", "TouchControlPresets", "Library"))
 
 
+# Test the restored engine, including the live backend omitted by the preview.
+for unit in ("BCDSettingsSections", "BCDSettingsLive", "TouchControlPresets", "BCDControlShareLive", "BCDControlShareCore"):
+    source = (app / (unit + ".swift")).read_text()
+    for token in ('id("share-layout")', 'id("import-layout")', 'canShareLayouts', 'func shareLayout(',
+                  'func importLayout', 'enum BCDControlShare', 'struct BCDControlShare'):
+        if token in source:
+            raise AssertionError(f"Unexpected layout file exchange in {unit}: {token}")
+
+
 def span(src, start, end):
     i = src.index(start)
     return src[i:src.index(end, i + len(start))]
@@ -72,7 +81,7 @@ final class ControlPresetsModel {
     static var accesses = 0
     static var url: URL { accesses += 1; return URL(fileURLWithPath: "data/layout.json") }
 """ + span(presets, "    @Published private(set) var store", "    private static var url:").replace("@Published ", "")
-for name in ("log", "persist", "keepCurrent", "createLayout", "importLayout", "editingEnded", "syncSharedLayoutToGames"):
+for name in ("log", "persist", "keepCurrent", "createLayout", "editingEnded", "syncSharedLayoutToGames"):
     swift += method(presets, name)
 
 # Keep both picker actions and their completion signal. Screen geometry is irrelevant here.
@@ -251,26 +260,26 @@ struct Entry { var controls: [TouchControl]?, controlLayout: String? }
 
         screen.layoutID = nil
         // Rejecting a proposal needs a version check next time, not an automatic save.
-        let beforeImport = try Data(contentsOf: file)
-        var external = try ControlPresetStore.decoded(beforeImport)
+        let beforeKeep = try Data(contentsOf: file)
+        var external = try ControlPresetStore.decoded(beforeKeep)
         _ = external.save(name: "Extra", controls: [a], newID: { "EXT" })
         let appended = try external.encoded()
-        func rejectedImport() -> Bool { presets.importLayout(name: "New", controls: [a]) == nil }
+        func rejectedKeep() -> Bool { !presets.keepCurrent(requireWrite: true) }
         try fm.moveItem(at: folder, to: backup)
-        let rejected = rejectedImport()
+        let rejected = rejectedKeep()
         try fm.moveItem(at: backup, to: folder)
         let accesses = ControlPresetsModel.accesses
         play()
         let idle = ControlPresetsModel.accesses == accesses
         try appended.write(to: file, options: .atomic)
-        let blocked = rejectedImport() && presets.store.user.count == 1
+        let blocked = rejectedKeep() && presets.store.user.count == 1
         let intact = try Data(contentsOf: file) == appended
 
         // An accepted edit hitting the same conflict must stay pending until restoration.
         screen.layoutID = id
         play(c)
         let deferred = try Data(contentsOf: file) == appended && presets.store.preset(id)?.controls == [c]
-        try beforeImport.write(to: file, options: .atomic)
+        try beforeKeep.write(to: file, options: .atomic)
         screen.layoutID = nil
         play()
         let recovered = try disk() == [c]

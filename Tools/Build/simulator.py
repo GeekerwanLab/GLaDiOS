@@ -244,6 +244,10 @@ write(sources[i], (data[:a]+data[b:]).encode())
 if previewSettings in sources:
     i=sources.index(previewSettings)
     data=previewSettings.read_text()
+    # Match the local-only controls backend in the installed app.
+    share_start = data.index('    var canShareLayouts:')
+    controls_start = data.index('    @Published private(set) var touchControls', share_start)
+    data = data[:share_start] + data[controls_start:]
     memory = 'let status = BCDMemoryStatus(limitBytes: 6_379_000_000, deviceBytes: 8_589_934_592, increasedLimit: true,'
     assert data.count(memory) == 1
     data = data.replace(memory, '''let status = BCDMemoryStatus(

@@ -252,7 +252,14 @@ import XCTest
             let advanced = app.buttons["settings.list.all"].firstMatch
             XCTAssertTrue(advanced.waitForExistence(timeout: 10))
             if !advanced.isHittable { app.buttons["settings.list.recommended"].firstMatch.swipeUp() }
-            button("settings.list.all").tap()
+            let row = button("settings.list.all")
+            // On short phones the row can be hittable with its center over
+            // the home indicator. Tap the title, clear of the system gesture.
+            if !split && row.frame.maxY > app.frame.maxY - 44 {
+                row.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.25)).tap()
+            } else {
+                row.tap()
+            }
             XCTAssertTrue(field.waitForExistence(timeout: 10))
             XCTAssertNotEqual(field.value as? String, "dxvk")
             app.terminate()
@@ -278,6 +285,43 @@ import XCTest
             let effects = button("settings.graphics.expand.effects")
             XCTAssertEqual(effects.value as? String, language == "en" ? "Expanded" : "已展开")
             captureScreen("Native settings \(language)")
+            app.terminate()
+        }
+    }
+
+    func testTouchProfileSearch() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        for (language, term) in [("zh-Hans", "格子解谜"), ("en", "survivors")] {
+            launch(language, settings: true, portrait: true)
+            search("settings.directory.search", term)
+            button("settings.list.controls").tap()
+            let group = button("settings.controls.expand.pointer")
+            XCTAssertEqual(group.value as? String, language == "en" ? "Expanded" : "已展开")
+            captureScreen("Touch profile search \(language)")
+            app.terminate()
+        }
+    }
+
+    func testLocalLayouts() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        for (language, term) in [("zh-Hans", "新建布局"), ("en", "new layout")] {
+            launch(language, settings: true, portrait: true)
+            search("settings.directory.search", term)
+            button("settings.list.controls").tap()
+            let group = button("settings.controls.expand.layouts")
+            XCTAssertEqual(group.value as? String, language == "en" ? "Expanded" : "已展开")
+            // The fixture has a custom layout selected so both old file
+            // actions would be visible if restored by a future engine update.
+            let labels = app.buttons.allElementsBoundByIndex.map(\.label)
+            let english = language == "en"
+            XCTAssertTrue(labels.contains { $0.hasPrefix(english ? "New layout" : "新建布局") })
+            XCTAssertTrue(labels.contains(english ? "Delete “Custom Layout 1”" : "删除「自定义布局 1」"))
+            for title in ["Share “", "共享「", "Add a layout from a file", "从文件添加布局"] {
+                XCTAssertFalse(labels.contains { $0.hasPrefix(title) }, title)
+            }
+            captureScreen("Local layouts \(language)")
             app.terminate()
         }
     }

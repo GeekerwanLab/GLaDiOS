@@ -122,7 +122,8 @@ if __name__ == "__main__":
                 parser.error("Expected the offline simulator preview")
             subprocess.run(["xcrun", "simctl", "install", args.device, args.mac_preview], check=True)
         path = project(directory, args.engine.resolve() / "app/Madeira", mac_session=bool(args.mac_preview))
+        # Both suites relaunch for each input scenario, including all touch profiles on both adapters.
         subprocess.run(["xcodebuild", "-quiet", "-project", path, "-scheme", "ControlProbe",
                         "-destination", "platform=iOS Simulator,id=" + args.device, "-derivedDataPath", directory / "Build",
                         "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never", "test"],
-                       check=True, timeout=900 if args.mac_preview else 540)
+                       check=True, timeout=900)

@@ -244,7 +244,7 @@ struct BCDInGameMenu: View {
 
     private var content: some View {
         ScrollViewReader { proxy in
-            listing.onAppear {
+            listing.environment(\.deckPointerScroll, proxy).onAppear {
                 if let anchor = returnAnchor {
                     proxy.scrollTo(anchor, anchor: .center)
                     returnAnchor = nil
@@ -574,12 +574,16 @@ private extension BCDInGameMenu {
         return focus.hasControl(id)
     }
 
+    private var touchConfirmation: String? {
+        ["menu.touch.confirm.", "menu.touch.pointer.confirm."].first { focus.hasControl($0 + "cancel") }
+    }
+
     func back() {
         if share != nil { share = nil; return }
         if focus.deckAdjusting != nil { focus.deckAdjusting = nil; return }
-        if focus.hasControl("menu.touch.confirm.cancel") {
-            focus.activate("menu.touch.confirm.cancel")
-            focus.focused = "menu.touch.layout"
+        if let question = touchConfirmation {
+            focus.activate(question + "cancel")
+            focus.focused = question == "menu.touch.confirm." ? "menu.touch.layout" : "menu.touch.pointer.copy"
             return
         }
         // The layout list and the profile can both be open. Keep Back
@@ -696,7 +700,7 @@ private extension BCDInGameMenu {
         // Mark controller input before dispatching: the first direction counts.
         if !focus.controllerActive {
             focus.press(.options)
-            if focus.hasControl("menu.touch.confirm.cancel") { focus.focused = "menu.touch.confirm.cancel" }
+            if let question = touchConfirmation { focus.focused = question + "cancel" }
         }
         switch command {
         case .up: move(.up)
@@ -751,13 +755,14 @@ private extension BCDInGameMenu {
             id.hasPrefix("menu.read.") || id.hasPrefix("menu.touch.") || id.hasPrefix("menu.confirm.") {
             frames[id] = focus.frame(of: id)
         }
-        if focus.hasControl("menu.touch.confirm.cancel") {
-            frames = frames.filter { $0.key.hasPrefix("menu.touch.confirm.") }
-            if !key.hasPrefix("menu.touch.confirm.") { focus.focused = "menu.touch.confirm.cancel"; return }
+        let question = touchConfirmation
+        if let question {
+            frames = frames.filter { $0.key.hasPrefix(question) }
+            if !key.hasPrefix(question) { focus.focused = question + "cancel"; return }
         }
         if let next = DeckMenuNavigation.next(key, direction, frames: frames) {
             focus.focused = next
-        } else if input == .up && asking == nil && !key.hasPrefix("menu.touch.confirm.") {
+        } else if input == .up && asking == nil && question == nil {
             focus.focused = tabsShown ? tabKey : topLevel ? "menu.close" : "menu.back"
         }
     }
@@ -778,7 +783,7 @@ private extension BCDInGameMenu {
                 }
                 Spacer(minLength: 0)
                 hint("A", deckText("选择", "Select"))
-                let confirming = asking != nil || focus.hasControl("menu.touch.confirm.cancel")
+                let confirming = asking != nil || touchConfirmation != nil
                 let nested = !pages.isEmpty || inTouchProfile || touchLayoutExpanded
                 hint("B", confirming ? deckText("取消", "Cancel") : nested ? deckText("返回", "Back") : deckText("返回游戏", "Resume Game"))
             }

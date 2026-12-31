@@ -134,8 +134,6 @@ def integrate(read, files, replace):
     # The original storage keys and the JSON format are shared with previous
     # installs. Only the filenames created by Share need the product name.
     replace("SavesAndShortcuts", '"BCD-saves-', '"GLaDiOS-saves-')
-    replace("BCDControlShareCore", 'static let fileSuffix = ".bcd-controls.json"',
-            'static let fileSuffix = ".gladios-controls.json"')
     replace("BCDSettingsLive", 'appendingPathComponent("BCD logs",', 'appendingPathComponent("GLaDiOS logs",')
     replace("JITNetwork", "couldn't write BCD-Loopback.conf", "couldn't write GLaDiOS-Loopback.conf")
     replace("BCDFrontEnd", 'Label("BCD", systemImage: "gamecontroller.fill")',

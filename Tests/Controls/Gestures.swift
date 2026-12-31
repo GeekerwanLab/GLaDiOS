@@ -113,6 +113,146 @@ import XCTest
         XCTAssertNil(trace()["extras"])
     }
 
+    // Exercise UIKit, the selected recognizer and the actual guest adapter.
+    // Checking both edges catches a drag that looks right but stays pressed.
+    private func play(_ profile: String, mac: Bool) {
+        launch(hidden: true, mac: mac, profile: profile, language: mac ? "en" : "zh-Hans")
+        defer { app.terminate() }
+        let board = app.otherElements["game"]
+        let a = point(0.35, 0.62), b = point(0.61, 0.36)
+        let right = point(0.65, 0.62), top = point(0.35, 0.25)
+        let cursor = mac ? "macPoint" : "move", wheel = mac ? "macScroll" : "wheel"
+        let key = mac ? "macKeyDown" : "keyDown"
+        let left = mac ? "macButton0" : "down"
+        let secondary = mac ? "macButton1" : "rightDown"
+        let middle = mac ? "macButton2" : "middleDown"
+        func count(_ output: String) -> Int { trace()[output] ?? 0 }
+        func drag(_ end: XCUICoordinate, hold: TimeInterval = 0.06) {
+            a.press(forDuration: hold, thenDragTo: end)
+        }
+        func keyPress(_ vk: Int, macCode: Int, count amount: Int) {
+            let state = trace()
+            XCTAssertEqual(state["lastKey"], mac ? macCode : vk, "\(profile) \(state)")
+            XCTAssertEqual(state[key], amount, "\(profile) \(state)")
+        }
+        let selects = profile != "grid"
+        a.tap()
+        XCTAssertEqual(count(left), selects ? 1 : 0, profile)
+        var clicks = selects ? 1 : 0, commands = 0, pans = 0, keys = 0
+        switch profile {
+        case "rts", "builder":
+            drag(b)
+            XCTAssertGreaterThan(count(cursor), 1)
+            clicks += 1
+            a.press(forDuration: 0.63)
+            board.twoFingerTap()
+            commands += 2
+            board.pinch(withScale: 0.55, velocity: -1.1)
+            XCTAssertLessThan(count(wheel), 0)
+        case "crpg", "adventure":
+            drag(b)
+            XCTAssertGreaterThan(count(cursor), 1)
+            a.press(forDuration: 0.57)
+            commands += 1
+            board.twoFingerTap()
+            if profile == "adventure" { keys = 1; keyPress(27, macCode: 53, count: 1) }
+            else { commands += 1 }
+        case "novel":
+            drag(top)
+            XCTAssertEqual(count(wheel), 1)
+            drag(right)
+            XCTAssertEqual(count(wheel), 1)
+            board.twoFingerTap()
+            keys = 1
+            keyPress(32, macCode: 49, count: 1)
+        case "cards":
+            drag(b, hold: 0.6)
+            XCTAssertEqual(count(left), 1)
+            XCTAssertGreaterThan(count(cursor), 1)
+            drag(b)
+            clicks += 1
+            board.twoFingerTap()
+            commands += 1
+        case "grid":
+            drag(right, hold: 0.96)
+            keyPress(39, macCode: 124, count: 1)
+            drag(top)
+            keyPress(38, macCode: 126, count: 2)
+            a.press(forDuration: 0.95)
+            board.twoFingerTap()
+            keys = 3
+            keyPress(13, macCode: 36, count: 3)
+        case "tactics":
+            drag(b)
+            pans = 1
+            drag(b, hold: 0.55)
+            board.twoFingerTap()
+            commands += 1
+            board.pinch(withScale: 0.55, velocity: -1.1)
+            XCTAssertLessThan(count(wheel), 0)
+        case "action":
+            drag(b)
+            drag(b, hold: 0.4)
+            clicks += 2
+            board.twoFingerTap()
+            commands += 1
+        case "survival":
+            drag(right)
+            keyPress(68, macCode: 2, count: 1)
+            drag(top, hold: 0.56)
+            keyPress(87, macCode: 13, count: 2)
+            board.twoFingerTap()
+            keys = 3
+            keyPress(27, macCode: 53, count: 3)
+        case "inventory":
+            drag(top)
+            XCTAssertLessThan(count(wheel), 0)
+            XCTAssertEqual(count(left), 1)
+            drag(b, hold: 0.6)
+            clicks += 1
+            board.twoFingerTap()
+            commands += 1
+        case "custom":
+            drag(b)
+            a.press(forDuration: 0.55)
+            board.twoFingerTap()
+        default: XCTFail(profile)
+        }
+        let state = trace()
+        let context = "\(profile) mac=\(mac) \(state)"
+        XCTAssertEqual(state[left, default: 0], clicks, context)
+        XCTAssertEqual(state[secondary, default: 0], commands, context)
+        XCTAssertEqual(state[middle, default: 0], pans, context)
+        XCTAssertEqual(state[key, default: 0], keys, context)
+        XCTAssertEqual(state[mac ? "macKeyUp" : "keyUp", default: 0], keys, context)
+        if mac {
+            XCTAssertEqual(state["macUp", default: 0], clicks + commands + pans, context)
+            XCTAssertNil(state["pointer"], context)
+        } else {
+            XCTAssertEqual(state["up", default: 0], clicks, context)
+            XCTAssertEqual(state["rightUp", default: 0], commands, context)
+            XCTAssertEqual(state["middleUp", default: 0], pans, context)
+            XCTAssertNil(state["overlap"], context)
+        }
+        XCTAssertNil(state["extras"], context)
+    }
+
+    func testWindowsSelectionAndReading() {
+        for style in ["rts", "crpg", "novel", "cards", "builder", "adventure"] { play(style, mac: false) }
+    }
+
+    func testWindowsMovementAndInventory() {
+        for style in ["grid", "tactics", "action", "survival", "inventory", "custom"] { play(style, mac: false) }
+    }
+
+    func testMacSelectionAndReading() {
+        for style in ["rts", "crpg", "novel", "cards", "builder", "adventure"] { play(style, mac: true) }
+    }
+
+    func testMacMovementAndInventory() {
+        for style in ["grid", "tactics", "action", "survival", "inventory", "custom"] { play(style, mac: true) }
+    }
+
     func testProfileRespectsPadNeverAndInFlightTakeover() {
         for hidden in [false, true] {
             launch(hidden: hidden, profile: "novel", never: hidden)
@@ -239,7 +379,9 @@ import XCTest
         app.buttons["session.pointer.novel"].tap()
         let trial = app.descendants(matching: .any)["session.pointer.trial"].firstMatch
         XCTAssertTrue(trial.waitForExistence(timeout: 4))
-        if !trial.isHittable { app.swipeUp() }
+        XCTAssertTrue(trial.isHittable)
+        let list = app.scrollViews.containing(.any, identifier: "session.pointer.trial").firstMatch
+        XCTAssertTrue(list.frame.insetBy(dx: -1, dy: -1).contains(trial.frame), "Practice area clipped after selection")
         let from = trial.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.75))
         let y = trial.frame.minY
         from.press(forDuration: 0.08, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -50)))

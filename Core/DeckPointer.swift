@@ -9,7 +9,7 @@ import CoreGraphics
 /// Standard leaves the game's existing trackpad, aiming and custom gestures alone.
 /// The other modes share the same recognizer and keep independent edits.
 enum DeckPointerStyle: String, Codable, CaseIterable, Sendable {
-    case standard, rts, crpg, novel
+    case standard, rts, crpg, novel, cards, builder, adventure, grid, tactics, action, survival, inventory, custom
 }
 
 enum DeckPointerGesture: String, CaseIterable, Sendable {
@@ -18,7 +18,8 @@ enum DeckPointerGesture: String, CaseIterable, Sendable {
     var choices: [DeckPointerAction] {
         switch self {
         case .drag, .twoDrag:
-            return [.left, .middle, .right, .hover, .shiftLeft, .shiftRight, .arrows, .wasd, .scroll, .swipes, .off]
+            return [.left, .middle, .right, .hover, .shiftLeft, .shiftRight,
+                    .arrows, .wasd, .moveArrows, .moveWASD, .scroll, .swipes, .off]
         default:
             var options: [DeckPointerAction] = [.left, .right, .middle, .shiftLeft, .shiftRight,
                                                .wheelUp, .wheelDown, .space, .enter, .escape, .tab,
@@ -32,7 +33,9 @@ enum DeckPointerGesture: String, CaseIterable, Sendable {
 enum DeckPointerAction: String, Codable, Sendable {
     case left, right, middle, shiftLeft, shiftRight, hover
     case wheelUp, wheelDown, space, enter, escape, tab, pageUp, pageDown, alt, control
-    case arrows, wasd, scroll, swipes, shortcut, off
+    case arrows, wasd, moveArrows, moveWASD, scroll, swipes, shortcut, off
+
+    var movesPlayer: Bool { self == .moveArrows || self == .moveWASD }
 
     var button: UInt32? {
         switch self {
@@ -86,6 +89,20 @@ struct DeckPointerMap: Codable, Equatable, Sendable {
     var reverse = false
     var reversePan = false
 
+    // Older profiles used a single reverse flag for both motions. Inherit
+    // that direction until the user chooses different scroll and zoom axes.
+    private var naturalScroll: Bool?
+    var scrollsWithFinger: Bool {
+        get { naturalScroll ?? reverse }
+        set { naturalScroll = newValue == reverse ? nil : newValue }
+    }
+
+    mutating func reverseZoom() {
+        let saved = scrollsWithFinger
+        reverse.toggle()
+        scrollsWithFinger = saved
+    }
+
     var usesCameraKeys: Bool {
         [DeckPointerGesture.drag, .twoDrag].contains { self[$0] == .arrows || self[$0] == .wasd }
     }
@@ -122,6 +139,10 @@ struct DeckPointerMap: Codable, Equatable, Sendable {
         var map = Self()
         guard style != .standard else { return map }
         map[.tap] = .left
+        if style == .custom {
+            map.pinch = false
+            return map
+        }
         map[.hold] = .right
         map[.twoTap] = .right
         map[.up] = .wheelUp
@@ -143,7 +164,70 @@ struct DeckPointerMap: Codable, Equatable, Sendable {
             map.threshold = 16
             map.holdMS = 500
             map.wheelStep = 36
-        case .standard: break
+        case .cards:
+            map[.drag] = .left
+            map[.hold] = .hover
+            map[.twoDrag] = .scroll
+            map.pinch = false
+            map.holdMS = 350
+            map.wheelStep = 28
+            map.scrollsWithFinger = true
+        case .builder:
+            map[.drag] = .left
+            map[.twoDrag] = .middle
+            map.threshold = 7
+            map.holdMS = 500
+        case .adventure:
+            map[.drag] = .hover
+            map[.twoTap] = .escape
+            map[.twoDrag] = .scroll
+            map.pinch = false
+            map.scrollsWithFinger = true
+            map.threshold = 7
+        case .grid:
+            // One key pulse on lift. A resting finger must never click the board.
+            map[.tap] = .off
+            map[.hold] = .off
+            map[.drag] = .swipes
+            map.bind(.left, to: .init(key: 0x25))
+            map.bind(.up, to: .init(key: 0x26))
+            map.bind(.right, to: .init(key: 0x27))
+            map.bind(.down, to: .init(key: 0x28))
+            map[.twoTap] = .enter
+            map.pinch = false
+            map.threshold = 16
+            map.holdMS = 850
+        case .tactics:
+            map[.drag] = .middle
+            map[.hold] = .hover
+            map[.twoDrag] = .swipes
+            map.bind(.left, to: .init(key: 0x51))
+            map.bind(.right, to: .init(key: 0x45))
+            map[.up] = .tab
+            map[.down] = .escape
+            map.threshold = 12
+        case .action:
+            map[.hold] = .left
+            map[.drag] = .left
+            map[.twoDrag] = .right
+            map.holdMS = 200
+            map.threshold = 5
+            map.pinch = false
+        case .survival:
+            map[.hold] = .off
+            map[.drag] = .moveWASD
+            map[.twoTap] = .escape
+            map[.twoDrag] = .hover
+            map.threshold = 8
+            map.pinch = false
+        case .inventory:
+            map[.drag] = .scroll
+            map[.hold] = .left
+            map[.twoDrag] = .hover
+            map.wheelStep = 32
+            map.scrollsWithFinger = true
+            map.pinch = false
+        case .standard, .custom: break
         }
         return map
     }
@@ -190,6 +274,14 @@ struct DeckPointerProfile: Codable, Equatable, Sendable {
     }
 
     mutating func reset() { maps[style.rawValue] = nil }
+
+    /// Copy the edited mapping without changing the source or connection policy.
+    mutating func copyToCustom() {
+        guard style != .standard, style != .custom else { return }
+        let source = map
+        style = .custom
+        map = source
+    }
 
     static func load(_ data: Data?) -> Self {
         guard let data, var profile = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
@@ -254,6 +346,9 @@ struct DeckPointerRecognizer<ID: Hashable> {
     mutating func begin(_ id: ID, at point: CGPoint, time: TimeInterval) -> [DeckPointerEvent] {
         guard point.x.isFinite, point.y.isFinite, time.isFinite else { return cancel() }
         guard !fingers.contains(where: { $0.id == id }) else { return [] }
+        // Once a movement drag owns the direction keys, an extra contact
+        // must not stop the player or move the origin. Only its owner steers.
+        if case let .motion(action) = state, action.movesPlayer { return [] }
         fingers.append(Finger(id: id, origin: point, point: point))
         if fingers.count == 1 {
             state = .pending
@@ -281,6 +376,12 @@ struct DeckPointerRecognizer<ID: Hashable> {
         guard let deadline, time >= deadline, state == .pending, fingers.count == 1 else { return [] }
         self.deadline = nil
         let action = map[.hold]
+        // With no hold binding, a resting finger can still start a swipe
+        // or a drag. Lifting it in place must never send the tap action.
+        if action == .off {
+            tapEligible = false
+            return []
+        }
         state = .motion(action)
         return press(action, at: anchor, gesture: .hold)
     }
@@ -329,7 +430,11 @@ struct DeckPointerRecognizer<ID: Hashable> {
                 let action = map[fingers.count == 1 ? .drag : .twoDrag]
                 state = .motion(action)
                 deadline = nil
-                if action.button != nil { events = press(action, at: start) }
+                if let index = action.button {
+                    // Keep aimed drags on the same target as a two-finger tap.
+                    // A middle-button pan follows the midpoint of both fingers.
+                    events = press(action, at: index == 2 ? start : anchor)
+                }
             } else { return [] }
         }
         switch state {
@@ -338,19 +443,27 @@ struct DeckPointerRecognizer<ID: Hashable> {
             lastSpan = span
         case let .motion(action):
             if button != nil || action == .hover {
-                if last != p { events.append(.point(p)) }
+                let target = fingers.count == 2 && (button == 0 || button == 1) ? fingers[0].point : p
+                if last != target { events.append(.point(target)) }
+                last = target
+                return events
             } else if action == .scroll {
                 events += wheel(last.y - p.y)
-            } else if action == .arrows || action == .wasd {
-                // Pulling the map to the right moves the camera to the left.
-                let dead = max(CGFloat(map.threshold) * 0.65, distance * 0.38)
-                let x = map.reversePan ? -dx : dx
-                let y = map.reversePan ? -dy : dy
+            } else if action == .arrows || action == .wasd || action.movesPlayer {
+                // A character follows the thumb. Camera pans pull the map
+                // in the opposite direction unless the player reverses them.
+                let follow = action.movesPlayer || map.reversePan
+                let arrows = action == .arrows || action == .moveArrows
+                let horizontal: Int32 = (dx > 0) == follow ? (arrows ? 0x27 : 0x44) : (arrows ? 0x25 : 0x41)
+                let vertical: Int32 = (dy > 0) == follow ? (arrows ? 0x28 : 0x53) : (arrows ? 0x26 : 0x57)
+                // A held axis needs less deflection to stay active. Avoid
+                // key chatter near diagonals and while resting at the origin.
+                let threshold = CGFloat(map.threshold)
                 var desired: [Int32] = []
-                if x > dead { desired.append(action == .arrows ? 0x25 : 0x41) }
-                if x < -dead { desired.append(action == .arrows ? 0x27 : 0x44) }
-                if y > dead { desired.append(action == .arrows ? 0x26 : 0x57) }
-                if y < -dead { desired.append(action == .arrows ? 0x28 : 0x53) }
+                if distance >= (keys.isEmpty ? threshold : threshold * 0.65) {
+                    if abs(dx) > distance * (keys.contains(horizontal) ? 0.32 : 0.42) { desired.append(horizontal) }
+                    if abs(dy) > distance * (keys.contains(vertical) ? 0.32 : 0.42) { desired.append(vertical) }
+                }
                 events += setKeys(desired)
             }
         default: break
@@ -372,7 +485,10 @@ struct DeckPointerRecognizer<ID: Hashable> {
             events += press(map[gesture], at: anchor, gesture: gesture)
         } else if state == .motion(.swipes) {
             let x = last.x - start.x, y = last.y - start.y
-            if max(abs(x), abs(y)) >= max(26, CGFloat(map.threshold) * 1.6) {
+            // A diagonal lift is ambiguous. In particular, a slight drift
+            // when rotating a tactics camera must not send Tab or Escape.
+            let travel = max(abs(x), abs(y))
+            if travel >= max(26, CGFloat(map.threshold) * 1.6), travel > min(abs(x), abs(y)) * 1.15 {
                 let direction: DeckPointerGesture = abs(x) > abs(y) ? (x > 0 ? .right : .left) : (y > 0 ? .down : .up)
                 events += press(map[direction], at: anchor, gesture: direction)
             }
@@ -401,7 +517,8 @@ struct DeckPointerRecognizer<ID: Hashable> {
         // Bound a jump after a dropped frame. One event, never a loop of
         // queued notches waiting to run after the player has lifted.
         let count = Int32(min(6, max(-6, ticks)))
-        return [.wheel(map.reverse ? -count : count, at: start)]
+        let reverse = state == .motion(.scroll) ? map.scrollsWithFinger : map.reverse
+        return [.wheel(reverse ? -count : count, at: start)]
     }
 
     private mutating func setKeys(_ next: [Int32]) -> [DeckPointerEvent] {
