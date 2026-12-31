@@ -1083,7 +1083,7 @@ device_display(replace, section)
 import memory_access
 memory_access.integrate(replace, section)
 import automatic_fx
-automatic_fx.integrate(replace)
+automatic_fx.integrate(replace, section)
 import stores
 stores.integrate(read, files, replace, section)
 import frame_generation

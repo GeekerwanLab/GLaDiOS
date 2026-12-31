@@ -26,7 +26,6 @@ struct DeckDetails: View {
     @State private var cpuNotice:String?
     @State private var hasFX=false
     @State private var memoryGuide=false
-    @State private var fxTitle=""
     @State private var fxSummary=""
     @State private var fxGuide: String?
     @State private var fxContext: DeckFXSession?
@@ -53,12 +52,12 @@ struct DeckDetails: View {
         do {
             let session=try DeckFXSession.open(model)
             hasFX=true
-            fxTitle=session.saved.enabled ? session.saved.sourceTitle+" → MetalFX" : deckText("MetalFX 超分辨率", "MetalFX Upscaling")
-            if let plan = try? session.saved.plan(resolution:session.resolution,screen:session.screen).get() {
-                fxSummary=session.saved.friendly+"  ·  "+plan.labels
+            if session.problem(session.saved) == nil,
+               let plan = try? session.saved.plan(resolution:session.resolution,screen:session.screen).get() {
+                fxSummary=session.saved.friendly+"  ·  "+session.saved.sourceTitle+"  ·  "+plan.labels
                 if session.saved.bridged { fxGuide=plan.shortGuide(wukong:session.wukong,path:session.saved.source) }
             } else {
-                fxSummary=session.saved.enabled ? deckText("请检查设置", "Check Settings") : deckText("配置渲染分辨率、时域倍率与空域倍率", "Adjust render resolution, temporal scale and spatial scale")
+                fxSummary=session.saved.enabled ? deckText("请检查设置", "Check Settings") : deckText("关闭 · 可在「游戏选项 › 推荐 › 超分」选择纯空域超分", "Off · For spatial upscaling alone, open Upscaling on the first tab of Game Options")
             }
             if open { fxContext=session }
         } catch let reason as DeckFXWriteError {
@@ -579,7 +578,7 @@ struct DeckDetails: View {
                 }
             }
             if hasFX {
-                shortcut("game.metalfx",symbol:"display.2",title:fxTitle,note:fxSummary) { loadFX(open:true) }
+                shortcut("game.metalfx",symbol:"display.2",title:DeckUpscaling.stagedTitle,note:fxSummary) { loadFX(open:true) }
             }
             if configured, !model.details.deckMacInstall, let tuning = model.details.tuning {
                 let last = tuning.performance?.latest

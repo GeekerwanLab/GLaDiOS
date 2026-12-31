@@ -10,6 +10,7 @@ struct DeckFXPanel: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.horizontalSizeClass) private var widthClass
     @ScaledMetric(relativeTo: .subheadline) private var presetWidth: CGFloat = 136
     @FocusState private var field: String?
     private let layer="ideck.fx."
@@ -24,6 +25,11 @@ struct DeckFXPanel: View {
     }
     private var dirty: Bool { draft.changes != context.saved.changes }
     private var problem: String? { context.problem(draft) }
+    private var panelTitle: String {
+        if type.isAccessibilitySize { return deckText("分级超分", "Two-Stage") }
+        if widthClass == .compact { return deckText("MetalFX 分级超分", "Two-Stage MetalFX") }
+        return DeckUpscaling.stagedTitle
+    }
     private var plan: FX.Plan? { try? draft.plan(resolution:context.resolution,screen:context.screen).get() }
     private var choices: [(String,String)] {
         var picks=[("",deckText("关闭", "Off"))]
@@ -36,7 +42,12 @@ struct DeckFXPanel: View {
                 ScrollView {
                     VStack(alignment:.leading,spacing:18) {
                         Text(verbatim:context.title).font(.headline).lineLimit(2).foregroundStyle(DeckInk.muted)
-                        presets
+                        VStack(alignment: .leading, spacing: 8) {
+                            presets
+                            Text(deckText("档位下方依次是时域倍率和空域倍率。第二项为 1 时只做时域重建。",
+                                          "Presets show the temporal scale first, then the spatial scale. A second value of 1 means temporal only."))
+                                .font(.footnote).foregroundStyle(DeckInk.muted).fixedSize(horizontal: false, vertical: true)
+                        }
                         if draft.enabled {
                             if draft.automatic {
                                 Label(automaticNote,systemImage:"sparkles")
@@ -52,7 +63,8 @@ struct DeckFXPanel: View {
                                 instructions(plan)
                             }
                         } else {
-                            Label(deckText("使用游戏原来的分辨率和超分设置。", "Use the game’s original resolution and upscaling settings."),systemImage:"display")
+                            Label(deckText("关闭分级超分后，恢复原分辨率并沿用「游戏选项 › 推荐 › 超分」里的纯空域设置。",
+                                           "Turning this off restores the original resolution and your spatial setting. Find Upscaling on the first tab of Game Options."),systemImage:"display")
                                 .font(.subheadline).foregroundStyle(DeckInk.muted)
                         }
                         if let last=context.last { receipt(last) }
@@ -72,7 +84,7 @@ struct DeckFXPanel: View {
                 }
             }
             .background(DeckInk.backdrop.ignoresSafeArea())
-            .navigationTitle(type.isAccessibilitySize ? deckText("MetalFX 超分", "MetalFX") : deckText("MetalFX 超分辨率", "MetalFX Upscaling"))
+            .navigationTitle(panelTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) {
