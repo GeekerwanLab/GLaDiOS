@@ -248,9 +248,21 @@ def install(native, env, releases):
     install_reuse(native / 'dxmt', env, releases[DXMT])
 
 
+def prepare_rockstar(native):
+    """Extend the paired Wine sources used for process.o and virtual.o."""
+    patch = ROOT / 'Runtime/Launch/GTAVEnhanced.patch'
+    cmd = ['git', 'apply', '--whitespace=error-all']
+    paths = subprocess.check_output(cmd + ['--numstat', patch], cwd=native, text=True)
+    require([line.split('\t')[-1] for line in paths.splitlines()] ==
+            ['build/ntdll-unix/process_ios.c', 'build/ntdll-unix/virtual_ios.c'], 'GTA V Enhanced files')
+    subprocess.run(cmd + [patch], cwd=native, check=True)
+
+
 def check_package(ipa):
     host = ipa.read('Payload/Madeira.app/Madeira')
-    for marker in (b'[fex-host] mode=%c added=%u', b'[pool-recycle] image reclaim expanded',
+    for marker in (b'[fex-host] mode=%c added=%u steam=%s', b'appmanifest_3240220.acf',
+                   b'GTA V Enhanced CEF uses the code budget', b'608 MiB upper run',
+                   b'[pool-recycle] image reclaim expanded',
                    b'comparison superseded by game start', b'[rdr2-fex] selected Steam translator',
                    b'adaptive-gpu-pressure', b'rdr2-visible-frames', b'MADEIRA_POOL_SPLIT_BUDGET'):
         require(marker in host, marker.decode())

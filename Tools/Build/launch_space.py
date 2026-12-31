@@ -19,8 +19,10 @@ def integrate(read, replace):
     static func stageSocialClubSpace() {
         guard !scHoldStaged, !scHoldTaken,
               let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        let manifest = "wine/drive_c/Program Files (x86)/Steam/steamapps/appmanifest_1174180.acf"
-        guard FileManager.default.fileExists(atPath: docs.appendingPathComponent(manifest).path) else { return }
+        let steam = docs.appendingPathComponent("wine/drive_c/Program Files (x86)/Steam/steamapps")
+        let manifests = ["appmanifest_1174180.acf", "appmanifest_3240220.acf"]
+        guard manifests.contains(where: { FileManager.default.fileExists(atPath: steam.appendingPathComponent($0).path) })
+        else { return }
         var address = scLayout2Hold
         guard vm_allocate(mach_task_self_, &address, scLayout2HoldSize, VM_FLAGS_FIXED) == KERN_SUCCESS else { return }
         guard address == scLayout2Hold,
@@ -139,6 +141,19 @@ def integrate(read, replace):
                     requested: requestedPoolSize, single: singleFit,
                     below: holes.contains { $0.base < exeWinBase && $0.size >= singleFit && $0.size <= exeWinBase - $0.base })
             if ["1", "on", "true", "yes"].contains(splitValue) && windowHeld && !pairOff && (shortLead || considerTie || singleFit < vm_address_t(poolSize)) {''')
+    # Make the existing first-fit steering and region C logic usable even
+    # when no second upper run exists. Never replace an A+B selection.
+    above = '            let aboveFits = holes.contains { $0.base + $0.size > earlyPoolBase && $0.size >= vm_address_t(poolSize) }'
+    edit(above, '''            if pairA == nil, !pairOff, pageFit, windowHeld, !floorOff, !taggedPool,
+               exeWinBase == 0x140000000, exeWinSize == 128 << 20,
+               let upper = DeckPoolLayout.gtaUpperRun(steamID: steamID, requested: requestedPoolSize,
+                    single: poolSize, earlyBase: earlyPoolBase, earlySize: earlyPoolSize, runs: holes),
+               MadeiraConfig.gameValue("pool-low") == "1",
+               (MadeiraConfig.gameValue("pool-low-margin") ?? MadeiraConfig.get("pool-low-margin") ?? "128") == "128" {
+                poolSize = upper
+                LogStore.shared.log("[ideck-space] GTA V Enhanced: using the 608 MiB upper run to leave room for region C")
+            }
+''' + above)
     edit('                        if bFit >= 64 << 20 && aFit + bFit > best {',
          '''                        let sameTotal = considerTie && pairA == nil && aFit + bFit == singleFit
                             && s.base < exeWinBase && s.size <= exeWinBase - s.base

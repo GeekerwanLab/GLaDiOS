@@ -88,6 +88,9 @@ def compile_host(work, archive, engine, toolchain, bison, *, cache=CACHE, rdr2=F
     run('/usr/bin/tar', '-xJf', archive, '-C', work)
     run(sys.executable, '-B', TOOLS / 'restore.py', work / 'bcd-0.1.1023', native,
         '--archive', archive, '--cache', cache, '--offline', env=dict(os.environ, IDECK_BUILD_ROOT=str(work)))
+    if rdr2:
+        # Apply only in this disposable build after checking both locked releases.
+        rdr2_runtime.prepare_rockstar(native)
     engine_cache.install(engine, native)
     run('bash', TOOLS / 'virtual.sh', native)
     run('bash', TOOLS / 'media_native.sh', native)

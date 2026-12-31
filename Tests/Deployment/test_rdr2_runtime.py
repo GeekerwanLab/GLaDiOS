@@ -362,17 +362,23 @@ class ReleaseTests(unittest.TestCase):
                 self.assertIs(assembly.call_args.kwargs['secondary'], kit.return_value if paired else None)
 
     def test_reject_stale_host_or_either_graphics_alias(self):
-        host = (b'[fex-host] mode=%c added=%u [pool-recycle] image reclaim expanded '
+        host = (b'[fex-host] mode=%c added=%u steam=%s appmanifest_3240220.acf '
+                b'GTA V Enhanced CEF uses the code budget 608 MiB upper run [pool-recycle] image reclaim expanded '
                 b'comparison superseded by game start [rdr2-fex] selected Steam translator '
                 b'adaptive-gpu-pressure rdr2-visible-frames MADEIRA_POOL_SPLIT_BUDGET')
         pe = b'd3d12-air-index d3d12-texture-heap-mb spikes v2: us'
         files = {'Madeira': host, 'arm64ec-windows/d3d12.dll': pe, 'arm64ec-windows/madeira_d3d12.dll': pe}
-        for stale in [None, *files]:
+        cases = [({}, None)]
+        cases.extend(({name: data[1:]}, name) for name, data in files.items())
+        for missing in (b' steam=%s', b'appmanifest_3240220.acf',
+                        b'GTA V Enhanced CEF uses the code budget', b'608 MiB upper run'):
+            cases.append(({'Madeira': host.replace(missing, b'')}, missing))
+        for replacements, stale in cases:
             with self.subTest(stale=stale):
                 stream = io.BytesIO()
                 with zipfile.ZipFile(stream, 'w') as out:
                     for name, data in files.items():
-                        out.writestr('Payload/Madeira.app/' + name, data if name != stale else data[1:])
+                        out.writestr('Payload/Madeira.app/' + name, replacements.get(name, data))
                 with zipfile.ZipFile(stream) as ipa:
                     if stale:
                         with self.assertRaises(ValueError):

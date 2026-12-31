@@ -25,7 +25,7 @@ A normal paired build keeps the optimized FEX modules. The build reads only veri
 
 如果日志中反复出现 `SocialClubHelper.exe`，始终没有启动 `RDR2.exe`，先查找 `[sc-cef] layout 2`。若同时出现 `[0x7000000000,+4GB) is not free`，说明游戏库加载期间已有映射占用了 Social Club 需要的地址。在同时安装 Steam 版《影之刃零》的设备上可以复现。
 
-检测到 Steam 的 `appmanifest_1174180.acf` 时，App 在载入游戏库前尝试预留这段 4 GiB 虚拟地址。预留页不可访问，也不覆盖现有映射。启动配置选用布局 2 时，日志会显示 `adopted early libcef hold`。其他布局会在 JIT 分配前归还这段地址。无需改动全局配置或删除其他游戏。
+检测到 Steam 的 `appmanifest_1174180.acf` 或 GTA V 增强版的 `appmanifest_3240220.acf` 时，App 在载入游戏库前尝试预留这段 4 GiB 虚拟地址。预留页不可访问，也不覆盖现有映射。启动配置选用布局 2 时，日志会显示 `adopted early libcef hold`。其他布局会在 JIT 分配前归还这段地址。无需改动全局配置或删除其他游戏。
 
 复测时从完全退出的 App 开始，先等待游戏库封面载入，再从游戏详情页启动。确认日志里出现 `RDR2.exe`。如果游戏提示未通过最低内存检查，选择“确定”继续。
 
@@ -35,7 +35,7 @@ A normal paired build keeps the optimized FEX modules. The build reads only veri
 
 If `SocialClubHelper.exe` repeatedly starts without reaching `RDR2.exe`, look for `[sc-cef] layout 2` and `[0x7000000000,+4GB) is not free`. Library loading can occupy this range, including on devices with Steam's Phantom Blade Zero installed.
 
-When the Steam manifest for app 1174180 is present, the app tries to reserve the 4 GiB virtual range before library loading. The reservation is inaccessible and leaves existing mappings alone. Layout 2 logs `adopted early libcef hold` on handoff. Other layouts return the range before JIT allocation. No global changes or game removals are needed.
+When the Steam manifest for RDR2 (1174180) or GTA V Enhanced (3240220) is present, the app tries to reserve the 4 GiB virtual range before library loading. The reservation is inaccessible and leaves existing mappings alone. Layout 2 logs `adopted early libcef hold` on handoff. Other layouts return the range before JIT allocation. No global changes or game removals are needed.
 
 For a cold launch test, wait for library art to load, start the game from its detail page and check for `RDR2.exe`. Acknowledge the game's minimum RAM warning if shown.
 

@@ -10,6 +10,7 @@ enum DeckPoolLayout {
     static let prefix = 28
     static let suffix = main - prefix
     static let phantomID = 4115450
+    static let gtaEnhancedID = 3240220
     static let phantomWindow = 480
     static let phantomMain = 448
     static let phantomLarge = 272
@@ -31,8 +32,24 @@ enum DeckPoolLayout {
     static let baseConfig = "exe-window-mb = \(window)\n" + poolConfig(main)
 
     static func launchID(_ profile: Int?, dockGame: Int?, installing: Bool) -> Int? {
-        if profile == phantomID && (installing || dockGame != profile) { return nil }
+        if (profile == phantomID || profile == gtaEnhancedID) && (installing || dockGame != profile) { return nil }
         return profile
+    }
+
+    // GTA V Enhanced on iPhone 15 Pro Max. With just these two runs the
+    // clipped lower census starts at the JIT floor, but first-fit can begin
+    // several pages below it. The upper placeholder can still hold all image
+    // copies and leaves 496 MiB for code after the default 128 MiB margin.
+    static func gtaUpperRun(steamID: Int?, requested: Int, single: Int,
+                            earlyBase: UInt, earlySize: UInt,
+                            runs: [(base: UInt, size: UInt)]) -> Int? {
+        let lower: UInt = 0x119000000, upper: UInt = 0x148000000
+        guard steamID == gtaEnhancedID, requested == 896 << 20, single == 624 << 20,
+              earlyBase == upper, earlySize == 608 << 20,
+              runs.count == 2, runs[0].base == lower, runs[0].size == UInt(single),
+              runs[1].base == upper, runs[1].size >= earlySize, runs[1].size < UInt(single)
+        else { return nil }
+        return Int(earlySize)
     }
 
     // A Mac image must fit in one run. A short run at the end of our unused

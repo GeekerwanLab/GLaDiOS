@@ -25,7 +25,10 @@ extension StikJITHelper {
         let fm = FileManager.default
         precondition(fm.urls(for: .documentDirectory, in: .userDomainMask).first?.resolvingSymlinksInPath()
                      == docs.resolvingSymlinksInPath())
-        let manifest = docs.appendingPathComponent("wine/drive_c/Program Files (x86)/Steam/steamapps/appmanifest_1174180.acf")
+        let steam = docs.appendingPathComponent("wine/drive_c/Program Files (x86)/Steam/steamapps")
+        let legacy = steam.appendingPathComponent("appmanifest_271590.acf")
+        let enhanced = steam.appendingPathComponent("appmanifest_3240220.acf")
+        let manifest = steam.appendingPathComponent("appmanifest_1174180.acf")
         let base: vm_address_t = 0x7000000000
         let alias: vm_address_t = 0x7900000000
         let span: vm_size_t = 4 << 30
@@ -38,7 +41,23 @@ extension StikJITHelper {
         precondition(available())
         stageSocialClubSpace()
         precondition(available())
-        try fm.createDirectory(at: manifest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: steam, withIntermediateDirectories: true)
+        try Data().write(to: legacy)
+        stageSocialClubSpace()
+        precondition(available())
+        try fm.removeItem(at: legacy)
+
+        // Enhanced alone needs the same early hold, gated by the effective setting.
+        try Data().write(to: enhanced)
+        stageSocialClubSpace()
+        precondition(!available() && rwAliasHint() == base && available())
+        MadeiraConfig.game = "2"
+        stageSocialClubSpace()
+        precondition(!available() && rwAliasHint() == alias && !available())
+        rwAliasDrop(KERN_NO_SPACE)
+        precondition(available())
+        MadeiraConfig.game = nil
+        try fm.removeItem(at: enhanced)
         try Data().write(to: manifest)
 
         // A pre-existing mapping in the middle must survive both attempts.
@@ -65,6 +84,8 @@ extension StikJITHelper {
         stageSocialClubSpace()
         precondition(rwAliasHint() == base && available())
 
+        // With both games installed there is still only one reservation.
+        try Data().write(to: enhanced)
         // Repeated startup and alias probes keep the hold until the ordinary
         // JIT path gives it back after a failed or misplaced alias.
         for mismatch in [false, true] {

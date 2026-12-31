@@ -4,6 +4,35 @@ import XCTest
 final class PoolLayoutTests: XCTestCase {
     typealias Plan = DeckPoolLayout
 
+    func testGTAEnhancedKeepsLowerCodeSpaceOnlyForTheTwoRunSteamLayout() {
+        let game = 3240220, m: UInt = 1 << 20, upper: UInt = 0x148000000
+        let measured: [(UInt, UInt)] = [(0x119000000, 624*m), (upper, 608*m)]
+        func choose(_ runs: [(UInt, UInt)], id: Int? = 3240220, request: Int = 896,
+                    single: Int = 624, base: UInt = 0x148000000, size: UInt = 608) -> Int? {
+            Plan.gtaUpperRun(steamID: id, requested: request << 20, single: single << 20,
+                             earlyBase: base, earlySize: size*m, runs: runs)
+        }
+        XCTAssertEqual(Plan.launchID(game, dockGame: game, installing: false), game)
+        XCTAssertNil(Plan.launchID(game, dockGame: game, installing: true))
+        XCTAssertNil(Plan.launchID(game, dockGame: nil, installing: false))
+        XCTAssertNil(Plan.launchID(game, dockGame: 271590, installing: false))
+        XCTAssertEqual(choose(measured), 608 << 20)
+        XCTAssertEqual(choose([measured[0], (upper, 608*m + 16384)]), 608 << 20)
+        for id: Int? in [nil, 271590, 1174180, 4115450] { XCTAssertNil(choose(measured, id: id)) }
+        XCTAssertNil(choose(measured, request: 768))
+        XCTAssertNil(choose(measured, single: 608))
+        XCTAssertNil(choose(measured, base: upper + m))
+        XCTAssertNil(choose(measured, size: 592))
+        XCTAssertNil(choose([]))
+        XCTAssertNil(choose([measured[0]]))
+        XCTAssertNil(choose([measured[0], (upper, 608*m - 16384)]))
+        XCTAssertNil(choose([measured[0], (upper, 624*m)]))
+        XCTAssertNil(choose([measured[0], (upper + 16384, 608*m)]))
+        XCTAssertNil(choose([(0x119004000, 624*m - 16384), measured[1]]))
+        XCTAssertNil(choose(measured + [(0x174fc0000, 176*m)]))
+        XCTAssertNil(choose(measured.reversed()))
+    }
+
     func testMacImageMustFitInOneMeasuredRun() {
         let m: UInt = 1 << 20, base: UInt = 0x148000000
         func needs(_ runs: [(UInt, UInt)], _ size: UInt = 336, request: Int = 414,
