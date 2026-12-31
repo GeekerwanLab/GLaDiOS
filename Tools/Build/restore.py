@@ -211,7 +211,6 @@ def apply_wine_host(native, env):
         ('JITAliasSlots.patch', ['build/ntdll-unix/virtual_ios.c']),
         ('FaultState.patch', [signal]),
         ('WineReturnTrace.patch', ['app/Madeira/BCDSettingsLive.swift', signal]),
-        ('ReclaimExecAlias.patch', [signal, 'tests/host/check-anon-store-flush.py']),
         ('WineHostChecks.patch', fixtures),
     ):
         patch = rt / 'Launch' / name

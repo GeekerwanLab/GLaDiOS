@@ -24,7 +24,7 @@ ASSETS = (SUMS, DELTA, INDEX)
 # changes from the specified parents. No branch tips are used at build time.
 BASE = {BCD: '4441268cf4202ee3c38382567f2b51f1ef32bb21', DXMT: 'e7ec22603d0c480759bddfa77fa123d86fd319a5'}
 REVIEWED = {
-    BCD: 'd8aa897a7fa06f10f9c0da1dbc526d3bec0ef1a66b6dfaacc8fee870859cf5ff',
+    BCD: '5bd1182a54cf9b16bdce09f106429aa5a0555bf1e98bda578416f71d13290c92',
     DXMT: '7ac587e93fb717dda979ea52dca6035d90f90b7d7a9bcc6703c81c5bb550bd85',
 }
 FILES = {
@@ -33,8 +33,10 @@ FILES = {
         'app/Madeira/DeckRDRTranslator.h', 'app/Madeira/SteamOwnedLibrary.swift',
         'app/Madeira/WineProcessBridge.m', 'app/Madeira/Winios/DeckRDRFocus.h',
         'app/Madeira/Winios/Winios.m', 'build/ntdll-unix/loader_ios.c',
-        'build/ntdll-unix/process_ios.c', 'build/ntdll-unix/virtual_ios.c',
-        'build/tools/autotune_rules.py', PE, 'tests/host/check-dock-game-end.py',
+        'build/ntdll-unix/process_ios.c', 'build/ntdll-unix/signal_arm64_ios.c',
+        'build/ntdll-unix/virtual_ios.c',
+        'build/tools/autotune_rules.py', PE,
+        'tests/host/check-anon-store-flush.py', 'tests/host/check-dock-game-end.py',
         'tests/host/check-helper-memory.py', 'tests/host/check-session-end.py',
         'tests/host/check-swap-cap.py', 'tests/host/check-swap-coverage.py',
     },
@@ -44,14 +46,14 @@ FILES = {
 # the repository blobs in the manifest. Cover both command recorder layouts.
 RESTORED = {
     BCD: {
-        '9bcea0434a4de94730a06602cd96c7f104b49807f6e4852b61a61b15cdd2614c':
-            'ce9d6fe5e576f04fb2010c420eb34678d97b43a7e80732c2e120da6b6b1979a9',
-        '9ce42ef5aae9e5138786adde2cd4327c0a01ae13b780c5f00f897f2974781a0c':
-            '6bd1b70350d02177328ad6367e6ad50c962441be940a3d8fa80d34c443461028',
-        '3c91085871de87b1f54c5bb5e6ea4ab0db4a2e6dc48a15efe277e502264eaff8':
-            '9112912bd8dc31ae3d0da65dce94324a7df1eb59a7f3d7b66ce5be01765544c6',
-        'e2c4060cb4ab2d81dd8b326b7f46605225498219926af53424d4f64c3efdfe67':
-            'a8b97a03a3b54be61050ff6fd592b8a4d248099369211700613cbeb110d63bc6',
+        '4f931e74f529057787e608a807fab301321d3ccb7f3ee67127b8d63351266b8d':
+            'bbc4425b7ebfcceb6b6ac91b4b6a99b389ec2553b75cd66a0b82431fd2ca9341',
+        'a76dae1fab3a1417fb7d5fa52b5d6bb1b9d0f80f94cdea5f9060d4614ea225b8':
+            'acbc078581bc7c2727a32dd80740e87496b140abbb37342d4cd0f513f2b5cf31',
+        'b35e20705da958c2d7a623943931b9af60d7516d5ecb1b0ba21c710fb9d269e8':
+            'b415c780e713e8b575fc1ec20357824b7d1868d130428bf25efeddf9b02db236',
+        '40f1a7156f5e9299c2596a45d8d74b6258b19f0d34c6a50fceba07e344cb4258':
+            'eaf8c75205e6f814572ddbce5691fbb1ef1ad2873574d344cf3475a8c7b8c8fd',
     },
     DXMT: {
         'a927d0aad2382e991668359dbacd8d180f71f386728c6659f7eb0e0224b3a27d':

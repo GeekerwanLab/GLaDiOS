@@ -41,6 +41,21 @@ class ReleaseTests(unittest.TestCase):
         self.file.write_text(json.dumps(self.lock))
         return runtime.locked(self.file)
 
+    def test_signal_and_store_check_affect_the_restored_fingerprint(self):
+        root = self.path.resolve()
+        initial = runtime.fingerprint(root, runtime.BCD)
+        for rel in ('build/ntdll-unix/signal_arm64_ios.c', 'tests/host/check-anon-store-flush.py'):
+            with self.subTest(path=rel):
+                target = root / rel
+                target.parent.mkdir(parents=True)
+                target.write_bytes(b'original')
+                before = runtime.fingerprint(root, runtime.BCD)
+                self.assertNotEqual(before, initial)
+                target.write_bytes(b'changed')
+                self.assertNotEqual(runtime.fingerprint(root, runtime.BCD), before)
+                target.unlink()
+                self.assertEqual(runtime.fingerprint(root, runtime.BCD), initial)
+
     def test_atomic_pair_and_reviewed_hashes(self):
         self.assertFalse(self.load())
         for name, dep in self.pins.items():
