@@ -1,5 +1,10 @@
 import SwiftUI
 
+private extension DeckCollections.Folder {
+    // ScrollPosition uses the ForEach string ID. Make it match the chip's focus ID.
+    var scopeKey: String { "library.scope.folder." + id }
+}
+
 struct DeckLibrary: View {
     static var installedOnlyTitle: String { deckText("仅看已安装", "Installed Only") }
     static var macNote: String { deckText("包含仅支持 Intel 的游戏。Steam 双平台游戏可在详情页选择 Mac 版或 Windows 版，其他商店仅下载 Windows 版。",
@@ -23,6 +28,7 @@ struct DeckLibrary: View {
     @State private var editingCollection=false
     @State private var renaming:DeckCollections.Folder?
     @State private var scopePosition=ScrollPosition(idType:String.self)
+    @State private var scopeWidth: CGFloat?
     @State private var previousLastFolder:String?
     @ScaledMetric(relativeTo: .caption) private var captionHeight: CGFloat = 60
     @AppStorage("ideck.library.list") private var list = false
@@ -115,7 +121,7 @@ struct DeckLibrary: View {
         // Wait for the sheet to close and the new chip to be laid out. Keep
         // the game list visible so players can pick games for an empty folder.
         if let renaming {
-            scopePosition.scrollTo(id:"library.scope.folder."+renaming.id,anchor:.center)
+            scopePosition.scrollTo(id:renaming.scopeKey,anchor:.center)
         } else if let last=hub.collections.folders.last,last.id != previousLastFolder {
             scopePosition.scrollTo(edge:.trailing)
         }
@@ -386,34 +392,40 @@ struct DeckLibrary: View {
         DeckIcon(symbol:"ellipsis",label:deckText("游戏库工具", "Library Tools"),size:44,outlined:true) { showingTools=true }
             .bcdFocusable("library.tools",cornerRadius:22) { showingTools=true }
     }
+    private var focusedScope: String? {
+        guard focus.controllerActive, let id = focus.focused, id.hasPrefix("library.scope.") else { return nil }
+        return id
+    }
+    private var scopeInset: CGFloat { m.compact ? 5 : m.margin }
+    private var scopeLimit: CGFloat { max(44, (scopeWidth ?? m.width) - 2 * scopeInset) }
     private var filters: some View {
         ScrollView(.horizontal) {
             HStack(spacing:9) {
                 ForEach(DeckScope.allCases,id:\.self) { type in
                     if type != .needsAttention || hub.needsAttention>0 || hub.query.scope == type {
                         chip(type.title,selected:collection==nil && hub.query.scope==type,
-                             id:"type."+type.rawValue) {
+                             id:"library.scope.type."+type.rawValue) {
                             hub.query.select(scope:type)
                         }
                     }
                 }
-                ForEach(hub.collections.folders) { folder in
+                ForEach(hub.collections.folders, id: \.scopeKey) { folder in
                     chip(folder.name,selected:hub.query.collection==folder.id,
-                         id:"folder."+folder.id) {
+                         id:folder.scopeKey) {
                         hub.query.select(collection:folder.id)
                     }
                 }
-            }.scrollTargetLayout().padding(.horizontal,m.compact ? 5 : m.margin).padding(.vertical,4)
+            }.scrollTargetLayout().padding(.horizontal,scopeInset).padding(.vertical,4)
         }
         .scrollIndicators(.hidden)
+        // In compact landscape the title and tools share this row.
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { scopeWidth = $0 }
         .scrollPosition($scopePosition)
         .onChange(of:hub.query.scopeKey) { _,key in
             scopePosition.scrollTo(id:key,anchor:.center)
         }
-        .onChange(of:focus.focused, initial:true) { _,id in
-            guard let id, id.hasPrefix("library.scope."), focus.controllerActive else { return }
-            // During a quick repeat a previous centering animation can still
-            // be running. Anchor the ends to the rail, including their inset.
+        .onChange(of: focusedScope, initial: true) { _, id in
+            guard let id else { return }
             let controls = focus.visibleControls("library.scope.")
             if id == controls.first {
                 scopePosition.scrollTo(edge: .leading)
@@ -425,12 +437,20 @@ struct DeckLibrary: View {
                 }
             }
         }
+        .onScrollPhaseChange { old, phase in
+            // A centering animation can finish after the controller has
+            // already reached another chip. Never correct a manual scroll.
+            guard old == .animating, phase == .idle, let id = focusedScope else { return }
+            scopePosition.scrollTo(id: id, anchor: .center)
+        }
     }
     private func chip(_ title:String, selected:Bool,id:String,action:@escaping ()->Void) -> some View {
         Button(action:action) {
             DeckFilterLabel(title: title, selected: selected, inset: m.compact ? 11 : 15)
-        }.buttonStyle(DeckPress()).bcdFocusable("library.scope."+id,cornerRadius:19,action:action)
-        .id("library.scope."+id)
+                .frame(maxWidth: scopeLimit)
+        }.buttonStyle(DeckPress()).bcdFocusable(id,cornerRadius:19,action:action)
+        .id(id)
+        .accessibilityLabel(Text(verbatim: title))
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
     @ViewBuilder private var notices: some View {
