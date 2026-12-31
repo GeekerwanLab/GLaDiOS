@@ -14,6 +14,7 @@ enum DeckPoolLayout {
     static let phantomMain = 448
     static let phantomLarge = 272
     static let phantomSmall = phantomMain - phantomLarge
+    static let kingdomComeID = 1771300
     static let handoff = Notification.Name("iDeck.releaseLaunchSpace.v1")
 
     // Inject only into the temporary launch settings, never a profile file.
@@ -31,8 +32,32 @@ enum DeckPoolLayout {
     static let baseConfig = "exe-window-mb = \(window)\n" + poolConfig(main)
 
     static func launchID(_ profile: Int?, dockGame: Int?, installing: Bool) -> Int? {
-        if profile == phantomID && (installing || dockGame != profile) { return nil }
+        if (profile == phantomID || profile == kingdomComeID) && (installing || dockGame != profile) { return nil }
         return profile
+    }
+
+    static func usesLaunchDefaults(_ id: Int?, dockGame: Int?) -> Bool {
+        id == 2358720 || (id == dockGame && (id == phantomID || id == kingdomComeID))
+    }
+
+    // The Windows ARM game module fails during Scaleform startup on the bridge.
+    // Ask the stock launcher for its bundled x64 module only on dual builds.
+    static func dockArguments(_ user: String, steamID: Int, folder: URL, option: UInt32,
+                              executable: String?, arguments: String?) -> String {
+        guard steamID == kingdomComeID, !user.lowercased().contains("sys_dll_game"),
+              arguments?.lowercased().contains("sys_dll_game") != true else { return user }
+        let directory = "Bin/Win64MasterMasterSteamPGO"
+        if let executable {
+            let path = executable.replacingOccurrences(of: "\\", with: "/").lowercased()
+            let normal = directory.lowercased() + "/kingdomcome.exe"
+            guard path == normal || path == "./" + normal || path == "kingdomcome.exe" else { return user }
+        } else if option != 0 { return user }
+        let bin = folder.appendingPathComponent(directory, isDirectory: true)
+        for file in ["KingdomCome.exe", "WHGame.dll", "WHGameArm.dll"] {
+            let url = bin.appendingPathComponent(file)
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return user }
+        }
+        return (user.isEmpty ? "" : user + " ") + "+sys_dll_game WHGame"
     }
 
     // A Mac image must fit in one run. A short run at the end of our unused
@@ -154,6 +179,32 @@ enum DeckPoolLayout {
 
     static func settings(_ text: String?, steamID: Int?, active: URL?, global: URL?,
                          dockGame: Int? = nil, previewAllDefaults: Bool = false) -> String? {
+        if steamID == kingdomComeID, dockGame == kingdomComeID {
+            guard let profile = fileSettings(active), let general = fileSettings(global) else { return text }
+            let specified = Set(assignments(text ?? "").keys).union(profile.values.keys).union(general.values.keys)
+            var lines: [String] = []
+            // Keep the split layout together. A 608 MiB pool ran out of code
+            // space after entering the open world on the iPad mini.
+            if !specified.contains(where: controlsPool) {
+                lines = ["pool = 768", "pool-above-window = 1", "pool-split = 1"]
+                if !specified.contains("pool-split-retry") { lines.append("pool-split-retry = 1") }
+                lines.append("pool-page-fit = 1")
+            }
+            // DeformCS can fault in the barrier-driven path, leaving subsequent
+            // frames without skinned meshes. Keep ordering local to this game.
+            if !specified.contains("fence-chain") { lines.append("fence-chain = 1") }
+            if specified.isDisjoint(with: ["d3d12-upload-latch", "env.MADEIRA_D3D12_UPLOAD_LATCH"]) {
+                lines.append("d3d12-upload-latch = 1")
+            }
+            if specified.isDisjoint(with: ["d3d12-motion-tiles", "env.MADEIRA_D3D12_MOTION_TILES"]) {
+                lines.append("d3d12-motion-tiles = 1")
+            }
+            guard !lines.isEmpty else { return text }
+            let prefix = text.map { $0 + "\n" } ?? ""
+            let proposed = prefix + lines.joined(separator: "\n")
+            guard previewAllDefaults || proposed.utf8.count + 1 + profile.mergedBytes <= 65_535 else { return text }
+            return proposed
+        }
         if steamID == phantomID, dockGame == phantomID {
             guard let profile = fileSettings(active), let general = fileSettings(global) else { return text }
             let launch = assignments(text ?? "")

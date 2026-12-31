@@ -599,7 +599,12 @@ def integrate(replace):
                 ? Set(layer.keys).subtracting(AutoTune.userKeys(profile)) : []
         }''')
     configure = '            MadeiraDock.configure(game, launchOption: launchOption, arguments: profile?.arguments ?? "")'
-    replace('ContentView', configure, '            let dockTuned = exportDockLayer()\n' + configure)
+    replace('ContentView', configure, '''            let dockTuned = exportDockLayer()
+            let selectedOption = options?.first { $0.index == launchOption }
+            let dockArguments = DeckPoolLayout.dockArguments(profile?.arguments ?? "", steamID: game.id,
+                folder: installFolder, option: launchOption, executable: selectedOption?.executable,
+                arguments: selectedOption?.arguments)
+            MadeiraDock.configure(game, launchOption: launchOption, arguments: dockArguments)''')
 
     # The Dock already measured the installation folder and chose WinTypes.
     # Do not reset those results using the library entry's parent folder.

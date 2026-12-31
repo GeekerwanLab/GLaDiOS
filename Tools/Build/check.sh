@@ -24,7 +24,7 @@ for check in alias-release anon-adjacent self-write pool-low-images lean-diag ct
     python3 -B "$native/tests/host/check-$check.py"
 done
 python3 -B "$tests/check_jit_alias_slots.py" "$native"
-python3 -B "$tests/check_fault_state.py" "$native"
+python3 -B "$tests/check_fault_state.py" "$native" --require-high-va
 python3 -B "$tests/check_reclaim_exec_alias.py" "$native"
 python3 -B "$tests/check_wine_returns.py" "$native"
 python3 -B "$tests/Translation/check_environment.py" "$native" "${@:2}"
@@ -302,6 +302,12 @@ xcrun swiftc Core/DeckLanguage.swift -parse-as-library "$tmp/EngineAdapter.swift
 "$tmp/adapter-tests"
 xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all Tests/Graphics/DeckCommands.c -o "$tmp/commands"
 "$tmp/commands"
+xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckUploadCopy.c -o "$tmp/upload-copy"
+"$tmp/upload-copy"
+xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckMotionTiles.c -o "$tmp/motion-tiles"
+"$tmp/motion-tiles"
 mkdir -p "$tmp/d3d12-opt-inc"
 python3 -B - "$native/madeira-d3d12/src/pe/madeira_d3d12.c" "$tmp/d3d12-opt-inc" <<'PY'
 from pathlib import Path
