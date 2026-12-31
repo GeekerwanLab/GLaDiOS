@@ -673,6 +673,8 @@ xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fno-objc-arc -O1 -g \
     -framework Foundation -framework Metal -framework MetalFX -o "$tmp/mtl4-op63-dispatch"
 MTL_DEBUG_LAYER=1 "$tmp/mtl4-op63-dispatch"
 cmp Runtime/Graphics/DeckDXMTOptPolicy.hpp "$native/dxmt/src/dxmt/dxmt_opt_policy.hpp"
+cmp Runtime/Graphics/DeckDynamicReuse.hpp "$native/dxmt/src/dxmt/DeckDynamicReuse.hpp"
+python3 -B Tests/Graphics/check_dynamic_reuse.py "$native"
 xcrun clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
     -fsanitize=address,undefined -fno-sanitize-recover=all \
     Tests/Graphics/DeckDXMTOptTest.cpp -o "$tmp/dxmt-opt"
