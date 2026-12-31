@@ -179,6 +179,10 @@ def integrate(replace, read):
 ''' + warning)
     replace("BCDGamePageLive", '        case "language":', '''        case "edition":
             if let id = appID(game) { DeckMacPorts.setEdition(value, appID: id) }
+        case "deckMacSpatial":
+            if let id = appID(game), let gameID = UInt32(exactly: id), value == "0" || value == "1" {
+                DeckMacFX.setEnabled(on, for: gameID)
+            }
         case "deckMacBar":
             if let id = appID(game), let gameID = UInt32(exactly: id) {
                 DeckMacPad.setBar(value.isEmpty ? nil : on, for: gameID)
@@ -758,6 +762,7 @@ def integrate(replace, read):
                 d.groups = [libraryGroup(entry, gog: false, native: true)]
                 if let gameID = UInt32(exactly: id) {
                     d.groups.insert(DeckGameOptions.macControls(gameID), at: 0)
+                    d.groups.insert(DeckGameOptions.macDisplay(gameID), at: 0)
                 }
                 if let version = d.deckEdition { d.groups.insert(editionGroup(version), at: 0) }
                 if !installed.deckMacOnDemand, let location = locationGroup(game, entry) { d.groups.append(location) }

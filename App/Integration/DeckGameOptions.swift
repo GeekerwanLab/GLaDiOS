@@ -37,6 +37,20 @@ struct DeckGameOptions {
     /// Distinguish the tested configuration and reset page from Quick Picks.
     static var presetsTitle: String { deckText("游戏预设", "Game Presets") }
 
+    @MainActor static func macDisplay(_ game: UInt32) -> BCDGameSettingGroup {
+        let available = DeckMacSpatial.available
+        let enabled = DeckMacFX.enabled(for: game)
+        let row = BCDGameSetting(id: "deckMacSpatial", title: DeckMacSpatial.title,
+            kind: .toggle, value: enabled ? "1" : "0", defaultValue: "0",
+            note: available ? DeckMacSpatial.guide : DeckMacSpatial.unsupported,
+            locked: available || enabled ? nil : DeckMacSpatial.unsupported)
+        let summary = available ? (enabled ? deckText("MetalFX 空域超分已开启", "MetalFX Spatial Upscaling On") :
+                                              deckText("MetalFX 空域超分已关闭", "MetalFX Spatial Upscaling Off")) :
+                                  DeckMacSpatial.unsupported
+        return BCDGameSettingGroup(id: "display", title: deckText("显示", "Display"), symbol: "display",
+                                   settings: [row], headline: summary)
+    }
+
     static func macControls(_ game: UInt32) -> BCDGameSettingGroup {
         let xbox = DeckMacPad.supportsXbox(game)
         let row = BCDGameSetting(id: "deckMacPadKeys",

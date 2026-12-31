@@ -36,6 +36,19 @@ NS_SWIFT_UI_ACTOR
 - (void)drainTimes:(void (NS_NOESCAPE ^)(double *times, NSInteger count))consume;
 @end
 
+// The Metal adapter owns the presentation resources. The menu keeps the
+// selected surface scoped to the visible game window, independently of FPS.
+NS_SWIFT_UI_ACTOR
+@protocol DeckMacSpatialSource <NSObject>
++ (nullable instancetype)sourceForLayer:(CALayer *)layer outputSize:(CGSize)size
+    NS_SWIFT_NAME(source(for:output:));
+// A loading pause must not permanently disable a saved request.
+- (BOOL)refreshAtTime:(CFTimeInterval)now NS_SWIFT_NAME(refresh(at:));
+@property(nonatomic, readonly) NSUInteger presentedFrames;
+@property(nonatomic, readonly) NSInteger failure;
+- (void)stop;
+@end
+
 // No input target exists before the first window. Only the loaded Mac
 // application can tell whether its delegate accepts a quit request.
 NS_SWIFT_UI_ACTOR
@@ -57,11 +70,11 @@ NS_SWIFT_UI_ACTOR
 @property(class, nonatomic, readonly, nullable) UIWindowScene *deckLaunchScene;
 @end
 
-// The pinned runtime's MetalFX entry hides the system framework. Control
-// links it as a required library, so let the native framework answer the
-// game's capability checks. Do not force a scaler or change game settings.
+// Naming MetalFX here hides that framework from the guest. Keep Tolkara's
+// initializer workaround scoped to Cyberpunk. GLaDiOS can still upscale the
+// final surface independently of the guest's own MetalFX and input route.
 static inline const char *DeckMacAdapterNames(uint32_t game, BOOL isolateControllers) {
-    if (game == 870780) return isolateControllers ? "GameController" : "";
+    if (game != 1091500) return isolateControllers ? "GameController" : "";
     return isolateControllers ? "GameController:MetalFX" : "MetalFX";
 }
 

@@ -188,6 +188,7 @@ enum DeckGameAliases {
         "orientation": "屏幕方向 横屏 竖屏 旋转 orientation landscape portrait rotate",
         "touch": "触控 触屏 虚拟按键 touch controls",
         "deckBar": DeckBarSearch.keywords,
+        "deckMacSpatial": "Mac MetalFX 空域超分 超分辨率 放大 分辨率 画质 spatial upscaling upscale resolution",
         "deckMacBar": DeckBarSearch.keywords,
         "deckMacPadKeys": "外接手柄映射为键鼠 键盘 鼠标 map controller to keyboard and mouse gamepad",
         "deckMacXbox": "手柄映射为键鼠 虚拟手柄 完整手柄 Xbox map gamepads to keyboard and mouse full controller",

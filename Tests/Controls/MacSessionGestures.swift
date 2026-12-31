@@ -548,6 +548,33 @@ import XCTest
         guest()
     }
 
+    func testSpatialWithoutHUDAndAcrossLanguages() {
+        // A simulated guest has no presentable Metal surface. Never label
+        // the saved request as active just because the switch is on.
+        start("steam", system: "en")
+        guest()
+        tap("session.bar.menu")
+        tap("menu.tab.display")
+        let row = button("menu.row.deckMacSpatial", "MetalFX Spatial Upscaling")
+        let waiting = app.staticTexts["Waiting for a Metal frame to upscale."]
+        if !waiting.exists { row.tap() }
+        XCTAssertTrue(waiting.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["menu.row.moveHUD"].exists)
+        snapshot("spatialEN")
+        app.terminate()
+        start("steam", portrait: true)
+        guest()
+        tap("session.bar.menu")
+        tap("menu.tab.display")
+        let saved = button("menu.row.deckMacSpatial", "MetalFX 空域超分")
+        XCTAssertTrue(app.staticTexts["等待游戏输出可放大的 Metal 画面。"].waitForExistence(timeout: 4))
+        snapshot("spatialZH")
+        saved.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "最大 2 倍")).firstMatch
+            .waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["menu.row.moveHUD"].exists)
+    }
+
     private func checkLogPause(system: String) {
         let english = system == "en"
         let off = english ? "Off" : "已关闭"

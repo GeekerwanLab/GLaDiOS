@@ -1,5 +1,6 @@
 """Native arm64 host tests using only synthetic data and pinned MIT fixtures."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -199,6 +200,22 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                        str(ROOT / "Tests/MacLab/ShaderFiles.m"), "-Wl,-export_dynamic", "-o", "shaders"],
                        cwd=source, check=True)
         execute("shaders")
+
+        # Only replace the UIKit import. Compile the actual protocol and
+        # presenter on macOS and verify scaled pixels using the system GPU.
+        inputs = (prepare.LAB / "DeckInput.h").read_text()
+        spatial = inputs[inputs.index("@protocol DeckMacSpatialSource"):].split("@end", 1)[0]
+        fixture = source / "spatial-fixture"
+        fixture.mkdir()
+        (fixture / "DeckInput.h").write_text("#import <QuartzCore/QuartzCore.h>\nNS_ASSUME_NONNULL_BEGIN\n" +
+                                             spatial + "@end\nNS_ASSUME_NONNULL_END\n")
+        link("-fobjc-arc", "-iquote", "spatial-fixture", "-framework", "Foundation",
+             "-framework", "QuartzCore", "-framework", "Metal", "-framework", "MetalFX",
+             ROOT / "Tests/MacLab/Spatial.m", "-o", "spatial")
+        # Also require correct lifetime on queues using unretained references.
+        subprocess.run(["./spatial"], cwd=source, check=True, timeout=30,
+                       env=dict(os.environ, MTL_DEBUG_LAYER="1", MTL_DEBUG_LAYER_VALIDATE_UNRETAINED_RESOURCES="1"))
+
         icon_source = (source / "translation/AppKit/DeckCocoa.m").read_text()
         # Exercise the resource path only, independent of named system images
         # and the return type of the enclosing AppKit class method.
@@ -281,7 +298,6 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
         cocoa = (source / "translation/AppKit/DeckCocoa.m").read_text()
         # Drive the actual Swift submission, Objective-C bridge and pinned
         # nested run loop. Only the UI, game delegate and process end are fakes.
-        inputs = (prepare.LAB / "DeckInput.h").read_text()
         protocol = inputs[inputs.index("@protocol DeckWaitingApplication"):].split("@end", 1)[0]
         (source / "Waiting.h").write_text('#import <Foundation/Foundation.h>\n' + protocol + """@end
 void WaitingBegin(int);

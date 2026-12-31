@@ -28,7 +28,7 @@ xcrun simctl spawn "$simulator" "$work/ax"
 
 # Exercise both the real-device presentation API and the simulator buffer.
 clock=Runtime/MacLab/Adapters/DeckFrameClock.m
-xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 -fobjc-arc -Wall -Werror -IRuntime/MacLab -fsyntax-only "$clock"
+xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 -fobjc-arc -Wall -Werror -IRuntime/MacLab -fsyntax-only "$clock" Runtime/MacLab/Adapters/DeckMacSpatial.m
 xcrun --sdk iphonesimulator clang -target arm64-apple-ios18.0-simulator -fobjc-arc -Wall -Werror \
     -IRuntime/MacLab -framework UIKit -framework QuartzCore -framework Foundation \
     "$clock" Tests/MacLab/FrameClock.m -o "$work/clock"
