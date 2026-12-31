@@ -73,7 +73,11 @@ def integrate(read, replace):
             '''StikJITHelper.allocatePool(poolSize: poolSizeMB * 1024 * 1024,
                 steamID: DeckPoolLayout.launchID(profile?.steamAppID, dockGame: dockGame, installing: keepInstallScript))''')
     edit('func allocatePool(poolSize requestedPoolSize: Int = 128 * 1024 * 1024)',
-         'func allocatePool(poolSize requestedPoolSize: Int = 128 * 1024 * 1024, steamID: Int? = nil)')
+         'func allocatePool(poolSize requestedPoolSize: Int = 128 * 1024 * 1024, steamID: Int? = nil, macSinglePlayer: Bool = false)')
+    edit('        func overlapsExeWindow(_ base: vm_address_t, _ len: vm_address_t) -> Bool {',
+         '''        var macWindowReturned = false
+        func overlapsExeWindow(_ base: vm_address_t, _ len: vm_address_t) -> Bool {
+            if macWindowReturned { return false }''')
     edit('        var windowHeld = false', '''        // With no constructor head, give back any temporary 128 MiB
         // repair before the original allocator tries the exact base again.
         let earlyReturn = madeira_early_window_base == 0 ? DeckPoolLayout.handBack() : nil
@@ -81,7 +85,39 @@ def integrate(read, replace):
     edit('        let earlyPoolBase = vm_address_t(madeira_early_pool_base)', '''        // Hand back the launcher's reservations even when the player picks another game.
         let stagedPair = earlyReturn ?? DeckPoolLayout.handBack()
         var shortLead = false
+        let firstMacRequest = macSinglePlayer && steamID == nil && !earlyPoolReleased
+            && !poolTaken && !taggedPool && bcd_pool_res_built == 0
         let earlyPoolBase = vm_address_t(madeira_early_pool_base)''')
+    # Only native, verified single-player launches can give back the unused
+    # constructor window. Keep the normal single-pool placement and all size
+    # checks. Re-scan after the return instead of assuming the run is free.
+    source = read(name)
+    start = source.index('            var holes: [(base: vm_address_t, size: vm_address_t)] = []',
+                         source.index('        var censusLargest:'))
+    census = source[start:source.index('            let desc = holes.map', start)]
+    edit(census, '''            func measureRuns() -> [(base: vm_address_t, size: vm_address_t)] {
+''' + ''.join('    ' + line for line in census.splitlines(keepends=True)) + '''                return holes
+            }
+            var holes = measureRuns()
+            if firstMacRequest, windowHeld, earlyPoolReleased, exeWinSize == 128 << 20,
+               madeira_early_window_base == UInt(exeWinBase), madeira_early_window_size == UInt(exeWinSize),
+               DeckPoolLayout.needsMacWindow(requested: requestedPoolSize, earlyBase: earlyPoolBase,
+                                             earlySize: earlyPoolSize, runs: holes),
+               DeckPoolLayout.isPrivateReservation(base: exeWinBase, size: vm_size_t(exeWinSize)),
+               releasePoolMapping(exeWinBase, vm_size_t(exeWinSize)) == KERN_SUCCESS {
+                madeira_early_window_base = 0
+                madeira_early_window_size = 0
+                unsetenv("WINE_IOS_EXE_WINDOW")
+                windowHeld = false
+                macWindowReturned = true
+                holes = measureRuns()
+                LogStore.shared.log("[mac] returned unused 128 MiB Windows reservation for contiguous code")
+            }
+''')
+    edit('            if windowCutOn && !windowHeld {',
+         '            if windowCutOn && !windowHeld && !macWindowReturned {')
+    edit('0x7000000000) with the window held: ", goodLow)',
+         '0x7000000000) %@: ", goodLow, macWindowReturned ? "after returning the Windows reservation" : "with the window held")')
     # The default census and its 64 MiB minimum are unchanged. The side scan
     # inspects only the band above this game's window after its successful widening.
     edit('            if ["1", "on", "true", "yes"].contains(splitValue) && windowHeld && !pairOff && singleFit < vm_address_t(poolSize) {',

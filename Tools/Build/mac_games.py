@@ -837,6 +837,58 @@ def integrate_session_downloads(replace, read, owned):
 
 def integrate_pack_source(replace, owned, download):
     """Use Steam's active library and normal depot, manifest and chunk requests."""
+    proto = "SwiftSteam/Core/SteamProtocol"
+    session = "SwiftSteam/Core/SteamSession"
+    replace(proto, 'enum SteamServiceMethod: String {', '''enum SteamServiceMethod: String {
+    case cloudClientGetAppQuotaUsage = "Cloud.ClientGetAppQuotaUsage#1"''')
+    replace(proto, '    case clientLicenseList = 780', '''    case clientLicenseList = 780
+    case clientGamesPlayed = 742
+    case clientAccountInfo = 768
+    case clientGetUserStats = 818
+    case clientGetUserStatsResponse = 819
+    case clientPlayingSessionState = 9600''')
+    replace(session, '    private(set) var connectionState: SteamConnectionState = .disconnected',
+            '''    @ObservationIgnored weak var deckGame: DeckMacGameClient?
+    @ObservationIgnored private(set) var deckPlayingBlocked = false
+    @ObservationIgnored private(set) var deckIPCountry = ""
+    @ObservationIgnored private(set) var deckLicenseRevision: UInt64 = 0
+    private(set) var connectionState: SteamConnectionState = .disconnected {
+        didSet { if connectionState != .authenticated { deckGame?.revoke() } }
+    }''')
+    replace(session, '                        outCellID = logonResponse.cellID',
+            '''                        outCellID = logonResponse.cellID
+                        if let code = try? DeckMacClientProfile.ipCountry(message.body, login: true) {
+                            self.deckIPCountry = code
+                        }''')
+    replace(session, '            licenseListBox.reset()', '''            licenseListBox.reset()
+            deckLicenseRevision &+= 1
+            deckPlayingBlocked = false
+            deckIPCountry = ""
+            personaName = ""
+            registerHandler(for: .clientAccountInfo) { [weak self] message in
+                self?.personaName = (try? DeckMacClientProfile.displayName(message.body)) ?? ""
+                if let code = try? DeckMacClientProfile.ipCountry(message.body, login: false) {
+                    self?.deckIPCountry = code
+                }
+            }
+            registerHandler(for: .clientPlayingSessionState) { [weak self] message in
+                guard let self else { return }
+                deckPlayingBlocked = (try? DeckMacClientProfile.blocked(message.body)) ?? true
+                if deckPlayingBlocked { deckGame?.revoke() }
+            }''')
+    replace(session, '                    self.licenseListBox.set(packageIDs)',
+            '''                    self.deckLicenseRevision &+= 1
+                    self.deckGame?.revoke()
+                    self.licenseListBox.set(packageIDs)''')
+    # Leave the library gate closed to other clients and downloads. A game
+    # using this CM connection is the sole exception to transport suspension.
+    replace(session, '    func suspend() async {', """    func suspend() async {
+        if deckGame != nil { return }""")
+    replace(download, '        depotKeys[depotID] = keyResponse.depotEncryptionKey',
+            """        if refresh {
+            DeckMacClientRequest.current?.confirmed(app: appID, depot: depotID, session: session, downloader: self)
+        }
+        depotKeys[depotID] = keyResponse.depotEncryptionKey""")
     entry = '    func install(_ appID: Int, library: String? = nil) {'
     replace(owned, entry, '''    var deckMacOwner: String? {
         guard signedIn, let cachedAccount, Self.accountKey(SteamSignIn.accountName) == cachedAccount else { return nil }

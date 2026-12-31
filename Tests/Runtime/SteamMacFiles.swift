@@ -122,6 +122,15 @@ extension SteamMacCheck {
             .init(depotID: 54, dlcAppID: 63, manifests: ["public": 4])
         ]
         let wanted: Set<UInt32> = [61, 62, 63]
+        let offer = DeckMacDLC(info, mounted: [51: 1, 52: 2, 53: 3, 54: 4], language: "english")
+        precondition(wanted.isSubset(of: offer.titles))
+        precondition(offer.candidates[61] == [52] && offer.candidates[62] == nil && offer.candidates[63] == [54])
+        let old = DeckMacDLC(info, mounted: [51: 1, 52: 3], language: nil)
+        precondition(old.candidates[61] == nil && old.candidates[63] == nil)
+        var split = info
+        split.depots.append(.init(depotID: 55, oslist: "macos", dlcAppID: 61, manifests: ["public": 5]))
+        let partial = DeckMacDLC(split, mounted: [52: 2], language: "schinese")
+        precondition(partial.candidates[61] == nil)
         let request = SteamDLC.request(app: info, wanted: wanted, installed: [:], ownedApps: wanted, os: "macos")
         precondition(request.selected == [61, 63])
         precondition(SteamDLC.needingOwnInfo(app: info, candidates: wanted, os: "macos") == [62])

@@ -360,6 +360,15 @@ int WaitingEnds(void);
         link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/QuitFeedback.m",
              "-o", "quit-feedback")
         execute("quit-feedback")
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/GameClient.m", "-o", "game-client")
+        for profile in ("dave", "sultan"):
+            execute("game-client", profile)
+        # With the client compiled in, other SDK providers must still see
+        # their own unmodified result and diagnostic buffer.
+        link("-fobjc-arc", "-I.", "-DGLADIOS_MAC_GAME_CLIENT=1", "-framework", "Foundation",
+             ROOT / "Runtime/MacLab/DeckGameClient.m", ROOT / "Tests/MacLab/SteamStatus.m",
+             "-o", "steam-unbound")
+        execute("steam-unbound")
         for usb in (0, 1):
             link("-fobjc-arc", f"-DGLADIOS_MAC_STEAM_USB={usb}", "-framework", "Foundation",
                  ROOT / "Tests/MacLab/LocalPlay.m", "-o", "local-play")
