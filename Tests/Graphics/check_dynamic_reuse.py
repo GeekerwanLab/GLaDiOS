@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 GeekerwanLab
+# Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+
 """Run the restored DXMT DynamicBuffer implementation on the host."""
 import argparse
 import os

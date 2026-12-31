@@ -1,3 +1,7 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only
+Copyright (c) 2026 GeekerwanLab
+Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md. -->
+
 # DXMT 动态缓冲区复用
 
 适用于 GLaDiOS 在 iOS 本地运行的 ARM64EC D3D11 模块。常规版和兼容版都从相同的 DXMT 源码构建。配置写入单个游戏的文件，修改后要完整退出并重新启动游戏。无需清空着色器缓存。

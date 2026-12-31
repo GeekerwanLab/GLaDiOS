@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+
 // Bind one DEFAULT constant buffer to both shader stages, then update it
 // between draws without rebinding. Verify the rendered pixels after a delay.
 #define COBJMACROS

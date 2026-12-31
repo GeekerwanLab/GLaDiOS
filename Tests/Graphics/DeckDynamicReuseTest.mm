@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+
 // Compile the restored DynamicBuffer, including its actual mutex scopes,
 // pressure registry, fence comparisons, reserve parser and census counters.
 // Only the resource/device boundary is replaced for the macOS host.

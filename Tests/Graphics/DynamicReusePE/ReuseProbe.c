@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+
 // Standalone local D3D11 workload. No game data, hooks or shaders are used.
 // All writes update a DEFAULT buffer in full. DYNAMIC maps take another path.
 #define COBJMACROS
