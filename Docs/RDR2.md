@@ -72,11 +72,11 @@ If a direct transfer fails, the build can retry these six small files through th
 
 1. 先在依赖仓复审并合入。用实际发布提交导出增量。两个发布目录分别包含已复核的预编译件、`rdr2-runtime.diff`、`rdr2-runtime.json` 和 `SHA256SUMS`。主仓不保存临时补丁。
 2. 逐仓核对标签指向的实际提交、下载的发布文件及摘要。将文件放到 `$ASSETS/bcd-games` 与 `$ASSETS/dxmt`。在主仓接入 PR 中生成候选，审查差异后再替换锁。将锁和自动生成的声明一并单独提交，关联对应的依赖 PR 和发行页。
-3. 标准构建会在还原后核对 17 个 BCD 路径和 2 个 DXMT 路径，重编 Wine 的 loader、process、virtual、signal_arm64，重编 WineMetal、呈现器和 D3D12。检查实际对象和最终安装包。这里没有替换缓存引擎或引入两仓全部历史改动。
+3. 标准构建会在还原后核对 19 个 BCD 路径和 2 个 DXMT 路径。BCD 清单包含 [#51](https://github.com/GeekerwanLab/bcd-games/pull/51) 的信号处理源文件和匿名写入测试。构建会重编 Wine 的 loader、process、virtual、signal_arm64，重编 WineMetal、呈现器和 D3D12。检查实际对象和最终安装包。这里没有替换缓存引擎或引入两仓全部历史改动。
 
 1. Review and merge the dependency PRs first. Export from the actual release commits. Each release must include its verified prebuilt files, `rdr2-runtime.diff`, `rdr2-runtime.json` and `SHA256SUMS`. Keep deltas in the dependency releases.
 2. Verify each release tag, commit and downloaded asset. Place the downloaded files in `$ASSETS/bcd-games` and `$ASSETS/dxmt`. Generate and review the candidate in the main integration PR. Commit the lock and generated notices together in a separate commit. Link the dependency PRs and releases.
-3. The default build checks 17 BCD paths and two DXMT paths after restoration. It recompiles Wine loader, process, virtual, signal_arm64, WineMetal, the presenter and D3D12. Check the archive objects and final IPA. The engine cache stays unchanged. Each delta covers only the reviewed paths.
+3. The default build checks 19 BCD paths and two DXMT paths after restoration. The BCD manifest includes the signal handler and anonymous store test from [#51](https://github.com/GeekerwanLab/bcd-games/pull/51). The build recompiles Wine loader, process, virtual, signal_arm64, WineMetal, the presenter and D3D12. Check the archive objects and final IPA. The engine cache stays unchanged. Each delta covers only the reviewed paths.
 
 ```sh
 python3 -B Tools/Build/pin_rdr2.py "$ASSETS" \
