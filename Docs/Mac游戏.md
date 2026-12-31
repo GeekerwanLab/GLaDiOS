@@ -64,13 +64,15 @@
 
 首次尝试新游戏时，应用会按安装内容自动选择兼容处理，无需手动指定引擎。读取资源时优先使用原文件名，找不到时才尝试大小写不同的唯一匹配。有多个候选时不会代选。应用不会为此改名、覆盖文件或调整游戏的存档位置。
 
-识别到 Unreal 的引擎目录和同一应用包内的项目资源包时，游戏查询自己当前工作目录的大小写规则会得到读取层使用的结果。这个处理不改变设备磁盘的格式。部分游戏还需要单独适配图形接口或桌面服务。《Stray》的显卡适配和《杀戮尖塔 2》的本机单人参数仍各自独立。
+识别到 Unreal 的引擎目录和同一应用包内的项目资源包时，游戏查询当前工作目录会得到读取层使用的大小写规则，设备磁盘格式保持不变。应用还会按本机 Metal 设备的注册标识匹配显卡，为游戏提供对应的驱动信息。首次启动可能需要等待游戏编译着色器。
+
+部分游戏还需要单独适配图形接口或桌面服务。《Stray》的纹理缓冲区处理和《杀戮尖塔 2》的本机单人参数仍各自独立。
 
 如果游戏申请额外的可执行内存或初始化 .NET 失败，等待页会保留实时日志。游戏自行重试成功后，相应的 .NET 提示会消失。等待首个窗口超过 30 秒时，支持退出请求的游戏会显示「请求退出游戏」。
 
 若游戏未开窗就中断，或开窗后很快报错退出，可回到同一版本的游戏详情查看上次启动提示。悬浮栏出现或有帧率读数都无法单独证明已进入游戏。启动中断后可能需要从应用切换器关闭 GLaDiOS。重新打开游戏详情后，可点「如何切换版本」了解 Windows 版的安装步骤。
 
-For new games, GLaDiOS selects compatibility settings from the installed package. Read-only name matching never chooses between ambiguous spellings. Recognized Unreal layouts use the guest reader’s case handling for the current game directory. Special graphics and single-player settings stay specific to their original titles. The launch screen keeps the live log available during .NET startup retries. If a game exits with an error shortly after opening its first window, check the last launch message on its details page.
+For new games, GLaDiOS selects compatibility settings from the installed package. Read-only name matching never chooses between ambiguous spellings. Recognized Unreal layouts use the guest reader’s case handling for the current game directory. Driver information is matched to the active Metal device by its registry ID. The first launch may take time while shaders compile. Texture buffer adaptations and single-player arguments stay specific to their original titles. The launch screen keeps the live log available during .NET startup retries. If a game exits with an error shortly after opening its first window, check the last launch message on its details page.
 
 #### Steam 初始化失败时
 

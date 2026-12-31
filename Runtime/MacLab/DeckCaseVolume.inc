@@ -32,11 +32,14 @@ static void DeckInstallCaseVolume(void) {
 // The adapters are separate images. Register after the signed dependencies
 // are loaded, before any guest entry point. No host environment switch.
 static void DeckInstallGameAdapters(void) {
-    if (DeckUsesUnrealReads()) DeckInstallCaseVolume();
-    // A shared file layout says nothing about shaders or driver metadata.
-    if (!DeckUsesStrayProfile()) return;
+    if (!DeckUsesUnrealReads()) return;
+    DeckInstallCaseVolume();
+    // Keep the adapter's existing symbol. It only matches the actual
+    // registry ID of the current Metal device, never an arbitrary entry.
     void (*registry)(void) = dlsym(RTLD_DEFAULT, "DeckEnableStrayRegistry");
-    void (*buffers)(bool (*)(const void *, size_t)) = dlsym(RTLD_DEFAULT, "DeckEnableStrayBuffers");
     if (registry) registry();
+    // The engine layout alone says nothing about shader buffer bindings.
+    if (!DeckUsesStrayProfile()) return;
+    void (*buffers)(bool (*)(const void *, size_t)) = dlsym(RTLD_DEFAULT, "DeckEnableStrayBuffers");
     if (buffers) buffers(inside);
 }

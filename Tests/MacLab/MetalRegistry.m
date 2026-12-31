@@ -12,7 +12,7 @@ static BOOL macIdentity = YES;
 static BOOL isStandIn(io_registry_entry_t entry) { return entry == 41; }
 static BOOL AKGPUIsMetalDevice(uint64_t identifier) { return identifier == 99; }
 static kern_return_t testEntryID(io_registry_entry_t entry, uint64_t *identifier) {
-    *identifier = entry == 1 ? 0 : 99;
+    *identifier = entry == 1 ? 0 : entry == 4 ? 100 : 99;
     return entry == 2 ? KERN_FAILURE : KERN_SUCCESS;
 }
 
@@ -44,7 +44,7 @@ int main(void) {
         assert(!deckMetalEntry(3));
         DeckEnableStrayRegistry();
         assert(!deckMetalEntry(0) && !deckMetalEntry(1) && !deckMetalEntry(2));
-        assert(deckMetalEntry(3) && !deckMetalEntry(41));
+        assert(deckMetalEntry(3) && !deckMetalEntry(4) && !deckMetalEntry(41));
         macIdentity = NO;
         assert(!deckMetalEntry(3));
         gpu = [TestGPU new];

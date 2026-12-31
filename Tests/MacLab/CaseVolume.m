@@ -10,12 +10,20 @@
 
 static bool guestCaller, case_insensitive_files = true;
 static bool inside(const void *address, size_t size) { return guestCaller && address && size == 1; }
-static unsigned metalLookups;
+static unsigned registryCalls, bufferCalls;
+static bool omitAdapter;
+static void registry(void) {
+    ++registryCalls;
+}
+static void buffers(bool (*caller)(const void *, size_t)) {
+    assert(caller == inside);
+    ++bufferCalls;
+}
 static void *lookup(void *handle, const char *name) {
     assert(handle == RTLD_DEFAULT);
     assert(!strcmp(name, "DeckEnableStrayRegistry") || !strcmp(name, "DeckEnableStrayBuffers"));
-    ++metalLookups;
-    return NULL;
+    if (omitAdapter) return NULL;
+    return !strcmp(name, "DeckEnableStrayRegistry") ? (void *)registry : (void *)buffers;
 }
 #define dlsym lookup
 #include "DeckCaseVolume.inc"
@@ -161,14 +169,18 @@ int main(void) {
         check(url, key, YES);
         DeckSetReadRoot(physical, DeckReadRunner);
         DeckInstallGameAdapters();
+        assert(!registryCalls && !bufferCalls);
         check(url, key, YES);
         NSString *program = [[NSString stringWithUTF8String:physical]
             stringByAppendingPathComponent:@"Unknown.app/Contents/MacOS/Game-Mac-Shipping"];
         DeckConfigureReadRoot(9, program, @{program: @1}, YES);
         assert(DeckUsesUnrealReads() && !DeckUsesStrayProfile());
+        omitAdapter = true;
         DeckInstallGameAdapters();
+        assert(!registryCalls && !bufferCalls);
+        omitAdapter = false;
         DeckInstallGameAdapters();
-        assert(!metalLookups);
+        assert(registryCalls == 1 && !bufferCalls);
         assert(!DeckUseRunnerBundleAlias(bundle.fileSystemRepresentation));
         check(url, key, NO);
         check(url, NSURLIsDirectoryKey, YES);
@@ -194,7 +206,7 @@ int main(void) {
         check(nested, key, NO);
         checkLibrary(physical);
         DeckInstallGameAdapters();
-        assert(metalLookups == 2);
+        assert(registryCalls == 2 && bufferCalls == 1);
         check(nested, key, NO);
         check(url, key, YES);
         assert(!chdir(neighbor.fileSystemRepresentation));
