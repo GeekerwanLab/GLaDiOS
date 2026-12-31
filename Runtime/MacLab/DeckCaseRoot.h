@@ -16,18 +16,22 @@ bool DeckCaseLibrary(const GPFiles *files, const char *path, char *found, size_t
 #import <Foundation/Foundation.h>
 #include <limits.h>
 #include <unistd.h>
-static inline DeckReadPolicy DeckReadPolicyForProgram(uint32_t app, NSString *program, BOOL unreal) {
+static inline DeckReadPolicy DeckReadPolicyForProgram(uint32_t app, NSString *program) {
     if (app == 1690940 && [program hasSuffix:@".app/Contents/MacOS/Mac_Runner"])
         return DeckReadRunner;
     if (app == 1332010 && [program hasSuffix:@"/Stray.app/Contents/MacOS/Stray-Mac-Shipping"])
         return DeckReadStray;
-    if (unreal) {
-        NSString *macOS = program.stringByDeletingLastPathComponent;
-        NSString *bundle = macOS.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
-        if ([macOS hasSuffix:@"/Contents/MacOS"] && [bundle.pathExtension.lowercaseString isEqual:@"app"])
-            return DeckReadUnreal;
-    }
     return DeckReadDefault;
+}
+
+// The engine can supply a default but cannot override a program's profile.
+static inline DeckReadPolicy DeckReadPolicyForLayout(uint32_t app, NSString *program, BOOL unreal) {
+    DeckReadPolicy policy = DeckReadPolicyForProgram(app, program);
+    if (policy != DeckReadDefault || !unreal) return policy;
+    NSString *macOS = program.stringByDeletingLastPathComponent;
+    NSString *bundle = macOS.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+    return [macOS hasSuffix:@"/Contents/MacOS"] && [bundle.pathExtension.lowercaseString isEqual:@"app"]
+        ? DeckReadUnreal : DeckReadDefault;
 }
 
 // Called only after the normal Steam image and dependency checks and chdir.
@@ -37,6 +41,6 @@ static inline void DeckConfigureReadRoot(uint32_t app, NSString *program, NSDict
     if (!program || !images[program] || !getcwd(physical, sizeof physical)) return;
     NSString *root = [NSString stringWithUTF8String:physical];
     if (!root || ![program hasPrefix:[root stringByAppendingString:@"/"]]) return;
-    DeckSetReadRoot(physical, DeckReadPolicyForProgram(app, program, unreal));
+    DeckSetReadRoot(physical, DeckReadPolicyForLayout(app, program, unreal));
 }
 #endif
