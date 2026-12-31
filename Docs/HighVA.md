@@ -6,9 +6,9 @@
 
 ## 依赖与范围 | Dependency and scope
 
-运行时实现位于 [bcd-games #52](https://github.com/GeekerwanLab/bcd-games/pull/52)。主仓的检查不能启用映射功能。发布版需要先合入依赖、发布带校验值的构建产物，再按[贡献指南](https://github.com/GeekerwanLab/.github/blob/main/CONTRIBUTING.md)更新主仓锁和还原清单。当前的旧版依赖不含该功能。
+[bcd-games #52](https://github.com/GeekerwanLab/bcd-games/pull/52) 提供映射、异常处理和原生测试。主仓从 [bcd-1023-gladios04](https://github.com/GeekerwanLab/bcd-games/releases/tag/bcd-1023-gladios04) 的累计增量还原这组改动。构建先核对锁文件、发布清单和 27 个路径的输入及输出，再从还原源码编译两个 Wine 单元。更新依赖时按[发布校验步骤](RDR2.md)同时验证 DXMT。
 
-The implementation lives in [bcd-games #52](https://github.com/GeekerwanLab/bcd-games/pull/52). These tests do not enable the feature. The dependency needs a reviewed merge and a release with checksums before a lockfile and restoration manifest update can enable it in GLaDiOS. The current pin predates this support.
+[bcd-games #52](https://github.com/GeekerwanLab/bcd-games/pull/52) provides the mapping, fault handlers and native tests. GLaDiOS restores them from the cumulative delta in [bcd-1023-gladios04](https://github.com/GeekerwanLab/bcd-games/releases/tag/bcd-1023-gladios04). The build verifies the lock, release manifest and the inputs and outputs of all 27 paths before compiling the two Wine units. Follow the [release checks](RDR2.md) to verify DXMT alongside any dependency update.
 
 ### 工作原理 | How it works
 
@@ -26,9 +26,9 @@ The launcher requests a fixed 4 KiB buffer. Its first choice, `0x700100000000`, 
 
 ## 主机验证 | Host checks
 
-按[构建说明](构建.md)还原源码，在 Apple 芯片 Mac 上从主仓根目录执行。普通检查支持原有依赖。带 `--require-high-va` 的检查要求候选发布产物同时提供两个 Wine 单元、三个头文件及主机测试。旧版或缺件时必须失败。
+按[构建说明](构建.md)还原源码，在 Apple 芯片 Mac 上从主仓根目录执行。组件检查要求两个 Wine 单元、三个头文件和主机测试齐全。只复测异常处理时可单独执行最后一条命令。
 
-Restore the source using the [build guide](构建.md) and run these commands at the repository root on an Apple silicon Mac. The regular suite supports the existing pin. Use `--require-high-va` to verify a candidate release. An old or incomplete release must fail this explicit check.
+Restore the source using the [build guide](构建.md) and run these commands at the repository root on an Apple silicon Mac. The component suite requires both Wine units, all three headers and the host tests. Run the final command on its own for a focused fault-handler check.
 
 ```sh
 native="$(cd "$T/src" && pwd -P)"
@@ -38,7 +38,7 @@ bash Tools/Build/check.sh "$native"
 python3 -B Tests/Runtime/check_fault_state.py "$native" --require-high-va
 ```
 
-候选依赖自带的测试覆盖页表、Wine API、ARM64 标量与向量访存。主仓还验证高地址处理和按需读取向量状态的低地址处理共存，并检查信号回退、跨进程拒绝和释放后访问。
+依赖自带的测试覆盖页表、Wine API、ARM64 标量与向量访存。主仓还验证高地址处理和按需读取向量状态的低地址处理共存，并检查信号回退、跨进程拒绝和释放后访问。
 
 The dependency tests cover page lifecycle, Wine APIs and native ARM64 scalar and vector transfers. The integration test exercises the high-page handler alongside lazy low-address vector state, including signal fallback, owner isolation and access after release.
 
@@ -50,7 +50,7 @@ The dependency tests cover page lifecycle, Wine APIs and native ARM64 scalar and
 2. 主程序。确认 `AceCombat8.exe` 加载和 D3D12 呈现。仅凭启动器返回码和宿主的 `launch-game-running=1` 无法判断。
 3. 实际任务。分别记录标题、菜单、任务载入和可操控画面。按真实游戏进程测量帧率。片头、菜单与飞行应单独统计。
 
-在 8 GiB 进程上限的 iPhone 上，映射修复后依次遇到 JIT 池不足、DLL 加载和共享页寄存器问题。进入菜单后，两次在战役入口看到 FManaTicker 读空指针。启用内置媒体组件后能进战役地图。把下列单游戏选项与游戏内的 LOW 预设、TSR 性能模式一起使用，实测到达海上救援和航母甲板「下机」提示。甲板处出现发热提示，尚未验证可操控飞行。这个组合涉及多个同时变化的条件。
+在 8 GiB 进程上限的 iPhone 上，映射修复后依次遇到 JIT 池不足、DLL 加载和共享页寄存器问题。进入菜单后，多次在战役入口看到 FManaTicker 读空指针。启用内置媒体组件后能进战役地图。把下列单游戏选项与游戏内的 LOW 预设、TSR 性能模式一起使用，实测到达海上救援和航母甲板「下机」提示。甲板处出现发热提示，尚未验证可操控飞行。后续运行仍出现过空指针读取和异常退出。多项设置同时变化，无法据此确认单项设置的效果。
 
 保留原有设置和存档，下列值只用于复现。分段区实际大小随启动时地址布局变化。检查运行日志中的有效选项、内存助手和空闲存储。文件交换上限不等于物理内存，磁盘实际用量随运行而变。不要把这些值设成全局默认。
 
@@ -60,7 +60,7 @@ The device results below come from an earlier GLaDiOS 0.6.0 prototype. The separ
 2. Verify the child executable and D3D12 presentation. The launcher exit code and `launch-game-running=1` alone are inconclusive.
 3. Record the title, menu, mission load and interactive gameplay separately. Measure performance in the actual game and distinguish flight from video or menu playback.
 
-On an iPhone with an 8 GiB process limit the first subsequent problems involved JIT space, DLL loading and shared page register handling. Two campaign attempts then reported null reads in FManaTicker. With the bundled media components enabled the game reached the campaign map. The options below together with the in-game LOW preset and TSR Performance reached the ocean rescue and the disembark prompt on the carrier. The heat warning appeared on deck. Flight control remains unverified. Several variables changed together.
+On an iPhone with an 8 GiB process limit the first subsequent problems involved JIT space, DLL loading and shared page register handling. Several campaign attempts reported null reads in FManaTicker. With the bundled media components enabled the game reached the campaign map. The options below together with the in-game LOW preset and TSR Performance reached the ocean rescue and the disembark prompt on the carrier. The heat warning appeared on deck. Flight control remains unverified. Later runs still showed null reads and abnormal exits. Several settings changed together, so these runs do not isolate their effects.
 
 Preserve the player's settings and saves. Use these device-specific options only for per-game reproduction. Check effective values in the log, helper allocation and available storage. The actual split pool depends on address placement. A file-backed limit describes a storage budget, with actual disk use varying during play.
 
