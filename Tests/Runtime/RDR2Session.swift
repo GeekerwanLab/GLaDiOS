@@ -53,11 +53,15 @@ enum Trial {
         let app = 1174180
         let envKeys = updates.keys.filter { $0.hasPrefix("env.") }.map { String($0.dropFirst(4)) }
         for name in envKeys { unsetenv(name) }
+        let mode = "MADEIRA_EXTENDED_MODES"
+        let modeKey = "env." + mode
+        unsetenv(mode)
         unsetenv("MADEIRA_ENV_LOCKED")
         func render(_ text: String, ram: UInt64 = memory, kit: String? = series,
-                    global: [String: String] = [:], tuned: Set<String> = [], env: [String: String] = [:]) -> String? {
+                    global: [String: String] = [:], tuned: Set<String> = [], env: [String: String] = [:],
+                    pixels: Int? = nil) -> String? {
             DeckPartnerPlan.redDeadSettings(active: text, global: Set(global.keys), tuned: tuned,
-                                            memory: ram, series: kit, environment: env)
+                                            memory: ram, series: kit, environment: env, displayPixels: pixels)
         }
         let text = render(stock)!
         precondition(MadeiraConfig.parse(text) == expected && expected["swap-mb"] == "8192")
@@ -78,9 +82,32 @@ enum Trial {
             precondition(render(stock, env: [name: ""]) == nil)
             precondition(render(stock, env: ["MADEIRA_ENV_LOCKED": "x, " + name.lowercased()]) == nil)
         }
+        // The saved 960x720 mode has more pixels than the 15 Pro Max's light
+        // desktop. A custom profile still needs it but gets no memory preset.
+        let light = 1160 * 536
+        let custom = "# customized\nenv.DXMT_WSI_MODE_TABLE = 1"
+        let extended = custom + "\n" + modeKey + " = 1\n"
+        precondition(render(stock, pixels: light) == text + modeKey + " = 1\n")
+        precondition(render(stock, pixels: 1560 * 720) == text)
+        precondition(render(custom, ram: 12 << 30, kit: nil, pixels: light) == extended)
+        precondition(render(custom, pixels: 960 * 720 / 4) == extended)
+        precondition(render(custom, pixels: 960 * 720 / 4 - 1) == nil)
+        precondition(render(custom, pixels: 960 * 720 - 1) == extended)
+        precondition(render(custom, pixels: 960 * 720) == nil)
+        precondition(render(custom + "\u{0}", pixels: light) == nil)
+        precondition(render(extended, pixels: light) == nil)
+        precondition(render("", pixels: light) == nil)
+        precondition(render("env.DXMT_WSI_MODE_TABLE = 0", pixels: light) == nil)
+        precondition(render(custom, global: [modeKey: "0"], pixels: light) == nil)
+        precondition(render(custom, tuned: [modeKey.lowercased()], pixels: light) == nil)
+        precondition(render(custom, env: [mode: ""], pixels: light) == nil)
+        precondition(render(custom, env: ["MADEIRA_ENV_LOCKED": "other, " + mode.lowercased()], pixels: light) == nil)
+        precondition(render(custom + "\renv. " + mode + " =", pixels: light) == nil)
+        precondition(render(stock, global: [modeKey: ""], pixels: light) == text)
         for (id, ea, install) in [(app, true, false), (app, false, true), (271590, false, false)] {
             let unchanged = DeckPartnerPlan.launchSettings(app: id, ea: ea, active: stock,
-                                                           launcher: [], tuned: [], installing: install)
+                                                           launcher: [], tuned: [], installing: install,
+                                                           displayPixels: light)
             precondition(unchanged == nil)
         }
 
@@ -92,8 +119,9 @@ enum Trial {
         let profile = configs.appendingPathComponent("test.cfg")
         try Data(stock.utf8).write(to: profile)
         DeckFEXOptions.captureInheritedEnvironment()
-        func prepare() throws -> Bool {
-            try DeckPartnerPlan.prepareSession(app: app, ea: false, launcher: [], tuned: [], installing: false)
+        func prepare(_ pixels: Int? = nil) throws -> Bool {
+            try DeckPartnerPlan.prepareSession(app: app, ea: false, launcher: [], tuned: [], installing: false,
+                                               displayPixels: pixels)
         }
         for prefix in ["", "# BCD auto-tune, attempt 1\nsched-hints = 0\n", "# 中文\nother = 4\n"] {
             setenv("MADEIRA_CFG_GAME", profile.path, 1)
@@ -114,6 +142,22 @@ enum Trial {
         }
         let global = MadeiraConfig.url!
         precondition(global.resolvingSymlinksInPath().path.hasPrefix(root.path + "/"))
+        try Data(custom.utf8).write(to: profile)
+        setenv("MADEIRA_CFG_GAME", profile.path, 1)
+        try Data(("env. " + mode + " =\n").utf8).write(to: global)
+        let blocked = try prepare(light)
+        precondition(!blocked)
+        try FileManager.default.removeItem(at: global)
+        let enabled = try prepare(light)
+        let originalFile = try Data(contentsOf: profile)
+        let temporary = try Data(contentsOf: session)
+        precondition(enabled && originalFile == Data(custom.utf8) && temporary == Data(extended.utf8))
+        precondition(madeira_cfg_int(modeKey, -1) == 1)
+        setenv(mode, "1", 1)
+        DeckFEXOptions.restoreEnvironment()
+        precondition(getenv(mode) == nil)
+        let full = "#" + String(repeating: "x", count: 65_535 - custom.utf8.count - 2) + "\n" + custom
+        precondition(render(full, pixels: light) == nil)
         func testOverride(_ data: Data, prefix: String = "", allow: Bool = false) throws {
             try data.write(to: global)
             let input = Data((prefix + stock).utf8)
@@ -158,6 +202,6 @@ enum Trial {
             precondition(applied == (over == 0))
             precondition(result == Data((prefix + (applied ? text : stock)).utf8))
         }
-        print("PASS Steam RDR2 memory class, defaults, native settings, overrides and session cleanup")
+        print("PASS Steam RDR2 memory class, display modes, native settings, overrides and session cleanup")
     }
 }

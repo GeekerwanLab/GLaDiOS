@@ -205,14 +205,28 @@ enum DeckPartnerPlan {
         return keys
     }
 
+    // The native and Foundation parsers accept different newline sets.
+    // Treat empty, locked and case-variant overrides as explicit too.
+    private static func redDeadAllows(_ keys: Set<String>, prior: String, global: Set<String>,
+                                      tuned: Set<String>, environment: [String: String]) -> Bool {
+        let blocked = redDeadKeys(prior).union(global.map { $0.uppercased() }).union(tuned.map { $0.uppercased() })
+        let locked = (environment["MADEIRA_ENV_LOCKED"] ?? "").split(separator: ",").map {
+            $0.trimmingCharacters(in: .whitespaces).uppercased()
+        }
+        let inherited = Set(environment.keys.map { $0.uppercased() }).union(locked)
+        return keys.allSatisfy { key in
+            !blocked.contains(key.uppercased()) &&
+                (!key.hasPrefix("env.") || !inherited.contains(String(key.dropFirst(4))))
+        }
+    }
+
     /// Only the unedited, signed v17 small-memory recommendation was tested.
     /// Recognize the exact bytes even after a launcher or tuning prefix. Do
     /// not rewrite the signed list, a stored profile or the game's graphics.
-    static func redDeadSettings(active: String, global: Set<String>, tuned: Set<String>,
-                                memory: UInt64, series: String?, environment: [String: String]) -> String? {
+    private static func redDeadMemorySettings(active: String, global: Set<String>, tuned: Set<String>,
+                                               memory: UInt64, series: String?, environment: [String: String]) -> String? {
         guard (7 << 30 ..< 9 << 30).contains(memory),
-              series == "674c283d4e82a92dda8652f50f4e1b5b7f25f42df796abf13f1ecc65cdf1084c",
-              active.utf8.count <= 65_535, !active.utf8.contains(0) else { return nil }
+              series == "674c283d4e82a92dda8652f50f4e1b5b7f25f42df796abf13f1ecc65cdf1084c" else { return nil }
         let bytes = Data(active.utf8)
         let profile = bytes.suffix(2_238)
         let prefix = bytes.dropLast(profile.count)
@@ -227,31 +241,42 @@ enum DeckPartnerPlan {
             "adaptive-gpu-pressure = 1", "rdr2-visible-frames = 1",
             "env.MADEIRA_ARENA_GUARD = 1", "env.MADEIRA_DOCK_END_AFTER_CLEAN_EXIT = 1"
         ]
-        // The native and Foundation parsers accept different newline sets.
-        // Treat empty, locked and case-variant overrides as explicit too.
         let keys = Set(MadeiraConfig.parse(lines.joined(separator: "\n")).keys)
             .union(["rdr2-fex", "swap-min-kb", "env.MADEIRA_SWAP_COVERAGE", "env.MADEIRA_SWAP_MIN_KB"])
-        let prior = redDeadKeys(String(decoding: prefix, as: UTF8.self))
-        let blocked = prior.union(global.map { $0.uppercased() }).union(tuned.map { $0.uppercased() })
-        let locked = (environment["MADEIRA_ENV_LOCKED"] ?? "").split(separator: ",").map {
-            $0.trimmingCharacters(in: .whitespaces).uppercased()
-        }
-        let inherited = Set(environment.keys.map { $0.uppercased() }).union(locked)
-        guard keys.allSatisfy({ key in
-            !blocked.contains(key.uppercased()) &&
-                (!key.hasPrefix("env.") || !inherited.contains(String(key.dropFirst(4))))
-        }) else { return nil }
+        guard redDeadAllows(keys, prior: String(decoding: prefix, as: UTF8.self), global: global,
+                            tuned: tuned, environment: environment) else { return nil }
         return active + lines.joined(separator: "\n") + "\n"
     }
 
+    static func redDeadSettings(active: String, global: Set<String>, tuned: Set<String>,
+                                memory: UInt64, series: String?, environment: [String: String],
+                                displayPixels: Int? = nil) -> String? {
+        guard active.utf8.count <= 65_535, !active.utf8.contains(0) else { return nil }
+        let preset = redDeadMemorySettings(active: active, global: global, tuned: tuned,
+                                           memory: memory, series: series, environment: environment)
+        // Both Wine and DXMT filter by total desktop pixels. At 1160x536
+        // this drops 960x720 and RDR2 can fault just after the RAM warning.
+        // Only request the 4x list when it can restore that mode. Keep user
+        // edits and the original desktop, even on a custom game profile.
+        let required = 960 * 720
+        let key = "env.MADEIRA_EXTENDED_MODES"
+        guard let displayPixels, (required / 4 ..< required).contains(displayPixels),
+              MadeiraConfig.parse(active)["env.DXMT_WSI_MODE_TABLE"] == "1",
+              redDeadAllows([key], prior: active, global: global, tuned: tuned, environment: environment)
+        else { return preset }
+        let base = preset ?? active
+        let text = base + (base.utf8.last == 10 ? "" : "\n") + key + " = 1\n"
+        return text.utf8.count <= 65_535 ? text : preset
+    }
+
     static func launchSettings(app: Int, ea: Bool, active: String, launcher: [String],
-                               tuned: Set<String>, installing: Bool) -> String? {
+                               tuned: Set<String>, installing: Bool, displayPixels: Int? = nil) -> String? {
         if app == redDead {
             guard !ea, !installing, let keys = redDeadGlobalKeys() else { return nil }
             return redDeadSettings(active: active, global: keys, tuned: tuned,
                                    memory: ProcessInfo.processInfo.physicalMemory,
                                    series: Bundle.main.object(forInfoDictionaryKey: "GLaDiOSRDR2FEXSeries") as? String,
-                                   environment: ProcessInfo.processInfo.environment)
+                                   environment: ProcessInfo.processInfo.environment, displayPixels: displayPixels)
         }
         return sessionSettings(app: app, ea: ea, active: active, global: MadeiraConfig.all(),
                         inherited: getenv("MADEIRA_OPTIN_DLLS").map { String(cString: $0) },
@@ -259,12 +284,13 @@ enum DeckPartnerPlan {
                         eaRenderer: getenv("IDECK_EA_RENDERER").map { String(cString: $0) })
     }
 
-    static func prepareSession(app: Int, ea: Bool, launcher: [String], tuned: Set<String>, installing: Bool) throws -> Bool {
+    static func prepareSession(app: Int, ea: Bool, launcher: [String], tuned: Set<String>,
+                               installing: Bool, displayPixels: Int? = nil) throws -> Bool {
         guard ea || app == 447040 || app == redDead, let url = MadeiraConfig.gameURL else { return false }
         let path = getenv("MADEIRA_CFG_GAME").map { String(cString: $0) } ?? ""
         let active = path.isEmpty ? "" : try String(contentsOfFile: path, encoding: .utf8)
         guard let text = launchSettings(app: app, ea: ea, active: active, launcher: launcher,
-                                       tuned: tuned, installing: installing),
+                                       tuned: tuned, installing: installing, displayPixels: displayPixels),
               app != redDead || text.utf8.count <= 65_535
         else { return false }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

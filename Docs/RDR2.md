@@ -21,6 +21,28 @@
 
 A normal paired build keeps the optimized FEX modules. The build reads only verified inputs from the [public 1023 manifest](https://github.com/Yunfei-Geekerwan/GLaDiOS-fex/tree/8d3687360b9be21bacbf3a4d67540bf1d2c14d27/GLaDiOS/1023) and recompiles a second set. Only Steam Dock game 1174180 selects it. Installers and other games retain the normal route. Set `rdr2-fex = 0` in this game's config to compare with the default and remove the line to restore automatic selection. The `--no-fex-lto` rollback retains the secondary set. Pass the same flag to `verify_rdr2.py` when checking that package. The explicit `--fex-lto` trial, other translator trials and template builds omit the secondary set.
 
+### 停在 Wine 桌面 · Stuck on the Wine desktop
+
+如果日志中反复出现 `SocialClubHelper.exe`，始终没有启动 `RDR2.exe`，先查找 `[sc-cef] layout 2`。若同时出现 `[0x7000000000,+4GB) is not free`，说明游戏库加载期间已有映射占用了 Social Club 需要的地址。在同时安装 Steam 版《影之刃零》的设备上可以复现。
+
+检测到 Steam 的 `appmanifest_1174180.acf` 时，App 在载入游戏库前尝试预留这段 4 GiB 虚拟地址。预留页不可访问，也不覆盖现有映射。启动配置选用布局 2 时，日志会显示 `adopted early libcef hold`。其他布局会在 JIT 分配前归还这段地址。无需改动全局配置或删除其他游戏。
+
+复测时从完全退出的 App 开始，先等待游戏库封面载入，再从游戏详情页启动。确认日志里出现 `RDR2.exe`。如果游戏提示未通过最低内存检查，选择“确定”继续。
+
+在主菜单的“故事”页按回车。若屏幕键盘的回车没有反应，确认游戏窗口在前台，再试试 GLaDiOS 游戏菜单里的“快捷键栏 → 回车”。等到任务提示或已保存的场景出现，按 Esc 检查暂停菜单，再从游戏里正常退出，确认返回游戏库。启动测试和实际游玩帧率应分别记录。
+
+如果确认警告后游戏直接退出，请核对显示模式。Wine 和 DXMT 按桌面总像素数过滤可选模式，1160×536 的列表会漏掉游戏使用的 960×720。Steam 版启用 `env.DXMT_WSI_MODE_TABLE = 1` 时，只有在默认列表缺少这个模式、扩大像素上限能补回它的情况下，启动器才会在本次游戏的临时配置中加入 `env.MADEIRA_EXTENDED_MODES = 1`。桌面分辨率和游戏的 `system.xml` 保持原样。已有的显式设置优先，写入 `env.MADEIRA_EXTENDED_MODES = 0` 可关闭此项。
+
+If `SocialClubHelper.exe` repeatedly starts without reaching `RDR2.exe`, look for `[sc-cef] layout 2` and `[0x7000000000,+4GB) is not free`. Library loading can occupy this range, including on devices with Steam's Phantom Blade Zero installed.
+
+When the Steam manifest for app 1174180 is present, the app tries to reserve the 4 GiB virtual range before library loading. The reservation is inaccessible and leaves existing mappings alone. Layout 2 logs `adopted early libcef hold` on handoff. Other layouts return the range before JIT allocation. No global changes or game removals are needed.
+
+For a cold launch test, wait for library art to load, start the game from its detail page and check for `RDR2.exe`. Acknowledge the game's minimum RAM warning if shown.
+
+Press Enter on the Story tab. If the on-screen keyboard misses the press, bring the game window to the front and try Key bar → Enter in the GLaDiOS in-game menu. Wait for the first objective or a saved scene, check that Esc opens the pause menu, then quit from the game and verify the library returns. Record gameplay frame rates separately from startup results.
+
+If the game exits just after that warning, check the display modes. Wine and DXMT filter by total desktop pixels, so the 1160×536 list omits the game's 960×720 mode. For Steam profiles with `env.DXMT_WSI_MODE_TABLE = 1`, the launcher adds `env.MADEIRA_EXTENDED_MODES = 1` to the session only when the extended list can restore that missing mode. The desktop size and the game's `system.xml` stay unchanged. Explicit settings take precedence. Set `env.MADEIRA_EXTENDED_MODES = 0` to opt out.
+
 ### 8 GB 设备 · 8 GB devices
 
 仅在设备报告 7 至不足 9 GiB 物理内存、命中未编辑的 Steam v17 推荐文件、没有冲突的启动或全局设置时，标准配套构建将以下八项写入临时配置。已有游戏文件、用户设置和已签名的推荐列表保持原样。全局文件无法读取、包含空字节或超过 65,535 字节时跳过预设。显式空值也会阻止预设。编辑过的配置可按需手动选择。交换门槛下降不会扩大系统授予的内存上限。
