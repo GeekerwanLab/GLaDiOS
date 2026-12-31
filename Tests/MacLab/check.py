@@ -381,13 +381,10 @@ int WaitingEnds(void);
                        str(ROOT / "Tests/MacLab/PackedRebases.c"), "-o", "packed"], cwd=source, check=True)
         execute("packed")
 
-        storage = (source / "translation/Metal/ManagedStorage.m").read_text()
-        (source / "StorageSizing.inc").write_text(
-            storage[storage.index("static MTLResourceOptions shared("):].split("\n", 1)[0] + "\n" +
-            storage[storage.index("static void replace("):storage.index("static id createHeapBuffer(")])
-        link("-fobjc-arc", "-I.", "-framework", "Foundation", "-framework", "Metal",
-             ROOT / "Tests/MacLab/HeapSizing.m", "-o", "heap-sizing")
-        execute("heap-sizing")
+        link("-fobjc-arc", "-I.", "-Itranslation/AKSupport", "-framework", "Foundation", "-framework", "Metal",
+             "translation/Metal/ManagedStorage.m", ROOT / "Tests/MacLab/HeapSizing.m", "-o", "heap-sizing")
+        execute("heap-sizing", "--metal-managed-storage")
+        execute("heap-sizing", "--metal-managed-storage", "placement-first")
         link("-fobjc-arc", "-Itranslation/IOKit", "-framework", "Foundation",
              ROOT / "Tests/MacLab/MetalRegistry.m", "-o", "metal-registry")
         execute("metal-registry")
