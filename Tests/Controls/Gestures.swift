@@ -7,12 +7,12 @@ import XCTest
                         takeover: Double = 0, lifetime: Bool = false, mac: Bool = false,
                         clientPrompt: Bool = false, profile: String = "standard", never: Bool = false,
                         language: String = "zh-Hans", resume: Bool = false,
-                        letterbox: Bool = false, chord: Bool = false, fullPad: Bool = false) {
+                        letterbox: Bool = false, chord: Bool = false, layout: String? = nil) {
         continueAfterFailure = false
         app.launchArguments = ["-pointer", mode, "-hidden", hidden ? "YES" : "NO", "-swipe", swipe ? "YES" : "NO"]
         app.launchArguments += ["-takeover", String(takeover), "-lifetime", lifetime ? "YES" : "NO"]
         app.launchArguments += ["-mac", mac ? "YES" : "NO", "-clientPrompt", clientPrompt ? "YES" : "NO"]
-        if fullPad { app.launchArguments += ["-fullPad", "YES"] }
+        if let layout { app.launchArguments += ["-testLayout", layout] }
         app.launchArguments += ["-profile", profile, "-never", never ? "YES" : "NO", "-AppleLanguages", "(\(language))",
                                 "-resumeProfile", resume ? "YES" : "NO"]
         app.launchArguments += ["-letterbox", letterbox ? "YES" : "NO", "-chord", chord ? "YES" : "NO"]
@@ -525,7 +525,7 @@ import XCTest
     }
 
     func testFullControllerAfterRotation() throws {
-        launch(fullPad: true)
+        launch(layout: "xbox")
         defer { XCUIDevice.shared.orientation = .landscapeLeft }
         let actions = ["LS", "RS", "LT", "LB", "RT", "RB", "D↑", "D←", "D→", "D↓",
                        "Y", "X", "B", "A", "L3", "R3", "View", "Menu"]
@@ -557,6 +557,64 @@ import XCTest
                 XCTAssertNil(after["down"], context)
                 before = after
             }
+        }
+    }
+
+    func testBuiltInKeyboard() throws {
+        launch(layout: "keyboard")
+        let size = app.frame.size
+        let state = trace()
+        XCTAssertEqual(state["padCount"], 14)
+        func target(_ name: String) throws -> XCUICoordinate {
+            let x = try XCTUnwrap(state["x." + name]), y = try XCTUnwrap(state["y." + name])
+            return point(CGFloat(x) / size.width, CGFloat(y) / size.height)
+        }
+        let stick = try target("WASD")
+        stick.press(forDuration: 0.08, thenDragTo: stick.withOffset(CGVector(dx: 48, dy: 0)))
+        let keys = [32, 69, 82, 70, 16, 17, 81, 27, 9, 13]
+        for key in keys { try target("key\(key)").tap() }
+        for name in ["leftClick", "rightClick", "keyboard"] { try target(name).tap() }
+        let end = trace()
+        for key in [68] + keys {
+            XCTAssertEqual(end["key\(key)+"], 1, "key \(key)")
+            XCTAssertEqual(end["key\(key)-"], 1, "key \(key)")
+        }
+        for flag in [2, 4, 8, 16] { XCTAssertEqual(end["mouse\(flag)"], 1, "mouse \(flag)") }
+        XCTAssertEqual(end["toggleKeyboard"], 1)
+        XCTAssertNil(end["down"])
+    }
+
+    func testBuiltInControllerEdges() throws {
+        for layout in ["xbox", "leftHanded", "middleSticks", "handheld", "retro", "racing", "small"] {
+            launch(layout: layout)
+            let size = app.frame.size
+            var before = trace()
+            var targets = ["LB", "RB", "A"]
+            if !["racing", "small"].contains(layout) {
+                let left = try XCTUnwrap(before["x.D←"]), right = try XCTUnwrap(before["x.D→"])
+                XCTAssertLessThan(left, right, layout)
+                targets += ["D←", "D→"]
+            }
+            if !["retro", "small"].contains(layout) { targets += ["LT", "RT"] }
+            for name in targets {
+                let x = try XCTUnwrap(before["x." + name]), y = try XCTUnwrap(before["y." + name])
+                let w = try XCTUnwrap(before["w." + name]), h = try XCTUnwrap(before["h." + name])
+                // Probe both ends of shoulders and upright pedals, well outside
+                // the inscribed circle. Round controls get one off-centre tap.
+                let offsets: [CGFloat] = w == h ? [0.25] : [-0.4, 0.4]
+                for offset in offsets {
+                    let px = CGFloat(x) + (w >= h ? CGFloat(w) * offset : 0)
+                    let py = CGFloat(y) + (h > w ? CGFloat(h) * offset : 0)
+                    point(px / size.width, py / size.height).tap()
+                    let after = trace(), context = "\(layout) \(name) at (\(px), \(py))"
+                    XCTAssertGreaterThan(after[name] ?? 0, before[name] ?? 0, context)
+                    XCTAssertEqual(after["released"], (before["released"] ?? 0) + 1, context)
+                    XCTAssertEqual(after["neutral"], 1, context)
+                    XCTAssertNil(after["down"], context)
+                    before = after
+                }
+            }
+            app.terminate()
         }
     }
 

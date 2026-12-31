@@ -163,7 +163,15 @@ struct Entry { var controls: [TouchControl]?, controlLayout: String? }
         m.controls = stored
         m.layoutID = left
         m.deckFitController(tablet)
-        precondition(zip(wide, m.controls).allSatisfy { abs($0.nx + $1.nx - 1) < 1e-6 && $0.ny == $1.ny })
+        let leftByName = Dictionary(uniqueKeysWithValues: m.controls.map { ($0.action.padName!, $0) })
+        let opposite = ["D←": "D→", "D→": "D←"]
+        precondition(leftByName["D←"]!.nx < leftByName["D→"]!.nx)
+        for c in wide {
+            let name = c.action.padName!
+            let mirror = leftByName[opposite[name] ?? name]!
+            precondition(abs(c.nx + mirror.nx - 1) < 1e-6 && c.ny == mirror.ny)
+        }
+        precondition(m.deckStoredControls == stored)
         m.controls[0].locked = true
         let locked = m.controls
         m.deckFitController(portrait)

@@ -39,6 +39,11 @@ def extract(app, out):
 
 def project(folder, app, *, mac_session=False):
     controls.prepare(folder, folder)
+    # The Mac host only needs the default controller. Exercise the other
+    # built-ins from the restored app, up to the end of its layout extension.
+    presets = (app / "TouchControlPresets.swift").read_text()
+    end = presets.index("\n}", presets.index("    enum Arrangement:")) + 2
+    (folder / "Touch/TouchControlPresets.swift").write_text(presets[:end] + "\n")
     extract(app, folder)
     files = controls.swift_files(folder) + [folder / "Probe.swift", app / "BCDTouchAcceleration.swift"]
     suite = "MacSessionGestures.swift" if mac_session else "Gestures.swift"

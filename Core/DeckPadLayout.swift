@@ -92,9 +92,11 @@ struct DeckPadLayout: Equatable {
         add("LB", false, shoulderX, bumper, shoulderDiameter)
         add("RB", true, shoulderX, bumper, shoulderDiameter)
         add("RT", true, shoulderX, trigger, shoulderDiameter)
+        // Move the D-pad to the other hand without reversing its directions.
+        let dpadStep = mirrored ? -stepX : stepX
         add("D↑", false, clusterX, cluster + step, key)
-        add("D←", false, clusterX - stepX, cluster, key)
-        add("D→", false, clusterX + stepX, cluster, key)
+        add("D←", false, clusterX - dpadStep, cluster, key)
+        add("D→", false, clusterX + dpadStep, cluster, key)
         add("D↓", false, clusterX, cluster - step, key)
         add("Y", true, clusterX, cluster + step, face)
         add("X", true, clusterX + stepX, cluster, face)

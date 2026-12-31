@@ -181,7 +181,16 @@ final class MetalBackedView: UIView, DeckInputTarget {
 
 @MainActor final class ProbeSink: DeckPadSink, BCDTouchInput {
     var state = TouchGamepadState()
-    func send(_ event: BCDTouchEvent) { Trace.hit("intentional") }
+    func send(_ event: BCDTouchEvent) {
+        Trace.hit("intentional")
+        guard Trace.counts["padWidth"] != nil else { return }
+        switch event {
+        case let .key(code, down): Trace.hit("key\(code)" + (down ? "+" : "-"))
+        case let .mouse(flags): Trace.hit("mouse\(flags)")
+        case .toggleKeyboard: Trace.hit("toggleKeyboard")
+        case .wheel: break
+        }
+    }
     func padSurface(control: UUID, name: String, changed: @escaping (CGSize, Bool) -> Void) -> AnyView {
         AnyView(TouchPadSurface(sink: self, control: control, action: name, changed: changed))
     }
@@ -257,7 +266,7 @@ final class ProbeController: UIViewController {
         view.addSubview(game)
         view.addSubview(overlay)
         let root: UIViewController
-        if params.bool(forKey: "fullPad") {
+        if params.string(forKey: "testLayout") != nil {
             let host = UIHostingController(rootView: BCDTouchLayer(items: [], screen: .zero, input: input))
             host.safeAreaRegions = []
             fullPad = host
@@ -375,16 +384,39 @@ final class ProbeController: UIViewController {
                                          right: edges.right, top: edges.top, bottom: edges.bottom)
         guard screen != lastScreen else { return }
         lastScreen = screen
-        let controls = ControlPresetLayout.xbox(for: screen)
+        let layout = UserDefaults.standard.string(forKey: "testLayout") ?? ""
+        let controls: [TouchControl]
+        if layout == "keyboard" {
+            controls = ControlPresetLayout.keyboard(for: screen)
+        } else if let name = ControlPresetLayout.Arrangement(rawValue: layout) {
+            controls = ControlPresetLayout.arranged(name, for: screen)
+        } else {
+            precondition(layout == "xbox")
+            controls = ControlPresetLayout.xbox(for: screen)
+        }
         TouchControlsModel.shared.controls = controls
         input.state.configure(Set(controls.map(\.id)))
         TouchMouseGate.refresh()
         fullPad.rootView = BCDTouchLayer(items: controls.map(BCDTouchItem.init(stored:)), screen: size, input: input)
-        Trace.counts = Trace.counts.filter { !$0.key.hasPrefix("x.") && !$0.key.hasPrefix("y.") }
+        Trace.counts = Trace.counts.filter { !["x.", "y.", "w.", "h."].contains(String($0.key.prefix(2))) }
         for c in controls {
-            guard let name = c.action.padName else { continue }
+            let name: String
+            switch c.action {
+            case .pad(let button): name = button
+            case .key(let k): name = "key\(k)"
+            case .joystickWASD: name = "WASD"
+            case .mouseLeft: name = "leftClick"
+            case .mouseRight: name = "rightClick"
+            case .keyboardToggle: name = "keyboard"
+            default: continue
+            }
+            let item = BCDTouchItem(stored: c)
+            let d = BCDTouchGeometry.diameter(scale: item.scale, layoutScale: 1)
+            let frame = BCDTouchGeometry.size(item.shape, diameter: d)
             Trace.counts["x." + name] = Int((c.nx * size.width).rounded())
             Trace.counts["y." + name] = Int((c.ny * size.height).rounded())
+            Trace.counts["w." + name] = Int(frame.width.rounded())
+            Trace.counts["h." + name] = Int(frame.height.rounded())
         }
         Trace.counts["padCount"] = controls.count
         Trace.counts["padPortrait"] = size.height > size.width ? 1 : 0

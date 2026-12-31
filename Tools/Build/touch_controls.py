@@ -145,6 +145,12 @@ def layer(code):
         code = code.replace(declaration, declaration + ", Sendable")
 
     code = key_lifetime(code)
+    # Tall racing pedals need the short edge for both default and alternative
+    # trigger labels. padLabel already receives that dimension as box.
+    label = "box: size.height * 1.05"
+    if code.count(label) != 2:
+        raise ValueError("Unexpected trigger labels")
+    code = code.replace(label, "box: box * 1.05")
     # Existing sinks keep their lifetime. Mac changes generation whenever
     # its mappings are reset, even when a control retains the same ID.
     source = "@MainActor protocol BCDTouchInput: AnyObject, Sendable {"
