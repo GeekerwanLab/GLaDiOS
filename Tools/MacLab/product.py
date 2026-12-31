@@ -301,6 +301,7 @@ def compile_engine(source: Path, dest: Path, simulator: bool, *, steam_usb=False
     files = sorted(f for f in runtime.iterdir() if f.suffix in (".m", ".S", ".c", ".cpp"))
     files.extend((LAB / "DeckRuntime.m", LAB / "DeckSteamPacks.m", LAB / "DeckMacInspect.m", LAB / "DeckCLRHost.m", LAB / "DeckMonoHost.m"))
 
+    files.append(LAB / "Adapters/DeckMacSpatial.m")
     if steam_usb:
         from steam_usb_api import emit
         emit(runtime / "DeckSteamExports.inc")
@@ -334,6 +335,7 @@ def compile_engine(source: Path, dest: Path, simulator: bool, *, steam_usb=False
                     *inputs, widgets, "-L" + sdkroot + "/usr/lib/swift", "-framework", "SwiftUI",
                     "-lobjc", "-framework", "Foundation", "-framework", "CoreFoundation", "-framework", "CoreGraphics",
                     "-framework", "UIKit", "-framework", "Metal", "-framework", "GameController",
+                    "-framework", "QuartzCore", *([] if simulator else ["-framework", "MetalFX"]),
                     "-framework", "Security", "-lz", "-o", dest], check=True)
 
 

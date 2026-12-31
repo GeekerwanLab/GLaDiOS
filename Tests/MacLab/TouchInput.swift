@@ -55,12 +55,12 @@ private final class InputFinger: UITouch {
             String(cString: DeckMacAdapters(DeckMacSession.self, game))
         }
         for mapped in [false, true] {
-            let control = String(cString: DeckMacAdapterNames(870780, mapped))
-            precondition(control == (mapped ? "GameController" : ""))
-            for game: UInt32 in [1091500, 1086940, 1145350, 1332010, 1601580, 275850] {
-                let original = String(cString: DeckMacAdapterNames(game, mapped))
-                precondition(original == (mapped ? "GameController:MetalFX" : "MetalFX"))
+            for game: UInt32 in [870780, 1086940, 1145350, 1332010, 1601580, 275850, 1868140, 3117820, 424242] {
+                let names = String(cString: DeckMacAdapterNames(game, mapped))
+                precondition(names == (mapped ? "GameController" : ""))
             }
+            let isolated = String(cString: DeckMacAdapterNames(1091500, mapped))
+            precondition(isolated == (mapped ? "GameController:MetalFX" : "MetalFX"))
         }
         let control = adapters(870780)
         precondition(control == (DeckMacSession.padRoute == .keyboard ? "GameController" : ""))
@@ -71,9 +71,9 @@ private final class InputFinger: UITouch {
         precondition(DeckMacGamepad.guestProfile == nil && DeckMacSession.xbox == nil)
         precondition(DeckMacSession.controllerHelp.contains("WASD"))
         DeckMacPad.setMapping(false, for: 1091500)
-        precondition(adapters(1086940) == "MetalFX" && DeckMacSession.padRoute == .native)
+        precondition(adapters(1086940) == "" && DeckMacSession.padRoute == .native)
         precondition(DeckMacGamepad.guestProfile == nil)
-        precondition(adapters(1145350) == "MetalFX" && DeckMacSession.padRoute == .native)
+        precondition(adapters(1145350) == "" && DeckMacSession.padRoute == .native)
 
         let probe = InputProbe()
         let input = DeckTouch()

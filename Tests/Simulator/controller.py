@@ -56,6 +56,10 @@ def menus(add, language):
     game_search("remove-back","Uninstall","down a wait b wait",PANEL+"find.remove")
     add("options-find-same-tab","game.main","x wait lb wait y wait down a wait b wait b wait b wait",
         flags=game+" -DeckGameQuery Uninstall", end="game.main", portrait=True)
+    game_search("mac-spatial-zh","空域超分","down a wait",PANEL+"deckMacSpatial",sample="mac-spatial")
+    game_search("mac-spatial-en","upscaling","down a wait",PANEL+"deckMacSpatial",portrait=True,sample="mac-spatial")
+    add("options-mac-spatial","game.main","x wait rb wait a wait",flags=game+" -DeckFactSample mac-spatial",
+        end=PANEL+"deckMacSpatial")
     game_search("folder","存档与文件","down a wait",PANEL+"group.saveplace",portrait=True)
     game_search("arrow","存档与文件","down a wait left wait a wait",PANEL+"find.folder.files",portrait=True)
     game_search("rename","改名","down a wait","game.panel.save",portrait=True)
@@ -353,6 +357,9 @@ def check_menu(name,report,ids):
         if name=="options-find-presets": verify(PANEL+"find.recommended" in ids,ids)
         if name=="options-find-early-pad": verify(PANEL+"find.deckEarlyPad" in ids,ids)
         if name=="options-find-locked": verify(not any(key.startswith("game.panel.choice.") for key in ids),ids)
+        if name.startswith("options-find-mac-spatial-"): verify(PANEL+"find.deckMacSpatial" in ids,ids)
+    elif name=="options-mac-spatial":
+        verify(PANEL+"group.display" in ids and PANEL+"deckMacSpatial" in ids,ids)
     elif name.startswith("options-deep-"):
         display = name=="options-deep-display"
         folded = "presentfx" if display else "env.MADEIRA_PAD_MODE"

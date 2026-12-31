@@ -24,6 +24,8 @@ import Foundation
             details.cloud = .off
         case "cloud-unsupported":
             details.cloud = .unsupported
+        case "mac-spatial":
+            details.groups = [DeckGameOptions.macDisplay(2358720), DeckGameOptions.macControls(2358720)]
         case "limited-options":
             for i in details.groups.indices {
                 details.groups[i].settings.removeAll { ["fps", "framegen", "hud", "sound.volume"].contains($0.id) }

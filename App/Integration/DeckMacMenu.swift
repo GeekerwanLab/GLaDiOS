@@ -353,6 +353,7 @@ import GameController
             session.bar.setVisible(on)
             layout.showsBar = on
             DeckMacPad.setBar(session.bar.override, for: session.id)
+        case "deckMacSpatial": hud.chooseSpatial(on)
         case "pad": layout.setVisible(on)
         case "pauseLog": logPage.pause(on)
         case "showLog":

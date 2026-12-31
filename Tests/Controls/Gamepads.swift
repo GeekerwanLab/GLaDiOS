@@ -361,8 +361,13 @@ private final class MacView: UIView, DeckInputTarget {
         profile.buttonA.pressedChangedHandler = nil
         log("PASS reconnect, native Mac callback ownership and no duplicate keys")
 
+        update("deckMacSpatial", game, true)
+        try check(DeckMacFX.enabled(for: 1145350) && !DeckMacFX.enabled(for: 1086940))
         update("deckMacPadKeys", game, true)
-        try check(String(cString: DeckMacAdapters(DeckMacSession.self, 1145350)) == "GameController:MetalFX")
+        try check(DeckMacFX.enabled(for: 1145350))
+        update("deckMacSpatial", game, false)
+        try check(!DeckMacFX.enabled(for: 1145350))
+        try check(String(cString: DeckMacAdapters(DeckMacSession.self, 1145350)) == "GameController")
         DeckMacSession.attach(to: root, input: view)
         root.view.layoutIfNeeded()
         try await wait { view.events == ["36 true"] }
@@ -430,7 +435,7 @@ private final class MacView: UIView, DeckInputTarget {
         log("PASS Mac Xbox gamepad hot-plug, analog input, hidden controls, disconnect, reconnect and exit")
 
         update("deckMacPadKeys", game, false)
-        try check(String(cString: DeckMacAdapters(DeckMacSession.self, 1145350)) == "MetalFX")
+        try check(String(cString: DeckMacAdapters(DeckMacSession.self, 1145350)) == "")
         input.endMacSession()
         try check(BCDControllerHub.shared.isOn)
         log("PASS Mac desktop mapping, release on disconnect and library return")
