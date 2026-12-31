@@ -429,6 +429,10 @@ static void check(const std::string &mode) {
     checkSlices(mode == "slices");
     return;
   }
+  // Probe eligible DEFAULT constant buffers too. The FIFO checks below
+  // use ordinary buffers, which cannot be packed in any configuration.
+  if (mode == "auto" || mode == "remote")
+    checkSlices(false);
 #endif
 #if defined(TEST_PERIODIC) && !defined(TEST_NON_PE)
   if (mode == "trace") {

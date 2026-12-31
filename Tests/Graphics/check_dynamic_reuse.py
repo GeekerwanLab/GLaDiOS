@@ -123,6 +123,7 @@ def main():
         run(exe, "auto")
         run(exe, "trace", 4096, 0)
         run(exe, "remote", 4096)
+        run(exe, "remote", 4096, slices=8)
         run(exe, "budget", 4096, 1, 4096)
         run(exe, "off", 0)
         run(exe, "off", 4096, 1, 0)
