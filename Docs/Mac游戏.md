@@ -129,7 +129,9 @@ If you see “Not enough contiguous JIT memory,” close GLaDiOS from the app sw
 
 通用启动会在窗口收到首次按键或鼠标点击后更新「最近游玩」。触控按键、直接点按游戏画面，以及游戏读取 Xbox 手柄后的首次按键都能触发更新。为兼顾片头播放和外接手柄，未报告 Steam 或托管入口问题的游戏也能在开窗约 15 秒后计入。游戏报告没有运行中的桌面客户端或无法载入托管入口时，暂缓更新。
 
-《控制》终极合辑 Mac 版的 Steam 构建 `21225456` 在兼容性测试中出现了持续超过 15 秒的黑色窗口，随后异常退出。这个构建需要收到游戏输入才会计入「最近游玩」。仅打开窗口或在 GLaDiOS 菜单中操作不会更新游玩时间。
+《控制》终极合辑的 Mac 构建 `21225456` 已在 iPad Pro 上启动到动态标题画面。按手柄后提示从 Return 切换为 A，尚未进入主菜单。片头可能超过 15 秒。这个构建会等到游戏收到按键或点击后才更新「最近游玩」。仅打开窗口或操作 GLaDiOS 菜单不会触发更新。
+
+Control Ultimate Edition for Mac (build `21225456`) reached the animated title screen on iPad Pro. Controller input changed the prompt from Return to A. The main menu remained inaccessible in this test. The intro can last more than 15 seconds. For this build, Recently Played updates after a button press or click reaches the game. Opening a window or using the GLaDiOS menu does not count.
 
 ### 已配对但无法开启 JIT
 
@@ -286,13 +288,17 @@ A separate test app on the same phone used Apple’s virtual controller to check
 | Stray · 12863654 | 通过安装核验和 JIT 准备 | 3252522 解决了首个桌面会话接口缺失的问题，随后在链接阶段停止，未显示游戏窗口 |
 | 冰汽时代 2 · 27505773 | 完成显示接口解析并出现 Unreal Engine 提示 | 3252522 中引擎报告文件系统区分大小写，点 Quit 后退出。未进入游戏菜单，重新下载不能改变文件系统行为 |
 
-《逃离鸭科夫》在标题画面显示「点击屏幕继续」时，用完整手柄的 **RT** 发送鼠标左键。也可以点悬浮栏的手指图标隐藏按键，直接点菜单。进入场景后点手柄图标恢复按键，左摇杆移动，展开悬浮栏后点 Esc 暂停。返回主菜单时请留意未保存进度的提示。
+《逃离鸭科夫》在标题画面显示「点击屏幕继续」时，可以点悬浮栏的手指图标隐藏按键，直接点菜单。使用「键鼠映射」时，也可按完整手柄的 **RT** 发送鼠标左键。进入场景后点手柄图标恢复按键，左摇杆移动，展开悬浮栏后点 Esc 暂停。返回主菜单时请留意未保存进度的提示。
+
+In Escape from Duckov, tap the finger icon on the floating bar to hide the controls and tap the title screen. With **Keyboard and Mouse** selected, **RT** also sends a left click. Tap the controller icon to bring back the buttons.
 
 macrun44 在《缺氧》的语言资源初始化期间出现 Mono 互斥锁错误。macrun48 和 macrun49 均已越过该故障点。另一次本地诊断确认，游戏的 Steam 管理器在语言资源加载前就请求退出。这些游戏可以在请求退出后继续执行一段初始化和清理代码。
 
 macrun49 上，《逃离鸭科夫》也记录了 Steam 初始化失败，仍然可以从中文标题页进入单机场景。测试了左摇杆移动、暂停和不保存返回。《丝之歌》复测了中文菜单、方向键和 Z/X/C 布局、第四槽存档识别和正常退出，未重新进入关卡。四款未进入主菜单的游戏均未更新「最近游玩」。单凭 Steam 组件的返回值无法判断一款游戏能否继续运行。
 
-《空洞骑士：丝之歌》可点悬浮栏的四格图标，选「方向键 + Z / X / C」。用左摇杆选择菜单，按右上角「回车」确认。开局按住 A 缚丝，Z 跳跃，X 攻击，Esc 暂停。游戏中的字母提示对应键盘，完整手柄上的 A 则对应回车。其他按键可在游戏内「选项 → 键盘」查看，再用悬浮栏的滑杆图标添加。
+《空洞骑士：丝之歌》可点悬浮栏的四格图标，选「方向键 + Z / X / C」。用左摇杆选择菜单，按右上角「回车」确认。开局按住 A 缚丝，Z 跳跃，X 攻击，Esc 暂停。字母提示对应键盘。若用「完整手柄」配合「键鼠映射」，手柄上的 A 对应回车。其他按键可在游戏内「选项 → 键盘」查看，再用悬浮栏的滑杆图标添加。
+
+In Hollow Knight: Silksong, use the arrow-key layout with Z, X and C for keyboard prompts. Hold the keyboard **A** key to bind. When Full Controller uses **Keyboard and Mouse**, its **A** button sends Return.
 
 《极乐迪斯科》还验证了横屏触摸开局房间内的窗户，角色走到窗前并打开交互选项，点「离开」返回。测试使用本地自动存档。游戏日志仍有桌面 Steam 服务和网络连接提示。菜单退出可能同时结束 GLaDiOS 进程。
 
