@@ -5,23 +5,25 @@ extension BCDGameDetails {
     // Navigation uses a copy. The backend still owns the original groups,
     // choice IDs, defaults, locks and text drafts.
     func deckGroup(_ id: String) -> BCDGameSettingGroup? {
-        if let folder = DeckGameSubmenu.allCases.first(where: { $0.id == id }),
+        let target = id == DeckGameShortcut.upscaling.id ? DeckGameSubmenu.upscaling.id : id
+        var group: BCDGameSettingGroup
+        if let folder = DeckGameSubmenu.allCases.first(where: { $0.id == target }),
            let parent = groups.first(where: { $0.id == folder.parent }) {
-            return BCDGameSettingGroup(id: id, title: folder.title, symbol: parent.symbol,
+            group = BCDGameSettingGroup(id: id, title: folder.title, symbol: parent.symbol,
                 settings: parent.settings.filter { folder.contains($0.id) }, parent: parent.id)
+        } else {
+            guard let original = groups.first(where: { $0.id == id }) else { return nil }
+            group = original
         }
-        guard var group = groups.first(where: { $0.id == id }) else { return nil }
-        let priority = DeckGameSubmenu.priority(in: group.id)
+        let priority = DeckGameSubmenu.priority(in: target)
         guard !priority.isEmpty else { return group }
         let folders = DeckGameSubmenu.visible(in: group.id, keys: group.settings.map(\.id))
-        let first = priority.compactMap { key in group.settings.first { $0.id == key } }
-        let remaining = group.settings.filter { item in
-            !priority.contains(item.id) && !folders.contains { $0.contains(item.id) }
-        }
         let links = folders.map { folder in
             BCDGameSetting(id: folder.id, title: folder.title, kind: .opens(.section(folder.id)))
         }
-        group.settings = first + remaining + links
+        let items = group.settings.filter { item in !folders.contains { $0.contains(item.id) } } + links
+        let first = priority.compactMap { key in items.first { $0.id == key } }
+        group.settings = first + items.filter { !priority.contains($0.id) }
         return group
     }
 }
@@ -31,7 +33,7 @@ extension BCDGameDetails {
 struct DeckGameOptions {
     let plan: DeckGameMenu
     private let rows: [String:BCDGameRow]
-    private let picks: [String:BCDGameSetting]
+    private let picks: [String:(DeckGameShortcut, BCDGameSetting)]
     private let hasCover: Bool
 
     /// Distinguish the tested configuration and reset page from Quick Picks.
@@ -100,23 +102,34 @@ struct DeckGameOptions {
     static func describe(_ row: inout BCDGameRow, details: BCDGameDetails) {
         guard let folder = DeckGameSubmenu.allCases.first(where: { $0.id == row.id }),
               let items = details.deckGroup(folder.id)?.settings else { return }
-        row.value = deckText("\(items.count) 项", "\(items.count) options")
+        row.value = folder == .upscaling ? DeckUpscaling.summary(items)
+            : deckText("\(items.count) 项", "\(items.count) options")
         row.changed = items.contains(where: \.changed)
     }
 
     init(_ items: [BCDGameRow], details: BCDGameDetails) {
         var shortcuts = Set<DeckGameShortcut>()
-        var settings = [String:BCDGameSetting]()
+        var settings = [String:(DeckGameShortcut, BCDGameSetting)]()
         for shortcut in DeckGameShortcut.allCases {
-            guard let (group, setting) = details.setting(shortcut.rawValue),
-                  group.id == shortcut.group, group.parent == nil, !setting.destructive else { continue }
+            let setting: BCDGameSetting
+            if shortcut == .upscaling {
+                guard let display = details.deckGroup(shortcut.group), display.parent == nil,
+                      let pick = DeckUpscaling.shortcut(in: display) else { continue }
+                setting = pick
+            } else {
+                guard let (group, original) = details.setting(shortcut.rawValue),
+                      group.id == shortcut.group, group.parent == nil else { continue }
+                setting = original
+            }
+            guard !setting.destructive else { continue }
             switch setting.kind {
             case .choice(let choices) where !choices.isEmpty: break
-            case .toggle where shortcut == .touch: break
+            case .toggle where shortcut == .touch || shortcut == .upscaling: break
+            case .opens(.section) where shortcut == .upscaling: break
             default: continue
             }
             shortcuts.insert(shortcut)
-            settings[shortcut.id] = setting
+            settings[shortcut.id] = (shortcut, setting)
         }
         picks = settings
         hasCover = details.setting("cover")?.group.id == "library"
@@ -238,7 +251,7 @@ struct DeckGameOptions {
               row: (BCDGameSetting) -> BCDGameRow) -> [BCDGameSection] {
         plan.sections(in: plan.visibleTab(tab)).map { group in
             let items=group.items.compactMap { key -> BCDGameRow? in
-                if let setting = picks[key], let shortcut = DeckGameShortcut(rawValue: setting.id) {
+                if let (shortcut, setting) = picks[key] {
                     // The full note is still on the choice page. Keep locks,
                     // warnings and feedback visible even in the compact list.
                     var item = row(setting)
@@ -248,6 +261,8 @@ struct DeckGameOptions {
                     if case .choice = setting.kind {
                         item.value = setting.choices.first { $0.value == setting.value }?.label ?? setting.value
                         item.run = { show(.quickChoice(setting.id), nil) }
+                    } else if case .opens(.section) = setting.kind {
+                        item.run = { show(.group(key), nil) }
                     }
                     return item
                 }
@@ -271,6 +286,7 @@ private extension DeckGameShortcut {
         case .resolution: "display"
         case .fps: "speedometer"
         case .framegen: "square.stack.3d.up"
+        case .upscaling: "arrow.up.left.and.arrow.down.right"
         case .orientation: "rotate.right"
         case .hud: "chart.xyaxis.line"
         case .touch: "hand.tap"

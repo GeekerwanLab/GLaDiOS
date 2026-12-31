@@ -56,11 +56,14 @@ queries = {"library-mac-search": "星际探险", "directory-bar": "悬浮栏", "
            "directory-novel": "视觉小说", "directory-novel-open": "视觉小说", "tune-search": "自动优化", "directory-effects-portrait": "滤镜", "options-find-arrow": "存档与文件",
            "directory-overrides": "仅看已设置", "options-find-performance-back": "性能探索",
            "options-find-performance-absent": "性能探索", "options-find-overlay": "悬浮窗",
+           "options-find-upscaling": "超分", "options-find-no-upscaling": "超分",
+           "options-find-spatial-saved": "纯空域超分",
            "directory-overlay": "悬浮窗", "directory-touch": "触控", "directory-edit": "编辑布局",
            "directory-backup": "存档备份", "directory-export": "导出日志", "directory-live": "实时日志",
            "directory-running": "后台", "directory-gamepad": "手柄", "directory-virtual": "虚拟手柄"}
 english_terms = {
-    "options-quick": ("Game Options", "Settings", "Manage", "Resolution", "Frame-rate limit"),
+    "options-quick": ("Game Options", "Settings", "Manage", "Resolution", "Frame-rate limit", "Frame Generation", "Upscaling"),
+    "options-upscaling": ("Two-Stage MetalFX Upscaling", "Spatial Upscaling Only", "DLSS"),
     "options-settings": ("Display", "Controls", "Sound"),
     "options-manage": ("Saves & Files", "Library & Versions", "Uninstall"),
     "options-find-fps": ("Matching Options", "Frame-rate limit"),
@@ -164,7 +167,8 @@ def inspect(folder):
     for key,expected in {
             'language': ('语言','跟随系统'),
             'recommended-filter': ('条配置',),
-            'options-quick': ('游戏选项','推荐','设置','管理','分辨率','帧率上限'),
+            'options-quick': ('游戏选项','推荐','设置','管理','分辨率','帧率上限','帧生成','超分'),
+            'options-upscaling': ('MetalFX 分级超分','纯空域超分','DLSS'),
             'options-settings': ('显示','操控','声音'),
             'options-manage': ('存档与文件','游戏库与版本','卸载'),
             'options-find-fps': ('匹配选项','帧率上限'),

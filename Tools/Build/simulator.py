@@ -169,9 +169,11 @@ for source_name,old,new in (
      'guard game.state.isInstalled else { DeckFixtures.facts(&d, game:game); return d }'),
     ('BCDGamePageSample','    func set(_ setting: String, to value: String, for game: BCDGame) {',
      '''    func set(_ setting: String, to value: String, for game: BCDGame) {
-        if ["fps", "touch"].contains(setting) { DeckFocusWalk.gameWrites.append(setting + "=" + value) }'''),
+        if ["fps", "touch", "metalfx-upscale", "deckMacSpatial"].contains(setting) || BCDLocalFX.settings.contains(setting) {
+            DeckFocusWalk.gameWrites.append(setting + "=" + value)
+        }'''),
     ('BCDGamePageSample','        return d\n    }\n\n    func opened',
-     '        DeckFixtures.facts(&d, game:game)\n        return d\n    }\n\n    func opened'),
+     '        DeckFixtures.facts(&d, game:game, values:values[game.id] ?? [:])\n        return d\n    }\n\n    func opened'),
     ('BCDControllerHubSample','reading.noteLast("Cross", .a)','reading.noteLast(BCDPadControl.a.title(.playStation), .a)'),
     ('BCDPreviewDock','s.lastResult = "BCD Dock ended without errors."','s.lastResult = deckText("GLaDiOS Dock 已正常退出。", "GLaDiOS Dock ended without errors.")'),
     ('BCDPreviewJIT','            s.message = "The built-in helper has attached."', '''            s.message = deckText("内置辅助进程已附加。", "The built-in helper has attached.")

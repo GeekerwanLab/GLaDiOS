@@ -50,13 +50,13 @@
 
 ### 在 Mac 游戏中使用 MetalFX
 
-在「游戏选项 → 设置 → 显示」开启 **MetalFX 空域超分**。也可随时打开「游戏菜单 → 显示」切换并查看状态。开关按游戏保存，默认关闭，关闭性能浮窗不影响超分。
+在「游戏选项 → 推荐」直接开启 **MetalFX 空域超分**。「游戏选项 → 设置 → 显示」保留同一个开关。也可随时打开「游戏菜单 → 显示」切换并查看状态。开关按游戏保存，默认关闭，关闭性能浮窗不影响超分。
 
 - 支持的 iPhone 和 iPad 可以将游戏交给屏幕的低分辨率 Metal 画面等比放大，宽高最多各放大 2 倍。看到「生效中」及输入、输出尺寸，表示已显示超分画面。无需连接 Mac。
 - 画面已达到显示区域的分辨率时，可尝试降低游戏内的输出分辨率。没有兼容画面时会保留原画面。游戏若直接呈现画面、没有通过 Metal 命令缓冲区提交显示，开关可能一直显示「等待」，此时超分尚未生效。GLaDiOS 不会改写游戏内设置，也不会改变触控坐标。
 - 游戏自带的 MetalFX 选项由游戏决定。GLaDiOS 的开关处理最终画面，包含游戏界面。它不提供需要游戏运动矢量的时域超分或插帧。
 
-**MetalFX in Mac games.** Open **Game Options → Settings → Display** and turn on **MetalFX Spatial Upscaling**. You can also switch it on or off and check its status under **Display** in the in-game menu. The setting is off by default and saved per game. It works with the Performance HUD off and without a Mac.
+**MetalFX in Mac games.** Turn on **MetalFX Spatial Upscaling** on the first tab of **Game Options**. The same switch is available under **Settings → Display** in Game Options. You can also switch it on or off and check its status under **Display** in the in-game menu. The setting is off by default and saved per game. It works with the Performance HUD off and without a Mac.
 
 On supported devices, GLaDiOS scales the final Metal image, including the game’s UI, by up to 2× per axis. **Active** and the input and output sizes confirm that an upscaled frame has reached the display. If the image is already at display resolution, try lowering the output resolution in the game. Incompatible surfaces keep the original image. Games that call the drawable’s presentation method directly can stay in the waiting state. The upscaler currently observes presentation through a Metal command buffer. Upscaling is inactive in that state. Game settings and touch coordinates stay unchanged. A game’s own MetalFX options are separate. Temporal scaling and frame generation require additional input from the game.
 
