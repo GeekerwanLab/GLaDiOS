@@ -27,7 +27,20 @@ def menus(add, language):
         flags="-DeckFactSample menus",end=PANEL+"group.display")
     add("card-return","home.recent."+GAME,"x wait down down a wait b wait",end="home.recent."+GAME)
     add("organize","game.organize","a wait down",flags=game,end="ideck.collection.name")
-    add("files","game.main","down",flags=game,end="game.files")
+    for scenario in ("checking", "download", "upload", "epic", "empty", "synced", "failed", "conflict", "off", "unsupported"):
+        target = "-DeckOpenID epic.lantern" if scenario == "epic" else game
+        add("saves-"+scenario,"game.main","wait",flags=target+" -DeckFactSample cloud-"+scenario,end="game.main",
+            portrait=scenario in {"checking","download","empty","failed","off"})
+    add("saves-play","game.main","a wait wait",flags=game+" -DeckFactSample cloud-download")
+    add("saves-play-ready","game.main","a wait wait",flags=game+" -DeckFactSample cloud-synced",portrait=True)
+    add("saves-play-off","game.main","a wait wait",flags=game+" -DeckFactSample cloud-off")
+    add("saves-play-epic","game.main","a wait wait",flags="-DeckOpenID epic.lantern -DeckFactSample cloud-epic")
+    add("saves-open","game.main","down a wait",flags=game+" -DeckFactSample cloud-download",end="game.panel.close")
+    add("saves-close","game.cloud","a wait a wait",flags=game+" -DeckFactSample cloud-download",end="game.cloud")
+    add("saves-back","game.cloud","a wait b wait",flags=game+" -DeckFactSample cloud-synced",end="game.cloud",portrait=True)
+    add("saves-retry","game.cloud","a wait",flags=game+" -DeckFactSample cloud-failed",end=PANEL+"sync")
+    add("saves-choose","game.cloud","a wait",flags=game+" -DeckFactSample cloud-conflict",end=PANEL+"sync")
+    add("files","game.main","down down",flags=game,end="game.files")
     add("files-portrait","game.files","noop",flags=game,end="game.files",portrait=True)
     add("organize-return","game.organize","a wait b wait",flags=game,end="game.organize")
     options("quick","quick",0,"noop","quick.resolution",portrait=True)
@@ -291,7 +304,18 @@ def check_menu(name,report,ids):
     def targets(prefix):
         return {key[len(prefix):] for key in actions if key.startswith(prefix)}
 
-    if name.startswith(("options-", "extended-")) or name=="game-options":
+    if name.startswith("saves-"):
+        verify(("game.cloud" in report["initial"]) == (name not in {"saves-off", "saves-play-off", "saves-unsupported"}), name)
+        if name=="saves-open": verify(ids[1]=="game.cloud" and PANEL+"sync" in actions,ids)
+        if name.startswith("saves-play"):
+            expected = {"saves-play":(GAME,7/12), "saves-play-ready":(GAME,None),
+                        "saves-play-epic":("epic.lantern",.75), "saves-play-off":(None,None)}
+            verify((report.get("cloudGame"),report.get("cloudProgress")) == expected[name],name)
+            verify("game.main" not in actions,actions)
+        if name=="saves-close": verify("game.panel.close" in ids and "game.panel.back" not in ids,ids)
+        if name=="saves-back": verify(PANEL+"sync" in ids and PANEL+"cloud" not in ids,ids)
+        if name=="saves-choose": verify(PANEL+"cloudwins" in actions and PANEL+"devicewins" in actions,actions)
+    if name.startswith(("options-", "extended-", "saves-")) or name=="game-options":
         writes = report["steps"][-1]["gameWrites"]
         expected = {"options-fps":["fps=0"], "options-fps-sync":["fps=0"],
                     "options-toggle":["touch=1","touch=0"]}.get(name, [])
@@ -719,10 +743,10 @@ def main():
     add("tools","library.filter","right a wait down","library",end="deck.tools.refresh")
     add("quick","current","down "*15,flags="-DeckQuick YES -DeckJITOff YES -DeckConfigured YES",end="deck.quick.import")
     add("filter","library.filter","a wait "+"down "*5+"a "+"down "*10,"library",end="deck.filter.clear")
-    add("collection","game.main","y y down down down down",flags="-DeckOpenID "+GAME,end="game.organize")
+    add("collection","game.main","y y down down down down down",flags="-DeckOpenID "+GAME,end="game.organize")
     add("star","game.main","up right",flags="-DeckOpenID "+GAME,end="game.favorite")
     for kind in ("download","custom","automatic"):
-        add("facts-"+kind,"game.main","down "*6+"wait",flags="-DeckOpenID "+GAME+" -DeckFactSample "+kind,
+        add("facts-"+kind,"game.main","down "*7+"wait",flags="-DeckOpenID "+GAME+" -DeckFactSample "+kind,
             end="game.store",portrait=True)
     for kind in ("low","external","unknown"):
         add("install-"+kind,"game.main","down wait up wait",
@@ -949,7 +973,9 @@ def main():
                     visible(report,step=step)
             if section or memory_settings:
                 verify("settings.done" not in report["actions"],report["actions"])
-            if name!="cpu-touch":visible(report,35 if name in {"library","sidebar","advanced","collection"} else 0)
+            # Play closes the game page. Its progress overlay is not a focus target.
+            if name!="cpu-touch" and not name.startswith("saves-play"):
+                visible(report,35 if name in {"library","sidebar","advanced","collection"} else 0)
             print("PASS",name,last,path[-1]["frame"],flush=True)
         except Exception as e:
             errors.append(name)

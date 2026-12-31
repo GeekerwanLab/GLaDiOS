@@ -1183,6 +1183,8 @@ import auto_tune
 auto_tune.integrate(replace, section, read)
 import palette
 palette.integrate(read, files, replace, section)
+import cloud_saves
+cloud_saves.integrate(read, files, replace, section)
 import bilingual
 bilingual.integrate(read, files, replace, section)
 emit()

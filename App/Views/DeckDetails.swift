@@ -12,6 +12,7 @@ struct DeckDetails: View {
     let options: Bool
     let close: () -> Void
     let configure: () -> Void
+    let cloudSaves: () -> Void
     let tune: () -> Void
     let achievements: (BCDAchievementRoute) -> Void
     let restoreControls: () -> Void
@@ -246,6 +247,7 @@ struct DeckDetails: View {
         let stacked=buttons.count==2 && (focus.frame(of:buttons[0])?.maxY ?? 0) <= (focus.frame(of:buttons[1])?.minY ?? -1)
         let editions=live.filter { $0.hasPrefix("game.edition.") }
         var rows=([header]+(stacked ? buttons.map {[$0]} : [buttons])).filter{!$0.isEmpty}
+        if live.contains("game.cloud") { rows.append(["game.cloud"]) }
         for key in editions {
             if let last=rows.last?.last,last.hasPrefix("game.edition."),
                let a=focus.frame(of:last),let b=focus.frame(of:key),abs(a.midY-b.midY)<16 {
@@ -311,6 +313,9 @@ struct DeckDetails: View {
                 }
                 if !m.stackActions { Spacer(minLength:0) }
             }
+            if configured, let status = model.details.deckCloudStatus {
+                cloudButton(status)
+            }
             if let fxGuide {
                 Label(fxGuide,systemImage:"display.2").font(.footnote.weight(.medium))
                     .foregroundStyle(DeckInk.active).fixedSize(horizontal:false,vertical:true)
@@ -330,6 +335,26 @@ struct DeckDetails: View {
                 .overlay(LinearGradient(colors:[DeckInk.base.opacity(0.05),.clear,DeckInk.base],startPoint:.top,endPoint:.bottom))
                 .clipped().accessibilityHidden(true)
         }
+    }
+
+    private func cloudButton(_ status: DeckCloudStatus) -> some View {
+        Button(action: cloudSaves) {
+            HStack(spacing: 10) {
+                DeckCloudSaves(status: status)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(DeckInk.muted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 13).padding(.vertical, 9)
+            .frame(maxWidth: 480, minHeight: 46)
+            .background(DeckInk.inset.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(DeckPress())
+        .bcdFocusable("game.cloud", cornerRadius: 12, action: cloudSaves)
+        .id("game.cloud").accessibilityIdentifier("game.cloud")
+        .accessibilityLabel(Text(verbatim: status.title))
+        .accessibilityValue(Text(verbatim: status.detail))
+        .accessibilityHint(deckText("查看存档详情和同步选项", "Review saves and sync options"))
     }
 
     private func choice(_ item:Choice,id:String,primary:Bool = false,small:Bool = false) -> some View {
