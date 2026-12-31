@@ -30,6 +30,8 @@ import SwiftUI
         var initial=[String:[Int]]()
         var viewport=[Int]()
         var shellWidth=0
+        var cloudGame: String?
+        var cloudProgress: Double?
         var done=false
     }
 
@@ -120,6 +122,8 @@ import SwiftUI
                     previous = current
                 }
             }
+            log.cloudGame=DeckCloudPreview.shared.visibleID
+            log.cloudProgress=DeckCloudPreview.shared.progress
             log.done=true
             capture("settled")
         }

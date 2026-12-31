@@ -774,6 +774,7 @@ enum EpicCloudSaves {
         into folder: URL,
         backup: URL,
         transport: EpicCloudTransport,
+        progress: @MainActor (Int, Int) -> Void = { _, _ in },
         validate: @MainActor () throws -> Void = {}
     ) async throws -> EpicDownloadResult {
         let manifest = snapshot.manifest
@@ -784,6 +785,8 @@ enum EpicCloudSaves {
             for part in entry.parts { requiredChunks.insert(part.guid) }
         }
 
+        // Several saves may share a chunk. Count each verified transfer once.
+        await progress(0, requiredChunks.count)
         var decodedChunks: [EpicGUID: Data] = [:]
         for chunk in manifest.chunks.values where requiredChunks.contains(chunk.guid) {
             let remotePath = snapshot.prefix + "/" + EpicManifest.path(of: chunk, level: manifest.featureLevel)
@@ -796,6 +799,7 @@ enum EpicCloudSaves {
             } else {
                 decodedChunks[chunk.guid] = try EpicChunk.decode(raw)
             }
+            await progress(decodedChunks.count, requiredChunks.count)
         }
 
         var staged: [(entry: EpicFileEntry, bytes: Data)] = []
@@ -903,6 +907,7 @@ enum EpicCloudSaves {
         config: EpicSaveConfig,
         transport: EpicCloudTransport,
         date: Date = Date(),
+        progress: @MainActor (Int, Int) -> Void = { _, _ in },
         validate: @MainActor () throws -> Void = {}
     ) async throws -> (version: String, files: Int) {
         guard !saves.isEmpty else {
@@ -934,9 +939,11 @@ enum EpicCloudSaves {
         for upload in pkg.uploads where targetMap[upload.path] == nil {
             throw EpicContentError.invalid("Epic gave no upload target for \(upload.path).")
         }
-        for upload in pkg.uploads {
+        await progress(0, pkg.uploads.count)
+        for (index, upload) in pkg.uploads.enumerated() {
             try await validate()
             try await transport.write(targetMap[upload.path]!, data: upload.data)
+            await progress(index + 1, pkg.uploads.count)
         }
         return (pkg.buildVersion, pkg.fileCount)
     }

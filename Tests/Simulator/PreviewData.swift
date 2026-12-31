@@ -1,10 +1,45 @@
 // Simulator-only, reproducible UI scenarios. No Steam account or entitlement data.
 #if IDECK_PREVIEW
 import Foundation
+import SwiftUI
+
+/// Keep Play offline while exercising the live launch readout for the selected game.
+@MainActor @Observable final class DeckCloudPreview {
+    static let shared = DeckCloudPreview()
+    var game: BCDGame?
+    var visibleID: String?
+    var progress: Double?
+
+    @ViewBuilder var note: some View {
+        if let game, UserDefaults.standard.string(forKey: "DeckFactSample")?.hasPrefix("cloud-") == true,
+           let status = sample(game) {
+            DeckCloudLaunchNote(game: game.title, status: status,
+                                cancel: status.names.front == .epic ? { self.game = nil } : nil)
+                .padding(.bottom, 64)
+                .onAppear { self.visibleID = game.id; self.progress = status.fraction }
+                .onDisappear { self.visibleID = nil; self.progress = nil }
+        }
+    }
+
+    func sample(_ game: BCDGame) -> DeckCloudStatus? {
+        var details = BCDGameDetails()
+        DeckFixtures.facts(&details, game: game)
+        return details.deckCloudStatus
+    }
+}
+
+extension BCDGame {
+    @MainActor var deckLaunchSaves: DeckCloudStatus? {
+        guard let state = DeckCloudPreview.shared.sample(self), state.hasSaves else { return nil }
+        return state
+    }
+}
+
 @MainActor enum DeckFixtures {
     // Exercise BCDGameFact.list with the same English model values the live adapter supplies.
     static func facts(_ details: inout BCDGameDetails, game: BCDGame) {
-        guard game.id == "steam.2358720" else { return }
+        let epic = UserDefaults.standard.string(forKey: "DeckFactSample") == "cloud-epic"
+        guard game.id == (epic ? "epic.lantern" : "steam.2358720") else { return }
         switch UserDefaults.standard.string(forKey: "DeckFactSample") {
         case "tuning", "tuningEmpty", "tuningAsk", "tuningReplaced", "tuningFEX", "tuningFEX32":
             details.tuning = DeckTunePreview.tuning
@@ -20,6 +55,23 @@ import Foundation
         case "automatic":
             details.settings = "Auto-tune on"
             details.program = "64-bit · Direct3D 12"
+        case "cloud-checking":
+            details.cloud = .checking
+        case "cloud-download":
+            details.cloud = .moving(up: false, done: 7, total: 12)
+        case "cloud-upload":
+            details.cloud = .moving(up: true, done: 3, total: 5)
+        case "cloud-epic":
+            details.cloudNames = BCDCloudNames(store: "Epic Games", cloud: "Epic Cloud", front: .epic, optIn: true)
+            details.cloud = .moving(up: false, done: 3, total: 4)
+        case "cloud-empty":
+            details.cloud = .synced(matching: 0)
+        case "cloud-synced":
+            details.cloud = .synced(matching: 4)
+        case "cloud-failed":
+            details.cloud = .failed(deckText("网络连接中断，请重试。", "Connection lost. Try again."))
+        case "cloud-conflict":
+            details.cloud = .differ(2)
         case "cloud-off":
             details.cloud = .off
         case "cloud-unsupported":

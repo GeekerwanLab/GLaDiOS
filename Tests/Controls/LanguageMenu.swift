@@ -7,13 +7,15 @@ import XCTest
 @MainActor final class LanguageMenu: XCTestCase {
     private let app = XCUIApplication(bundleIdentifier: "local.ideck.preview")
 
-    private func launch(_ system: String, settings: Bool = false, game: Bool = false, portrait: Bool = false) {
+    private func launch(_ system: String, settings: Bool = false, game: Bool = false,
+                        portrait: Bool = false, cloud: String? = nil) {
         app.terminate()
         app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
                                "-BCDOrientation", game ? "device" : (settings && !portrait ? "landscape" : "portrait"),
                                "-BCDTab", settings || game ? "home" : "setup"]
         if settings { app.launchArguments += ["-DeckSettings", "YES"] }
         if game { app.launchArguments += ["-DeckOpenID", "steam.2358720"] }
+        if let cloud { app.launchArguments += ["-DeckFactSample", "cloud-" + cloud] }
         app.launch()
         if game {
             // On a cold iPad launch the restored scene can still be landscape
@@ -139,6 +141,39 @@ import XCTest
             // A text field can keep accepting keys while its first result
             // is obscured on a 375-point-high display.
             XCTAssertLessThanOrEqual(result.frame.maxY, keyboard.frame.minY)
+        }
+    }
+
+    func testCloudSavesOnGamePage() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        for language in ["zh-Hans", "en"] {
+            launch(language, game: true, cloud: "download")
+            let saves = button("game.cloud")
+            XCTAssertEqual(saves.label, language == "en" ? "Steam Cloud" : "Steam 云存档")
+            XCTAssertEqual(saves.value as? String, language == "en"
+                ? "Downloading · 7/12 · 58%" : "正在下载 · 7/12 · 58%")
+            captureScreen("Cloud save progress \(language)")
+            saves.tap()
+            button("game.panel.close").tap()
+            XCTAssertTrue(button("game.cloud").isHittable)
+            button("game.main").tap()
+            let note = app.descendants(matching: .any)["launch.cloud"].firstMatch
+            XCTAssertTrue(note.waitForExistence(timeout: 15))
+            captureScreen("Cloud save launch \(language)")
+            launch(language, game: true, cloud: "off")
+            XCTAssertTrue(button("game.main").isHittable)
+            XCTAssertFalse(app.buttons["game.cloud"].firstMatch.exists)
+
+            // If the game starts immediately, the result moves to the starting screen.
+            app.terminate()
+            app.launchArguments = ["-AppleLanguages", "(\(language))", "-AppleLocale", language == "en" ? "en_US" : "zh_CN",
+                                   "-BCDOrientation", "portrait", "-BCDTab", "starting", "-DeckFactSample", "cloud-synced"]
+            app.launch()
+            let ready = elements(language == "en" ? "Steam Cloud" : "Steam 云存档").firstMatch
+            XCTAssertTrue(ready.waitForExistence(timeout: 15))
+            XCTAssertEqual(ready.value as? String, language == "en" ? "Up to date" : "已同步")
+            captureScreen("Cloud save starting \(language)")
         }
     }
 
