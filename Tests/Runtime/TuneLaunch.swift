@@ -4,9 +4,121 @@
 import Foundation
 
 extension SessionTrial {
+    // This fixture uses only tune_session.sh's isolated application-support root.
+    static func eaReturnReserveCases() throws {
+        let activeURL = GameProfile(windowsPath: path).url!
+        let globalURL = MadeiraConfig.url!
+        let sessionURL = MadeiraConfig.gameURL!
+        let root = GameProfile.directory!.standardizedFileURL
+        let support = root.deletingLastPathComponent()
+        precondition(globalURL.deletingLastPathComponent().standardizedFileURL.path == root.path)
+        precondition(sessionURL.deletingLastPathComponent().standardizedFileURL.path == support.path)
+        for url in [activeURL, globalURL, sessionURL] {
+            precondition(!FileManager.default.fileExists(atPath: url.path))
+        }
+        let reserve = "MADEIRA_FEX_CALLRET_RESERVE_KB"
+        let elide = "MADEIRA_FEX_CALLRET_ELIDE"
+        let names = [reserve, elide]
+        let lock = "MADEIRA_ENV_LOCKED"
+        let variables = names + names.map { $0.lowercased() } + names.map { "WINE_HOST_" + $0 } +
+                        [lock, "MADEIRA_CFG_GAME", "IDECK_EA_RENDERER", "MADEIRA_OPTIN_DLLS"]
+        let inherited = variables.map { key in (key, getenv(key).map { String(cString: $0) }) }
+        for key in variables { unsetenv(key) }
+        defer {
+            for (key, prior) in inherited {
+                if let prior { setenv(key, prior, 1) } else { unsetenv(key) }
+            }
+            for url in [activeURL, globalURL, sessionURL] { try? FileManager.default.removeItem(at: url) }
+        }
+        let launcher = ["env.MADEIRA_SC_PA_POOLS = 2", "env.MADEIRA_EA_CEF = 1", "env.MADEIRA_ALIAS_RELEASE = 1"]
+        let requested = "env." + reserve + " = 64\n"
+        func result(_ text: String = "", tuned: Set<String> = [], original: () -> Bool = { true }) -> String {
+            DeckPartnerPlan.launchSettings(app: 1262560, ea: true, active: text, launcher: launcher,
+                                            tuned: tuned, installing: false, originalAllowsReserve: original)!
+        }
+        let baseline = result()
+        precondition(baseline.components(separatedBy: requested).count == 2)
+        let blocked = baseline.replacingOccurrences(of: requested, with: "")
+        precondition(blocked.contains("env.MADEIRA_FEX_ARENA_REAP = 1\n"))
+        precondition(blocked.contains("env.MADEIRA_NFS13_WINDOW = 1\n"))
+        precondition(result(original: { false }) == blocked)
+        for (app, ea, installing) in [(1282690, true, false), (1262560, false, false), (1262560, true, true)] {
+            _ = DeckPartnerPlan.launchSettings(app: app, ea: ea, active: "", launcher: launcher,
+                                              tuned: [], installing: installing, originalAllowsReserve: {
+                preconditionFailure("An unrelated launch must not read the game file for the EA preset")
+            })
+        }
+        precondition(!DeckPartnerPlan.allowEAReturnReserve(entry: nil, profileURL: nil))
+        for data in [Data([0xff]), Data([0]), Data(repeating: 32, count: 65_536)] {
+            try data.write(to: activeURL, options: .atomic)
+            precondition(!DeckPartnerPlan.allowEAReturnReserve(entry: nil, profileURL: activeURL))
+            let after = try Data(contentsOf: activeURL)
+            precondition(after == data)
+            try FileManager.default.removeItem(at: activeURL)
+        }
+        for name in names {
+            let key = "env." + name
+            for separator in ["\n", "\r\n", "\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}"] {
+                for value in ["0", "512", "", "off", "01", "64"] {
+                    let text = "# note" + separator + "env. \t" + name + " = " + value + "\n"
+                    precondition(result(text) == text + blocked)
+                    try Data(text.utf8).write(to: globalURL, options: .atomic)
+                    precondition(result() == blocked)
+                    let after = try Data(contentsOf: globalURL)
+                    precondition(after == Data(text.utf8))
+                    try FileManager.default.removeItem(at: globalURL)
+                }
+            }
+            let old = Data([35, 255, 0x85]) + Data((key + " = 0\n").utf8)
+            try old.write(to: globalURL, options: .atomic)
+            precondition(result() == blocked)
+            try FileManager.default.removeItem(at: globalURL)
+            for text in [key + " = ", "ENV." + name.lowercased() + " = 0", "env." + name.lowercased() + " = 512",
+                         "env." + lock + " = OTHER, " + name + ",SECOND", "env.WINE_HOST_" + name + " = 0"] {
+                precondition(result(text) == text + blocked)
+            }
+            for text in ["# " + key + " = 0", key + "_OTHER = 1", "env." + lock + " = " + name + "_X"] {
+                precondition(result(text) == text + baseline)
+            }
+            for inheritedName in [name, name.lowercased(), "WINE_HOST_" + name] {
+                for value in ["", "0", "512"] {
+                    setenv(inheritedName, value, 1)
+                    precondition(result() == blocked)
+                    unsetenv(inheritedName)
+                }
+            }
+            precondition(result(tuned: [key]) == blocked)
+            setenv(lock, "OTHER, " + name + " ,LAST", 1)
+            precondition(result() == blocked)
+            setenv(lock, name + "_OTHER", 1)
+            precondition(result() == baseline)
+            unsetenv(lock)
+            let hidden = "# note\r" + key + " = 0\n"
+            let locked = "# note\renv." + lock + " = OTHER, " + name + ",LAST\n"
+            try Data(locked.utf8).write(to: globalURL, options: .atomic)
+            precondition(result() == blocked)
+            try FileManager.default.removeItem(at: globalURL)
+            try Data(hidden.utf8).write(to: activeURL, options: .atomic)
+            let original = { DeckPartnerPlan.allowEAReturnReserve(entry: nil, profileURL: activeURL) }
+            precondition(result(original: original) == blocked)
+            let written = try DeckPartnerPlan.prepareSession(app: 1262560, ea: true, launcher: launcher,
+                                                            tuned: [], installing: false, originalAllowsReserve: original)
+            let actual = try String(contentsOf: sessionURL, encoding: .utf8)
+            let unchanged = try Data(contentsOf: activeURL)
+            precondition(written && actual == blocked && unchanged == Data(hidden.utf8))
+            unsetenv("MADEIRA_CFG_GAME")
+            try FileManager.default.removeItem(at: activeURL)
+            precondition(result(original: original) == baseline)
+            precondition(!DeckPartnerPlan.allowEAReturnReserve(entry: hidden, profileURL: activeURL))
+        }
+        precondition(result() == baseline)
+        print("PASS: EA return-stack requests respect explicit settings without changing other launcher lines")
+    }
+
     /// Calibrate against the bytes the real writer emitted, including its
     /// filename and newline conventions. Vary only an inert comment after that.
     static func launchLimits() throws {
+        try eaReturnReserveCases()
         let config = GameProfile(windowsPath: path).url!
         let base = config.deletingLastPathComponent().deletingLastPathComponent()
         precondition(MadeiraConfig.gameURL?.deletingLastPathComponent().standardizedFileURL.path
@@ -68,7 +180,9 @@ extension SessionTrial {
                 }
                 if let app {
                     _ = try DeckPartnerPlan.prepareSession(app: app, ea: ea, launcher: BCDLauncherSpec.eaApp.launcherOnlyConfig,
-                                                           tuned: [], installing: false)
+                                                           tuned: [], installing: false, originalAllowsReserve: {
+                        DeckPartnerPlan.allowEAReturnReserve(entry: record.gameConfigText, profileURL: config)
+                    })
                 }
                 let url = URL(fileURLWithPath: String(cString: getenv("MADEIRA_CFG_GAME")))
                 let bytes = try Data(contentsOf: url).count
