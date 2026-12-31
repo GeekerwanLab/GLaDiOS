@@ -85,7 +85,7 @@ env.DXMT_DYN_REUSE_TRACE = 1
 
 ## 主机验证
 
-按[构建说明](构建.md)还原源码。将 `SRC` 设为还原后的根目录，`BASE` 设为同一组输入在补丁前还原出的源码。以下命令从仓库根目录执行。完整检查使用物理路径，避免临时目录别名影响输入校验。
+按[构建说明](构建.md)还原源码。将 `SRC` 设为还原后的根目录。若要比较两版源码，将 `BASE` 设为使用上一版 DXMT（`dxmt-0.80-gladios02`）且未应用复用改动的还原目录。以下命令从仓库根目录执行。完整检查使用物理路径，避免临时目录别名影响输入校验。
 
 ```sh
 python3 -B Tests/Graphics/check_dynamic_reuse.py "$SRC" --gpu
@@ -98,7 +98,11 @@ bash Tools/Build/check.sh "$(cd "$SRC" && pwd -P)"
 
 基准默认交替执行 5 轮，每轮预热 6 次、计时 180 次。若未提供 `--original`，用同一个程序关闭新策略作对照。`cpu` 替代底层存储，`metal` 真正创建共享 Metal 缓冲区，`upload` 再写入每个缓冲区。每行计时仅包含主机上的分配、更新和回收循环。`mean_ms`、`p50_ms`、`p99_ms` 使用单调时钟，`mean_thread_ms` 统计执行循环的线程平均 CPU 时间，不包含其他线程和 GPU 时间。存活数与 Metal 分配量在每轮更新结束时采样，不包括轮内瞬时峰值。结果不可换算为 iPhone 游戏 FPS。
 
-实现位于 [DeckDynamicReuse.hpp](../Runtime/Graphics/DeckDynamicReuse.hpp) 和 [OptDXMTDynamicReuse.patch](../Runtime/Graphics/OptDXMTDynamicReuse.patch)。[还原脚本](../Tools/Build/restore.py)在 Wave 10 后校验八个修改目标并应用。无需手改上游目录或依赖锁。
+## 源码和发布校验
+
+[dxmt #4](https://github.com/GeekerwanLab/dxmt/pull/4) 在依赖仓维护[复用策略](https://github.com/GeekerwanLab/dxmt/blob/c635ff9cfc5e0c853b37e9562a031b68b9022f5f/src/dxmt/DeckDynamicReuse.hpp)和 D3D11 实现。主仓通过 [deps.lock.json](../deps.lock.json) 锁定 [dxmt-0.80-gladios03](https://github.com/GeekerwanLab/dxmt/releases/tag/dxmt-0.80-gladios03)。[还原流程](../Tools/Build/rdr2_runtime.py)校验 `SHA256SUMS`、`dynamic-reuse.diff` 和 `dynamic-reuse.json`，确认基线及发布提交后，在还原目录的 `dxmt/` 下应用一次增量。应用前后逐一核对 9 个路径的 Git 对象标识，包括新增的策略头文件。
+
+更新依赖时按[发布校验步骤](RDR2.md#依赖发布后的接入--integration-after-dependency-releases)核对所有附件。日常构建从已校验的源码重编 DLL。使用相同工具链时，可将 [media_bridge.py](../Tools/Build/media_bridge.py) 输出的 `verified.json` 与发布附件 `dxmt-pe-1023.zip` 内的同名清单比较，核对 6 个 DLL 的 SHA-256。
 
 ## D3D11 端到端验证
 

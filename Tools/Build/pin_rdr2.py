@@ -17,13 +17,15 @@ def prepare(lock, assets, refs):
     for name, (tag, commit) in refs.items():
         dep = lock['dependencies'][name]
         directory = assets / name
-        for item in (runtime.DELTA, runtime.INDEX):
+        inputs = runtime.source_assets(name)
+        required = (*inputs, runtime.PE_ARCHIVE) if name == runtime.DXMT else inputs
+        for item in required:
             if item not in dep['release_assets']:
                 dep['release_assets'].append(item)
         for path in dep['release_assets']:
             runtime.require(Path(path).name == path and (directory / path).is_file()
                             and not (directory / path).is_symlink(), path)
-        data = {p: (directory / p).read_bytes() for p in runtime.ASSETS}
+        data = {p: (directory / p).read_bytes() for p in inputs}
         dep['commit'] = commit
         dep['rdr2_runtime'] = {'tag': tag, 'sha256': {p: runtime.digest(raw) for p, raw in data.items()}}
         sums = runtime.verify_release(name, dep, data)

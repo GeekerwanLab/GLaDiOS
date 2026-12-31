@@ -80,8 +80,7 @@ def apply_graphics_opts(native, env):
     #  11. OptDXMT.patch          (DXMT GPU timestamps, RingBump, TBDR, archive hooks)
     #  12. OptDXMTWave9.patch     (Wave 9 X32_Stencil8 fix, clear TG, DynamicBuffer trimAll)
     #  13. OptDXMTWave10.patch    (Wave 10 DXMT iterator/debug-layer/fusion hardening)
-    #  14. OptDXMTDynamicReuse.patch (bounded D3D11 rename bursts)
-    #  15. OptPresenterWave8.patch (Wave 8 presenter optimizations)
+    #  14. OptPresenterWave8.patch (Wave 8 presenter optimizations)
     winemetal = native / 'dxmt/src/winemetal/unix'
     pe = native / 'madeira-d3d12/src/pe'
     for dst_dir, name in (
@@ -89,7 +88,6 @@ def apply_graphics_opts(native, env):
         (winemetal, 'DeckMetal4Backend.h'),
         (pe, 'DeckResetWait.h'),
         (pe, 'DeckM4Lifetime.h'),
-        (native / 'dxmt/src/dxmt', 'DeckDynamicReuse.hpp'),
     ):
         header = rt / 'Graphics' / name
         target = dst_dir / name
@@ -139,15 +137,6 @@ def apply_graphics_opts(native, env):
                       'dxmt/src/dxmt/dxmt_texture.cpp',
                       'dxmt/src/dxmt/dxmt_command.cpp',
                   })
-    apply_checked('OptDXMTDynamicReuse.patch',
-                  lambda ps: sorted(ps) == ['dxmt/src/d3d11/d3d11_buffer.cpp',
-                                            'dxmt/src/dxmt/dxmt_buffer.cpp',
-                                            'dxmt/src/dxmt/dxmt_buffer.hpp',
-                                            'dxmt/src/dxmt/dxmt_command_queue.cpp',
-                                            'dxmt/src/dxmt/dxmt_command_queue.hpp',
-                                            'dxmt/src/dxmt/dxmt_dynamic.cpp',
-                                            'dxmt/src/dxmt/dxmt_dynamic.hpp',
-                                            'dxmt/src/dxmt/dxmt_mem_census.cpp'])
     apply_checked('OptPresenterWave8.patch',
                   lambda ps: ps == ['dxmt/src/dxmt/dxmt_presenter.cpp'])
 
