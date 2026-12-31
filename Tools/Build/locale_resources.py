@@ -124,16 +124,28 @@ def make_interface(out):
     return path
 
 
+def retired_prompt(key, label):
+    # Keep the upstream archive intact. The in-app editor still uses local
+    # layout storage and its own recovery messages.
+    key = key.casefold()
+    return ('itch.io' in key or 'itch.io' in label.casefold()
+            or key.startswith(("add a layout from a file", "a layout someone shared with you,",
+                               "saves it as a small file to send to a friend.",
+                               "that file is not a bcd layout", "that file is too big to be a layout",
+                               "that layout was made by a newer bcd", "that layout has no controls."))
+            or "of that layout is not valid" in key
+            or (key.startswith("that layout has ") and "controls; bcd reads at most" in key))
+
+
 def compile_locale(app,*,preview=False):
     if preview:
         shutil.copytree(LOCAL/'Resources',app,dirs_exist_ok=True)
     base=json.loads((LOCAL/"zh-Hans.json").read_text())
-    # The upstream language pack stays checksum-verifiable. Exclude retired
-    # storefront prompts from both runtime tables, including formatted prompts.
+    # Filter both runtime tables, including formatted prompts.
     for group in ('exact', 'other'):
-        base[group] = {k:signing_advice(v) for k,v in base[group].items() if 'itch.io' not in (k+v).lower()}
+        base[group] = {k:signing_advice(v) for k,v in base[group].items() if not retired_prompt(k, v)}
     for key,rules in base['phrases'].items():
-        base['phrases'][key] = [r for r in rules if 'itch.io' not in ''.join(r['parts']+r['words']).lower()]
+        base['phrases'][key] = [r for r in rules if not retired_prompt(''.join(r['parts']), ''.join(r['words']))]
         for rule in base['phrases'][key]:
             rule['words'] = [signing_advice(word) for word in rule['words']]
     table={k:base[k] for k in ("exact","phrases")}

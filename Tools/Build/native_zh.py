@@ -165,27 +165,6 @@ def localize(read,files):
             src=src.replace(key,'UIAlertAction(title: "'+b+'"')
         files[unit]=src
     actions('Library',{'Open':'打开','Open in Safari':'在 Safari 中打开','Copy link':'复制链接','Not now':'暂不打开'})
-    actions('BCDControlShareLive',{'OK':'好'})
-    render('BCDControlShareLive',{
-        'The layout could not be saved as a file.':'无法将布局保存为文件。',
-        'That file could not be read.':'无法读取这个文件。',
-        'The layout was not added.':'未能添加布局。',
-        'It uses something this BCD does not know. A newer BCD may have made it.':'布局包含当前版本不支持的控件。请更新 GLaDiOS 后重试。',
-        'BCD could not save its layout list.':'无法保存布局列表。',
-        'Layout added':'已添加布局'
-    })
-    render('BCDControlShareCore',{
-        r'That file is too big to be a layout (the most is \(BCDControlShare.maxBytes / 1024) KB).':r'布局文件不能超过 \(BCDControlShare.maxBytes / 1024) KB。',
-        'That file is not a BCD layout: it could not be read.':'无法将该文件读取为 GLaDiOS 布局。',
-        'That file is not a BCD layout.':'文件格式不符合 GLaDiOS 布局要求。',
-        r'That layout was made by a newer BCD (format \(v)). Update BCD to read it.':r'该布局使用新版格式（\(v)），请更新 GLaDiOS 后重试。',
-        'That layout has no controls.':'这个布局中没有控件。',
-        r'That layout has \(n) controls; BCD reads at most \(BCDControlShare.maxControls).':r'布局包含 \(n) 个控件，最多支持 \(BCDControlShare.maxControls) 个。',
-        r'Control \(i + 1) of that layout is not valid (\(why)).':r'第 \(i + 1) 个控件无效（\(why)）。',
-        r'Added \u{201C}\(name)\u{201D}, \(parsed.count) control\(parsed.count == 1 ? "" : "s")':r'已添加「\(name)」，共 \(parsed.count) 个控件',
-        r', made for \($0)':r'，适用于 \($0)',
-        'not an object':'应为对象','an unexpected value':'值无效'
-    })
     render('BCDComponents',{
         "Add a comment if you like: what happened, what the log can't show (low FPS and ":'可以补充说明发生了什么，例如掉帧或卡顿出现在',
         "where, a stutter, what was on screen). Please don't write personal details.":'哪个位置、当时屏幕上显示了什么。请勿填写个人信息。',
@@ -225,10 +204,6 @@ def localize(read,files):
         'a game':'游戏',
         'A small copy of the picture (about 100 KB) is sent as it is: BCD cannot take anything out of it. Leave it out if the game shows your name or an account.':'截图会缩小至约 100 KB 后直接发送，内容不会打码。如画面中有姓名或账户信息，请勿附上截图。'
     })
-    render('BCDControlShareCore',{r'\(key) is not a number':r'\(key) 应为数字',
-        r'\(key) is out of range':r'\(key) 超出范围','scale is not a number':'缩放比例应为数字',
-        'scale is out of range':'缩放比例超出范围','no action':'缺少操作','nested too deep':'嵌套层级过多',
-        'too many fields':'字段过多','a field name is too long':'字段名称过长','a list is too long':'列表过长','a number is not finite':'数值无效'})
     render('LogUpload',{
         r'Sent. Your code: \(code)':r'已发送，反馈代码为 \(code)',
         r'Only the \(LogUpload.listed) newest logs can be sent.':r'只能发送最近 \(LogUpload.listed) 份日志。',
@@ -257,7 +232,6 @@ def localize(read,files):
         'The JIT helper ended without sending a result.':'JIT 助手已结束，但没有返回结果。'
     })
     rewrite("EntitlementChecker","    static let notDebuggableMessage =", "\n}", '''    static let notDebuggableMessage = "此版本缺少调试权限（get-task-allow），无法开启 JIT。请使用开发证书通过 Xcode 或兼容的自签工具重新签名安装，并保留应用扩展。"''')
-    render('BCDControlShareCore',{'a text is too long':'文本过长'})
     render("BCDPerfTraceCore",{
         r"\(Int((Double(seconds) / 60).rounded())) minutes":r"\(Int((Double(seconds) / 60).rounded())) 分钟",
         r"\(seconds) seconds":r"\(seconds) 秒",

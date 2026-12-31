@@ -31,6 +31,8 @@ for g in s.gestureRecognizers ?? [] {
     g.delaysTouchesBegan = false
     g.cancelsTouchesInView = false
 }
+case .text(let words): text(words, box: size.height * 1.05)
+case "LB", "RB", "LT", "RT": text(name, box: size.height * 1.05)
 Text(BCDTouchNames.padLabel(name)).foregroundStyle(Color.white.opacity(0.95 * opacity))
 """
 
@@ -45,6 +47,13 @@ class TouchLayerTests(unittest.TestCase):
         self.assertIn("where !g.deckReservesMenuTouches", app)
         mac = controls.extract("BCDTouchControls", SOURCE + controls.SECTIONS["BCDTouchControls"][1])
         self.assertEqual(mac.split("\n", 1)[1], app)
+
+    def test_racing_pedals_size_both_labels_to_the_short_edge(self):
+        app = touch_controls.layer(SOURCE)
+        self.assertIn("text(words, box: box * 1.05)", app)
+        self.assertIn("text(name, box: box * 1.05)", app)
+        with self.assertRaisesRegex(ValueError, "trigger labels"):
+            touch_controls.layer(SOURCE.replace("box: size.height * 1.05", "unexpected", 1))
 
     def test_preserves_gesture_bindings_and_adapter_identity(self):
         other = """func select() {

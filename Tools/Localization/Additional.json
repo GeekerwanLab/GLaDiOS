@@ -306,7 +306,6 @@
   "\"Delete \\u{201C}\\(layout.name)\\u{201D}?\"": "\"删除「\\(layout.name)」？\"",
   "\"Keep them as \\u{201C}\\(backend.nextLayoutName)\\u{201D}\"": "\"保存为「\\(backend.nextLayoutName)」\"",
   "\"Path: \\(folder.windowsPath)\\n(\\(folder.relativePath))\\nSize: \\(BCDFormat.bytes(folder.bytes)) (\\(folder.fileCount) files)\\n\\n\"": "\"路径为 \\(folder.windowsPath)\\n（\\(folder.relativePath)）\\n大小为 \\(BCDFormat.bytes(folder.bytes))（\\(folder.fileCount) 个文件）\\n\\n\"",
-  "\"Share \\u{201C}\\(active.name)\\u{201D}\"": "\"共享「\\(active.name)」\"",
   "\"This copy\"": "\"当前版本\"",
   "\"BCD \\(checker.version) (\\(checker.build))\"": "\"GLaDiOS \\(checker.version)（\\(checker.build)）\"",
   "\"Go to update\"": "\"查看上游发布页\"",

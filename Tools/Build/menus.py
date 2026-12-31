@@ -86,8 +86,7 @@ def settings_details(read, replace):
     layout = source[start:source.index('                }\n                BCDSettingsActionRow(id: id("edit")', start)]
     replace(unit, layout, "")
     advanced = '            DeckSettingsDisclosure(topic: .pointer,'
-    layout_group = '''            if backend.layoutsShown, backend.canSaveLayouts ||
-                (backend.canShareLayouts && backend.layouts.contains { $0.id == backend.activeLayout && !$0.builtIn }) {
+    layout_group = '''            if backend.layoutsShown, backend.canSaveLayouts {
                 DeckSettingsDisclosure(topic: .layouts) {
 ''' + layout + '''                }
             }

@@ -115,6 +115,7 @@ enum RelativeMode { case off }
 @MainActor func winios_cursor_move(_ x: Int32, _ y: Int32) { Trace.hit("cursor") }
 @MainActor func winios_post_key(_ code: Int32, _ down: Int32) {
     Trace.keys.append(down == 1 ? code : -code)
+    if down == 1 { Trace.hit("lastKey", value: Int(code)) }
     Trace.hit(down == 1 ? "keyDown" : "keyUp")
     if Trace.keys == [17, 49, -49, -17] { Trace.hit("chord") }
 }
@@ -134,6 +135,8 @@ enum RelativeMode { case off }
     }
     if flags & 8 != 0 { Trace.hit("rightDown") }
     if flags & 16 != 0 { Trace.hit("rightUp") }
+    if flags & 32 != 0 { Trace.hit("middleDown") }
+    if flags & 64 != 0 { Trace.hit("middleUp") }
     if flags & 0x800 != 0 { Trace.hit("wheel", value: (Trace.counts["wheel"] ?? 0) + Int(Int32(bitPattern: data)) / 120) }
 }
 func winios_screen_size(_ w: inout Int32, _ h: inout Int32) { w = 1920; h = 1080 }
@@ -146,11 +149,15 @@ final class MetalBackedView: UIView, DeckInputTarget {
     func setControllerActive(_ active: Bool) { Trace.hit("macPad", value: active ? 1 : 0) }
     func canPoint() -> Bool { true }
     func point(at p: CGPoint) { Trace.hit("macPoint") }
-    func touchKey(_ code: UInt16, characters: String, pressed: Bool) { Trace.hit(pressed ? "macKeyDown" : "macKeyUp") }
+    func touchKey(_ code: UInt16, characters: String, pressed: Bool) {
+        if pressed { Trace.hit("lastKey", value: Int(code)) }
+        Trace.hit(pressed ? "macKeyDown" : "macKeyUp")
+    }
     func touchModifier(_ usage: UInt32, pressed: Bool) {}
     func touchButton(_ button: UInt32, pressed: Bool) {
         Trace.hit(pressed ? "macDown" : "macUp")
         Trace.hit("macButton", value: Int(button))
+        if pressed { Trace.hit("macButton\(button)") }
     }
     func scroll(_ delta: CGPoint) { Trace.hit("macScroll", value: Int(delta.y)) }
     func move(_ delta: CGPoint) { Trace.hit("macLook") }
@@ -174,7 +181,16 @@ final class MetalBackedView: UIView, DeckInputTarget {
 
 @MainActor final class ProbeSink: DeckPadSink, BCDTouchInput {
     var state = TouchGamepadState()
-    func send(_ event: BCDTouchEvent) { Trace.hit("intentional") }
+    func send(_ event: BCDTouchEvent) {
+        Trace.hit("intentional")
+        guard Trace.counts["padWidth"] != nil else { return }
+        switch event {
+        case let .key(code, down): Trace.hit("key\(code)" + (down ? "+" : "-"))
+        case let .mouse(flags): Trace.hit("mouse\(flags)")
+        case .toggleKeyboard: Trace.hit("toggleKeyboard")
+        case .wheel: break
+        }
+    }
     func padSurface(control: UUID, name: String, changed: @escaping (CGSize, Bool) -> Void) -> AnyView {
         AnyView(TouchPadSurface(sink: self, control: control, action: name, changed: changed))
     }
@@ -250,7 +266,7 @@ final class ProbeController: UIViewController {
         view.addSubview(game)
         view.addSubview(overlay)
         let root: UIViewController
-        if params.bool(forKey: "fullPad") {
+        if params.string(forKey: "testLayout") != nil {
             let host = UIHostingController(rootView: BCDTouchLayer(items: [], screen: .zero, input: input))
             host.safeAreaRegions = []
             fullPad = host
@@ -293,7 +309,12 @@ final class ProbeController: UIViewController {
                 params.removeObject(forKey: "GLaDiOS.pointer.v1.lab")
             }
             params.set(params.bool(forKey: "clientPrompt"), forKey: "iDeck.playBar.folded")
-            params.set(true, forKey: "iDeck.pad.visible")
+            if profile != .standard {
+                let prefs = DeckPointerPreferences(defaults: params)
+                prefs.select("lab")
+                prefs.update { $0.style = profile }
+            }
+            params.set(!params.bool(forKey: "hidden"), forKey: "iDeck.pad.visible")
             pad.visible = false
             overlay.isHidden = true
             prefs.select("mac.probe", pointer: true)
@@ -349,6 +370,12 @@ final class ProbeController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         game.frame = view.bounds
+        // XCTest spaces the fingers across the entire accessible frame.
+        // Keep both contacts within the scene and clear of system edges.
+        if macSurface != nil, UserDefaults.standard.bool(forKey: "hidden") {
+            let target = game.bounds.insetBy(dx: game.bounds.width * 0.25, dy: game.bounds.height * 0.25)
+            game.accessibilityFrame = UIAccessibility.convertToScreenCoordinates(target, in: game)
+        }
         overlay.frame = view.bounds
         status.frame = CGRect(x: 32, y: 18, width: 180, height: 40)
         guard let fullPad, let edges = view.window?.safeAreaInsets, !overlay.bounds.isEmpty else { return }
@@ -357,16 +384,39 @@ final class ProbeController: UIViewController {
                                          right: edges.right, top: edges.top, bottom: edges.bottom)
         guard screen != lastScreen else { return }
         lastScreen = screen
-        let controls = ControlPresetLayout.xbox(for: screen)
+        let layout = UserDefaults.standard.string(forKey: "testLayout") ?? ""
+        let controls: [TouchControl]
+        if layout == "keyboard" {
+            controls = ControlPresetLayout.keyboard(for: screen)
+        } else if let name = ControlPresetLayout.Arrangement(rawValue: layout) {
+            controls = ControlPresetLayout.arranged(name, for: screen)
+        } else {
+            precondition(layout == "xbox")
+            controls = ControlPresetLayout.xbox(for: screen)
+        }
         TouchControlsModel.shared.controls = controls
         input.state.configure(Set(controls.map(\.id)))
         TouchMouseGate.refresh()
         fullPad.rootView = BCDTouchLayer(items: controls.map(BCDTouchItem.init(stored:)), screen: size, input: input)
-        Trace.counts = Trace.counts.filter { !$0.key.hasPrefix("x.") && !$0.key.hasPrefix("y.") }
+        Trace.counts = Trace.counts.filter { !["x.", "y.", "w.", "h."].contains(String($0.key.prefix(2))) }
         for c in controls {
-            guard let name = c.action.padName else { continue }
+            let name: String
+            switch c.action {
+            case .pad(let button): name = button
+            case .key(let k): name = "key\(k)"
+            case .joystickWASD: name = "WASD"
+            case .mouseLeft: name = "leftClick"
+            case .mouseRight: name = "rightClick"
+            case .keyboardToggle: name = "keyboard"
+            default: continue
+            }
+            let item = BCDTouchItem(stored: c)
+            let d = BCDTouchGeometry.diameter(scale: item.scale, layoutScale: 1)
+            let frame = BCDTouchGeometry.size(item.shape, diameter: d)
             Trace.counts["x." + name] = Int((c.nx * size.width).rounded())
             Trace.counts["y." + name] = Int((c.ny * size.height).rounded())
+            Trace.counts["w." + name] = Int(frame.width.rounded())
+            Trace.counts["h." + name] = Int(frame.height.rounded())
         }
         Trace.counts["padCount"] = controls.count
         Trace.counts["padPortrait"] = size.height > size.width ? 1 : 0

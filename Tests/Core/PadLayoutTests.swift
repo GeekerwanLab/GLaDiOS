@@ -116,7 +116,13 @@ final class PadLayoutTests: XCTestCase {
         for s in screens + [DeckPadLayout(width: 880, height: 401, left: 60, right: 0, bottom: 20)] {
             let mirror = s.buttons(mirrored: true)
             XCTAssertEqual(mirror.map(\.name), names)
-            for (a, b) in zip(s.buttons(), mirror) {
+            let byName = Dictionary(uniqueKeysWithValues: mirror.map { ($0.name, $0) })
+            XCTAssertLessThan(byName["D←"]!.x, byName["D↑"]!.x)
+            XCTAssertLessThan(byName["D↑"]!.x, byName["D→"]!.x)
+            XCTAssertLessThan(byName["D↑"]!.y, byName["D↓"]!.y)
+            let opposite = ["D←": "D→", "D→": "D←"]
+            for a in s.buttons() {
+                let b = byName[opposite[a.name] ?? a.name]!
                 XCTAssertEqual((a.x + b.x) * s.width, s.width + max(16, s.left) - max(16, s.right), accuracy: 0.001)
                 XCTAssertEqual(a.y, b.y)
                 XCTAssertEqual(a.diameter, b.diameter)

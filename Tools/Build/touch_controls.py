@@ -145,6 +145,12 @@ def layer(code):
         code = code.replace(declaration, declaration + ", Sendable")
 
     code = key_lifetime(code)
+    # Tall racing pedals need the short edge for both default and alternative
+    # trigger labels. padLabel already receives that dimension as box.
+    label = "box: size.height * 1.05"
+    if code.count(label) != 2:
+        raise ValueError("Unexpected trigger labels")
+    code = code.replace(label, "box: box * 1.05")
     # Existing sinks keep their lifetime. Mac changes generation whenever
     # its mappings are reset, even when a control retains the same ID.
     source = "@MainActor protocol BCDTouchInput: AnyObject, Sendable {"
@@ -236,7 +242,26 @@ def keyboard_and_turbo(read, files, replace):
     files[extras] = read(extras).replace(step, "DeckPointerWindows.key(step.vk, step.down)")
 
 
+def local_layouts(read, files, section):
+    """Keep the editor and per-game store. Omit the upstream layout file exchange."""
+    settings = "BCDSettingsSections"
+    section(settings, "    /// Round 604: a custom layout as a small file", "    /// The on-screen layout editor,", "")
+    section(settings, "extension BCDControlsBackend {", "struct BCDControlsSettings<", "")
+    section(settings, "                    if backend.canShareLayouts {",
+            '                }\n                BCDSettingsActionRow(id: id("edit")', "")
+    section("BCDSettingsLive", "    var canShareLayouts: Bool", "    func deleteLayout(", "")
+    section("TouchControlPresets", "    /// A layout from a shared file", '    /// "New layout":', "")
+    # The Xcode project still references these two compilation units. Keep
+    # the upstream license headers without shipping a file picker or codec.
+    for unit in ("BCDControlShareCore", "BCDControlShareLive"):
+        header, gap, _ = read(unit).partition("\n\n")
+        if not gap or "SPDX-License-Identifier:" not in header or "BCD Material:" not in header:
+            raise ValueError(f"Unexpected layout source header in {unit}")
+        files[unit] = header + "\n"
+
+
 def integrate(read, files, replace, section):
+    local_layouts(read, files, section)
     presets = "TouchControlPresets"
     files[presets] = controller_preset(read(presets))
     section(presets, "        if a == .leftHanded {", "        var scale = 1.0",
@@ -294,7 +319,7 @@ def integrate(read, files, replace, section):
     private var savedData: Data?""")
     loaded = "            store = try ControlPresetStore.decoded(d)"
     replace("TouchControlPresets", loaded, loaded + "\n            savedData = d")
-    # Imports and keep-before-switch must reach disk before publishing.
+    # A keep-before-switch request must reach disk before publishing.
     # A failed proposal leaves any earlier unsaved edit pending for retry.
     replace("TouchControlPresets", "private func persist() -> Bool {",
             """private func persist(_ proposed: ControlPresetStore? = nil) -> Bool {
@@ -304,7 +329,7 @@ def integrate(read, files, replace, section):
         } catch {""", """            // Only a change already in memory should be retried on editor exit.
             if proposed == nil { pendingWrite = true }
             if verifyBeforeWrite {
-                // A rejected import or keep request can also be retried after an external change.
+                // A rejected keep request can be retried after an external change.
                 let disk: Data?
                 do { disk = try Data(contentsOf: Self.url) }
                 catch let error as CocoaError where error.code == .fileReadNoSuchFile { disk = nil }
@@ -329,10 +354,6 @@ def integrate(read, files, replace, section):
         store = s
         m.layoutID = id
         if !requireWrite { persist() }""")
-    replace("TouchControlPresets", """        guard case .created(let id) = s.save(name: name, controls: controls) else { return nil }
-        store = s
-        persist()""", """        guard case .created(let id) = s.save(name: name, controls: controls), persist(s) else { return nil }
-        store = s""")
     keep = "        if keepCurrentFirst { presets.keepCurrent() }"
     for name, count in (("BCDTouchLive", 2), ("BCDSettingsLive", 1)):
         source = read(name)
