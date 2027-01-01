@@ -32,7 +32,7 @@
       "visibility": "public",
       "mode": "standalone",
       "branch": "gladios/main",
-      "commit": "d1e3df28b85eb7f3485e6be6565dac74e546414c",
+      "commit": "ccdee07e1ca0f03fd89a430f4452355c7188506a",
       "path": "vendor/bcd-games",
       "profiles": [
         "windows-rt",
@@ -52,11 +52,11 @@
       ],
       "notes": "Standalone clean-slate split from BCD 0.1.1023 with GLaDiOS Waves 1-13 & PR #11.",
       "rdr2_runtime": {
-        "tag": "bcd-1023-gladios05",
+        "tag": "bcd-1023-gladios06",
         "sha256": {
-          "SHA256SUMS": "f241550788cf1e17f9ea4af8b518d42db567ab195922f8cea75e0db6bd2cbe7c",
-          "rdr2-runtime.diff": "a144fa644696398284de175d4c9289107d56a92443c5f0be1361a0754c5fbb69",
-          "rdr2-runtime.json": "0458f90b7dcb6c3cf1970d982bba409b4df35c92dd556dbee30305a66e20f1be"
+          "SHA256SUMS": "857cc68d7ea83918d3e2309a8fe7ce8edad0c438adf387421366c6e4cf8c2a5f",
+          "rdr2-runtime.diff": "813eac0ffac52b6ffe055586a180b909ca16a64bb815b266ea3462b5e2764f73",
+          "rdr2-runtime.json": "3f6b72c0989ffec0fb2acf9ac7baa7b9ba4459c8cb7d8bf01b9a414f656df100"
         }
       }
     },

@@ -3,7 +3,7 @@
 
 | Dependency | GeekerwanLab Repo | Mode | Branch & Pinned Commit | Upstream | License |
 | --- | --- | --- | --- | --- | --- |
-| **bcd-games** | [`GeekerwanLab/bcd-games`](https://github.com/GeekerwanLab/bcd-games) | `standalone` | `gladios/main` @ `d1e3df28b85e` | BCD 0.1.1023 (thebcd69/bcd-games, archived/removed) | GPL-3.0-only + LICENSE-BCD.md + LICENSE-EXCEPTION.md |
+| **bcd-games** | [`GeekerwanLab/bcd-games`](https://github.com/GeekerwanLab/bcd-games) | `standalone` | `gladios/main` @ `ccdee07e1ca0` | BCD 0.1.1023 (thebcd69/bcd-games, archived/removed) | GPL-3.0-only + LICENSE-BCD.md + LICENSE-EXCEPTION.md |
 | **wine** | [`GeekerwanLab/wine`](https://github.com/GeekerwanLab/wine) | `fork` | `gladios/main` @ `d1b93e4f62d7` | https://github.com/wine-mirror/wine | LGPL-2.1-or-later (see LICENSE-MADEIRA.md) |
 | **fex** | [`GeekerwanLab/fex`](https://github.com/GeekerwanLab/fex) | `fork` | `gladios/main` @ `a62be8107398` | https://github.com/FEX-Emu/FEX | MIT (upstream) + GPL-3.0-or-later (Madeira/GLaDiOS modifications) |
 | **dxmt** | [`GeekerwanLab/dxmt`](https://github.com/GeekerwanLab/dxmt) | `fork` | `gladios/main` @ `c635ff9cfc5e` | https://github.com/3Shain/dxmt | MIT (upstream) + LGPL-2.1-or-later (d3d9) + GPL-3.0-or-later (Madeira/GLaDiOS mods) |
