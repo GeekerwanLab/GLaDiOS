@@ -19,7 +19,9 @@
 
 检测结果只用于给出下载建议。手选的版本不会被检测结果覆盖。程序包含 ARM64 仍可能在启动时遇到系统接口、引擎或第三方启动器的兼容性问题。Steam 的 macOS 平台标记和 64 位标记本身无法区分 Intel 和 Apple 芯片。仅 Intel 的 Mac 程序无法通过修复文件变为 ARM64。
 
-**已经下载或安装**，暂停、继续、更新和修复都沿用当前平台。首次下载尚未完成时，点「停止下载」并确认清除进度后才可重新选择。已安装的双平台游戏在详情页提供「如何切换版本」。请先备份存档，再从「游戏选项 → 管理」底部卸载这款游戏，回到详情选择版本。跨平台存档可能不通用。
+**已经下载或安装**，暂停、继续、更新和修复都沿用当前平台。首次下载尚未完成时，点「停止下载」并确认清除进度后才可重新选择。已安装的双平台游戏在详情页提供「如何切换版本」。请先备份存档，点游戏详情页右上角的「卸载」，确认卸载后再回到详情页选择版本。跨平台存档可能不通用。
+
+To switch between installed Windows and Mac versions, back up your saves first. Tap **Uninstall** at the top right of the game page, confirm, then reopen the page to choose a version. Saves may be incompatible across platforms.
 
 **装好 Steam 的 Mac 版后，可以直接从游戏详情尝试运行。** 《赛博朋克 2077》《博德之门 3》和《Hades II》的指定公开构建有专用适配，其他完整安装可用通用流程。两种方式都使用应用内的 Mac 运行环境和本机 JIT。已有游戏不会被自动卸载或跨平台覆盖。
 

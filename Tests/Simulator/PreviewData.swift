@@ -52,6 +52,10 @@ extension BCDGame {
             if UserDefaults.standard.string(forKey: "DeckSpaceSample") != "unknown" {
                 details.installBytes = 17_500_000_000
             }
+        case "unmanaged":
+            details.removal = .none
+        case "updating":
+            details.updating = true
         case "custom":
             details.settings = "Your own"
             details.program = "32-bit · Direct3D 9"

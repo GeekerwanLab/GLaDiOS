@@ -40,11 +40,15 @@ struct DeckDetails: View {
     private var hub: DeckHub { store.deck }
     private var pinned: Bool { hub.collections.favorites.contains(game.id) }
     private func toggle() { hub.changeCollections(from: .details) { $0.toggle(game.id) } }
-    private var configured: Bool {
-        switch game.state {
-        case .ready,.updateAvailable,.broken: return true
-        default: return false
-        }
+    private var configured: Bool { game.state.isInstalled }
+    private var canUninstall: Bool {
+        // Imported games may offer library removal or folder deletion only.
+        guard case .uninstall = model.details.removal else { return false }
+        return configured && !game.isWindowsDesktop && !model.details.updating
+    }
+    private func requestUninstall() {
+        guard canUninstall, model.pending == nil else { return }
+        model.request(.uninstall)
     }
     private func loadFX(open: Bool = false) {
         fxGuide=nil
@@ -116,7 +120,7 @@ struct DeckDetails: View {
                 .onDisappear { focus.removeNavigator("game.",owner:navigationOwner) }
                 .onChange(of:focus.focused) { _,id in
                     guard focus.controllerActive,focus.ownsLayer("game."),let id,id.hasPrefix("game.") else { return }
-                    let top=["game.main","game.options","game.favorite","game.back"].contains(id)
+                    let top=["game.main","game.options","game.favorite","game.back","game.uninstall"].contains(id)
                     withAnimation(reduce ? nil : DeckInk.quick) {
                         reader.scrollTo(top ? "game.top" : id, anchor:top ? .top : .center)
                     }
@@ -217,6 +221,23 @@ struct DeckDetails: View {
             .bcdFocusable("game.favorite",cornerRadius:22,action:toggle)
             .accessibilityLabel(pinned ? deckText("取消收藏", "Remove from Favorites") : deckText("加入收藏", "Add to Favorites"))
             .accessibilityIdentifier("detail.favorite")
+            if canUninstall {
+                Button(role:.destructive, action:requestUninstall) {
+                    HStack(spacing:7) {
+                        if !type.isAccessibilitySize {
+                            Image(systemName:"trash").accessibilityHidden(true)
+                        }
+                        Text(verbatim:deckText("卸载", "Uninstall"))
+                            .lineLimit(1).minimumScaleFactor(0.5)
+                    }
+                    .font(.subheadline.bold()).foregroundStyle(DeckInk.danger)
+                    .padding(.horizontal,15).frame(minHeight:44).contentShape(Capsule())
+                }
+                .buttonStyle(DeckPress()).deckControlGroup()
+                .bcdFocusable("game.uninstall",cornerRadius:22,action:requestUninstall)
+                .accessibilityIdentifier("detail.uninstall")
+                .accessibilityHint(deckText("卸载前会请你确认。", "Asks for confirmation before uninstalling."))
+            }
         }
         .padding(.horizontal,m.margin)
         .padding(.top,embedded ? 3 : (m.compact ? 8 : 14))
@@ -238,7 +259,7 @@ struct DeckDetails: View {
     private func move(_ direction:BCDMove) -> Bool {
         guard focus.ownsLayer("game."),let current=focus.focused else {return false}
         let live=focus.visibleControls("game.")
-        let header=["game.back","game.favorite"].filter(live.contains)
+        let header=["game.back","game.favorite","game.uninstall"].filter(live.contains)
         let buttons=["game.main","game.options"].filter(live.contains)
         var below=live.filter { $0.hasPrefix("game.fix.") || $0.hasPrefix("game.other.") ||
             ["game.files","game.fonts","game.metalfx","game.tune","game.achievements","game.organize"].contains($0) }

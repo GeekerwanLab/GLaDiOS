@@ -27,6 +27,16 @@ def menus(add, language):
         flags="-DeckFactSample menus",end=PANEL+"group.display")
     add("card-return","home.recent."+GAME,"x wait down down a wait b wait",end="home.recent."+GAME)
     add("organize","game.organize","a wait down",flags=game,end="ideck.collection.name")
+    uninstall = "up right right"
+    add("uninstall-page","game.main",uninstall,flags=game,end="game.uninstall",portrait=True)
+    add("uninstall-ask","game.main",uninstall+" a wait",flags="-DeckOpenID epic.lantern",end="game.ask.no")
+    add("uninstall-cancel","game.main",uninstall+" a wait b wait",flags=game,end="game.uninstall",portrait=True)
+    add("uninstall-default","game.main",uninstall+" a wait a wait",flags=game,end="game.uninstall")
+    # Confirm only in the offline preview. Its actions record the game ID and never touch files.
+    add("uninstall-confirm","home.details","a wait "+uninstall+" a wait right a wait",end="home.details")
+    for sample in ("download", "unmanaged", "updating"):
+        add("uninstall-hidden-"+sample,"game.main","noop",flags=game+" -DeckFactSample "+sample)
+    add("uninstall-hidden-import","game.main","noop",flags="-DeckOpenID wc3",portrait=True)
     for scenario in ("checking", "download", "upload", "epic", "empty", "synced", "failed", "conflict", "off", "unsupported"):
         target = "-DeckOpenID epic.lantern" if scenario == "epic" else game
         add("saves-"+scenario,"game.main","wait",flags=target+" -DeckFactSample cloud-"+scenario,end="game.main",
@@ -346,6 +356,27 @@ def check_menu(name,report,ids):
     def targets(prefix):
         return {key[len(prefix):] for key in actions if key.startswith(prefix)}
 
+    if name.startswith("uninstall-"):
+        hidden = name.startswith("uninstall-hidden-")
+        confirm = name == "uninstall-confirm"
+        if confirm:
+            # Enter through Home so the dismissed page has a real return target.
+            verify(ids[2] == "game.main" and "game.uninstall" not in actions, ids)
+        else:
+            verify("game.favorite" in report["initial"], name)
+            verify(("game.uninstall" in report["initial"]) == (not hidden), name)
+        if not hidden:
+            start = 3 if confirm else 1
+            verify(ids[start:start+3] == ["game.back", "game.favorite", "game.uninstall"], ids)
+            verify(not any(key.startswith("game.panel.") for key in ids), ids)
+            if name != "uninstall-page":
+                verify(ids[start+4] == "game.ask.no" and ("game.ask.yes" in ids) == confirm, ids)
+        writes = []
+        for i, step in enumerate(report["steps"]):
+            if confirm and i > 0 and ids[i-1] == "game.ask.yes" and step["key"] == "a":
+                writes = ["uninstall=" + GAME]
+            verify(step["gameWrites"] == writes, (name, step))
+        verify(bool(writes) == confirm, name)
     if name.startswith("saves-"):
         verify(("game.cloud" in report["initial"]) == (name not in {"saves-off", "saves-play-off", "saves-unsupported"}), name)
         if name=="saves-open": verify(ids[1]=="game.cloud" and PANEL+"sync" in actions,ids)
