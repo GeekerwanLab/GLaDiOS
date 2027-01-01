@@ -4,6 +4,31 @@
 #import <Foundation/Foundation.h>
 #include <assert.h>
 #include "DeckGameClient.m"
+#include "GuestLink.h"
+typedef struct {
+    const GuestLinkSet *set;
+    const GuestImage *image;
+    const char *path;
+} GuestBinder;
+#define GLADIOS_MAC_GAME_CLIENT 1
+#include "DeckSteamStatus.inc"
+
+// Resolve the native SDK imports through the production two-level binder.
+// Only the loader's lookup of an address in a Mach-O mapping is synthetic.
+static GuestLinkSet images;
+static GuestImage mainImage, platform;
+static GuestBinder callerImage;
+static void desktop(void) { assert(false); }
+const GuestLibrary *gl_library_at(const GuestLinkSet *set, uint64_t address) {
+    return set == &images && address == (uintptr_t)desktop ? &images.libraries[0] : NULL;
+}
+static void *nativeImport(const char *name) {
+    char symbol[128];
+    int size = snprintf(symbol, sizeof symbol, "_%s", name);
+    assert(size > 0 && size < (int)sizeof symbol);
+    return (void *)(uintptr_t)DeckNativeService(&callerImage, 1, symbol, images.libraries[0].install_name,
+                                                (uintptr_t)desktop);
+}
 
 // Local synthetic fixture. No account, game library, ticket or network I/O.
 @interface FixtureSaves : NSObject <DeckGameSaves>
@@ -50,7 +75,7 @@
 
 @interface FixtureSession : NSObject <DeckGameSession>
 @property uint32_t app, build;
-@property uint64_t user;
+@property uint64_t user, licenseOwner;
 @property BOOL online;
 @property (copy) NSString *sdk, *sdkDigest, *language, *persona, *ipCountry;
 @property (copy) NSArray<NSNumber *> *installed, *subscribed, *storeIDs;
@@ -74,6 +99,7 @@ static void checkSession(bool dave) {
     FixtureSession *f = [FixtureSession new];
     f.app = dave ? 1868140 : 3117820;
     f.build = dave ? 27054572 : 25901963;
+    f.licenseOwner = 17;
     f.sdk = @"/test/game/libsteam_api.dylib";
     f.sdkDigest = @"test";
     f.language = @"english";
@@ -88,6 +114,8 @@ static void checkSession(bool dave) {
     f.online = true;
     assert(!DeckBindGameClient(session));
     f.user = 13;
+    assert(!DeckBindGameClient(session));
+    f.licenseOwner = f.user;
     f.build++;
     assert(!DeckBindGameClient(session));
     f.build--;
@@ -224,9 +252,153 @@ static void checkSession(bool dave) {
     assert(!DeckGameResolve(f.sdk.UTF8String, "SteamAPI_Init", original));
 }
 
+extern void checkControlABI(void *(*resolve)(const char *), uint64_t player, uint32_t app);
+static int nativeEvents[3];
+static void receive(ControlCallback *receiver, void *event) {
+    assert(event);
+    if (receiver->code == 101) nativeEvents[0]++;
+    if (receiver->code == 1101) nativeEvents[1]++;
+    if (receiver->code == 103) nativeEvents[2]++;
+}
+static int32_t eventSize(ControlCallback *receiver) {
+    return receiver->code == 101 ? 1 : receiver->code == 1101 ? 20 : 4;
+}
+static void selectUser(void **cell) {
+    *cell = controlFind(userHandle(), "SteamUser023");
+}
+static void checkNativeSession(void) {
+    FixtureSession *f = [FixtureSession new];
+    f.app = 870780;
+    f.build = 21225456;
+    f.sdk = @"/test/Game.app/Contents/MacOS/libsteam_api.dylib";
+    f.sdkDigest = @"380eb50c2d0fabc5c7e448e89c34c029263769fd04f61136da30e4eae7c9f8d1";
+    f.user = 17;
+    f.language = @"english";
+    f.licenseOwner = 25;
+    NSString *caller = @"/test/Game.app/Contents/MacOS/platform.dylib";
+    NSString *program = @"/test/Game.app/Contents/MacOS/Game";
+    NSDictionary *hashes = @{
+        f.sdk: f.sdkDigest,
+        caller: @"7df6736ffc4a272c05608270fb74c50f34bada8018ac78322d6857174e4ef1da",
+        program: @"e7b87774ca8cdf307777813b13a07385a2b35d3651ae32c4fa3188b8ff596459"
+    };
+    CFTypeRef ref = (__bridge CFTypeRef)f;
+    assert(!DeckBindGameClient(ref));
+    f.online = YES;
+    f.build++;
+    assert(!DeckBindGameClient(ref));
+    f.build--;
+    assert(DeckBindGameClient(ref));
+    for (NSString *path in hashes) {
+        NSMutableDictionary *other = [hashes mutableCopy];
+        other[path] = @"different";
+        assert(!DeckGameClientBegin(f.app, other));
+    }
+    assert(DeckGameClientBegin(f.app, hashes));
+    assert(DeckLinkedGameClient(caller.UTF8String, f.sdk.UTF8String));
+    assert(!DeckLinkedGameClient(program.UTF8String, f.sdk.UTF8String));
+    assert(!DeckLinkedGameClient(caller.UTF8String, "/test/libsteam_api.dylib"));
+    void *original = (void *)checkNativeSession;
+    assert(DeckGameResolve(f.sdk.UTF8String, "SteamInternal_SteamAPI_Init", original) == controlConnect);
+    assert(!DeckGameResolve(f.sdk.UTF8String, "SteamAPI_Init", original));
+    assert(!DeckGameResolve(f.sdk.UTF8String, "SteamInternal_SteamAPI_Init", NULL));
+    images.executable_image = &mainImage;
+    images.count = 1;
+    images.libraries[0].path = (char *)f.sdk.fileSystemRepresentation;
+    images.libraries[0].install_name = "@rpath/libsteam_api.dylib";
+    callerImage = (GuestBinder){&images, &platform, "/other/platform.dylib"};
+    assert(nativeImport("SteamAPI_RunCallbacks") == desktop);
+    callerImage.path = caller.fileSystemRepresentation;
+    assert(nativeImport("SteamAPI_RunCallbacks") == controlDispatch);
+    assert(nativeImport("SteamInternal_ContextInit") == controlContext);
+    assert(nativeImport("SteamAPI_Shutdown") == controlShutdown);
+    assert(nativeImport("SteamAPI_RestartAppIfNecessary") == needsLauncher);
+    assert(nativeImport("SteamAPI_RegisterCallResult") == controlRegisterResult);
+    assert(nativeImport("SteamAPI_UnregisterCallResult") == controlUnregisterResult);
+    assert(nativeImport("SteamAPI_Unknown") == NULL);
+    assert(DeckNativeService(&callerImage, -2, "_SteamAPI_RunCallbacks",
+                             images.libraries[0].install_name, (uintptr_t)desktop) == (uintptr_t)desktop);
+    assert(DeckNativeService(&callerImage, 1, "_SteamAPI_RunCallbacks",
+                             "other", (uintptr_t)desktop) == (uintptr_t)desktop);
+    assert(!controlFind(0, "SteamUser023"));
+    const ControlCallbackMethods methods = {receive, NULL, eventSize};
+    ControlCallback connected = {&methods, 0, 0}, stats = connected, disconnected = connected;
+    controlRegister(&connected, 101);
+    controlRegister(&connected, 101);
+    controlRegister(&stats, 1101);
+    controlRegister(&disconnected, 103);
+    assert(!userHandle());
+    f.result = 1;
+    DeckClientInit init = (DeckClientInit)nativeImport("SteamInternal_SteamAPI_Init");
+    assert(init && init == DeckObserveClientInit && init("SteamUser023\0", NULL) == 0);
+    assert(!controlFind(0, "SteamUser023"));
+    assert(controlFind(0, "SteamUtils010") && !controlFind(0, "SteamFriends018"));
+    assert(!controlFind(-1, "SteamUtils010") && !controlFind(0, NULL));
+    assert(!controlFind(userHandle(), "SteamUser021"));
+    assert(!controlFind(userHandle(), "SteamClient020"));
+    for (size_t i = 0; i < sizeof controlInterfaces / sizeof *controlInterfaces; ++i) {
+        const ControlInterface *item = &controlInterfaces[i];
+        assert(controlFind(userHandle(), item->version) == item);
+        assert(controlInterface((void *)item, item->kind));
+    }
+    #define CHECK_METHODS(list) for (size_t n = 0; n < sizeof list / sizeof *list; ++n) assert(list[n])
+    CHECK_METHODS(controlApps);
+    CHECK_METHODS(controlUser);
+    CHECK_METHODS(controlFriends);
+    CHECK_METHODS(controlUtils);
+    CHECK_METHODS(controlRemote);
+    CHECK_METHODS(controlStats);
+    #undef CHECK_METHODS
+    ControlContext context = {selectUser, 0, NULL};
+    void *player = *controlContext(&context);
+    assert(player && steamID(player) == f.user && !subscribed(player));
+    uint32_t length = 42;
+    uint8_t untouched = 5;
+    assert(!controlNoAuth(player, &untouched, 1, &length, NULL) && !length && untouched == 5);
+    assert(controlNoSession(player, NULL, 0, f.user) && controlNoLicenseInfo(player, f.user, f.app));
+    void *apps = controlFind(userHandle(), "STEAMAPPS_INTERFACE_VERSION008");
+    assert(controlShared(apps) && owner(apps) == f.licenseOwner && owner(apps) != steamID(player));
+    assert(*controlContext(&context) == player);
+    checkControlABI(nativeImport, f.user, f.app);
+    assert(nativeEvents[0] == 1 && nativeEvents[1] == 1 && nativeEvents[2] == 0);
+    controlUnregister(&stats);
+    void *counters = controlFind(userHandle(), "STEAMUSERSTATS_INTERFACE_VERSION013");
+    int32_t sample = -1;
+    assert(counters && !controlRequestStats(counters, f.licenseOwner));
+    assert(!controlUserInt(counters, f.licenseOwner, "sample", &sample) && sample == -1);
+    assert(controlUserInt(counters, f.user, "sample", &sample) && sample == 42);
+    f.result = 2;
+    uint64_t request = controlRequestStats(counters, f.user);
+    assert(request);
+    sample = -1;
+    assert(!controlUserInt(counters, f.user, "sample", &sample) && sample == -1);
+    controlRegisterResult(&stats, request);
+    controlUnregisterResult(&stats, request);
+    assert(!controlStatsReceiver);
+    controlDispatch();
+    assert(!(stats.flags & 1) && nativeEvents[1] == 1);
+    assert(!controlUserInt(counters, f.user, "sample", &sample) && sample == -1);
+    f.result = 1;
+    assert(controlRequestStats(counters, f.user));
+    assert(!controlUserInt(counters, f.user, "sample", &sample) && sample == -1);
+    controlDispatch();
+    assert(controlUserInt(counters, f.user, "sample", &sample) && sample == 42);
+    f.online = false;
+    controlDispatch();
+    assert(nativeEvents[2] == 1 && !userHandle() && !steamID(player));
+    assert(!controlShared(apps) && !owner(apps));
+    assert(!*controlContext(&context) && controlConnect("SteamUser023\0", NULL) != 0);
+    controlUnregister(&disconnected);
+    controlUnregister(&connected);
+    DeckGameClientEnd();
+    assert(!DeckLinkedGameClient(caller.UTF8String, f.sdk.UTF8String));
+    assert(nativeImport("SteamAPI_RunCallbacks") == desktop);
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        checkSession(argc > 1 && !strcmp(argv[1], "dave"));
+        if (argc > 1 && !strcmp(argv[1], "control")) checkNativeSession();
+        else checkSession(argc > 1 && !strcmp(argv[1], "dave"));
         puts("PASS: game client ABI, user and pipe scope, callback packing, read-only stats and revocation");
     }
     return 0;

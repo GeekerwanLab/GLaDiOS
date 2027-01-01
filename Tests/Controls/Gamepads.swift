@@ -344,7 +344,8 @@ private final class MacView: UIView, DeckInputTarget {
         let view = MacView(frame: root.view.bounds)
         root.view.addSubview(view)
         guest.makeKeyAndVisible()
-        _ = DeckMacAdapters(DeckMacSession.self, 1145350)
+        update("deckMacPadKeys", game, false, "native")
+        try check(String(cString: DeckMacAdapters(DeckMacSession.self, 1145350)) == "")
         DeckMacSession.attach(to: root, input: view)
         try check(guest.interactions.contains { $0 is GCEventInteraction })
         var guestPressed = false
@@ -435,7 +436,10 @@ private final class MacView: UIView, DeckInputTarget {
         log("PASS Mac Xbox gamepad hot-plug, analog input, hidden controls, disconnect, reconnect and exit")
 
         update("deckMacPadKeys", game, false)
-        try check(String(cString: DeckMacAdapters(DeckMacSession.self, 1145350)) == "")
+        try check(String(cString: DeckMacAdapters(DeckMacSession.self, 1145350)) == "GameController")
+        try check(DeckMacSession.padRoute == .xbox && DeckMacGamepad.guestProfile != nil)
+        DeckMacSession.gameReturned(in: scene)
+        try check(DeckMacGamepad.guestProfile == nil)
         input.endMacSession()
         try check(BCDControllerHub.shared.isOn)
         log("PASS Mac desktop mapping, release on disconnect and library return")

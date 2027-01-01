@@ -62,18 +62,27 @@ private final class InputFinger: UITouch {
             let isolated = String(cString: DeckMacAdapterNames(1091500, mapped))
             precondition(isolated == (mapped ? "GameController:MetalFX" : "MetalFX"))
         }
-        let control = adapters(870780)
-        precondition(control == (DeckMacSession.padRoute == .keyboard ? "GameController" : ""))
+        precondition(adapters(870780) == "GameController" && DeckMacSession.padRoute == .xbox)
+        xboxPad()
+        DeckMacPad.setRoute(.keyboard, for: 870780)
+        precondition(adapters(870780) == "GameController" && DeckMacSession.padRoute == .keyboard)
+        precondition(DeckMacGamepad.guestProfile == nil && DeckMacSession.xbox == nil)
+        DeckMacPad.setRoute(.xbox, for: 870780)
         precondition(adapters(1091500) == "GameController:MetalFX" && DeckMacSession.padRoute == .xbox)
         xboxPad()
-        DeckMacPad.setMapping(true, for: 1091500)
+        DeckMacPad.setRoute(.keyboard, for: 1091500)
         precondition(adapters(1091500) == "GameController:MetalFX" && DeckMacSession.padRoute == .keyboard)
         precondition(DeckMacGamepad.guestProfile == nil && DeckMacSession.xbox == nil)
         precondition(DeckMacSession.controllerHelp.contains("WASD"))
-        DeckMacPad.setMapping(false, for: 1091500)
+        DeckMacPad.setRoute(.xbox, for: 1091500)
+        for game: UInt32 in [1086940, 1145350, 1332010, 1601580, 275850, 1868140, 3117820, 424242] {
+            precondition(adapters(game) == "GameController" && DeckMacSession.padRoute == .xbox)
+            precondition(DeckMacGamepad.guestProfile != nil)
+        }
+        DeckMacPad.setRoute(.native, for: 1086940)
         precondition(adapters(1086940) == "" && DeckMacSession.padRoute == .native)
         precondition(DeckMacGamepad.guestProfile == nil)
-        precondition(adapters(1145350) == "" && DeckMacSession.padRoute == .native)
+        DeckMacPad.setRoute(.xbox, for: 1086940)
 
         let probe = InputProbe()
         let input = DeckTouch()
@@ -160,7 +169,19 @@ private final class InputFinger: UITouch {
         let probe = InputProbe(), input = DeckTouch()
         input.target = probe
         input.gamepad = DeckMacSession.xbox
+        var firstPresses = 0
+        input.gamepad?.firstPress = { firstPresses += 1 }
+        // The host can already publish frames before the guest asks for a
+        // controller. Neither those buttons nor analog noise count as play.
+        // GameController can enqueue profile notifications. Keep this
+        // separate from the A-button callback sequence below.
+        input.gamepad?.update(TouchPadAction.sample("B"), from: input)
+        input.gamepad?.update(GamepadSample(), from: input)
+        precondition(firstPresses == 0)
         let pad = DeckMacGamepad.guestProfile!
+        input.gamepad?.update(GamepadSample(lx: 9000), from: input)
+        input.gamepad?.update(GamepadSample(), from: input)
+        precondition(firstPresses == 0)
         precondition(pad.controller?.isSnapshot == true)
         precondition(!GCController.controllers().contains { $0.extendedGamepad === pad })
         precondition(DeckMacSession.controllerHelp.contains("Xbox"))
@@ -190,6 +211,7 @@ private final class InputFinger: UITouch {
         precondition(GamepadSample.physical(pad) == GamepadSample())
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         precondition(edges == [true, false, true, false])
+        precondition(firstPresses == 1)
         precondition(buttonEvents == edges.count, "Missing profile callbacks: \(buttonEvents)/\(edges.count)")
         pad.valueChangedHandler = nil
         pad.buttonA.valueChangedHandler = nil

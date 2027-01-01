@@ -54,17 +54,22 @@ struct DeckGameOptions {
     }
 
     static func macControls(_ game: UInt32) -> BCDGameSettingGroup {
-        let xbox = DeckMacPad.supportsXbox(game)
-        let row = BCDGameSetting(id: "deckMacPadKeys",
-            title: xbox ? deckText("手柄映射为键鼠", "Map Gamepads to Keyboard and Mouse") :
-                deckText("外接手柄映射为键鼠", "Map Controller to Keyboard and Mouse"),
-            kind: .toggle,
-            deckSearchAlias: xbox ? DeckGameAliases.keywords["deckMacXbox"] : nil,
-            value: DeckMacPad.mapsToKeys(game) ? "1" : "0", defaultValue: "0",
-            note: xbox ? deckText("默认将「完整手柄」和外接手柄合为一个 Xbox 手柄。开启后，两者都改用键鼠映射。下次启动游戏生效。",
-                                   "Full Controller and your external controller act as one Xbox controller by default. Turn this on to use keyboard and mouse controls for both the next time you start the game.") :
-                deckText("默认由游戏直接读取手柄。游戏不支持手柄时可开启映射，下次启动生效。", "Games read the controller directly by default. For games without controller support, turn on mapping and restart the game. ") +
-                deckText("左摇杆控制 WASD，右摇杆移动鼠标，左右扳机分别为右键和左键，A 确认，B 返回。", "Use the left stick for WASD and the right stick to move the pointer. The left trigger right-clicks and the right trigger left-clicks. Press A to confirm or B to go back."))
+        let direct = DeckMacPad.permitsNative(game)
+        var routes = [
+            BCDGameChoice(value: DeckMacPad.Route.xbox.rawValue, label: deckText("Xbox 手柄", "Xbox Controller")),
+            BCDGameChoice(value: DeckMacPad.Route.keyboard.rawValue, label: deckText("键鼠映射", "Keyboard and Mouse"))
+        ]
+        if direct {
+            routes.append(BCDGameChoice(value: DeckMacPad.Route.native.rawValue,
+                                        label: deckText("外接手柄直连", "Native Controller")))
+        }
+        let note = deckText("默认将「完整手柄」和外接手柄合为一个 Xbox 手柄。游戏不支持手柄时可改用键鼠映射。",
+                            "Full Controller and your external controller share one Xbox controller. For games without controller support, choose Keyboard and Mouse. ") +
+            (direct ? deckText("直连时由游戏读取外接手柄，屏幕按键仍模拟键鼠。", "Native Controller lets the game read external controllers directly. Touch controls still send keys and mouse input. ") : "") +
+            deckText("下次启动游戏生效。", "Changes apply the next time you start the game.")
+        let row = BCDGameSetting(id: "deckMacPadKeys", title: deckText("手柄输入方式", "Controller Input"),
+            kind: .choice(routes), deckSearchAlias: DeckGameAliases.keywords[direct ? "deckMacPadKeys" : "deckMacXbox"],
+            value: DeckMacPad.route(game).rawValue, defaultValue: DeckMacPad.Route.xbox.rawValue, note: note)
         let bar = BCDGameSetting(id: "deckMacBar", title: deckText("游戏悬浮栏", "Floating Bar"), kind: .choice([
             BCDGameChoice(value: "", label: DeckPlayVisibility.global
                           ? deckText("跟随默认（显示）", "Default (Shown)") : deckText("跟随默认（隐藏）", "Default (Hidden)")),

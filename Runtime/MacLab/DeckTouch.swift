@@ -9,7 +9,17 @@ import GameController
 @objc(DeckMacGamepad) final class DeckMacGamepad: NSObject {
     private static let lock = NSLock()
     private static var published: GCExtendedGamepad?
-    @objc static var guestProfile: GCExtendedGamepad? { lock.withLock { published } }
+    private static var requested = false
+    @objc static var guestProfile: GCExtendedGamepad? {
+        lock.withLock {
+            requested = published != nil
+            return published
+        }
+    }
+
+    // Like DeckServiceFirstPress for keyboard and mouse, report only a
+    // delivered press on a profile the game has actually requested.
+    @MainActor var firstPress: (() -> Void)?
 
     // Individual setters only notify the element's observers. Stage one
     // frame, then copy it through GameController so both element and
@@ -22,7 +32,10 @@ import GameController
     @MainActor static func prepare(enabled: Bool) -> DeckMacGamepad? {
         let pad = enabled ? DeckMacGamepad() : nil
         let profile = pad?.device.extendedGamepad
-        lock.withLock { published = profile }
+        lock.withLock {
+            published = profile
+            requested = false
+        }
         return pad
     }
 
@@ -31,7 +44,9 @@ import GameController
         // Hiding a window can cancel UIKit touches after the game returned.
         // Do not publish those late releases to a retired guest.
         guard owner === input, state != last, let pad = staging.extendedGamepad,
-              let output = device.extendedGamepad, output === Self.guestProfile else { return }
+              let output = device.extendedGamepad else { return }
+        let (current, requested) = Self.lock.withLock { (Self.published, Self.requested) }
+        guard current === output else { return }
         let old = last
         last = state
         let changed = state.buttons ^ old.buttons
@@ -63,6 +78,11 @@ import GameController
             pad.rightThumbstick.setValueForXAxis(axis(state.rx), yAxis: axis(state.ry))
         }
         output.setStateFrom(pad)
+        if requested, changed & state.buttons != 0, input.target?.window?.isKeyWindow == true,
+           let notify = firstPress {
+            firstPress = nil
+            notify()
+        }
     }
 }
 

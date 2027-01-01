@@ -57,7 +57,7 @@ final class MacSessionTests: XCTestCase {
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         defaults.set(true, forKey: DeckPlayVisibility.key)
-        DeckMacPad.setMapping(true, for: 7, defaults: defaults)
+        DeckMacPad.setRoute(.keyboard, for: 7, defaults: defaults)
         XCTAssertNil(DeckMacPad.barOverride(7, defaults: defaults))
         DeckMacPad.setBar(false, for: 7, defaults: defaults)
         XCTAssertEqual(DeckMacPad.barOverride(7, defaults: defaults), false)

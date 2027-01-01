@@ -10,6 +10,7 @@ enum DeckMacTrial {
     enum Failure: String, LocalizedError {
         case changed, unsupported, architecture, intel64, intel32, script, source, installation, path, undeclared, integrity, dependencies, limit
         case connection, secureConnection, license, session, rateLimit, owner, playingElsewhere, region, saveStorage
+        case familyBusy, familyUnavailable, familyChild
         var errorDescription: String? {
             switch self {
             case .changed: deckText("Steam 账号、安装或公开版本已变化。请刷新游戏库，检查更新后再试。",
@@ -30,14 +31,20 @@ enum DeckMacTrial {
                     "Your Steam account doesn’t match the installation. Sign in to the account that installed the game, then refresh your library.")
             case .playingElsewhere: deckText("这个 Steam 账号正在其他设备上玩游戏。请先在那台设备上保存并退出游戏，再重试。",
                     "This Steam account is playing on another device. Save and quit there before trying again.")
+            case .familyBusy: deckText("这款游戏的 Steam 家庭共享副本正在使用中。请等副本空闲后再试。",
+                    "Your Steam Family’s shared copy of this game is in use. Try again when a copy is free.")
+            case .familyUnavailable: deckText("Steam 未确认本次家庭共享。请检查网络和家庭库中的可用副本，刷新游戏库后再试。",
+                    "Steam couldn’t confirm family sharing for this launch. Check your connection and the available copies in your family library, then refresh your library and retry.")
+            case .familyChild: deckText("GLaDiOS 暂不支持儿童账号的家庭共享限制。请通过 Steam 客户端启动这款游戏。",
+                    "GLaDiOS can’t apply Steam Families parental controls yet. Use the Steam client to play this game with a child account.")
             case .region: deckText("Steam 未返回游戏显示分级提示所需的地区信息。请检查网络连接，重新登录 Steam 后再试。",
                     "Steam didn’t return the region needed for the game’s age rating. Check your connection and sign in to Steam again.")
             case .saveStorage: deckText("无法在本机准备单人存档。请保留原存档，检查设备剩余空间和 GLaDiOS/MacSaves 文件夹后重试。",
                     "Couldn’t prepare local single-player saves. Keep the original saves, check free space and the GLaDiOS/MacSaves folder, then try again.")
-            case .session: deckText("Steam 登录已失效。请重新登录拥有这款游戏的账号，刷新游戏库后再试。",
-                    "Your Steam session expired. Sign in again with the account that owns this game and refresh your library.")
-            case .license: deckText("Steam 未返回所需内容包的授权信息。请确认当前账号拥有这款游戏并刷新游戏库。",
-                    "Steam didn’t return a license for a required content pack. Check that you own the game and refresh your library.")
+            case .session: deckText("Steam 登录已失效。请重新登录安装这款游戏的账号，刷新游戏库后再试。",
+                    "Your Steam session expired. Sign in again with the account that installed this game and refresh your library.")
+            case .license: deckText("Steam 未返回所需内容包的授权信息。请确认当前账号有权使用这款游戏并刷新游戏库。",
+                    "Steam didn’t return a license for a required content pack. Check that this account has access to the game and refresh your library.")
             case .rateLimit: deckText("Steam 暂时限制了请求次数。请稍后再点「尝试运行」。", "Steam is limiting requests. Wait a moment, then tap Try Running again.")
             case .installation: deckText("未找到完整的 Mac 版程序或安装记录。请确认已安装 Steam 公开版，再检查并修复文件。",
                     "The Mac executable or installation record is incomplete. Check that the public Steam build is installed, then verify and repair files.")
@@ -613,9 +620,9 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     private var beforeClientFailure: Startup.Issue?
     private var generation: UInt64 = 0
     private var refreshPending = false
-    // Control 21225456 opens a black window and can exit before the
-    // first menu. Do not infer play from this build's window lifetime.
-    private var needsInput: Bool { attempt?.id == 870780 && attempt?.build == 21225456 }
+    // Control 21225456 can spend the entire delay on its splash screen.
+    // Keep requiring a real press, including when using the Xbox profile.
+    private var isControl: Bool { attempt?.id == 870780 && attempt?.build == 21225456 }
     private var firstPress = false
     private var marked = false
     private var menuTest = false
@@ -631,7 +638,7 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !exited, let openedAt, !blocked, !missingClient, !marked, !menuTest,
-              firstPress || (!needsInput && (steamResult ?? 0) == 0 && time - openedAt >= Self.recentDelay)
+              firstPress || (!isControl && (steamResult ?? 0) == 0 && time - openedAt >= Self.recentDelay)
         else { return false }
         marked = true
         return true
@@ -683,9 +690,13 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
                              "The Steam session on this device ended. Saving may be unavailable. Check your connection and account, then quit and relaunch the game."), false)
         }
         if player != nil && steamResult == 0 {
+            if isControl {
+                return (deckText("在标题画面按一次手柄 A。若协议页只显示 MENU_EULA_TEXT 或提到《心灵杀手 2》，请勿确认。退出游戏后，在 Steam 商店的《控制》页面核对许可协议。游戏内不支持 Steam 云存档、成就写入和联机。",
+                                 "Press A once at the title screen. If the agreement shows MENU_EULA_TEXT or mentions Alan Wake 2, leave it unconfirmed. Quit and check the license agreement on Control’s Steam store page. In-game Steam Cloud, achievement updates and multiplayer are unavailable."), false)
+            }
             if attempt?.id == 1868140 {
-                return (deckText("默认虚拟手柄用左摇杆移动，Y 确认（空格），B 返回。在船头按住 Y，直到「潜水」提示消失。首次运行会复制当前账号在本机已有的 Steam 存档。进度另存于 GLaDiOS/MacSaves，游戏内不会上传。成就写入和联机不可用。",
-                                 "Use the left stick to move, Y to confirm (Space) and B to go back. At the bow, hold Y until the Dive prompt disappears. On first launch, existing Steam saves on this device are copied for the current account. Progress stays in GLaDiOS/MacSaves. In-game uploads, achievement updates and multiplayer are unavailable."), false)
+                return (deckText("使用 Xbox 手柄时请按游戏提示操作。使用键鼠映射时，左摇杆移动，Y 确认（空格），B 返回。在船头按住 Y，直到「潜水」提示消失。首次运行会复制当前账号在本机已有的 Steam 存档。进度另存于 GLaDiOS/MacSaves，游戏内不会上传。成就写入和联机不可用。",
+                                 "For Xbox Controller, follow the in-game prompts. With Keyboard and Mouse, use the left stick to move, Y to confirm (Space) and B to go back. At the bow, hold Y until the Dive prompt disappears. On first launch, existing Steam saves on this device are copied for the current account. Progress stays in GLaDiOS/MacSaves. In-game uploads, achievement updates and multiplayer are unavailable."), false)
             }
             return (deckText("单人模式使用本机登录的 Steam 账号。游戏内的 Steam 云存档、成就写入和联机服务不可用。GLaDiOS 仍按原设置检查云存档。",
                              "Single-player mode uses the Steam account signed in on this device. In-game Steam Cloud, achievement updates and multiplayer are unavailable. GLaDiOS still checks cloud saves according to your settings."), false)
@@ -786,6 +797,10 @@ final class DeckMacLaunchObservation: NSObject, @unchecked Sendable {
     @objc(observeDesktopService:result:)
     static func observe(_ service: Int32, result: Int32) {
         shared.note(service, result: result)
+    }
+
+    func controllerPressed() {
+        note(4, result: 1) // DeckServiceFirstPress
     }
 
     // Called under lock. Coalesce bursts, then read the latest state on
