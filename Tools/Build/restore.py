@@ -465,6 +465,9 @@ def main():
         apply_wave13_stabilize(native, env)
         apply_wine_host(native, env)
         apply_cleanroom_overrides(native, env)
+        # Only the optional ARM64EC module is compiled from these Wine sources.
+        subprocess.run(['git', 'apply', '--whitespace=error', rt / 'Graphics/D3DX11.patch'],
+                       check=True, cwd=native, env=env)
         from options import install_fex_defaults
         install_fex_defaults(app)
         if not opts.legacy_recorder:

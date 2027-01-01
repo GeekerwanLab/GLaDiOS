@@ -206,6 +206,7 @@ def compile_media(work, app, tag):
     modules = media_bridge.stage_graphics(graphics, app)
     modules['BCDMetalFX/libxess.dll'] = media_bridge.digest(xess)
     modules.update(media_audio.stage(work / 'native', tools, audio, app))
+    modules.update(media_audio.stage_d3dx11(tools, audio, app))
     helper = 'arm64ec-windows/GLaDiOSToolHost.exe'
     run(tools / 'x86_64-w64-mingw32-clang', '-O2', '-Wall', '-Wextra', '-Werror',
         '-nostdlib', '-ffreestanding', '-Wl,--entry,tool_start', '-Wl,--subsystem,windows',

@@ -1,0 +1,68 @@
+--- a/wine/dlls/d3dx11_43/d3dx11_43.spec
++++ b/wine/dlls/d3dx11_43/d3dx11_43.spec
+@@ -16,7 +16,7 @@
+ @ stub D3DX11CreateAsyncTextureInfoProcessor
+ @ stub D3DX11CreateAsyncTextureProcessor
+ @ stub D3DX11CreateShaderResourceViewFromFileA
+-@ stub D3DX11CreateShaderResourceViewFromFileW
++@ stdcall D3DX11CreateShaderResourceViewFromFileW(ptr wstr ptr ptr ptr ptr)
+ @ stdcall D3DX11CreateShaderResourceViewFromMemory(ptr ptr long ptr ptr ptr ptr)
+ @ stub D3DX11CreateShaderResourceViewFromResourceA
+ @ stub D3DX11CreateShaderResourceViewFromResourceW
+--- a/wine/dlls/d3dx11_43/texture.c
++++ b/wine/dlls/d3dx11_43/texture.c
+@@ -772,14 +772,50 @@
+     return hr;
+ }
+
++/* GLaDiOS: the opt-in ARM64EC module reuses Wine's DDS/WIC loaders.
++ * A view owns its own reference. Drop ours on every path, including when
++ * the device rejects the resource. There is no asynchronous work queue. */
++static HRESULT create_shader_view(ID3D11Device *device, const void *source, SIZE_T size, BOOL file,
++        D3DX11_IMAGE_LOAD_INFO *load_info, ID3DX11ThreadPump *pump,
++        ID3D11ShaderResourceView **view, HRESULT *result)
++{
++    ID3D11Resource *texture = NULL;
++    HRESULT hr;
++
++    if (view)
++        *view = NULL;
++    if (!device || !source || !view || (!file && !size))
++        hr = E_INVALIDARG;
++    else if (pump)
++        hr = E_NOTIMPL;
++    else
++    {
++        if (file)
++            hr = D3DX11CreateTextureFromFileW(device, source, load_info, NULL, &texture, NULL);
++        else
++            hr = D3DX11CreateTextureFromMemory(device, source, size, load_info, NULL, &texture, NULL);
++        if (SUCCEEDED(hr))
++            hr = texture ? ID3D11Device_CreateShaderResourceView(device, texture, NULL, view) : E_FAIL;
++        if (texture)
++            ID3D11Resource_Release(texture);
++    }
++    if (result)
++        *result = hr;
++    return hr;
++}
++
++HRESULT WINAPI D3DX11CreateShaderResourceViewFromFileW(ID3D11Device *device, const WCHAR *file,
++        D3DX11_IMAGE_LOAD_INFO *load_info, ID3DX11ThreadPump *pump,
++        ID3D11ShaderResourceView **view, HRESULT *hresult)
++{
++    return create_shader_view(device, file, 0, TRUE, load_info, pump, view, hresult);
++}
++
+ HRESULT WINAPI D3DX11CreateShaderResourceViewFromMemory(ID3D11Device *device, const void *data,
+         SIZE_T data_size, D3DX11_IMAGE_LOAD_INFO *load_info, ID3DX11ThreadPump *pump,
+         ID3D11ShaderResourceView **view, HRESULT *hresult)
+ {
+-    FIXME("device %p, data %p, data_size %Iu, load_info %p, pump %p, view %p, hresult %p stub!\n",
+-            device, data, data_size, load_info, pump, view, hresult);
+-
+-    return E_NOTIMPL;
++    return create_shader_view(device, data, data_size, FALSE, load_info, pump, view, hresult);
+ }
+
+ HRESULT WINAPI D3DX11CreateTextureFromMemory(ID3D11Device *device, const void *data,

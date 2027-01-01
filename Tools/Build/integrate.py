@@ -1185,6 +1185,8 @@ import palette
 palette.integrate(read, files, replace, section)
 import cloud_saves
 cloud_saves.integrate(read, files, replace, section)
+import assetto
+assetto.integrate(replace)
 import bilingual
 bilingual.integrate(read, files, replace, section)
 emit()
