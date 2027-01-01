@@ -42,6 +42,24 @@ import Foundation
         let both = WukongCheck.assess([first,tail,stack], imageMiB: 480)
         precondition(both.held == 480 && both.leadingUpper == 276 && both.secondUpper == 259)
         precondition(WukongCheck.assess([first,tail,stack], imageMiB: Int.max).status == .unknown)
+        // A valid 128 MiB prefix can still leave the end of the image blocked.
+        for offsetMiB in [189, 253] {
+            let address = v + offsetMiB * m
+            let heap = Region(lo: address, hi: address + 16384, noAccess: false, tag: 1)
+            let conflict = WukongCheck.assess([first, heap], imageMiB: 352)
+            precondition(conflict.status == .blocked && conflict.held == 128 && !conflict.stackOverlap)
+        }
+        // Two other launches only obtained the upper placeholder. One live
+        // heap page in the first 128 MiB prevents this fixed image.
+        for offsetMiB in [61, 93] {
+            let address = v + offsetMiB * m
+            let earlyHeap = Region(lo: address, hi: address + 16384, noAccess: false, tag: 1)
+            let earlyConflict = WukongCheck.assess([earlyHeap, tail, stack], imageMiB: 352)
+            precondition(earlyConflict.status == .blocked && earlyConflict.held == 0 && !earlyConflict.stackOverlap)
+        }
+        let edge = Region(lo: v + 352*m, hi: v + 352*m + 16384, noAccess: false, tag: 1)
+        precondition(WukongCheck.assess([first, edge], imageMiB: 352).status != .blocked)
+        precondition(WukongCheck.assess([first,narrow,guardPage], imageMiB: 352).held == 352)
     }
 
     static func defaults() throws {
@@ -70,6 +88,26 @@ import Foundation
         precondition(DeckSpaceLease.phantomState(documents:dir, support:dir) != nil)
         pbz.replaceSubrange(208..<212, with: [0, 0, 0, 0x1d])
         precondition(!WukongCheck.sameImageLayout(pbz,imageMiB:480,step:16))
+        let sb = dir.appendingPathComponent(DeckSpaceLease.stellarBladePath)
+        func checkSB(_ status: WukongCheck.Status) -> String {
+            DeckSpaceLease.stellarBladeSummary(documents: dir) { size in
+                precondition(size == 352)
+                return WukongCheck.Result(status: status)
+            }
+        }
+        precondition(checkSB(.blocked).isEmpty)
+        try FileManager.default.createDirectory(at: sb.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: sb)
+        precondition(checkSB(.blocked).isEmpty)
+        var retail = data
+        retail.replaceSubrange(208..<212, with: [0, 0x30, 0xfa, 0x15])
+        try retail.write(to: sb)
+        precondition(checkSB(.blocked) == "sbWindowMiB=352\nsbFit=blocked\nsbStack=false\n")
+        precondition(checkSB(.tight) == "sbWindowMiB=352\nsbFit=clear\n")
+        precondition(checkSB(.unknown).isEmpty)
+        retail[150] = 0x22
+        try retail.write(to: sb)
+        precondition(checkSB(.blocked).isEmpty)
         let config = dir.appendingPathComponent("bcd.cfg")
         try Data("pool = 896".utf8).write(to: config)
         precondition(DeckSpaceLease.phantomState(documents:dir,support:dir) == nil)

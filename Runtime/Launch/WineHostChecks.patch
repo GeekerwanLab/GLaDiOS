@@ -75,3 +75,35 @@
 +      mp.index('ios_jit_anon_alias_add_pair(base, alloc_size') < mp.index('ios_seam_trace_note( (uintptr_t)base, alloc_size, offset );') and mp.count('ios_pool_alloc_range(') == 0)
  rc = native[native.index('void ios_jit_reclaim_process( void *peb )'):]
  check('the holds of an ended process are dropped before its pool ranges are freed', rc.index('ios_anon_follow_drop( peb );') < rc.index('pthread_mutex_lock( &ios_pool_lock );'))
+--- a/tests/host/check-pool-placement.py
++++ b/tests/host/check-pool-placement.py
+@@ -38,4 +38,5 @@
+     'static int ios_pool_best_fit(',
+     'static int ios_pool_keep_big(',
++    'static void ios_jit_anon_alias_recompute_bounds(',
+ ))
+ allocator = function('static size_t ios_pool_alloc_range_ex(')
+@@ -84,4 +85,5 @@
+ static struct { uintptr_t user_va, user_va_end, jit_rw_alias; } ios_jit_anon_aliases[16];
+ static int ios_jit_anon_alias_count;
++static uintptr_t ios_jit_anon_alias_min_va, ios_jit_anon_alias_max_va;
+ static void *ios_jit_current_peb(void) { return (void *)(uintptr_t)1; }
+ static void ios_mono_alias_retire(uintptr_t va) { (void)va; }
+@@ -239,4 +241,17 @@
+     CHECK(ios_pool_parse_head_reserve("128") == 128 * MB);
+     CHECK(ios_pool_parse_head_reserve("256") == 256 * MB);
++    /* Stellar Blade, Steam 3489700. Reproduce the code-buffer requests
++     * at two observed head positions. C and the free list can satisfy a
++     * request separately, so these are only caps on a new pool carve. */
++    {
++        size_t reserve = ios_pool_parse_head_reserve("144");
++        CHECK(reserve == 144 * MB);
++        /* 498.8 MiB usable. The head has already crossed the gap. */
++        CHECK(ios_pool_code_cap(508 * MB, 0xef20000, 0x300c000, 0xd8e8000, 0xe21c000, 48 * MB) == 128 * MB);
++        CHECK(ios_pool_code_cap(508 * MB, 0xef20000, 0x300c000, 0xd8e8000, 0xe21c000, reserve) == 64 * MB);
++        /* 664.4 MiB usable. A second 128 MiB carve crowded out image loads. */
++        CHECK(ios_pool_code_cap(672 * MB, 0x15480000, 128 * MB, 0x18d74000, 0x19504000, 48 * MB) == 128 * MB);
++        CHECK(ios_pool_code_cap(672 * MB, 0x15480000, 128 * MB, 0x18d74000, 0x19504000, reserve) == 32 * MB);
++    }
+     CHECK(ios_pool_code_cap(total, (size_t)-1, 0, 0, 0, 48 * MB) == 16 * MB);
+     CHECK(ios_pool_code_cap(total, 0, (size_t)-1, 0, 0, 48 * MB) == 16 * MB);

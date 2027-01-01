@@ -51,6 +51,18 @@ def integrate(read, replace):
     # dependencies-only session, standalone installs and the Windows desktop.
     replace('ContentView', '                profile.applyEnvironment()',
             '                profile.applyEnvironment(dockGame: keepInstallScript ? nil : dockGame)')
+    # Engine.ini belongs to the game. Only an explicit Display action may
+    # change it, never a launch, a profile reset or an automatic tuning trial.
+    display = '        DeckUpscaling.install(fx, in: &settings, inherited: MadeiraConfig.get(DeckUpscaling.spatial))'
+    replace('BCDGamePageLive', display, display + '''
+        if let lighting = DeckStellarBladeDisplay.setting(entry) { settings.append(lighting) }''')
+    setter = '    func set(_ setting: String, to value: String, for game: BCDGame) {'
+    replace('BCDGamePageLive', setter, setter + '''
+        if setting == DeckStellarBladeDisplay.key {
+            guard appID(game) == DeckPoolLayout.stellarBladeID, let entry = entry(for: game, readSize: false) else { return }
+            DeckStellarBladeDisplay.apply(value, for: entry)
+            return
+        }''')
     replace('Library', '    func applyEnvironment() {', '    func applyEnvironment(dockGame: Int? = nil) {')
     replace('Library','            let pairs = try MadeiraConfig.applyGame(gameConfigText)', '''            let applied: String?
             if DeckPoolLayout.usesLaunchDefaults(steamAppID, dockGame: dockGame) {

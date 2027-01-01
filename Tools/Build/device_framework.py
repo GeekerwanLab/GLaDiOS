@@ -25,21 +25,22 @@ def compile_chinese(app,out,tag,mode='daily'):
  source=source.replace(' + WukongCheck.current.summary','')
  i=source.index('        // Probe before our temporary reservation.')
  j=source.index('        return hold.requested != 0 && amount == 0',i)
- source=source[:i]+r'''        let phantom = DeckSpaceLease.phantomState(documents: docs, support: support)
+ source=source[:i]+r'''        let stellar = DeckSpaceLease.stellarBladeSummary(documents: docs)
+        let phantom = DeckSpaceLease.phantomState(documents: docs, support: support)
         let hold = DeckSpaceLease.prepare(documents: docs, support: support, state: WukongCheck.current)
         hold.includePhantom(phantom)
         hold.includeHotPursuit(documents: docs, support: support)
         hold.includeDave(documents: docs)
         let amount = hold.amount
         let stateURL = cache.appendingPathComponent("BCDLauncher.state")
-        let initial = summary + hold.summary
+        let initial = summary + stellar + hold.summary
         hold.arm()
         try? Data((initial + "state=starting\n").utf8).write(to: stateURL, options: .atomic)
         DispatchQueue.main.async {
             hold.recheckPhantom()
             hold.includeHotPursuit(documents: docs, support: support)
             hold.includeDave(documents: docs)
-            LaunchObserver.shared.install(files, cache: stateURL, summary: summary + hold.summary,
+            LaunchObserver.shared.install(files, cache: stateURL, summary: summary + stellar + hold.summary,
                                           chinese: chinese, expansion: hold.requested > 0)
         }
 '''+source[j:]

@@ -146,6 +146,27 @@ final class DeckSpaceLease: @unchecked Sendable {
             + "macUnityNextMiB=\(state.followingUpper)\nmacUnityStagedMiB=\(macSpace?.amount ?? 0)\n"
     }
 
+    // Check the fixed child, not the small Steam launcher. Read the map
+    // before any title claims extra space. No allocation or pool estimate.
+    static let stellarBladePath = "wine/drive_c/Program Files (x86)/Steam/steamapps/common/StellarBlade/SB/Binaries/Win64/SB-Win64-Shipping.exe"
+
+    static func stellarBladeSummary(documents: URL,
+                                    probe: (Int) -> WukongCheck.Result = { WukongCheck.probe(imageMiB: $0) }) -> String {
+        let size = DeckPoolLayout.stellarBladeWindow
+        let url = documents.appendingPathComponent(stellarBladePath)
+        guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              let file = try? FileHandle(forReadingFrom: url) else { return "" }
+        defer { try? file.close() }
+        guard let header = try? file.read(upToCount: 4096),
+              WukongCheck.sameImageLayout(header, imageMiB: size) else { return "" }
+        let state = probe(size)
+        switch state.status {
+        case .blocked: return "sbWindowMiB=\(size)\nsbFit=blocked\nsbStack=\(state.stackOverlap)\n"
+        case .room, .tight: return "sbWindowMiB=\(size)\nsbFit=clear\n"
+        case .skipped, .unknown: return ""
+        }
+    }
+
     // Steam's default PBZ entry is a folder. Its launcher can relocate, but
     // the actual 64-bit image needs a distinct fixed window, rounded to 16 MiB.
     static let phantomPath = "wine/drive_c/Program Files (x86)/Steam/steamapps/common/PBZ/platform/steam/PBZ.exe"
