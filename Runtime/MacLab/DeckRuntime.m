@@ -303,7 +303,11 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
     }
     int code;
     if (ng_main_returned(&code)) {
-        if (program) observeExit(code, NULL);
+        if (program) {
+            observeExit(code, NULL);
+            void (*finish)(void) = dlsym(RTLD_DEFAULT, "DeckFinishGLWindows");
+            if (finish) finish();
+        }
         return code == 0 ? 0 : 6;
     }
     if (!ok && program) {
