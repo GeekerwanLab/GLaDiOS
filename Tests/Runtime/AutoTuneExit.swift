@@ -268,6 +268,44 @@ enum ExitChecks {
             }
         }
 
+        // An offline retry which already has a library explanation should
+        // leave tuning alone. Keep other evidence and manual exits visible.
+        let offline = """
+        [dock-launch] start
+        [dock-report] session-offline-fallback=1
+        [dock-report] launch-game-running=1
+        [dock-report] launch-game-ended=1
+        [exit-report] the game closed by itself before it showed a picture
+        """
+        end = AutoTuneSessionEnd(presents: 0, seconds: 40, deckWillReportOfflineExit: true)
+        for pairs in [true, false] {
+            let s = scan(offline, pairs: pairs)
+            var result = report(s)
+            precondition(end.deckReportedOfflineExit(s.facts, report: result))
+            var incomplete = s.facts
+            incomplete.closedBeforePicture = false
+            precondition(!end.deckReportedOfflineExit(incomplete, report: result))
+            incomplete = s.facts
+            incomplete.dockGameEnded = false
+            precondition(!end.deckReportedOfflineExit(incomplete, report: result))
+            var other = end
+            other.deckWillReportOfflineExit = nil
+            precondition(!other.deckReportedOfflineExit(s.facts, report: result))
+            other = end
+            other.quitRequested = true
+            precondition(!other.deckReportedOfflineExit(s.facts, report: result))
+            other = end
+            other.crashStatus = 0xc0000005
+            precondition(!other.deckReportedOfflineExit(s.facts, report: result))
+            for line in ["[launch-view] dismissed reason=game-window", "detach-wait: presents=1",
+                         "Unhandled exception"] {
+                let changed = scan(offline + "\n" + line, pairs: pairs)
+                precondition(!end.deckReportedOfflineExit(changed.facts, report: result), line)
+            }
+            result.matched = ["another-failure"]
+            precondition(!end.deckReportedOfflineExit(s.facts, report: result))
+        }
+
         // A splash window and a long detach wait can reach stage 5 without
         // rendering. Distinguish a translated Steam error from a warning in
         // a launcher that actually draws. Both scanner variants see chunks.
