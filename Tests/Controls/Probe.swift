@@ -281,6 +281,12 @@ final class ProbeController: UIViewController {
         window.rootViewController = host
         window.isHidden = false
         window.frame = CGRect(x: 0, y: 0, width: game.bounds.height, height: game.bounds.width)
+        // Some iPhone scenes immediately coerce the assigned frame back
+        // to landscape. Establish the same stale coordinate space there
+        // before exercising the production viewport repair and both taps.
+        if window.bounds.width >= game.bounds.width {
+            window.bounds.size = CGSize(width: game.bounds.height, height: game.bounds.width)
+        }
         host.view.frame = window.bounds
         Trace.hit("stale", value: window.bounds.width < game.bounds.width ? 1 : 0)
         viewport.follow(game, overlay: window)
