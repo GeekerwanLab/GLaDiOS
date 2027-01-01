@@ -169,7 +169,7 @@ for source_name,old,new in (
      'guard game.state.isInstalled else { DeckFixtures.facts(&d, game:game); return d }'),
     ('BCDGamePageSample','    func set(_ setting: String, to value: String, for game: BCDGame) {',
      '''    func set(_ setting: String, to value: String, for game: BCDGame) {
-        if ["fps", "touch", "metalfx-upscale", "deckMacSpatial"].contains(setting) || BCDLocalFX.settings.contains(setting) {
+        if ["fps", "touch", "metalfx-upscale", "deckMacSpatial", "deckMacPadKeys"].contains(setting) || BCDLocalFX.settings.contains(setting) {
             DeckFocusWalk.gameWrites.append(setting + "=" + value)
         }'''),
     ('BCDGamePageSample','        return d\n    }\n\n    func opened',

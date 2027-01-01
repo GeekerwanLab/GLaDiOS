@@ -17,6 +17,7 @@
 
 #include "DeckModLog.inc"
 #include "DeckLocalPlay.inc"
+#include "DeckControl.inc"
 
 static NativeCodeMemory pool;
 static BOOL entered;
@@ -274,6 +275,7 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
 #elif GLADIOS_MAC_GAME_CLIENT
         if (program && !DeckGameClientBegin(appID, hashes)) return 13;
 #endif
+        if (!DeckBeginControl(appID, program, hashes)) return 5;
         ok = ng_initialize(path.fileSystemRepresentation, frameworks.fileSystemRepresentation,
                            map.fileSystemRepresentation, sink, true);
     } @catch (NSException *exception) {
@@ -281,6 +283,7 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         failedSelector(exception);
         return 11;
     } @finally {
+        DeckEndControl();
         observingStartup = false;
 #if GLADIOS_MAC_STEAM_USB
         if (program) DeckUSBFinish();

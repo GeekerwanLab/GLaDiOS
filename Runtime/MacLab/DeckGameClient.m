@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 GeekerwanLab
 // Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
-// Steamworks.NET binding for the library client. No guest access to login,
+// Steamworks bindings for the library client. No guest access to login,
 // tickets or cloud writes. Local save names are checked by the host.
 #import <Foundation/Foundation.h>
 #include <stdatomic.h>
@@ -26,7 +26,7 @@
 
 @protocol DeckGameSession <NSObject>
 @property (readonly) uint32_t app, build;
-@property (readonly) uint64_t user;
+@property (readonly) uint64_t user, licenseOwner;
 @property (readonly) BOOL online;
 @property (readonly, copy) NSString *sdk, *sdkDigest, *language, *persona, *ipCountry;
 @property (readonly, copy) NSArray<NSNumber *> *installed, *subscribed, *storeIDs;
@@ -46,8 +46,10 @@ static _Atomic int32_t connectionEvent;
 
 bool DeckBindGameClient(CFTypeRef ref) {
     id<DeckGameSession> candidate = (__bridge id<DeckGameSession>)ref;
-    if (client || !candidate.online || !candidate.user ||
-        !((candidate.app == 1868140 && candidate.build == 27054572) ||
+    if (client || !candidate.online || !candidate.user || !candidate.licenseOwner ||
+        (candidate.app != 870780 && candidate.user != candidate.licenseOwner) ||
+        !((candidate.app == 870780 && candidate.build == 21225456) ||
+          (candidate.app == 1868140 && candidate.build == 27054572) ||
           (candidate.app == 3117820 && candidate.build == 25901963)) ||
         !candidate.sdk.isAbsolutePath || !candidate.language.length ||
         candidate.storeIDs.count > 48 || candidate.storeIDs.count != candidate.storeNames.count) return false;
@@ -62,6 +64,13 @@ bool DeckBindGameClient(CFTypeRef ref) {
 bool DeckGameClientBegin(uint32_t app, NSDictionary *hashes) {
     if (!client) return true;
     if (app != client.app || !client.online || ![hashes[client.sdk] isEqual:client.sdkDigest] || atomic_load(&bound)) return false;
+    if (app == 870780) {
+        NSString *dir = client.sdk.stringByDeletingLastPathComponent;
+        if (![client.sdk hasSuffix:@"/Game.app/Contents/MacOS/libsteam_api.dylib"] ||
+            ![hashes[[dir stringByAppendingPathComponent:@"platform.dylib"]] isEqual:@"7df6736ffc4a272c05608270fb74c50f34bada8018ac78322d6857174e4ef1da"] ||
+            ![hashes[[dir stringByAppendingPathComponent:@"Game"]] isEqual:@"e7b87774ca8cdf307777813b13a07385a2b35d3651ae32c4fa3188b8ff596459"] ||
+            ![client.sdkDigest isEqual:@"380eb50c2d0fabc5c7e448e89c34c029263769fd04f61136da30e4eae7c9f8d1"]) return false;
+    }
     user = (int32_t)arc4random_uniform(INT32_MAX - 1) + 1;
     pipeID = (int32_t)arc4random_uniform(INT32_MAX - 1) + 1;
     atomic_store(&bound, true);
@@ -123,8 +132,10 @@ static void *lookup(const char *kind, const char *version) {
     }
     return NULL;
 }
+static bool controlInterface(void *ref, const char *kind);
 static bool valid(void *ref, const char *kind) {
     if (!ref || !ready()) return false;
+    if (client.app == 870780) return controlInterface(ref, kind);
     for (size_t i = 0; i < sizeof interfaces / sizeof *interfaces; i++) {
         const Interface *it = &interfaces[i];
         if (ref == it) return (!it->app || it->app == client.app) && !strcmp(it->kind, kind);
@@ -152,7 +163,7 @@ static uint64_t steamID(void *ref) { return valid(ref, "User") ? client.user : 0
 static int32_t currentUser(void *ref) { return valid(ref, "User") ? user : 0; }
 static bool loggedOn(void *ref) { return valid(ref, "User"); }
 static uint32_t appID(void *ref) { return valid(ref, "Utils") ? client.app : 0; }
-static uint64_t owner(void *ref) { return valid(ref, "Apps") ? client.user : 0; }
+static uint64_t owner(void *ref) { return valid(ref, "Apps") ? client.licenseOwner : 0; }
 static int32_t build(void *ref) { return valid(ref, "Apps") ? (int32_t)client.build : 0; }
 static const char *gameLanguage(void *ref) { return valid(ref, "Apps") ? language : ""; }
 static const char *playerName(void *ref) { return valid(ref, "Friends") ? persona : ""; }
@@ -377,9 +388,12 @@ static uint64_t query(__unused void *ref, __unused uint32_t account, __unused in
 static uint64_t sendQuery(__unused void *ref, __unused uint64_t queryID) { return 0; }
 static bool releaseQuery(__unused void *ref, __unused uint64_t queryID) { return false; }
 
+#include "DeckControlClient.inc"
+
 void *DeckGameResolve(const char *path, const char *name, void *original) {
     if (!original || !name || !path || !client || strcmp(path, client.sdk.fileSystemRepresentation)) return original;
     if (!atomic_load(&bound)) return NULL;
+    if (client.app == 870780) return controlService(name);
 #define ENTRY(symbol, impl) if (!strcmp(name, #symbol)) return (void *)impl
     ENTRY(SteamAPI_IsSteamRunning, running);
     ENTRY(SteamAPI_RestartAppIfNecessary, needsLauncher);

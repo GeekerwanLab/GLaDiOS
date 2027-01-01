@@ -121,11 +121,19 @@ def menus(add, language):
     game_search("presets","预设","down a wait",PANEL+"latest",portrait=True)
     game_search("overlay","悬浮窗","down a wait b wait",PANEL+"find.deckBar",sample="detail-options")
     game_search("early-pad","预留玩家","down a wait","game.panel.choice.0",sample="detail-options")
-    game_search("xbox","Xbox","down a wait",PANEL+"deckMacPadKeys",sample="xbox-options")
+    game_search("xbox","Xbox","down a wait","game.panel.choice.0",sample="xbox-options")
     game_search("full-pad","完整手柄" if language=="zh-Hans" else "Full","down a wait",
-                PANEL+"deckMacPadKeys",sample="xbox-options",portrait=True)
-    game_search("native-pad","外接手柄","down a wait",PANEL+"deckMacPadKeys",sample="native-pad-options")
-    game_search("native-no-xbox","Xbox","noop","game.panel.lookup",sample="native-pad-options")
+                "game.panel.choice.0",sample="xbox-options",portrait=True)
+    game_search("native-pad","外接手柄" if language=="zh-Hans" else "Native","down a wait down down wait",
+                "game.panel.choice.2",sample="native-pad-options",portrait=True)
+    game_search("native-xbox","Xbox","down a wait","game.panel.choice.0",sample="native-pad-options")
+    game_search("native-keys","外接手柄映射为键鼠" if language=="zh-Hans" else "gamepad",
+                "down a wait down wait","game.panel.choice.1",sample="native-pad-options",portrait=True)
+    game_search("pick-native","Xbox","down a wait down down a wait a wait","game.panel.choice.2",
+                sample="native-pad-options",portrait=True)
+    game_search("pick-keys","Xbox","down a wait down a wait a wait","game.panel.choice.1",sample="xbox-options")
+    game_search("pick-xbox","Xbox","down a wait down down a wait a wait up up a wait a wait",
+                "game.panel.choice.0",sample="native-pad-options")
     game_search("nested","滤镜与实时调节","down a wait",PANEL+"presentfx",sample="detail-options")
     game_search("performance","性能探索","down a wait",PANEL+"performance.enable",sample="tuning")
     game_search("performance-back","性能探索","down a wait b wait",PANEL+"find.tuning.performance",sample="tuning")
@@ -370,7 +378,10 @@ def check_menu(name,report,ids):
                     "options-upscaling-saved":["metalfx-upscale=fit","bcd-fx-mode=balanced"],
                     "options-upscaling-reselect":["bcd-fx-source=native"],
                     "options-mac-quick":["deckMacSpatial=1","deckMacSpatial=0"],
-                    "options-toggle":["touch=1","touch=0"]}.get(name, [])
+                    "options-toggle":["touch=1","touch=0"],
+                    "options-find-pick-native":["deckMacPadKeys=native"],
+                    "options-find-pick-keys":["deckMacPadKeys=1"],
+                    "options-find-pick-xbox":["deckMacPadKeys=native","deckMacPadKeys=0"]}.get(name, [])
         verify(writes==expected,(name,"unexpected writes",writes))
 
     if name=="quick":
@@ -447,9 +458,13 @@ def check_menu(name,report,ids):
             verify(initial == report["steps"][-1].get("tuning"), ids)
         if name=="options-find-performance-back": verify(PANEL+"performance.enable" in ids,ids)
         if name in ("options-find-empty","options-find-unavailable","options-find-no-lut",
-                    "options-find-performance-absent","options-find-native-no-xbox",
-                    "options-find-staged-absent","options-find-no-upscaling"):
+                    "options-find-performance-absent","options-find-staged-absent","options-find-no-upscaling"):
             verify(not targets(PANEL),actions)
+        if name in ("options-find-xbox","options-find-full-pad","options-find-native-pad",
+                    "options-find-native-xbox","options-find-native-keys"):
+            verify(PANEL+"find.deckMacPadKeys" in ids, ids)
+            count = 3 if name.startswith("options-find-native-") else 2
+            verify(targets("game.panel.choice.") == {str(i) for i in range(count)}, actions)
         if name=="options-find-folder": verify(PANEL+"find.folder.files" in ids,ids)
         if name=="options-find-nested": verify(PANEL+"find.deck.options.effects" in ids,ids)
         if name=="options-find-upscaling": verify(PANEL+"bcd-fx-mode" in ids,ids)

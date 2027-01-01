@@ -4,7 +4,7 @@
 #if !IDECK_PREVIEW
 import Foundation
 
-/// Single-player, verified IL2CPP exports only. A matching app manifest is
+/// Single-player, verified game and SDK combinations. A matching app manifest is
 /// never evidence of ownership. Select only the ABI and the SDK image here.
 struct DeckMacClientProfile: Equatable, Sendable {
     let app: UInt32
@@ -14,6 +14,7 @@ struct DeckMacClientProfile: Equatable, Sendable {
     static func match(_ app: UInt32, build: UInt32) -> Self? {
         let digest: String
         switch (app, build) {
+        case (870780, 21225456): digest = "380eb50c2d0fabc5c7e448e89c34c029263769fd04f61136da30e4eae7c9f8d1"
         case (1868140, 27054572): digest = "0951625fc6b6679e2f7acde7d6b0e9ada36fccec478bb6f00a0598e4726e588d"
         case (3117820, 25901963): digest = "13d6664465affc4f9a538455b6fb71ba2239dc6b2e2f7e28461860894111b8cc"
         default: return nil
@@ -24,6 +25,19 @@ struct DeckMacClientProfile: Equatable, Sendable {
     func image(_ verified: DeckMacTrial.Verified) throws -> String {
         let program = verified.executable
         let contents = URL(fileURLWithPath: program).deletingLastPathComponent().deletingLastPathComponent().path
+        if app == 870780 {
+            // Northlight calls the SDK through a linked platform library.
+            // Both are dependencies of the executable in the verified depot.
+            let sdk = contents + "/MacOS/libsteam_api.dylib"
+            guard contents.hasSuffix("/Game.app/Contents"), program == contents + "/MacOS/Game",
+                  verified.managed.isEmpty,
+                  verified.hashes[program] == "e7b87774ca8cdf307777813b13a07385a2b35d3651ae32c4fa3188b8ff596459",
+                  verified.hashes[contents + "/MacOS/platform.dylib"] == "7df6736ffc4a272c05608270fb74c50f34bada8018ac78322d6857174e4ef1da",
+                  verified.hashes[sdk] == digest,
+                  verified.hashes.keys.filter({ $0.hasSuffix("/libsteam_api.dylib") }).count == 1
+            else { throw DeckMacTrial.Failure.dependencies }
+            return sdk
+        }
         let sdk = contents + "/PlugIns/steam_api.bundle/Contents/MacOS/libsteam_api.dylib"
         guard contents.hasSuffix(".app/Contents"), program.hasPrefix(contents + "/MacOS/"),
               verified.hashes[program] != nil, verified.managed.isEmpty,
@@ -74,9 +88,12 @@ struct DeckMacClientProfile: Equatable, Sendable {
 
     // Publish the app that is about to enter its program. Never ask
     // Steam to disconnect another player using this account.
-    var playing: Data {
+    var playing: Data { playing(borrowedFrom: nil) }
+
+    func playing(borrowedFrom owner: UInt64?) -> Data {
         var game = ProtobufEncoder(), request = ProtobufEncoder()
         game.writeFixed64(fieldNumber: 2, value: UInt64(app))
+        if let owner { game.writeUInt32(fieldNumber: 12, value: UInt32(truncatingIfNeeded: owner)) }
         game.writeUInt32(fieldNumber: 26, value: build)
         request.writeBytes(fieldNumber: 1, value: game.data)
         return request.data
@@ -128,8 +145,8 @@ struct DeckMacClientProfile: Equatable, Sendable {
 }
 
 /// Steam publishes integer/float stat IDs and a per-game KeyValues schema.
-/// Bind names only when both come from the matching read-only response. A
-/// missing stat stays unavailable. Never create a zero or write back a value.
+/// Bind names only to the matching read-only response. An unknown stat is
+/// unavailable. A new player can have a full schema but no personal rows.
 struct DeckMacStats: Sendable {
     var integers = [String: Int32]()
     var floats = [String: Float]()
@@ -147,6 +164,8 @@ struct DeckMacStats: Sendable {
         guard !body.isEmpty, body.count <= 4 << 20 else { return nil }
         var response = ProtobufDecoder(body), game: UInt64?, code: UInt64?, schema: Data?
         var values = [UInt32: UInt32]()
+        var checksum: UInt32?
+        var hasRecords = false
         while let field = try response.readTag() {
             switch (field.fieldNumber, field.wireType) {
             case (1, .fixed64):
@@ -155,21 +174,31 @@ struct DeckMacStats: Sendable {
             case (2, .varint):
                 guard code == nil else { return nil }
                 code = try response.readVarint()
+            case (3, .varint):
+                guard checksum == nil, let crc = UInt32(exactly: try response.readVarint()) else { return nil }
+                checksum = crc
             case (4, .lengthDelimited):
                 guard schema == nil else { return nil }
                 schema = try response.readBytes()
             case (5, .lengthDelimited):
+                hasRecords = true
                 guard values.count < 8192 else { return nil }
                 var stat = ProtobufDecoder(try response.readBytes()), id: UInt32?, value: UInt32?
                 while let key = try stat.readTag() {
                     switch (key.fieldNumber, key.wireType) {
-                    case (1, .varint): id = UInt32(exactly: try stat.readVarint())
-                    case (2, .varint): value = UInt32(exactly: try stat.readVarint())
+                    case (1, .varint):
+                        guard id == nil, let number = UInt32(exactly: try stat.readVarint()) else { return nil }
+                        id = number
+                    case (2, .varint):
+                        guard value == nil, let number = UInt32(exactly: try stat.readVarint()) else { return nil }
+                        value = number
                     default: try stat.skip(wireType: key.wireType)
                     }
                 }
-                if let id, let value, values.updateValue(value, forKey: id) != nil { return nil }
-            default: try response.skip(wireType: field.wireType)
+                guard let id, let value, values.updateValue(value, forKey: id) == nil else { return nil }
+            default:
+                if field.fieldNumber == 5 || field.fieldNumber == 6 { hasRecords = true }
+                try response.skip(wireType: field.wireType)
             }
         }
         guard game == UInt64(app), code == 1, let schema, !schema.isEmpty else { return nil }
@@ -181,9 +210,31 @@ struct DeckMacStats: Sendable {
             guard let key = item["name"] as? String, (1...255).contains(key.utf8.count) else { return nil }
             return key
         }
+        // Control uses named types (e.g. INT) in its binary schema. Other
+        // games publish the numeric EStatType as a string.
+        func isInteger(_ item: Fields) -> Bool {
+            guard let type = item["type"] as? String else { return false }
+            return type == "1" || type.lowercased() == "int"
+        }
+        // Only Control's client reads the initial integer counters. A full
+        // request with an explicitly empty stats set is distinct from a
+        // failed request, a partial reply or an unknown counter. Steamworks
+        // specifies zero only when the published stat has no default.
+        if app == 870780, checksum == 0, !hasRecords {
+            for (id, field) in items {
+                guard UInt32(id) != nil, let item = field as? Fields, isInteger(item),
+                      let key = name(item) else { continue }
+                if let initial = item["default"] {
+                    guard let string = initial as? String, let number = Int32(string) else { continue }
+                    result.integers[key] = number
+                } else {
+                    result.integers[key] = 0
+                }
+            }
+        }
         for (id, raw) in values {
             guard let item = items[String(id)] as? Fields, let type = item["type"] as? String else { continue }
-            if type == "1", let key = name(item) {
+            if isInteger(item), let key = name(item) {
                 result.integers[key] = Int32(bitPattern: raw)
             } else if type == "2", let key = name(item) {
                 let value = Float(bitPattern: raw)
@@ -283,12 +334,18 @@ struct DeckMacDLC: Sendable {
             guard !session.deckPlayingBlocked else { throw DeckMacTrial.Failure.playingElsewhere }
         }
         try check()
+        if app == 870780 { fetcher.deckRequestedApp = app }
         let owned = try await fetcher.ownedAppIDs()
         try check()
         guard owned.contains(app) else { throw DeckMacTrial.Failure.license }
+        let lenders = fetcher.deckPackages.reduce(into: Set<UInt32>()) { owners, package in
+            if let ids = session.deckBorrowed[package] { owners.formUnion(ids) }
+        }
         let titles = content.titles
         guard titles.count <= BCDSteamTitleWire.batch else { throw DeckMacTrial.Failure.changed }
-        let subscribed = titles.intersection(owned)
+        // A shared catalog can contain add-ons from a different copy. Only
+        // the verified base title is in scope for the borrowed session.
+        let subscribed = lenders.isEmpty ? titles.intersection(owned) : []
         // A public store listing is not a license. Use the catalog for display
         // and availability only, independently of ownership and installation.
         var catalog = [Int: String]()
@@ -319,7 +376,8 @@ struct DeckMacDLC: Sendable {
         }
         try check()
         return DeckMacGameClient(profile, session: session, sdk: sdk, language: selected,
-                                 catalog: catalog, subscribed: subscribed, installed: installed, limit: limit)
+                                 catalog: catalog, subscribed: subscribed, installed: installed, limit: limit,
+                                 lenders: lenders)
     }
 }
 
@@ -337,11 +395,14 @@ final class DeckMacGameClient: NSObject {
     let launchID = UUID()
     @MainActor private var heartbeat: Task<Void, Never>?
     @MainActor private var announced = false
+    @MainActor private var family: DeckMacFamily?
+    private let lenders: Set<UInt32>
     @objc let app: UInt32
     @objc let build: UInt32
     @objc let sdk: String
     @objc let sdkDigest: String
     @objc let user: UInt64
+    @objc private(set) var licenseOwner: UInt64
     @objc let language: String
     @objc let persona: String
     @objc let ipCountry: String
@@ -410,7 +471,7 @@ final class DeckMacGameClient: NSObject {
 
     @MainActor init(_ profile: DeckMacClientProfile, session: SteamSession, sdk: String,
                     language: String, catalog: [Int: String], subscribed: Set<UInt32>, installed: Set<UInt32>,
-                    limit: DeckMacSaveLimit?) {
+                    limit: DeckMacSaveLimit?, lenders: Set<UInt32> = []) {
         self.profile = profile
         self.session = session
         revision = session.deckLicenseRevision
@@ -420,6 +481,8 @@ final class DeckMacGameClient: NSObject {
         self.sdk = sdk
         sdkDigest = profile.digest
         user = session.steamID
+        licenseOwner = session.steamID
+        self.lenders = lenders
         self.language = language
         persona = String(session.personaName.prefix(128))
         ipCountry = session.deckIPCountry
@@ -450,7 +513,35 @@ final class DeckMacGameClient: NSObject {
         let reply = try await session.callServiceMethodWithResult(method: .getOwnedGames,
             body: profile.request(owner: user), timeout: 15)
         try checkSession()
-        guard reply.eresult == 1, try profile.confirms(reply.body) else { throw DeckMacTrial.Failure.license }
+        guard reply.eresult == 1 else { throw DeckMacTrial.Failure.license }
+        let personal = try profile.confirms(reply.body)
+        licenseOwner = user
+        if !personal {
+            // Steam returns just game_count = 0 for a shared copy. Only the
+            // verified Control build has a family-aware client interface.
+            guard app == 870780, reply.body == Data([0x08, 0x00]), !lenders.isEmpty,
+                  session.deckFamily == nil else { throw DeckMacTrial.Failure.license }
+            let copy = DeckMacFamily(app: app, user: user)
+            family = copy
+            session.deckFamily = copy
+            copy.game = self
+            do {
+                try validate()
+                licenseOwner = try await copy.acquire(session: session, licenses: lenders, check: {
+                    try Task.checkCancellation()
+                    try checkSession()
+                }, announce: { owner in
+                    try validate()
+                    try await session.sendMessage(eMsg: .clientGamesPlayed, body: profile.playing(borrowedFrom: owner))
+                    announced = true
+                })
+                guard copy.failure == nil, session.deckFamily === copy else { throw DeckMacTrial.Failure.familyUnavailable }
+            } catch {
+                releaseFamily()
+                throw error
+            }
+        }
+        defer { if session.deckGame !== self { releaseFamily() } }
         try Task.checkCancellation()
         try validate()
         #if canImport(UIKit)
@@ -506,9 +597,14 @@ final class DeckMacGameClient: NSObject {
     @MainActor func play() async throws {
         guard online, session.deckGame === self, !session.deckPlayingBlocked,
               session.connectionState == .authenticated, session.steamID == user else { throw DeckMacTrial.Failure.session }
-        do { try await session.sendMessage(eMsg: .clientGamesPlayed, body: profile.playing) }
-        catch { throw DeckMacTrial.Failure.connection }
-        announced = true
+        if let family {
+            guard session.deckFamily === family, family.failure == nil, announced,
+                  licenseOwner != user else { throw DeckMacTrial.Failure.familyUnavailable }
+        } else {
+            do { try await session.sendMessage(eMsg: .clientGamesPlayed, body: profile.playing) }
+            catch { throw DeckMacTrial.Failure.connection }
+            announced = true
+        }
         guard !session.deckPlayingBlocked else { throw DeckMacTrial.Failure.playingElsewhere }
         guard online else { throw DeckMacTrial.Failure.session }
         LogStore.shared.log("[mac] single-player session app=\(app) build=\(build) installed-dlc=\(installed.count)")
@@ -520,10 +616,22 @@ final class DeckMacGameClient: NSObject {
         heartbeat = nil
         guard session.deckGame === self else { return }
         session.deckGame = nil
+        if family != nil { releaseFamily() } else { stopPlaying() }
+    }
+
+    @MainActor private func releaseFamily() {
+        guard let family, session.deckFamily === family else { return }
+        session.deckFamily = nil
+        self.family = nil
+        stopPlaying()
+    }
+
+    @MainActor private func stopPlaying() {
         guard announced else { return }
         announced = false
         Task { [session, user] in
-            guard session.connectionState == .authenticated, session.deckGame == nil, session.steamID == user else { return }
+            guard session.connectionState == .authenticated, session.deckGame == nil,
+                  session.deckFamily == nil, session.steamID == user else { return }
             try? await session.sendMessage(eMsg: .clientGamesPlayed, body: Data())
         }
     }

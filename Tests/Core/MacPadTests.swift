@@ -5,27 +5,32 @@ import XCTest
 @testable import DeckCore
 
 final class MacPadTests: XCTestCase {
-    func testNativeAndPerGameOptIn() throws {
+    func testSharedXboxAndPerGameAlternatives() throws {
         let suite = "org.gladios.macpad." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        for game: UInt32 in [1086940, 1145350, 42] {
+        for game: UInt32 in [870780, 1091500, 1086940, 1145350, 42] {
             XCTAssertFalse(DeckMacPad.mapsToKeys(game, defaults: defaults))
+            XCTAssertEqual(DeckMacPad.route(game, defaults: defaults), .xbox)
         }
-        DeckMacPad.setMapping(true, for: 42, defaults: defaults)
-        XCTAssertTrue(DeckMacPad.mapsToKeys(42, defaults: defaults))
-        XCTAssertFalse(DeckMacPad.mapsToKeys(1086940, defaults: defaults))
-        DeckMacPad.setMapping(false, for: 42, defaults: defaults)
-        XCTAssertFalse(DeckMacPad.mapsToKeys(42, defaults: defaults))
-
-        XCTAssertEqual(DeckMacPad.route(1091500, defaults: defaults), .xbox)
-        XCTAssertFalse(DeckMacPad.mapsToKeys(1091500, defaults: defaults))
-        DeckMacPad.setMapping(true, for: 1091500, defaults: defaults)
+        // A saved keyboard preference predating the route picker still wins.
+        defaults.set(true, forKey: "GLaDiOS.mac.pad.v1.870780.keys")
+        DeckMacPad.setRoute(.native, for: 42, defaults: defaults)
+        DeckMacPad.setRoute(.native, for: 1091500, defaults: defaults)
         let restored = try XCTUnwrap(UserDefaults(suiteName: suite))
-        XCTAssertEqual(DeckMacPad.route(1091500, defaults: restored), .keyboard)
-        XCTAssertEqual(DeckMacPad.route(1086940, defaults: restored), .native)
-        DeckMacPad.setMapping(false, for: 1091500, defaults: defaults)
+        XCTAssertEqual(DeckMacPad.route(870780, defaults: restored), .keyboard)
+        XCTAssertEqual(DeckMacPad.route(42, defaults: restored), .native)
         XCTAssertEqual(DeckMacPad.route(1091500, defaults: restored), .xbox)
+        XCTAssertEqual(DeckMacPad.route(1086940, defaults: restored), .xbox)
+        DeckMacPad.setRoute(.native, for: 870780, defaults: restored)
+        XCTAssertFalse(DeckMacPad.mapsToKeys(870780, defaults: defaults))
+        XCTAssertEqual(DeckMacPad.route(870780, defaults: defaults), .native)
+        DeckMacPad.setRoute(.keyboard, for: 42, defaults: restored)
+        XCTAssertTrue(DeckMacPad.mapsToKeys(42, defaults: defaults))
+        DeckMacPad.setRoute(.xbox, for: 42, defaults: defaults)
+        XCTAssertEqual(DeckMacPad.route(42, defaults: restored), .xbox)
+        XCTAssertNil(DeckMacPad.Route(rawValue: "外接手柄直连"))
+        XCTAssertNil(DeckMacPad.Route(rawValue: "Xbox Controller"))
     }
 }
