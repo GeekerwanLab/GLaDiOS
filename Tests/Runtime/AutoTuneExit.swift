@@ -348,6 +348,16 @@ enum ExitChecks {
         precondition(AutoTuneState.deckRuleReason("unreal-wmfmedia-no-mfplay")?.contains(deckText("播放组件", "playback component")) == true)
         precondition(AutoTuneState.deckRuleReason("app-dll-shadow-vcruntime")?.contains(deckText("保留游戏目录", "game’s copy intact")) == true)
         precondition(AutoTuneState.deckRuleReason("vcrt-arm64-marker")?.contains(deckText("运行库文件保持不变", "runtime files untouched")) == true)
+        // Select the explanation in the active interface language, even for cached advice.
+        for (id, size) in [("swap-8gb-memory-kill-sure", "3072"), ("swap-8gb-memory-kill", "3072"),
+                           ("swap-8gb-memory-dialog", "3072"), ("swap-8gb-more", "6144")] {
+            var cached = AutoTuneState()
+            cached.known = id
+            cached.knownReason = "Legacy English swap advice"
+            guard let reason = AutoTuneState.deckRuleReason(id) else { fatalError(id) }
+            precondition(reason.contains(size + " MB") && reason.contains(deckText("交换文件", "swap file")), id)
+            precondition(cached.knownAdvice.contains(reason) && !cached.knownAdvice.contains("Legacy English"), id)
+        }
         precondition(AutoTuneState.deckRuleReason("other") == nil)
         var state = AutoTuneState()
         state.known = "jit-pool-exec-exhausted"

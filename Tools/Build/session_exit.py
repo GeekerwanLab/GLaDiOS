@@ -265,6 +265,12 @@ def integrate(replace):
     replace(core, '    var knownLead: String { knownLeadText ?? (knownNoFix == true ? "No setting changes this"',
             '''    static func deckRuleReason(_ id: String) -> String? {
         switch id {
+        case "swap-8gb-memory-kill-sure", "swap-8gb-memory-kill":
+            return "3072 MB 交换文件可将部分数据暂存到磁盘，降低游戏的内存占用。"
+        case "swap-8gb-memory-dialog":
+            return "游戏提示内存不足。3072 MB 交换文件可将部分数据暂存到磁盘。"
+        case "swap-8gb-more":
+            return "启用交换文件后，游戏仍因内存不足退出。将交换文件增至 6144 MB 可能有帮助。"
         case "dock-steam-client-lacks-interface-adapter":
             return "游戏需要 SteamUtils011。请在「设置 › 更多 › Steam 客户端」选择 2026 年 11 月版并完成切换。此选择会影响其他 Steam 游戏，可在同一处切回。"
         case "steamworks-version-mismatch":
