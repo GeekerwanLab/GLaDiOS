@@ -138,6 +138,20 @@ static void deck_draw_pass(struct mad_exec *e, const struct mad_cmd *c, UINT64 g
 def pe(text):
     text = deferred_compute(static_video_planes(motion_tiles(upload_copies(text))))
     text = terrain_grid(text)
+    anchor = '    UINT64 presents, enq_presents;'
+    text = change(text, anchor, anchor + '''
+    UINT deck_window_width, deck_window_height;
+    LONG deck_client_checked;''')
+    anchor = '''    s->hwnd = hwnd;
+    s->desc = *desc;'''
+    text = change(text, anchor, anchor + '''
+    s->deck_window_width = desc->Width;
+    s->deck_window_height = desc->Height;''')
+    anchor = 'static HRESULT swap_Present_inner(IDXGISwapChain4 *T, UINT sync, UINT flags) {'
+    text = change(text, anchor, '#include "DeckRefreshClient.h"\n' + anchor)
+    anchor = '''    if (flags & DXGI_PRESENT_TEST) return S_OK;
+    if (!s->nbuf) return DXGI_ERROR_INVALID_CALL;'''
+    text = change(text, anchor, anchor + '\n    deck_refresh_client(s);')
     # The 32-bit ticket fits the alignment gap before rlock. Do not enqueue
     # until the lazy library drop and QueryInterface have both completed.
     text = change(text, '    SRWLOCK rlock;                 /* madeira-bcd:',

@@ -24,7 +24,7 @@ def integrate(replace, section):
                 // A first Play in Steam settings may have no saved profile yet.
                 // Keep the original Dock defaults for every other title.
                 let candidate = library.steamEntry(game).matchingPanel()
-                let firstPlay = game.id == DeckPoolLayout.kingdomComeID && !candidate.startsSteamGameDirectly
+                let firstPlay = DeckPoolLayout.needsFirstPlayProfile(game.id) && !candidate.startsSteamGameDirectly
                     ? candidate : nil
                 if !candidate.startsSteamGameDirectly,
                    BCDLocalFXLive.automatic(candidate,values:GameProfile(windowsPath:candidate.windowsPath).values,option:selected) {

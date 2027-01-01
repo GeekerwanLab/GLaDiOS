@@ -327,6 +327,9 @@ xcrun clang -std=c11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitiz
 xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     Tests/Graphics/DeckMotionTiles.c -o "$tmp/motion-tiles"
 "$tmp/motion-tiles"
+xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckRefreshClient.c -o "$tmp/refresh-client"
+"$tmp/refresh-client"
 mkdir -p "$tmp/d3d12-opt-inc"
 python3 -B - "$native/madeira-d3d12/src/pe/madeira_d3d12.c" "$tmp/d3d12-opt-inc" <<'PY'
 from pathlib import Path
