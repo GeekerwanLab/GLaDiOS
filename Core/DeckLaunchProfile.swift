@@ -6,10 +6,11 @@ struct DeckLaunchProfile: Equatable, Sendable {
     enum Place: Equatable, Sendable { case absent, measuring, clear, busy }
     enum Pool: Equatable, Sendable { case unmeasured, reserved, reduced, waiting }
     static func supported(_ steamID: Int?) -> Bool {
-        steamID == 2358720 || steamID == DeckPoolLayout.phantomID
+        steamID == 2358720 || steamID == DeckPoolLayout.phantomID || steamID == DeckPoolLayout.stellarBladeID
     }
     var image: Place = .absent
     private(set) var phantom = false
+    private var requiredWindow = DeckPoolLayout.window
     private(set) var leadMiB: Int?
     private(set) var shortMain = false
     var caution: Bool { image == .busy || pool == .reduced }
@@ -29,6 +30,8 @@ struct DeckLaunchProfile: Equatable, Sendable {
         case .absent: nil
         case .busy: stackOverlap ? deckText("系统线程栈与游戏地址重叠 · 需重开", "System stack overlaps game memory · Reopen app") : deckText("固定地址被占用 · 需重开", "Fixed address in use · Reopen app")
         case .measuring: deckText("正在检查启动条件", "Checking launch requirements…")
+        // Stellar Blade has a conflict check only. No pool has been reserved.
+        case .clear where requiredWindow == DeckPoolLayout.stellarBladeWindow: nil
         case .clear:
             switch pool {
             case .waiting: deckText("正在确认代码区", "Checking code space…")
@@ -43,7 +46,7 @@ struct DeckLaunchProfile: Equatable, Sendable {
     var detail: String {
         func size(_ value: Int?) -> String { value.map { "\($0) MiB" } ?? deckText("未确认", "Unconfirmed") }
         if image == .busy {
-            let required = phantom ? DeckPoolLayout.phantomWindow : DeckPoolLayout.window
+            let required = requiredWindow
             return deckText("游戏需要连续的 \(required) MiB。请从多任务界面退出 GLaDiOS 后重开，调大内存上限无效。",
                     "The game needs \(required) MiB of contiguous space. Close GLaDiOS in the app switcher and reopen it. Raising the memory limit won’t help.")
         }
@@ -76,8 +79,20 @@ struct DeckLaunchProfile: Equatable, Sendable {
             return n
         }
         guard values["edition"]?.hasPrefix("1023-local-") == true else { return }
+        if steamID == DeckPoolLayout.stellarBladeID {
+            guard number("sbWindowMiB") == DeckPoolLayout.stellarBladeWindow else { return }
+            requiredWindow = DeckPoolLayout.stellarBladeWindow
+            if values["sbFit"] == "blocked" {
+                stackOverlap = values["sbStack"] == "true"
+                image = .busy
+            } else if values["sbFit"] == "clear" {
+                image = .clear
+            }
+            return
+        }
         if steamID == DeckPoolLayout.phantomID {
             phantom = true
+            requiredWindow = DeckPoolLayout.phantomWindow
             guard let fit = values["pbzFit"] else { return }
             window = number("pbzHeldMiB")
             if fit == "blocked" {

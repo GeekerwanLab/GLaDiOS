@@ -20,7 +20,7 @@ xcrun swiftc -swift-version 6 -parse-as-library Core/{DeckLanguage,DeckLoopbackE
 mkdir "$tmp/vpn-home"
 HOME="$tmp/vpn-home" CFFIXED_USER_HOME="$tmp/vpn-home" "$tmp/third-party-vpn"
 python3 -B "$native/tests/host/check-anon-store-flush.py"
-for check in alias-release anon-adjacent self-write pool-low-images lean-diag ctx-fp thread-sample-syscall; do
+for check in alias-release anon-adjacent self-write pool-low-images pool-placement lean-diag ctx-fp thread-sample-syscall; do
     python3 -B "$native/tests/host/check-$check.py"
 done
 python3 -B "$tests/check_jit_alias_slots.py" "$native"

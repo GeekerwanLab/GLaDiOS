@@ -16,6 +16,8 @@ enum DeckPoolLayout {
     static let phantomLarge = 272
     static let phantomSmall = phantomMain - phantomLarge
     static let kingdomComeID = 1771300
+    static let stellarBladeID = 3489700
+    static let stellarBladeWindow = 352
     static let handoff = Notification.Name("iDeck.releaseLaunchSpace.v1")
 
     // Inject only into the temporary launch settings, never a profile file.
@@ -33,7 +35,7 @@ enum DeckPoolLayout {
     static let baseConfig = "exe-window-mb = \(window)\n" + poolConfig(main)
 
     private static func requiresDockMatch(_ id: Int?) -> Bool {
-        id == phantomID || id == kingdomComeID || id == gtaEnhancedID
+        id == phantomID || id == kingdomComeID || id == gtaEnhancedID || id == stellarBladeID
     }
 
     static func launchID(_ profile: Int?, dockGame: Int?, installing: Bool) -> Int? {
@@ -215,12 +217,53 @@ enum DeckPoolLayout {
         return (text.map { $0 + "\n" } ?? "") + lines.joined(separator: "\n")
     }
 
-    static func settings(_ text: String?, steamID: Int?, active: URL?, global: URL?,
-                         dockGame: Int? = nil, previewAllDefaults: Bool = false) -> String? {
-        if steamID == kingdomComeID, dockGame == kingdomComeID {
-            guard let profile = fileSettings(active), let general = fileSettings(global) else { return text }
-            let specified = Set(assignments(text ?? "").keys).union(profile.values.keys).union(general.values.keys)
-            var lines: [String] = []
+    private static func dockDefaults(_ id: Int, specified: Set<String>) -> [String] {
+        var lines: [String] = []
+        switch id {
+        case stellarBladeID:
+            // The 336 MiB single run ran out loading Steam. Keep the PE
+            // window intact, combine the upper runs and prefer C for FEX.
+            // With the stock headroom a second 128 MiB code allocation
+            // crowded out later image loads even with 664 MiB above.
+            if !specified.contains(where: controlsPool) {
+                lines = ["pool-split = 1", "pool-above-window = 1", "pool-page-fit = 1"]
+                if !specified.contains("pool-split-retry") { lines.append("pool-split-retry = 1") }
+                lines += ["pool-low = 1", "pool-low-margin = \(margin)"]
+                if !specified.contains("env.MADEIRA_POOL_HEAD_RESERVE_MB") {
+                    lines.append("env.MADEIRA_POOL_HEAD_RESERVE_MB = 144")
+                }
+            }
+            if specified.isDisjoint(with: ["env.MADEIRA_X64_IMAGE_NOCOPY", "env.MADEIRA_X64_IMAGE_NOCOPY_AUTO"]) {
+                lines.append("env.MADEIRA_X64_IMAGE_NOCOPY = 1")
+            }
+            // The split alone gets past SteamAPI but leaves a startup
+            // fail-fast. Preserve guest registers and refresh translated code.
+            for key in ["env.MADEIRA_KUSER_KEEP_REGS", "env.MADEIRA_ANON_STORE_FLUSH"]
+                where !specified.contains(key) { lines.append(key + " = 1") }
+            // Both game processes exit with status 0, but Wine keeps an
+            // empty desktop open. Wait for the Dock host to finish as well.
+            if !specified.contains("env.MADEIRA_DOCK_END_AFTER_CLEAN_EXIT") {
+                lines.append("env.MADEIRA_DOCK_END_AFTER_CLEAN_EXIT = 1")
+            }
+            // Compile the object stage separately for the DXIL point-light
+            // and voxelization pipelines. Otherwise their draws are dropped.
+            if !specified.contains("dxil-gs-object-library") {
+                lines.append("dxil-gs-object-library = 1")
+            }
+            // The bundled PlayStation PC SDK imports both libraries. A
+            // pre-existing opt-in list (including an empty one) is the
+            // player's choice, even if it does not include these modules.
+            if !specified.contains("env.MADEIRA_OPTIN_DLLS") {
+                lines.append("env.MADEIRA_OPTIN_DLLS = tbs,ntdsapi")
+            }
+            // The opening beach changes opacity from frame to frame with
+            // 64-byte starts. Ask for 16 and let Metal enforce its minimum
+            // for each format. Preserve explicit view policies.
+            if specified.isDisjoint(with: ["typed-view-align", "typed-view-exact",
+                                            "typed-view-shadow", "typed-view-unlocked"]) {
+                lines.append("typed-view-align = 16")
+            }
+        case kingdomComeID:
             // Keep the split layout together. A 608 MiB pool ran out of code
             // space after entering the open world on the iPad mini.
             if !specified.contains(where: controlsPool) {
@@ -237,6 +280,17 @@ enum DeckPoolLayout {
             if specified.isDisjoint(with: ["d3d12-motion-tiles", "env.MADEIRA_D3D12_MOTION_TILES"]) {
                 lines.append("d3d12-motion-tiles = 1")
             }
+        default: break
+        }
+        return lines
+    }
+
+    static func settings(_ text: String?, steamID: Int?, active: URL?, global: URL?,
+                         dockGame: Int? = nil, previewAllDefaults: Bool = false) -> String? {
+        if let steamID, steamID == dockGame, steamID == kingdomComeID || steamID == stellarBladeID {
+            guard let profile = fileSettings(active), let general = fileSettings(global) else { return text }
+            let specified = Set(assignments(text ?? "").keys).union(profile.values.keys).union(general.values.keys)
+            let lines = dockDefaults(steamID, specified: specified)
             guard !lines.isEmpty else { return text }
             let prefix = text.map { $0 + "\n" } ?? ""
             let proposed = prefix + lines.joined(separator: "\n")
