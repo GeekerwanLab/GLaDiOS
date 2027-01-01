@@ -79,6 +79,9 @@ def main():
         execute("zero-fill")
         subprocess.run(common + [str(ROOT / "Tests/MacLab/GLBuffer.c"), "-o", "gl-buffer"], cwd=source, check=True)
         execute("gl-buffer")
+        subprocess.run(common + ["-fobjc-arc", "-framework", "Foundation", ROOT / "Tests/MacLab/GodotMono.m",
+                       "-o", "godot-mono"], cwd=source, check=True)
+        execute("godot-mono")
         for test in ("tests/test_fixups.c", str(ROOT / "Tests/MacLab/ClassicRebases.c"),
                      str(ROOT / "Tests/MacLab/BundleImage.c"), str(ROOT / "Tests/MacLab/DebugImage.c")):
             subprocess.run(common + ["runtime/GuestMemory.c", "runtime/GuestImage.c",

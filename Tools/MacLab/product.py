@@ -12,8 +12,10 @@ from game import ROOT, sha256
 from package_files import ADAPTERS, ENGINE, RESOURCES, validate, CLR_PACKAGE, unpack_clr
 import prepare
 import mono_build
+import godot_mono
 
 prepare.SOURCES.update(mono_build.SOURCES)
+prepare.SOURCES.update(godot_mono.SOURCES)
 
 LAB = ROOT / "Runtime/MacLab"
 
@@ -36,6 +38,20 @@ def configure(source: Path) -> None:
     change(memory, "__attribute__((constructor)) static void reserve_low_arena(void)",
            "static void reserve_low_arena(void)")
     guest = runtime / "NativeGuest.m"
+    mapping = "static void *guest_mmap(void *address, size_t size, int prot, int flags, int fd, off_t offset) {"
+    change(guest, mapping, """#if GLADIOS_GODOT_MONO
+#include "DeckGodotMono.inc"
+#include "DeckGodotExports.inc"
+#endif
+""" + mapping + """
+#if GLADIOS_GODOT_MONO
+    flags = DeckGodotMapFlags(prot, flags, fd, offset);
+#endif""")
+    running = '            startup_begin("the app is running its own startup",0);'
+    change(guest, running, running + """
+#if GLADIOS_GODOT_MONO
+            DeckPrepareGodotMono();
+#endif""")
     # Validate the file descriptor that the loader actually consumes. The
     # signed profiles still use their original host-side fingerprints.
     change(runtime / "GuestImage.c", '    GuestImage staged = {0};', '''    extern bool DeckMacCheckImage(const char *, FILE *);
@@ -79,6 +95,8 @@ static FILE *guest_popen(const char *command, const char *mode) {
 static void *hook(const char *name) {
     if ([native_profile_identifier isEqualToString:@"steam-macos"]) {
         if (!strcmp(name,"SCDynamicStoreCopyComputerName")) return (void *)DeckCopyComputerName;
+        if (!strcmp(name,"CFBundleGetBundleWithIdentifier")) return (void *)DeckGraphicsBundle;
+        if (!strcmp(name,"CFBundleGetFunctionPointerForName")) return (void *)DeckGraphicsFunction;
         if (!strcmp(name,"_dyld_image_count")) return (void *)DeckImageCount;
         if (!strcmp(name,"_dyld_get_image_header")) return (void *)DeckImageHeader;
         if (!strcmp(name,"_dyld_get_image_name")) return (void *)DeckImageName;
@@ -146,12 +164,30 @@ static void *hook(const char *name) {
             library && !strcmp(library, "/usr/lib/libobjc.A.dylib") &&
             [native_profile_identifier isEqualToString:@"steam-macos"];
         if (vtable) (void)dlerror();
-        if (binder->image == &guest.image && library && name[0] == 'g' && name[1] == 'l' &&
-            [native_profile_identifier isEqualToString:@"steam-macos"])
-            pointer = DeckRunnerGLBinding(library, name, guest_bundle);
+        if (library && name[0] == 'g' && name[1] == 'l' && DeckSystemGLPath(library) &&
+            [native_profile_identifier isEqualToString:@"steam-macos"]) {
+            if (binder->image == &guest.image) pointer = DeckRunnerGLBinding(library, name, guest_bundle);
+            if (!pointer) pointer = DeckWindowOverride(name);
+        }
         if (!pointer) pointer=dlsym(host,name);
         if (vtable && !pointer && !dlerror()) { *value=0; return true; }
     }""")
+    # Dynamic OpenGL loaders must see the same default framebuffer and
+    # shader semantics as linked applications. Keep placed libraries first.
+    mapped = '    NSString *target=mapped_library(@(path));'
+    change(guest, mapped, """    if ([native_profile_identifier isEqualToString:@"steam-macos"] &&
+        DeckSystemGLPath(path)) return &deckWindowGLHandle;
+""" + mapped)
+    query = "    void *value = name ? hook(name) : NULL;"
+    change(guest, query, """    if (handle == &deckWindowGLHandle) {
+        (void)dlerror();
+        void *function = DeckWindowBinding(name);
+        if (!function) snprintf(guest_dl_error, sizeof guest_dl_error, "OpenGL entry unavailable");
+        return function;
+    }
+""" + query)
+    close = "static int guest_dlclose(void *handle) {"
+    change(guest, close, close + "\n    if (handle == &deckWindowGLHandle) return 0;")
     # Avoid sending an allocation made by a guest engine's weak override
     # to the host libc++ allocator. Only affect a generic launch and keep
     # the original lookup when the client has no linked system provider.
@@ -289,12 +325,15 @@ static void *hook(const char *name) {
            '[ -f "$ARCHIVE" ] || exit 1')
 
 
-def compile_engine(source: Path, dest: Path, simulator: bool, *, steam_usb=False) -> None:
+def compile_engine(source: Path, dest: Path, simulator: bool, *, steam_usb=False,
+                   godot_core: Path | None = None) -> None:
     sdk = "iphonesimulator" if simulator else "iphoneos"
     target = "arm64-apple-ios18.0" + ("-simulator" if simulator else "")
     tools = ["xcrun", "--sdk", sdk]
     sdkroot = subprocess.check_output(tools + ["--show-sdk-path"], text=True).strip()
     base = ["-target", target, "-isysroot", sdkroot]
+    if godot_core is not None:
+        base.append("-DGLADIOS_GODOT_MONO=1")
     runtime = source / "runtime"
     objects = source / "objects"
     objects.mkdir()
@@ -323,6 +362,8 @@ def compile_engine(source: Path, dest: Path, simulator: bool, *, steam_usb=False
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         inputs = list(pool.map(compile_one, files))
+    if godot_core is not None:
+        inputs.append(godot_core)
     widgets = objects / "DeckHadesWidgets.o"
     subprocess.run([*tools, "swiftc", "-target", target, "-sdk", sdkroot, "-O", "-parse-as-library",
                     "-emit-object", LAB / "DeckHadesWidgets.swift", "-o", widgets], check=True)
@@ -351,7 +392,8 @@ def build(cache: Path, output: Path, simulator=False, *, steam_usb=False) -> Non
             {f.name for f in resources.iterdir()} != RESOURCES - {"NOTICE.md"} or
             any(f.is_symlink() or not f.is_file() for f in (*frameworks.iterdir(), *resources.iterdir()))):
         raise ValueError("Mac 运行环境的文件清单有变化。")
-    compile_engine(source, frameworks / ENGINE, simulator, steam_usb=steam_usb)
+    core = None if simulator else godot_mono.build(cache, source, resources / "ThirdParty.txt")
+    compile_engine(source, frameworks / ENGINE, simulator, steam_usb=steam_usb, godot_core=core)
     for file in sorted(frameworks.iterdir()):
         subprocess.run(["xcrun", "strip", "-S", "-x", file], check=True)
         if any(marker in file.read_bytes() for marker in (b"DeckLabPress", b"DeckLabClick", b"DeckStartPacks",

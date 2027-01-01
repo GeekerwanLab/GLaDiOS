@@ -144,11 +144,6 @@ int32_t FFEffectStop(void *effect) { return DeckFFNotImplemented; }
 + (id)soundNamed:(NSString *)name { return nil; }
 @end
 
-@interface NSOpenGLView : NSView @end
-@implementation NSOpenGLView
-- (id)openGLContext { return nil; }
-- (void)clearGLContext {}
-@end
 @interface CAOpenGLLayer : CALayer @end
 @implementation CAOpenGLLayer
 - (void *)copyCGLContextForPixelFormat:(void *)format { return NULL; }

@@ -74,6 +74,8 @@ On supported devices, GLaDiOS scales the final Metal image, including the game�
 
 游戏使用 Unity Mono 或 Godot 的 .NET 脚本时，应用还会检查对应的程序集及启动配置。识别到受支持的目录结构后，应用可在设备上解释执行脚本。iOS 版运行库随 GLaDiOS 一起安装，游戏仍从当前账号的 Steam 游戏库下载。游戏自己的脚本、原生插件和数据不会打入通用安装包。新版本的引擎、桌面端专有接口和第三方插件仍可能需要额外适配。
 
+使用 Cocoa 双缓冲 OpenGL 窗口的 Mac 游戏可以复用[窗口和图形接口适配](../Runtime/MacLab/Adapters/DeckDesktopGL.m)。系统 OpenGL 的直接导入、`dlopen` / `dlsym` 和通过系统框架查询的函数使用同一套窗口缓冲映射。支持一部分 3.2 Core 和旧版窗口调用，可转换常见的 GLSL 1.10、1.20、1.50 和 3.30 着色器前导。是否能运行还取决于着色器正文、纹理格式和其他引擎接口。需要 OpenGL 4.1、立体显示、多重采样窗口或独立 CGL 上下文的游戏仍有限制。
+
 若游戏在首个窗口出现前中断，重新打开详情页可查看上次启动提示。系统拒绝游戏引擎额外申请的可执行内存时，请从应用切换器关闭 GLaDiOS。重新打开游戏详情后，可点「如何切换版本」了解 Windows 版的安装步骤。
 
 <a id="steam-on-device"></a>
@@ -253,6 +255,12 @@ On iPhone 18 Pro Max, Sultan’s Game (25901963) downloaded its public manifest 
 On iPhone 18 Pro Max, the Steam Mac build of Cyberpunk 2077 (`27201887`) reached the main menu with Full Controller on two cold starts. Both sessions exited normally to the library. We checked D-pad navigation, A and B, LB and RB for switching settings tabs, X for the Xbox layout, both sticks for cursor movement and scrolling, the triggers for changing control schemes, and switching between keyboard and Xbox prompts.
 
 A separate test app on the same phone used Apple’s virtual controller to check connection, disconnection and reconnection through the external controller input path. We did not test a physical Bluetooth controller, load a save or test movement, combat or driving in the game world.
+
+### 《土豆兄弟》Mac 版在 iPad Pro 上的复测
+
+在 13 英寸 iPad Pro（M5）上，使用基于 0.7.1 的本地适配构建测试 Steam Mac 构建 `27597900`（游戏 1.2.0.8，Godot 3 Mono，ARM64）。公开版 `gladios09` 在创建 OpenGL 像素格式时停止。适配后可进入主菜单、选择角色和武器、用虚拟摇杆移动、自动射击、拾取材料、暂停、升级、购买武器和进入后续波次。退出并重开应用后，能从商店恢复两把武器和剩余材料。
+
+在「游戏库」选择 Mac 版并点「尝试运行」。需要用触控指针时可从悬浮栏收起手柄。此构建仍需要通过原有启动检查。游戏无法初始化桌面 Steam 客户端时会自行进入本地模式，存档与原 Windows 版分开。没有验证跨平台同步、成就、创意工坊或联机。退出游戏后按提示关闭并重开 GLaDiOS，再启动下一次游戏。
 
 ### iPad 上此前的启动结果
 

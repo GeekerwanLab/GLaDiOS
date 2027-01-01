@@ -35,8 +35,10 @@ xcrun --sdk iphonesimulator clang -target arm64-apple-ios18.0-simulator -fobjc-a
 xcrun simctl spawn "$simulator" "$work/clock"
 
 # Render synthetic geometry offscreen. No guest files or JIT are needed.
+# RunnerGL supplies NSView in place of the generated adapter's AppKit.h.
+touch "$work/AppKit.h"
 xcrun --sdk iphonesimulator clang -target arm64-apple-ios18.0-simulator -fobjc-arc -Wall -Werror \
-    -Wno-deprecated-declarations -IRuntime/MacLab -IRuntime/MacLab/Adapters \
+    -Wno-deprecated-declarations -IRuntime/MacLab -IRuntime/MacLab/Adapters -I"$work" \
     -framework UIKit -framework QuartzCore -framework Foundation -framework CoreGraphics -framework OpenGLES \
-    Tests/MacLab/RunnerGL.m -o "$work/runner-gl"
+    -Wl,-export_dynamic Tests/MacLab/RunnerGL.m -o "$work/runner-gl"
 xcrun simctl spawn "$simulator" "$work/runner-gl"
