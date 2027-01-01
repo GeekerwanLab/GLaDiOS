@@ -126,6 +126,9 @@ def check(files, get, daily):
     # DeckOptions above. Swift can inline literals up to 15 UTF-8 bytes. Test
     # those via check_display.py and rendered settings rather than binary scans.
     host=get(info["CFBundleExecutable"])
+    # The menu already has an Uninstall label. Check the game page separately.
+    for phrase in ["detail.uninstall", "卸载前会请你确认。", "Asks for confirmation before uninstalling."]:
+        require(phrase.encode() in host, f"游戏详情页缺少卸载按钮标识或提示 / Missing Uninstall identifier or hint on the game page ({phrase})")
     for phrase in ["正在等待与 GLaDiOS 配对","GLaDiOS 配对码","请在本机「设置」中输入此配对码。",
                    "连接并开启 JIT","连接 VPN 并开启 JIT","查看配对步骤","检查 VPN 连接"]:
         require(phrase.encode() in host,"Missing in device executable: "+phrase)
