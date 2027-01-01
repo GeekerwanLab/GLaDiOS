@@ -7,13 +7,15 @@ import XCTest
 @MainActor final class LanguageMenu: XCTestCase {
     private let app = XCUIApplication(bundleIdentifier: "local.ideck.preview")
 
-    private func launch(_ system: String, settings: Bool = false, game: Bool = false, portrait: Bool = false) {
+    private func launch(_ system: String, settings: Bool = false, game: Bool = false,
+                        portrait: Bool = false, cloud: String? = nil) {
         app.terminate()
         app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
                                "-BCDOrientation", game ? "device" : (settings && !portrait ? "landscape" : "portrait"),
                                "-BCDTab", settings || game ? "home" : "setup"]
         if settings { app.launchArguments += ["-DeckSettings", "YES"] }
         if game { app.launchArguments += ["-DeckOpenID", "steam.2358720"] }
+        if let cloud { app.launchArguments += ["-DeckFactSample", "cloud-" + cloud] }
         app.launch()
         if game {
             // On a cold iPad launch the restored scene can still be landscape
@@ -142,6 +144,39 @@ import XCTest
         }
     }
 
+    func testCloudSavesOnGamePage() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        for language in ["zh-Hans", "en"] {
+            launch(language, game: true, cloud: "download")
+            let saves = button("game.cloud")
+            XCTAssertEqual(saves.label, language == "en" ? "Steam Cloud" : "Steam 云存档")
+            XCTAssertEqual(saves.value as? String, language == "en"
+                ? "Downloading · 7/12 · 58%" : "正在下载 · 7/12 · 58%")
+            captureScreen("Cloud save progress \(language)")
+            saves.tap()
+            button("game.panel.close").tap()
+            XCTAssertTrue(button("game.cloud").isHittable)
+            button("game.main").tap()
+            let note = app.descendants(matching: .any)["launch.cloud"].firstMatch
+            XCTAssertTrue(note.waitForExistence(timeout: 15))
+            captureScreen("Cloud save launch \(language)")
+            launch(language, game: true, cloud: "off")
+            XCTAssertTrue(button("game.main").isHittable)
+            XCTAssertFalse(app.buttons["game.cloud"].firstMatch.exists)
+
+            // If the game starts immediately, the result moves to the starting screen.
+            app.terminate()
+            app.launchArguments = ["-AppleLanguages", "(\(language))", "-AppleLocale", language == "en" ? "en_US" : "zh_CN",
+                                   "-BCDOrientation", "portrait", "-BCDTab", "starting", "-DeckFactSample", "cloud-synced"]
+            app.launch()
+            let ready = elements(language == "en" ? "Steam Cloud" : "Steam 云存档").firstMatch
+            XCTAssertTrue(ready.waitForExistence(timeout: 15))
+            XCTAssertEqual(ready.value as? String, language == "en" ? "Up to date" : "已同步")
+            captureScreen("Cloud save starting \(language)")
+        }
+    }
+
     func testGameOptionsAndSearch() {
         continueAfterFailure = false
         // Use an actual turn from portrait even if a prior test ended in landscape.
@@ -252,7 +287,14 @@ import XCTest
             let advanced = app.buttons["settings.list.all"].firstMatch
             XCTAssertTrue(advanced.waitForExistence(timeout: 10))
             if !advanced.isHittable { app.buttons["settings.list.recommended"].firstMatch.swipeUp() }
-            button("settings.list.all").tap()
+            let row = button("settings.list.all")
+            // On short phones the row can be hittable with its center over
+            // the home indicator. Tap the title, clear of the system gesture.
+            if !split && row.frame.maxY > app.frame.maxY - 44 {
+                row.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.25)).tap()
+            } else {
+                row.tap()
+            }
             XCTAssertTrue(field.waitForExistence(timeout: 10))
             XCTAssertNotEqual(field.value as? String, "dxvk")
             app.terminate()
@@ -278,6 +320,43 @@ import XCTest
             let effects = button("settings.graphics.expand.effects")
             XCTAssertEqual(effects.value as? String, language == "en" ? "Expanded" : "已展开")
             captureScreen("Native settings \(language)")
+            app.terminate()
+        }
+    }
+
+    func testTouchProfileSearch() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        for (language, term) in [("zh-Hans", "格子解谜"), ("en", "survivors")] {
+            launch(language, settings: true, portrait: true)
+            search("settings.directory.search", term)
+            button("settings.list.controls").tap()
+            let group = button("settings.controls.expand.pointer")
+            XCTAssertEqual(group.value as? String, language == "en" ? "Expanded" : "已展开")
+            captureScreen("Touch profile search \(language)")
+            app.terminate()
+        }
+    }
+
+    func testLocalLayouts() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        for (language, term) in [("zh-Hans", "新建布局"), ("en", "new layout")] {
+            launch(language, settings: true, portrait: true)
+            search("settings.directory.search", term)
+            button("settings.list.controls").tap()
+            let group = button("settings.controls.expand.layouts")
+            XCTAssertEqual(group.value as? String, language == "en" ? "Expanded" : "已展开")
+            // The fixture has a custom layout selected so both old file
+            // actions would be visible if restored by a future engine update.
+            let labels = app.buttons.allElementsBoundByIndex.map(\.label)
+            let english = language == "en"
+            XCTAssertTrue(labels.contains { $0.hasPrefix(english ? "New layout" : "新建布局") })
+            XCTAssertTrue(labels.contains(english ? "Delete “Custom Layout 1”" : "删除「自定义布局 1」"))
+            for title in ["Share “", "共享「", "Add a layout from a file", "从文件添加布局"] {
+                XCTAssertFalse(labels.contains { $0.hasPrefix(title) }, title)
+            }
+            captureScreen("Local layouts \(language)")
             app.terminate()
         }
     }
@@ -318,6 +397,50 @@ import XCTest
             // Position and expansion persist across launches of the installed preview.
             drag(CGVector(dx: before.midX - moved.midX, dy: before.midY - moved.midY))
             if expanded { fold.tap() }
+            app.terminate()
+        }
+    }
+
+    func testRecommendedUpscaling() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let quick = "game.panel.row.quick.upscaling"
+        let staged = "game.panel.row.bcd-fx-mode"
+        let spatial = "game.panel.row.metalfx-upscale"
+        for language in ["zh-Hans", "en"] {
+            let english = language == "en"
+            launch(language, game: true)
+            button("detail.options").tap()
+            XCTAssertTrue(button("game.panel.tab.recommended").isSelected)
+            let link = button(quick)
+            XCTAssertTrue(link.label.contains(english ? "Upscaling" : "超分"), link.label)
+            XCTAssertGreaterThan(link.frame.midY, button("game.panel.row.quick.framegen").frame.midY)
+            link.tap()
+            let first = button(staged)
+            let second = button(spatial)
+            XCTAssertTrue(first.label.contains(english ? "Two-Stage MetalFX Upscaling" : "MetalFX 分级超分"), first.label)
+            XCTAssertTrue(second.label.contains(english ? "Spatial Upscaling Only" : "纯空域超分"), second.label)
+            XCTAssertLessThan(first.frame.midY, second.frame.midY)
+            captureScreen("Upscaling \(language)")
+            second.tap()
+            let fit = button("game.panel.choice.1")
+            XCTAssertTrue(fit.label.contains(english ? "Fit to Screen" : "适配屏幕"), fit.label)
+            fit.tap()
+            button(staged).tap()
+            let balanced = button("game.panel.choice.3")
+            XCTAssertTrue(balanced.label.contains(english ? "Balanced" : "均衡"), balanced.label)
+            balanced.tap()
+            XCTAssertTrue(button(staged).label.contains(english ? "Balanced" : "均衡"))
+            XCTAssertFalse(app.buttons[spatial].exists)
+            captureScreen("Saved spatial setting \(language)")
+            button(staged).tap()
+            button("game.panel.choice.0").tap()
+            button(spatial).tap()
+            XCTAssertTrue(button("game.panel.choice.1").isSelected)
+            button("game.panel.back").tap()
+            button("game.panel.back").tap()
+            XCTAssertTrue(button("game.panel.tab.recommended").isSelected)
+            XCTAssertTrue(button(quick).label.contains(english ? "Fit to Screen" : "适配屏幕"))
             app.terminate()
         }
     }

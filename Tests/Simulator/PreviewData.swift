@@ -1,11 +1,49 @@
 // Simulator-only, reproducible UI scenarios. No Steam account or entitlement data.
 #if IDECK_PREVIEW
-import Foundation
+import UIKit
+import SwiftUI
+
+/// Keep Play offline while exercising the live launch readout for the selected game.
+@MainActor @Observable final class DeckCloudPreview {
+    static let shared = DeckCloudPreview()
+    var game: BCDGame?
+    var visibleID: String?
+    var progress: Double?
+
+    @ViewBuilder var note: some View {
+        if let game, UserDefaults.standard.string(forKey: "DeckFactSample")?.hasPrefix("cloud-") == true,
+           let status = sample(game) {
+            DeckCloudLaunchNote(game: game.title, status: status,
+                                cancel: status.names.front == .epic ? { self.game = nil } : nil)
+                .padding(.bottom, 64)
+                .onAppear { self.visibleID = game.id; self.progress = status.fraction }
+                .onDisappear { self.visibleID = nil; self.progress = nil }
+        }
+    }
+
+    func sample(_ game: BCDGame) -> DeckCloudStatus? {
+        var details = BCDGameDetails()
+        DeckFixtures.facts(&details, game: game)
+        return details.deckCloudStatus
+    }
+}
+
+extension BCDGame {
+    @MainActor var deckLaunchSaves: DeckCloudStatus? {
+        guard let state = DeckCloudPreview.shared.sample(self), state.hasSaves else { return nil }
+        return state
+    }
+}
+
 @MainActor enum DeckFixtures {
     // Exercise BCDGameFact.list with the same English model values the live adapter supplies.
-    static func facts(_ details: inout BCDGameDetails, game: BCDGame) {
-        guard game.id == "steam.2358720" else { return }
-        switch UserDefaults.standard.string(forKey: "DeckFactSample") {
+    static func facts(_ details: inout BCDGameDetails, game: BCDGame, values: [String:String] = [:]) {
+        let sample = UserDefaults.standard.string(forKey: "DeckFactSample")
+        if let index = details.groups.firstIndex(where: { $0.id == "display" }) {
+            upscaling(&details.groups[index].settings, game: game, sample: sample, values: values)
+        }
+        guard game.id == (sample == "cloud-epic" ? "epic.lantern" : "steam.2358720") else { return }
+        switch sample {
         case "tuning", "tuningEmpty", "tuningAsk", "tuningReplaced", "tuningFEX", "tuningFEX32":
             details.tuning = DeckTunePreview.tuning
             details.program = "\(DeckTunePreview.bits)-bit · Direct3D 12"
@@ -20,15 +58,35 @@ import Foundation
         case "automatic":
             details.settings = "Auto-tune on"
             details.program = "64-bit · Direct3D 12"
+        case "cloud-checking":
+            details.cloud = .checking
+        case "cloud-download":
+            details.cloud = .moving(up: false, done: 7, total: 12)
+        case "cloud-upload":
+            details.cloud = .moving(up: true, done: 3, total: 5)
+        case "cloud-epic":
+            details.cloudNames = BCDCloudNames(store: "Epic Games", cloud: "Epic Cloud", front: .epic, optIn: true)
+            details.cloud = .moving(up: false, done: 3, total: 4)
+        case "cloud-empty":
+            details.cloud = .synced(matching: 0)
+        case "cloud-synced":
+            details.cloud = .synced(matching: 4)
+        case "cloud-failed":
+            details.cloud = .failed(deckText("网络连接中断，请重试。", "Connection lost. Try again."))
+        case "cloud-conflict":
+            details.cloud = .differ(2)
         case "cloud-off":
             details.cloud = .off
         case "cloud-unsupported":
             details.cloud = .unsupported
         case "mac-spatial":
             details.groups = [DeckGameOptions.macDisplay(2358720), DeckGameOptions.macControls(2358720)]
+            if let value = values["deckMacSpatial"] { details.groups[0].settings[0].value = value }
         case "limited-options":
             for i in details.groups.indices {
-                details.groups[i].settings.removeAll { ["fps", "framegen", "hud", "sound.volume"].contains($0.id) }
+                details.groups[i].settings.removeAll {
+                    ["fps", "framegen", "hud", "sound.volume"].contains($0.id) || DeckGameSubmenu.upscaling.contains($0.id)
+                }
                 if let j = details.groups[i].settings.firstIndex(where: { $0.id == "touch" }) {
                     details.groups[i].settings[j].locked = deckText("此游戏已锁定触控。", "Touch is locked for this game.")
                 }
@@ -53,9 +111,7 @@ import Foundation
                             ("deckEarlyPad", deckText("启动时预留玩家 1 手柄", "Reserve Player 1 at Launch"))]
                 case "display":
                     rows = [("presentfx", deckText("实时超分与帧生成（实验性）", "Live Upscaling & Frame Generation (Experimental)")),
-                            ("postfx-preset", deckText("画面滤镜", "Visual Effects (Post-FX)")),
-                            ("bcd-fx-input", deckText("渲染分辨率", "Render Resolution")),
-                            ("bcd-fx-temporal", deckText("时域倍率", "Temporal Scale"))]
+                            ("postfx-preset", deckText("画面滤镜", "Visual Effects (Post-FX)"))]
                 default: continue
                 }
                 for (key, label) in rows where !details.groups[i].settings.contains(where: { $0.id == key }) {
@@ -75,6 +131,40 @@ import Foundation
         default:
             details.program = "64-bit · Direct3D 12"
         }
+    }
+
+    /// Model the same two real keys and preset list as the installed game.
+    /// The simulator has no MetalFX renderer or GPU completion receipts.
+    private static func upscaling(_ settings: inout [BCDGameSetting], game: BCDGame,
+                                  sample: String?, values: [String:String]) {
+        guard let i = settings.firstIndex(where: { $0.id == DeckUpscaling.spatial }) else { return }
+        var choices = settings[i].choices
+        if !choices.contains(where: { $0.value == BCDUpscale.fit }) {
+            choices.insert(BCDGameChoice(value: BCDUpscale.fit, label: DeckUpscaling.fit), at: 1)
+        }
+        let scale = settings[i].value
+        if !choices.contains(where: { $0.value == scale }) {
+            choices.append(BCDGameChoice(value: scale, label: scale))
+        }
+        settings[i].kind = .choice(choices)
+        var stages: [BCDGameSetting] = []
+        if !game.thirtyTwoBit && !game.isWindowsDesktop && sample != "custom" && sample != "tuningFEX32" {
+            let pixels = UIScreen.main.nativeBounds.size
+            let mode = DeckDisplayPolicy.recommended(pixels)
+            let panel = DeckDisplayPolicy.landscape(pixels) ?? mode
+            let noXeSS = sample == "stale-xess"
+            let component: DeckAutomaticFX.Component? = !noXeSS && scale.isEmpty ? .unrealDual : nil
+            var selected = values
+            if noXeSS {
+                selected[BCDLocalFX.key] = selected[BCDLocalFX.key] ?? "balanced"
+                selected[BCDLocalFX.source] = selected[BCDLocalFX.source] ?? "xess"
+            }
+            if selected[BCDLocalFX.key] == nil { selected[BCDLocalFX.key] = sample == "automatic" ? "auto" : "off" }
+            stages = DeckUpscaling.stages(DeckAutomaticFX.effective(selected, component: component),
+                component: component, resolution: mode.value, screen: .init(panel.w, panel.h), canXeSS: !noXeSS,
+                capability: (true, true), wukong: game.deckSteamID == 2358720)
+        }
+        DeckUpscaling.install(stages, in: &settings, inherited: sample == "global-fit" ? BCDUpscale.fit : nil)
     }
 
     // Optional private simulator fixtures exercise UI rendering while a

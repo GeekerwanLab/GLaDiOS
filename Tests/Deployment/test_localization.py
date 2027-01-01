@@ -91,6 +91,16 @@ class LanguageResources(unittest.TestCase):
         self.assertEqual(read(system/"Root.strings"), read(system/"en.lproj/Root.strings"))
         self.assertEqual(read(system/"Root.strings").keys(), read(system/"zh-Hans.lproj/Root.strings").keys())
 
+    def test_local_layouts_keep_recovery_but_not_file_exchange_prompts(self):
+        table = read(self.app / "BCDDisplay.plist")
+        for entries in (table["exact"], read(self.app / "zh-Hans.lproj/Localizable.strings")):
+            self.assertIn("The layouts file could not be read, so nothing is saved to it. It is left as it is.", entries)
+            self.assertNotIn("Add a layout from a file", entries)
+            self.assertNotIn("Saves it as a small file to send to a friend.", entries)
+        for rules in table["phrases"].values():
+            for rule in rules:
+                self.assertNotIn("too big to be a layout", "".join(rule["parts"]))
+
     def test_template_gets_the_same_ipad_window_setting_as_the_preview(self):
         def window_settings(bundle):
             return {key: value for key, value in read(bundle / "Info.plist").items()

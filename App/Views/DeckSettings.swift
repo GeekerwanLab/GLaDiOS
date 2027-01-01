@@ -76,7 +76,7 @@ extension BCDSettingsSection {
         switch self {
         case .accounts: "账户 登录 登出 注销 云同步 Steam Epic GOG account login log in logout sign in sign out cloud sync"
         case .storage: "磁盘 空间 文件夹 硬盘 路径 下载 disk space folder drive path download internal storage"
-        case .controls: "控制器 手柄测试 摇杆 操控 鼠标 按键 映射 触屏 游戏悬浮栏 快捷栏 虚拟键鼠 触控方案 手势 自定义 组合键 框选 即时战略 角色扮演 视觉小说 翻页 热切换 gamepad controller gamepad test joystick stick mouse buttons mapping touchscreen floating bar shortcuts touch profiles virtual keyboard gestures box select RTS CRPG visual novel swipe hot swap"
+        case .controls: "控制器 手柄测试 摇杆 操控 鼠标 按键 映射 触屏 游戏悬浮栏 快捷栏 gamepad controller gamepad test joystick stick mouse buttons mapping touchscreen floating bar shortcuts " + DeckPointerSearch.keywords
         case .graphics: "画面 桌面和工具的屏幕方向 横屏 锁定横屏 横屏锁定 竖屏 自动旋转 跟随设备 帧数 限帧 实验性 超分 帧生成 插帧 性能浮层 screen resolution frame rate limit FPS HUD upscaling frame generation Lossless Scaling MetalFX Metal3 Metal4 Metal 4 experimental landscape desktop and tool orientation lock portrait rotate follow device"
         case .memory: "提高内存上限 内存授权 签名 续签 后台下载 后台声音 电池 Increased Memory Limit entitlement signing renewal RAM CPU sync background activity download audio battery"
         case .jit: "即时编译 配对文件 本机通道 第三方 环回 just in time pairing file LocalDevVPN WireGuard local tunnel third-party loopback"
@@ -141,7 +141,7 @@ private enum DeckSettingsLinks {
             [("resolution", "分辨率 画面尺寸 resolution screen size"),
              ("frame-cap", "帧率上限 帧数 限帧 FPS frame rate limit frame cap"),
              ("orientation", "桌面和工具的屏幕方向 横屏 竖屏 自动旋转 跟随设备 锁定横屏 desktop and tool orientation screen orientation landscape portrait rotate"),
-             ("metalfx", "MetalFX 超分辨率 upscaling"),
+             ("metalfx", DeckSpatialSearch.keywords),
              ("hud", "性能浮窗 性能浮层 performance HUD overlay")],
         .controls:
             [("deckBar", DeckBarSearch.keywords),
@@ -168,8 +168,17 @@ private enum DeckSettingsLinks {
     ]
 }
 
+private enum DeckPointerSearch {
+    static let keywords = "虚拟键鼠 触控方案 手势 自定义 组合键 框选 即时战略 角色扮演 视觉小说 翻页 热切换 卡牌与桌游 卡组 出牌 建造经营 模拟经营 城市建造 点击冒险 点击解谜 格子解谜 推箱子 方向键 回合制战棋 点击移动 点地移动 动作角色扮演 幸存者类 走位 菜单与背包 背包整理 复制到自定义 列表跟手滚动 反转捏合缩放 touch profiles virtual keyboard gestures box select RTS CRPG visual novel swipe hot swap cards & board games deckbuilder building sims city builder management point & click adventure point and click grid puzzles sokoban arrow keys turn-based tactics click to move ARPG survivors WASD movement menus & inventory copy to custom scroll content with finger reverse pinch to zoom"
+}
+
 private enum DeckBarSearch {
     static let keywords = "显示游戏悬浮栏 悬浮窗 浮动菜单 快捷栏 游戏内菜单 floating bar toolbar shortcuts in-game menu game overlay"
+}
+
+private enum DeckSpatialSearch {
+    // Technical names are often typed without a space before Chinese text.
+    static let keywords = "MetalFX 纯空域超分 空域超分 空域放大 超分辨率 MetalFX超分 MetalFX纯空域超分 MetalFX空域超分 spatial upscaling upscale"
 }
 
 // Search both languages even when the current label is supplied by a live
@@ -178,6 +187,11 @@ enum DeckGameAliases {
     static let keywords: [String: String] = [
         "fps": "帧率上限 限帧 帧数 FPS frame rate cap limit",
         "framegen": "帧生成 插帧 frame generation interpolation",
+        "deck.options.upscaling": "超分 超分辨率 MetalFX超分 MetalFX 进阶调节 MetalFX进阶调节 upscaling upscale advanced MetalFX",
+        "bcd-fx-mode": "MetalFX 分级超分 MetalFX分级超分 时域超分 时域重建 DLSS XeSS two-stage temporal upscaling reconstruction",
+        "metalfx-upscale": DeckSpatialSearch.keywords + " 适配屏幕 适应屏幕 only fit to screen",
+        "bcd-fx-source": "时域输入 游戏自带时域超分 DLSS XeSS temporal input in-game upscaling",
+        "bcd-fx-spatial": "空域倍率 第二段 spatial scale second stage",
         "resolution": "屏幕分辨率 画质 resolution screen size",
         "postfx-preset": "画面滤镜 视觉效果 后处理 预设 visual effects postfx preset filter",
         "postfx-lut": "调色 色彩查找表 滤镜 3D LUT .cube color grading",
@@ -188,7 +202,7 @@ enum DeckGameAliases {
         "orientation": "屏幕方向 横屏 竖屏 旋转 orientation landscape portrait rotate",
         "touch": "触控 触屏 虚拟按键 touch controls",
         "deckBar": DeckBarSearch.keywords,
-        "deckMacSpatial": "Mac MetalFX 空域超分 超分辨率 放大 分辨率 画质 spatial upscaling upscale resolution",
+        "deckMacSpatial": DeckSpatialSearch.keywords + " Mac 放大 分辨率 画质 resolution",
         "deckMacBar": DeckBarSearch.keywords,
         "deckMacPadKeys": "外接手柄映射为键鼠 键盘 鼠标 map controller to keyboard and mouse gamepad",
         "deckMacXbox": "手柄映射为键鼠 虚拟手柄 完整手柄 Xbox map gamepads to keyboard and mouse full controller",
@@ -259,7 +273,7 @@ enum DeckSettingsTopic: String, CaseIterable {
              deckText("验证购买记录与管理下载", "Verify your purchase and manage the download", in: language))
         case .layouts:
             (deckText("管理触控布局", "Manage Touch Layouts", in: language),
-             deckText("新建、导入、分享或删除自定义布局", "Create, import, share or delete custom layouts", in: language))
+             deckText("新建或删除本机的自定义布局", "Create or delete custom layouts on this device", in: language))
         case .logAccess:
             (deckText("实时日志连接选项", "Live Log Connection", in: language),
              deckText("访问密钥、端口和历史记录大小", "Access key, port and history size", in: language))
@@ -286,13 +300,13 @@ enum DeckSettingsTopic: String, CaseIterable {
 
     private var keywords: String {
         switch self {
-        case .layouts: "新建布局 导入布局 分享布局 共享布局 删除布局 文件 new layout import layout export layout share layout delete layout json"
+        case .layouts: "新建布局 删除布局 本机布局 自定义布局 new layout delete layout local layouts custom layouts"
         case .logAccess: "更换密钥 保留密钥 日志端口 log port reset key"
         case .diagnostics: "性能追踪 日志压缩 调试 detailed logging performance tracing debugging"
         case .rendering: "图形后端 实验性 插帧 Metal3 Metal4 Metal 4 D3D9 32-bit 32 位 ARM64 interpolation"
         case .effects: "视觉效果 调色 锐化 预设 postfx filter .cube FXAA CAS CRT bloom color"
         case .lossless: "帧生成 插帧 小黄鸭 LSFG frame generation"
-        case .pointer: "鼠标视角 准星 跟手 光标 cursor mouse look 虚拟键鼠 触控方案 手势 自定义 组合键 框选 即时战略 角色扮演 视觉小说 翻页 热切换 touch profiles virtual keyboard gestures box select RTS CRPG visual novel swipe hot swap"
+        case .pointer: "鼠标视角 准星 跟手 光标 cursor mouse look " + DeckPointerSearch.keywords
         case .mouse: "锁定 鼠标速度 辅助触控 lock mouse speed AssistiveTouch"
         case .controller: "震动 双重输入 键鼠模拟 XInput HID DualSense vibration Xbox gamepad"
         case .mapping: "映射 模板 默认按键 mapping keyboard mouse template"

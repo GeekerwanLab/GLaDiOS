@@ -39,6 +39,11 @@ def extract(app, out):
 
 def project(folder, app, *, mac_session=False):
     controls.prepare(folder, folder)
+    # The Mac host only needs the default controller. Exercise the other
+    # built-ins from the restored app, up to the end of its layout extension.
+    presets = (app / "TouchControlPresets.swift").read_text()
+    end = presets.index("\n}", presets.index("    enum Arrangement:")) + 2
+    (folder / "Touch/TouchControlPresets.swift").write_text(presets[:end] + "\n")
     extract(app, folder)
     files = controls.swift_files(folder) + [folder / "Probe.swift", app / "BCDTouchAcceleration.swift"]
     files.append(ROOT / "App/Integration/DeckControlViewport.swift")
@@ -123,7 +128,8 @@ if __name__ == "__main__":
                 parser.error("Expected the offline simulator preview")
             subprocess.run(["xcrun", "simctl", "install", args.device, args.mac_preview], check=True)
         path = project(directory, args.engine.resolve() / "app/Madeira", mac_session=bool(args.mac_preview))
+        # Both suites relaunch for each input scenario, including all touch profiles on both adapters.
         subprocess.run(["xcodebuild", "-quiet", "-project", path, "-scheme", "ControlProbe",
                         "-destination", "platform=iOS Simulator,id=" + args.device, "-derivedDataPath", directory / "Build",
                         "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never", "test"],
-                       check=True, timeout=900 if args.mac_preview else 540)
+                       check=True, timeout=900)

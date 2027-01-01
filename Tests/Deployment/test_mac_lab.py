@@ -252,6 +252,8 @@ class MacLabTests(unittest.TestCase):
                   "@MainActor protocol BCDTouchInput: AnyObject {\n    func send(_ event: BCDTouchEvent)\n}\n"
                   "@MainActor protocol BCDTouchArranging: AnyObject {}\n"
                   "for g in s.gestureRecognizers ?? [] { g.delaysTouchesBegan = false }\n"
+                  "text(words, box: size.height * 1.05)\n"
+                  "text(name, box: size.height * 1.05)\n"
                   "Text(name).foregroundStyle(Color.white.opacity(0.95 * opacity))\n"
                   "// MARK: - The bar over a game outside the library\nstruct SecondBar {}\n")
         output = controls.extract("BCDTouchControls", source)

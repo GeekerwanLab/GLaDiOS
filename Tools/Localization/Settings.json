@@ -760,9 +760,6 @@
   "\"\\(control.title(.xbox)) on Xbox\"": "\"Xbox 手柄的 \\(control.title(.xbox))\"",
   "\"\\(control.title(.playStation)) on PlayStation\"": "\"PlayStation 手柄的 \\(control.title(.playStation))\""
  },
- "BCDControlShareCore": {
-  "\". It is in the layout list; your own layouts are unchanged.\"": "\"。可在布局列表中找到，原有布局保持不变。\""
- },
  "BCDExtraKeyBar": {
   "\"Held for the next key\"": "\"按住此键，等待下一次按键\""
  },

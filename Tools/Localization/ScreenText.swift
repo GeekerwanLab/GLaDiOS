@@ -77,6 +77,16 @@ for file in files {
             supplemental.recognitionLevel = .fast
             try VNImageRequestHandler(cgImage: image, orientation: orientation).perform([supplemental])
             observations += supplemental.results ?? []
+        } else if key == "options-quick", orientation == .up,
+                  let header = image.cropping(to: CGRect(x: 0, y: 0, width: image.width, height: image.height * 2 / 5)) {
+            // On a compact phone the full-page pass can omit a two-character
+            // tab beside the new rows. Read the header again at native scale.
+            let tabs = VNRecognizeTextRequest()
+            tabs.recognitionLanguages = ["zh-Hans"]
+            tabs.usesLanguageCorrection = false
+            tabs.recognitionLevel = .accurate
+            try VNImageRequestHandler(cgImage: header, orientation: .up).perform([tabs])
+            observations += tabs.results ?? []
         }
         results[key] = observations.compactMap { $0.topCandidates(1).first?.string }
         if let words = (trace.english ? englishChecks : chineseChecks)[key] {

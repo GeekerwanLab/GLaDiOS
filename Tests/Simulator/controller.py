@@ -27,15 +27,56 @@ def menus(add, language):
         flags="-DeckFactSample menus",end=PANEL+"group.display")
     add("card-return","home.recent."+GAME,"x wait down down a wait b wait",end="home.recent."+GAME)
     add("organize","game.organize","a wait down",flags=game,end="ideck.collection.name")
-    add("files","game.main","down",flags=game,end="game.files")
+    for scenario in ("checking", "download", "upload", "epic", "empty", "synced", "failed", "conflict", "off", "unsupported"):
+        target = "-DeckOpenID epic.lantern" if scenario == "epic" else game
+        add("saves-"+scenario,"game.main","wait",flags=target+" -DeckFactSample cloud-"+scenario,end="game.main",
+            portrait=scenario in {"checking","download","empty","failed","off"})
+    add("saves-play","game.main","a wait wait",flags=game+" -DeckFactSample cloud-download")
+    add("saves-play-ready","game.main","a wait wait",flags=game+" -DeckFactSample cloud-synced",portrait=True)
+    add("saves-play-off","game.main","a wait wait",flags=game+" -DeckFactSample cloud-off")
+    add("saves-play-epic","game.main","a wait wait",flags="-DeckOpenID epic.lantern -DeckFactSample cloud-epic")
+    add("saves-open","game.main","down a wait",flags=game+" -DeckFactSample cloud-download",end="game.panel.close")
+    add("saves-close","game.cloud","a wait a wait",flags=game+" -DeckFactSample cloud-download",end="game.cloud")
+    add("saves-back","game.cloud","a wait b wait",flags=game+" -DeckFactSample cloud-synced",end="game.cloud",portrait=True)
+    add("saves-retry","game.cloud","a wait",flags=game+" -DeckFactSample cloud-failed",end=PANEL+"sync")
+    add("saves-choose","game.cloud","a wait",flags=game+" -DeckFactSample cloud-conflict",end=PANEL+"sync")
+    add("files","game.main","down down",flags=game,end="game.files")
     add("files-portrait","game.files","noop",flags=game,end="game.files",portrait=True)
     add("organize-return","game.organize","a wait b wait",flags=game,end="game.organize")
     options("quick","quick",0,"noop","quick.resolution",portrait=True)
     options("fps","quick",1,"a wait down a wait","quick.fps",portrait=True)
     options("fps-sync","quick",1,"a wait down a wait rb wait a wait down a wait b wait","fps",portrait=True)
     options("fps-back","quick",1,"a wait b wait","quick.fps")
-    options("toggle","quick",4,"a wait a wait","quick.touch")
-    add("options-cloud-off","game.main","x wait "+"down "*6+"a wait",
+    options("toggle","quick",5,"a wait a wait","quick.touch")
+    options("upscaling","quick",3,"a wait","bcd-fx-mode",portrait=True)
+    options("upscaling-wide","quick",3,"a wait","bcd-fx-mode")
+    options("upscaling-back","quick",3,"a wait down a wait b wait b wait","quick.upscaling")
+    options("upscaling-staged","quick",3,"a wait a wait "+"down "*4+"a wait down a wait","metalfx-upscale",portrait=True)
+    options("upscaling-source","quick",3,"a wait a wait "+"down "*4+"a wait down down a wait b wait b wait","quick.upscaling")
+    options("upscaling-sync","quick",3,"a wait down a wait down a wait b wait rb wait a wait "
+            "down down down a wait down a wait b wait b wait","deck.options.upscaling",portrait=True)
+    options("upscaling-resume","quick",3,"a wait down a wait down a wait up a wait "+"down "*3+"a wait "
+            "a wait "+"up "*3+"a wait down a wait b wait","metalfx-upscale")
+    options("upscaling-custom","quick",3,"a wait a wait "+"down "*7+"a wait "+"down "*3+"a wait b wait "
+            "b wait","quick.upscaling",portrait=True)
+    options("upscaling-temporal","quick",3,"a wait a wait "+"down "*6+"a wait b wait","quick.upscaling",portrait=True)
+    options("upscaling-saved","quick",3,"a wait down a wait down a wait up a wait "+"down "*3+"a wait",
+            "bcd-fx-mode",portrait=True)
+    add("options-upscaling-choices","game.main","x wait down down down a wait a wait",
+        flags=game,end="game.panel.choice.0",portrait=True)
+    add("options-upscaling-global","game.main","x wait down down down a wait down a wait",
+        flags=game+" -DeckFactSample global-fit",end="game.panel.choice.0",portrait=True)
+    add("options-upscaling-global-off","game.main","x wait down down down a wait down a wait down a wait a wait",
+        flags=game+" -DeckFactSample global-fit",end="game.panel.choice.1",portrait=True)
+    add("options-upscaling-only","game.main","x wait down down down a wait b wait",
+        flags=game+" -DeckFactSample custom",end=PANEL+"quick.upscaling",portrait=True)
+    add("options-upscaling-auto","game.main","x wait down down down a wait",
+        flags=game+" -DeckFactSample automatic",end=PANEL+"bcd-fx-mode")
+    add("options-upscaling-unavailable","game.main","x wait down down down a wait",
+        flags=game+" -DeckFactSample stale-xess",end=PANEL+"bcd-fx-mode",portrait=True)
+    add("options-upscaling-reselect","game.main","x wait down down down a wait down down a wait down a wait",
+        flags=game+" -DeckFactSample stale-xess",end=PANEL+"bcd-fx-source",portrait=True)
+    add("options-cloud-off","game.main","x wait "+"down "*7+"a wait",
         flags=game+" -DeckFactSample cloud-off",end=PANEL+"cloudon",portrait=True)
     cloudStatus = "x wait lb wait a wait "+"down "*5+"a wait"
     add("options-cloud-unsupported","game.main",cloudStatus,
@@ -58,6 +99,20 @@ def menus(add, language):
         flags=game+" -DeckGameQuery Uninstall", end="game.main", portrait=True)
     game_search("mac-spatial-zh","空域超分","down a wait",PANEL+"deckMacSpatial",sample="mac-spatial")
     game_search("mac-spatial-en","upscaling","down a wait",PANEL+"deckMacSpatial",portrait=True,sample="mac-spatial")
+    game_search("upscaling","upscaling" if language=="zh-Hans" else "超分","down a wait a wait b wait b wait",
+                PANEL+"find.deck.options.upscaling",portrait=True)
+    game_search("staged","two-stage" if language=="zh-Hans" else "分级超分","down a wait","game.panel.choice.0")
+    game_search("staged-name","MetalFX分级超分","down a wait","game.panel.choice.0",portrait=True)
+    game_search("temporal-api","DLSS" if language=="zh-Hans" else "XeSS","down a wait","game.panel.choice.0")
+    game_search("legacy-upscaling","MetalFX进阶调节","down a wait",PANEL+"bcd-fx-mode")
+    game_search("spatial","spatial" if language=="zh-Hans" else "纯空域超分","down a wait","game.panel.choice.0",portrait=True)
+    game_search("spatial-name","MetalFX空域超分","down a wait","game.panel.choice.0")
+    game_search("spatial-saved","纯空域超分","down a wait a wait b wait",PANEL+"find.metalfx-upscale",
+                sample="automatic",portrait=True)
+    game_search("staged-absent","DLSS","noop","game.panel.lookup",sample="custom")
+    game_search("no-upscaling","超分","noop","game.panel.lookup",sample="limited-options")
+    add("options-mac-quick","game.main","x wait a wait a wait",flags=game+" -DeckFactSample mac-spatial",
+        end=PANEL+"quick.upscaling",portrait=True)
     add("options-mac-spatial","game.main","x wait rb wait a wait",flags=game+" -DeckFactSample mac-spatial",
         end=PANEL+"deckMacSpatial")
     game_search("folder","存档与文件","down a wait",PANEL+"group.saveplace",portrait=True)
@@ -86,7 +141,7 @@ def menus(add, language):
         start = "x wait rb wait " + ("down " if group=="controls" else "") + "a wait "
         add("options-deep-"+group,"game.main",start+"down "*10+"a wait a wait b wait b wait",
             flags=game+" -DeckFactSample detail-options",end=PANEL+"deck.options."+child,portrait=group=="display")
-    options("cycle","quick",6,"rb wait rb wait rb wait","quick.resolution")
+    options("cycle","quick",7,"rb wait rb wait rb wait","quick.resolution")
     options("settings","settings",0,"noop","group.display",portrait=True)
     options("manage","manage",0,"noop","folder.files",portrait=True)
     options("display","settings",0,"a wait a wait b wait b wait","group.display")
@@ -134,7 +189,7 @@ def menus(add, language):
     add("options-confirm","game.main",confirm,flags=game,end="game.ask.no",portrait=True)
     # Keep values readable on paper and the title visible on the dark confirmation card.
     paper=game+" -bcd.interface.edition YES -bcd.interface.arcade.dark NO -bcd.appearance.useEditionPalette YES"
-    add("options-paper","game.main","x wait "+"down "*6+"wait",flags=paper,end=PANEL+"cloud",portrait=True)
+    add("options-paper","game.main","x wait "+"down "*7+"wait",flags=paper,end=PANEL+"cloud",portrait=True)
     add("options-confirm-paper","game.main",confirm,flags=paper,end="game.ask.no")
     options("remove","manage",3,"a wait b wait","remove")
     add("folder-close","game.main","x wait rb wait "+"down "*4+"a wait b wait b wait",flags=game,end="game.main")
@@ -291,9 +346,30 @@ def check_menu(name,report,ids):
     def targets(prefix):
         return {key[len(prefix):] for key in actions if key.startswith(prefix)}
 
-    if name.startswith(("options-", "extended-")) or name=="game-options":
+    if name.startswith("saves-"):
+        verify(("game.cloud" in report["initial"]) == (name not in {"saves-off", "saves-play-off", "saves-unsupported"}), name)
+        if name=="saves-open": verify(ids[1]=="game.cloud" and PANEL+"sync" in actions,ids)
+        if name.startswith("saves-play"):
+            expected = {"saves-play":(GAME,7/12), "saves-play-ready":(GAME,None),
+                        "saves-play-epic":("epic.lantern",.75), "saves-play-off":(None,None)}
+            verify((report.get("cloudGame"),report.get("cloudProgress")) == expected[name],name)
+            verify("game.main" not in actions,actions)
+        if name=="saves-close": verify("game.panel.close" in ids and "game.panel.back" not in ids,ids)
+        if name=="saves-back": verify(PANEL+"sync" in ids and PANEL+"cloud" not in ids,ids)
+        if name=="saves-choose": verify(PANEL+"cloudwins" in actions and PANEL+"devicewins" in actions,actions)
+    if name.startswith(("options-", "extended-", "saves-")) or name=="game-options":
         writes = report["steps"][-1]["gameWrites"]
         expected = {"options-fps":["fps=0"], "options-fps-sync":["fps=0"],
+                    "options-upscaling-staged":["bcd-fx-mode=balanced"],
+                    "options-upscaling-source":["bcd-fx-mode=balanced"],
+                    "options-upscaling-sync":["metalfx-upscale=fit"],
+                    "options-upscaling-resume":["metalfx-upscale=fit","bcd-fx-mode=balanced","bcd-fx-mode="],
+                    "options-upscaling-global-off":["metalfx-upscale=1"],
+                    "options-upscaling-custom":["bcd-fx-mode=custom"],
+                    "options-upscaling-temporal":["bcd-fx-mode=temporal"],
+                    "options-upscaling-saved":["metalfx-upscale=fit","bcd-fx-mode=balanced"],
+                    "options-upscaling-reselect":["bcd-fx-source=native"],
+                    "options-mac-quick":["deckMacSpatial=1","deckMacSpatial=0"],
                     "options-toggle":["touch=1","touch=0"]}.get(name, [])
         verify(writes==expected,(name,"unexpected writes",writes))
 
@@ -315,7 +391,7 @@ def check_menu(name,report,ids):
         verify("ideck.collection.favorite" not in actions,actions)
     elif name in ("game-options","options-quick","options-cycle","options-toggle","options-fps","options-fps-back"):
         rows=targets(PANEL)
-        verify(rows=={"quick.resolution","quick.fps","quick.framegen","quick.hud",
+        verify(rows=={"quick.resolution","quick.fps","quick.framegen","quick.upscaling","quick.hud",
                       "quick.touch","quick.sound.volume","cloud"},rows)
         if name.startswith("options-fps"):
             verify(any(key.startswith("game.panel.choice.") for key in ids),ids)
@@ -327,6 +403,33 @@ def check_menu(name,report,ids):
         verify("game.panel.choice.3" in ids[ids.index(PANEL+"fps")+1:],ids)
     elif name=="options-limited":
         verify(targets(PANEL)=={"quick.resolution","quick.touch","cloud"},actions)
+    elif name.startswith("options-upscaling"):
+        verify(PANEL+"quick.framegen" in ids and PANEL+"quick.upscaling" in ids,ids)
+        if name in ("options-upscaling","options-upscaling-wide","options-upscaling-staged",
+                    "options-upscaling-auto","options-upscaling-resume","options-upscaling-saved"):
+            verify({"bcd-fx-mode","metalfx-upscale"} <= targets(PANEL),actions)
+            frames=report["frames"]
+            verify(frames[PANEL+"bcd-fx-mode"][1] < frames[PANEL+"metalfx-upscale"][1],frames)
+        if name=="options-upscaling-only":
+            verify("game.panel.choice.0" in ids and PANEL+"bcd-fx-mode" not in ids,ids)
+        if name=="options-upscaling-unavailable":
+            verify("bcd-fx-error" in targets(PANEL) and "bcd-fx-summary" not in targets(PANEL),actions)
+        if name=="options-upscaling-reselect":
+            verify("bcd-fx-error" not in targets(PANEL) and "bcd-fx-summary" in targets(PANEL),actions)
+        if name=="options-upscaling-source":
+            verify(PANEL+"bcd-fx-source" in ids,ids)
+        if name=="options-upscaling-custom":
+            verify(PANEL+"bcd-fx-input" in ids and "game.panel.save" in ids,ids)
+        if name.startswith("options-upscaling-global"):
+            verify(targets("game.panel.choice.")==set("01234"),actions)
+        if name in ("options-upscaling-sync","options-upscaling-resume"):
+            picks = [step["id"] for before,step in zip(report["steps"], report["steps"][1:])
+                     if before["id"]==PANEL+"metalfx-upscale" and step["key"]=="a"]
+            verify(picks==["game.panel.choice.0","game.panel.choice.1"],ids)
+            if name=="options-upscaling-sync":
+                verify(PANEL+"group.display" in ids and not {"bcd-fx-mode","metalfx-upscale"} & targets(PANEL),actions)
+    elif name=="options-mac-quick":
+        verify("quick.upscaling" in targets(PANEL) and not targets("game.panel.choice."),actions)
     elif name=="options-cloud-return":
         verify("game.panel.back" in ids and {PANEL+"backup",PANEL+"cloud"} <= set(actions),ids)
     elif name.startswith("options-cloud-"):
@@ -344,10 +447,19 @@ def check_menu(name,report,ids):
             verify(initial == report["steps"][-1].get("tuning"), ids)
         if name=="options-find-performance-back": verify(PANEL+"performance.enable" in ids,ids)
         if name in ("options-find-empty","options-find-unavailable","options-find-no-lut",
-                    "options-find-performance-absent","options-find-native-no-xbox"):
+                    "options-find-performance-absent","options-find-native-no-xbox",
+                    "options-find-staged-absent","options-find-no-upscaling"):
             verify(not targets(PANEL),actions)
         if name=="options-find-folder": verify(PANEL+"find.folder.files" in ids,ids)
         if name=="options-find-nested": verify(PANEL+"find.deck.options.effects" in ids,ids)
+        if name=="options-find-upscaling": verify(PANEL+"bcd-fx-mode" in ids,ids)
+        if name=="options-find-legacy-upscaling": verify(PANEL+"find.deck.options.upscaling" in ids,ids)
+        if name in ("options-find-staged","options-find-staged-name","options-find-temporal-api"):
+            verify(PANEL+"find.bcd-fx-mode" in ids,ids)
+        if name in ("options-find-spatial","options-find-spatial-name"):
+            verify(PANEL+"find.metalfx-upscale" in ids,ids)
+        if name=="options-find-spatial-saved":
+            verify(PANEL+"metalfx-upscale" in ids and not any(k.startswith("game.panel.choice.") for k in ids),ids)
         if name=="options-find-remove-back": verify(PANEL+"remove" in ids and ids.count(PANEL+"find.remove")>=2,ids)
         if name=="options-find-same-tab":
             verify(PANEL+"remove" in ids and ids.count(PANEL+"find.remove")>=2 and ids[-1]=="game.main",ids)
@@ -719,10 +831,10 @@ def main():
     add("tools","library.filter","right a wait down","library",end="deck.tools.refresh")
     add("quick","current","down "*15,flags="-DeckQuick YES -DeckJITOff YES -DeckConfigured YES",end="deck.quick.import")
     add("filter","library.filter","a wait "+"down "*5+"a "+"down "*10,"library",end="deck.filter.clear")
-    add("collection","game.main","y y down down down down",flags="-DeckOpenID "+GAME,end="game.organize")
+    add("collection","game.main","y y down down down down down",flags="-DeckOpenID "+GAME,end="game.organize")
     add("star","game.main","up right",flags="-DeckOpenID "+GAME,end="game.favorite")
     for kind in ("download","custom","automatic"):
-        add("facts-"+kind,"game.main","down "*6+"wait",flags="-DeckOpenID "+GAME+" -DeckFactSample "+kind,
+        add("facts-"+kind,"game.main","down "*7+"wait",flags="-DeckOpenID "+GAME+" -DeckFactSample "+kind,
             end="game.store",portrait=True)
     for kind in ("low","external","unknown"):
         add("install-"+kind,"game.main","down wait up wait",
@@ -911,7 +1023,7 @@ def main():
                 verify(drive["id"]=="game.other.0",ids)
                 visible(report,step=drive)
             elif name=="game-options":
-                order=["quick.resolution","quick.fps","quick.framegen","quick.hud",
+                order=["quick.resolution","quick.fps","quick.framegen","quick.upscaling","quick.hud",
                        "quick.touch","quick.sound.volume","cloud"]
                 verify(list(dict.fromkeys(ids))==[seed]+[PANEL+k for k in order],ids)
             elif name in prompts:
@@ -949,7 +1061,9 @@ def main():
                     visible(report,step=step)
             if section or memory_settings:
                 verify("settings.done" not in report["actions"],report["actions"])
-            if name!="cpu-touch":visible(report,35 if name in {"library","sidebar","advanced","collection"} else 0)
+            # Play closes the game page. Its progress overlay is not a focus target.
+            if name!="cpu-touch" and not name.startswith("saves-play"):
+                visible(report,35 if name in {"library","sidebar","advanced","collection"} else 0)
             print("PASS",name,last,path[-1]["frame"],flush=True)
         except Exception as e:
             errors.append(name)

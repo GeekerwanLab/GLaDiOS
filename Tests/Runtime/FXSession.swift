@@ -39,6 +39,69 @@ struct LogStore {
 @main @MainActor enum FXSessionTests {
     typealias Live = BCDLocalFXLive
 
+    static func checkUpscaling() {
+        typealias FX = BCDLocalFX
+        func menu(_ mode: String, scale: String = "", global: String? = nil, invalid: Bool = false) -> [BCDGameSetting] {
+            var values = [FX.key: mode]
+            if invalid { values[FX.input] = "bad" }
+            let stages = DeckUpscaling.stages(values, component: .unrealDual, resolution: "1158x756",
+                screen: Live.pixels, canXeSS: true, capability: Live.capability, wukong: false)
+            var choices = GameProfile.metalFXChoices.map { BCDGameChoice(value: $0.0, label: $0.1) }
+            if !choices.contains(where: { $0.value == scale }) {
+                choices.append(BCDGameChoice(value: scale, label: scale))
+            }
+            var settings = [BCDGameSetting(id: BCDUpscale.key, title: "", kind: .choice(choices), value: scale)]
+            DeckUpscaling.install(stages, in: &settings, inherited: global)
+            precondition(settings.map(\.id).count == Set(settings.map(\.id)).count)
+            return settings
+        }
+
+        let inherited = menu("off", global: "fit")
+        let single = inherited.last!
+        precondition(single.value.isEmpty && single.locked == nil)
+        precondition(single.choices.map(\.value) == ["", "1", "fit", "1.5", "2"])
+        precondition(BCDUpscale.factor("1") == nil && BCDUpscale.route(value: "1", presentFX: true,
+            desktop: nil, screenLong: 2316, screenShort: 1512) == .presenter("off"))
+        let disabled = menu("off", scale: "1", global: "fit")
+        precondition(disabled.last?.choices == single.choices)
+        precondition(DeckUpscaling.summary(inherited) != DeckUpscaling.summary(disabled))
+        precondition(menu("off", scale: "1.35").last?.choices.last?.value == "1.35")
+
+        let saved = menu("balanced", scale: "1.5")
+        let paused = saved.last!
+        precondition(paused.locked?.contains("1.5×") == true && paused.value == "1.5")
+        var row = BCDGameRow(id: paused.id, title: paused.title, chevron: true)
+        DeckUpscaling.describe(&row, setting: paused)
+        precondition(row.still && !row.chevron && row.tone == .normal)
+        let restored = menu("off", scale: paused.value)
+        precondition(restored.last?.locked == nil && DeckUpscaling.summary(restored).contains("1.5×"))
+        precondition(!DeckUpscaling.summary(saved).contains("1.5×"))
+        precondition(DeckUpscaling.summary(menu("temporal")) == DeckFXDraft([FX.key: "temporal"]).friendly)
+        precondition(saved.first { $0.id == FX.source }?.choices.map(\.value) == ["ngx", "xess", "native"])
+        precondition(!menu("auto").contains { $0.id == FX.source })
+        precondition(menu("custom", invalid: true).contains { $0.id == "bcd-fx-error" })
+        precondition(menu("custom").contains { $0.id == FX.spatial })
+        for input in ["xess", "unknown"] {
+            let rows = DeckUpscaling.stages([FX.key: "balanced", FX.source: input], component: nil, resolution: "1158x756",
+                screen: Live.pixels, canXeSS: false, capability: Live.capability, wukong: false)
+            let source = rows.first { $0.id == FX.source }!
+            precondition(source.value == input && source.choices.map(\.value) == ["ngx", "native"])
+            precondition(rows.contains { $0.id == "bcd-fx-error" })
+            precondition(!rows.contains { $0.id == "bcd-fx-game-scale" || $0.id == "bcd-fx-summary" })
+            var invalidRow = BCDGameRow(id: source.id, title: source.title)
+            DeckUpscaling.describe(&invalidRow, setting: source)
+            let label = input == "xess" ? deckText("XeSS（不可用）", "XeSS (Unavailable)") : deckText("请重新选择", "Choose Again")
+            precondition(invalidRow.value == label)
+        }
+        precondition(menu("custom", invalid: true).last?.locked == menu("balanced").last?.locked)
+        precondition(menu("custom", scale: "1.5", invalid: true).last?.locked?.contains("1.5×") == true)
+        let standby = DeckUpscaling.stages([FX.key: "auto", FX.source: "xess"], component: .standby,
+            resolution: "1158x756", screen: Live.pixels, canXeSS: true, capability: Live.capability, wukong: false)
+        let guide = standby.first { $0.id == "bcd-fx-game-scale" }?.note
+        precondition(guide?.contains(deckText("尚未检测到", "No upscaler detected")) == true)
+        print("Upscaling presets, global and per-game scales, saved choices and validation passed")
+    }
+
     // Header fixtures only. No game files are loaded or executed.
     static func image(_ file: URL, dll: Bool = false, x64: Bool = true) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -53,6 +116,7 @@ struct LogStore {
     }
 
     static func main() throws {
+        checkUpscaling()
         let first = LibraryEntry(bits: 0)
         let game = LibraryEntry.hostURL(ofWindowsPath: first.windowsPath)!
         let launcher = game.appendingPathComponent("steam/PBZ.exe")

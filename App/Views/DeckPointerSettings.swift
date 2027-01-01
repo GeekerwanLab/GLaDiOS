@@ -10,8 +10,8 @@ extension DeckPointerStyle {
     }
 
     static var settingsHint: String {
-        deckText("RTS、CRPG 和视觉小说的触控方案可在游戏菜单的「操控」中设置。Mac 游戏请点悬浮栏的四格图标。",
-                 "Customize RTS, CRPG and visual novel gestures in the game menu under Controls › Touch Profiles. For Mac games, tap the grid on the floating bar.")
+        deckText("在游戏菜单的「操控 › 触控方案」中选择预设，或复制到「自定义」后调节手势与灵敏度。每款游戏单独保存。",
+                 "Open Controls › Touch Profiles in the game menu. Choose a preset or copy it to Custom to adjust gestures and sensitivity. Changes are saved per game.")
     }
 
     var title: String {
@@ -20,6 +20,15 @@ extension DeckPointerStyle {
         case .rts: deckText("即时战略 · RTS", "Strategy · RTS")
         case .crpg: deckText("角色扮演 · CRPG", "CRPG")
         case .novel: deckText("视觉小说", "Visual Novel")
+        case .cards: deckText("卡牌与桌游", "Cards & Board Games")
+        case .builder: deckText("建造经营", "Building Sims")
+        case .adventure: deckText("点击冒险", "Point & Click")
+        case .tactics: deckText("回合制战棋", "Turn-Based Tactics")
+        case .action: deckText("点击移动", "Click to Move")
+        case .survival: deckText("幸存者类", "Survivors")
+        case .inventory: deckText("菜单与背包", "Menus & Inventory")
+        case .custom: deckText("自定义", "Custom")
+        case .grid: deckText("格子解谜", "Grid Puzzles")
         }
     }
 
@@ -29,6 +38,15 @@ extension DeckPointerStyle {
         case .rts: "rectangle.dashed"
         case .crpg: "map"
         case .novel: "book"
+        case .cards: "suit.spade"
+        case .builder: "building.2"
+        case .adventure: "magnifyingglass"
+        case .tactics: "checkerboard.rectangle"
+        case .action: "cursorarrow.click"
+        case .survival: "figure.run"
+        case .inventory: "backpack"
+        case .custom: "pencil.and.outline"
+        case .grid: "square.grid.3x3"
         }
     }
 
@@ -45,6 +63,33 @@ extension DeckPointerStyle {
         case .novel:
             deckText("轻点推进或选择分支，长按发送右键。上划回看，下划向前翻，每次只滚一格。双指轻点发送空格。",
                      "Tap to advance or choose a reply. Hold to right-click. Swipe up for history or down to go forward, one wheel step at a time. Tap with two fingers for Space.")
+        case .cards:
+            deckText("轻点选牌，直接拖动出牌。长按后滑动可逐张查看。双指轻点发送右键，上下拖动可滚动列表。",
+                     "Tap to select a card or drag to play it. Hold and slide to inspect cards. Tap with two fingers to right-click or drag up and down to scroll.")
+        case .builder:
+            deckText("轻点放置，单指拖动铺路。长按或双指轻点发送右键。双指拖动模拟按住鼠标中键平移，捏合缩放。",
+                     "Tap to place or drag to lay roads. Hold or tap with two fingers to right-click. Drag two fingers to pan with the middle button. Pinch to zoom.")
+        case .adventure:
+            deckText("轻点互动，滑动寻找线索，长按发送右键。双指轻点发送 Esc，上下拖动可滚动列表。",
+                     "Tap to interact, slide to find clues and hold to right-click. Tap with two fingers for Esc or drag up and down to scroll.")
+        case .tactics:
+            deckText("轻点选择，长按查看，拖动用中键平移地图。双指轻点右键，左右划发送 Q 或 E，上划 Tab，下划 Esc。捏合缩放。",
+                     "Tap to select, hold to inspect or drag to pan with the middle button. Tap with two fingers to right-click. Swipe two fingers left or right for Q or E, up for Tab or down for Esc. Pinch to zoom.")
+        case .action:
+            deckText("轻点移动或攻击，按住或拖动持续按左键。双指轻点或拖动使用右键，抬手松开。",
+                     "Tap to move or attack. Hold or drag to keep the left button down. Tap or drag with two fingers for the right button. Lift to release.")
+        case .survival:
+            deckText("从任意位置拖动，用 WASD 跟随手指移动。可斜走，回到起点或抬手即停。轻点选择升级，双指轻点发送 Esc，双指滑动查看提示。",
+                     "Drag anywhere to move with WASD, including diagonally. Return to the start or lift to stop. Tap to select upgrades. Tap two fingers for Esc or slide both to inspect.")
+        case .inventory:
+            deckText("轻点选择，上下滑动滚动列表。先长按再拖动物品。双指轻点发送右键，双指滑动只移动光标。",
+                     "Tap to select and scroll with one finger. Hold before dragging an item. Tap two fingers to right-click or slide both to hover.")
+        case .custom:
+            deckText("初始只启用轻点左键。点下方的手势自由绑定，或从其他方案复制后再改。",
+                     "Start with just tap to left-click. Assign gestures below or copy another profile and edit it here.")
+        case .grid:
+            deckText("上下左右划动，抬手时按一次对应的方向键。单指轻点或长按无操作。双指轻点发送回车。",
+                     "Swipe in any of four directions. Lifting your finger sends one arrow key press. A tap or hold does nothing. Tap with two fingers for Enter.")
         }
     }
 }
@@ -100,6 +145,8 @@ extension DeckPointerAction {
         case .control: deckText("按住 Ctrl", "Hold Ctrl")
         case .arrows: deckText("方向键平移", "Pan · Arrows")
         case .wasd: deckText("WASD 平移", "Pan · WASD")
+        case .moveArrows: deckText("方向键移动", "Move · Arrows")
+        case .moveWASD: deckText("WASD 移动", "Move · WASD")
         case .scroll: deckText("连续滚动", "Scroll")
         case .swipes: deckText("分方向划动", "Swipe Actions")
         case .shortcut: deckText("键盘与组合键", "Keys & Shortcuts")
@@ -135,9 +182,22 @@ private extension DeckPointerShortcut {
 }
 
 private extension DeckPointerMap {
+    var usesScroll: Bool { self[.drag] == .scroll || self[.twoDrag] == .scroll }
+
     var visibleGestures: [DeckPointerGesture] {
         if self[.drag] == .swipes || self[.twoDrag] == .swipes { return DeckPointerGesture.allCases }
         return [.tap, .hold, .drag, .twoTap, .twoDrag]
+    }
+
+    func gestureName(_ gesture: DeckPointerGesture) -> String {
+        guard self[.drag] != .swipes, self[.twoDrag] == .swipes else { return gesture.title }
+        switch gesture {
+        case .up: return deckText("双指上划", "Two-Finger Swipe Up")
+        case .down: return deckText("双指下划", "Two-Finger Swipe Down")
+        case .left: return deckText("双指左划", "Two-Finger Swipe Left")
+        case .right: return deckText("双指右划", "Two-Finger Swipe Right")
+        default: return gesture.title
+        }
     }
 
     func bindingName(_ gesture: DeckPointerGesture) -> String {
@@ -151,10 +211,14 @@ extension DeckPointerProfile {
     var gestureHelp: [String] {
         guard style != .standard else { return [] }
         let current = map
-        var lines = current.visibleGestures.map { $0.title + " · " + current.bindingName($0) }
+        var lines = current.visibleGestures.map { current.gestureName($0) + " · " + current.bindingName($0) }
         if current.pinch {
             lines.append(current.reverse ? deckText("捏合缩放 · 反向", "Pinch to Zoom · Reversed")
                                         : deckText("捏合缩放", "Pinch to Zoom"))
+        }
+        if current.usesScroll {
+            lines.append(current.scrollsWithFinger ? deckText("列表跟手滚动", "Scroll Content with Finger")
+                                                   : deckText("上划列表发送滚轮向上", "Swipe Up to Scroll the Wheel Up"))
         }
         if current.usesCameraKeys && current.reversePan {
             lines.append(deckText("镜头跟随手指方向移动。", "The camera moves in the direction of your drag."))
@@ -179,10 +243,19 @@ struct DeckPointerDisclosure: View {
     var windows = true
     let hidePad: () -> Void
     @State private var expanded = false
+    @State private var revealChoices = false
+    @Environment(\.deckPointerScroll) private var scroller
+    @Environment(\.verticalSizeClass) private var vertical
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { expanded.toggle() } label: {
+            Button {
+                expanded.toggle()
+                // The heading can sit on the last visible line of a phone
+                // in landscape, with every choice still below the fold.
+                if expanded, vertical == .compact { revealChoices.toggle() }
+            } label: {
                 HStack(spacing: 8) {
                     Label(deckText("触控方案", "Touch Profiles"), systemImage: "hand.tap").font(.headline)
                     Spacer(minLength: 2)
@@ -196,6 +269,12 @@ struct DeckPointerDisclosure: View {
             .accessibilityHint(deckText("设置点按、框选、镜头和翻页手势。", "Set tap, selection, camera and reading gestures."))
             .bcdTouchFocus(prefix, "pointer") { expanded.toggle() }
             .preference(key: DeckTouchProfileExpanded.self, value: expanded)
+            .onChange(of: revealChoices) { _, _ in
+                guard let prefix else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                    scroller?.scrollTo(prefix + ".pointer", anchor: .top)
+                }
+            }
             if expanded {
                 DeckPointerSettings(preferences: preferences, prefix: prefix, controller: controller,
                                     allowed: allowed, windows: windows, hidePad: hidePad)
@@ -205,7 +284,15 @@ struct DeckPointerDisclosure: View {
 }
 #endif
 
+extension EnvironmentValues {
+    @Entry var deckPointerScroll: ScrollViewProxy? = nil
+}
+
 struct DeckPointerSettings: View {
+    private enum Target { case practice, confirmation }
+    @Environment(\.deckPointerScroll) private var scroller
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var reveal = 0
     @ObservedObject var preferences: DeckPointerPreferences
     var prefix: String?
     let controller: Bool
@@ -216,6 +303,7 @@ struct DeckPointerSettings: View {
     @State private var keyboard = false
     @State private var modifier = DeckPointerShortcut.Modifier.none
     @State private var advanced = false
+    @State private var confirmingCopy = false
     @Environment(\.dynamicTypeSize) private var typeSize
     private var style: DeckPointerStyle { preferences.profile.style }
     private var map: DeckPointerMap { preferences.profile.map }
@@ -226,6 +314,11 @@ struct DeckPointerSettings: View {
             VStack(spacing: 6) {
                 pair { preset(.standard); preset(.rts) }
                 pair { preset(.crpg); preset(.novel) }
+                pair { preset(.cards); preset(.builder) }
+                pair { preset(.adventure); preset(.grid) }
+                pair { preset(.tactics); preset(.action) }
+                pair { preset(.survival); preset(.inventory) }
+                customControls
             }
             if !allowed {
                 note(DeckPointerStyle.disabledHint, warning: true)
@@ -240,8 +333,9 @@ struct DeckPointerSettings: View {
                 note(style.guide)
             }
             if style != .standard {
-                DeckPointerTrial(map: map)
+                DeckPointerTrial(style: style, map: map)
                     .id(style)
+                    .id(Target.practice)
                 bindings
                 setting(deckText("捏合缩放", "Pinch to Zoom"), "pinch", map.pinch) { $0.map.pinch.toggle() }
                 button("adjust", { advanced.toggle() }) {
@@ -254,15 +348,25 @@ struct DeckPointerSettings: View {
                 if advanced {
                     slider(deckText("长按时间", "Hold Duration"), "holdMS", \.holdMS, 200...850, 50)
                     slider(deckText("拖动起始距离", "Drag Threshold"), "threshold", \.threshold, 4...24, 1)
-                    slider(deckText("每格滚动距离", "Travel per Wheel Step"), "wheelStep", \.wheelStep, 8...50, 2)
+                    if map.pinch || map.usesScroll {
+                        slider(deckText("每格滚动距离", "Travel per Wheel Step"), "wheelStep", \.wheelStep, 8...50, 2)
+                    }
                     if map.usesCameraKeys {
                         setting(deckText("反转镜头平移", "Reverse Camera Pan"), "reversePan", map.reversePan) { $0.map.reversePan.toggle() }
                         note(deckText("默认拖动地图。反转后，手指向右拖，镜头向右移。",
                                       "Drag the map by default. Turn this on to move the camera in the direction of your drag."))
                     }
-                    setting(deckText("反转捏合与连续滚动", "Reverse Pinch and Scroll"), "reverse", map.reverse) { $0.map.reverse.toggle() }
-                    note(deckText("容易误拖时增大起始距离。滚动距离越短，连续滚动和缩放越快。",
-                                  "Increase the threshold to prevent accidental drags. Shorter wheel travel speeds up scrolling and zoom."))
+                    if map.pinch {
+                        setting(deckText("反转捏合缩放", "Reverse Pinch to Zoom"), "reverse", map.reverse) { $0.map.reverseZoom() }
+                    }
+                    if map.usesScroll {
+                        setting(deckText("列表跟手滚动", "Scroll Content with Finger"), "naturalScroll", map.scrollsWithFinger) {
+                            $0.map.scrollsWithFinger.toggle()
+                        }
+                        note(deckText("开启时，上推列表可查看下方内容。关闭时，上划发送滚轮向上。",
+                                      "Turn on to push the list up and see items below. Turn off to send Wheel Up when swiping up."))
+                    }
+                    note(deckText("容易误拖时增大起始距离。", "Increase the threshold to prevent accidental drags."))
                 }
             }
             if windows {
@@ -296,6 +400,14 @@ struct DeckPointerSettings: View {
         }
         #endif
         .transaction { $0.animation = nil }
+        .onChange(of: reveal) { _, _ in
+            // Only a touch selection should scroll away from the preset grid.
+            // The controller owns its own focus and must be able to browse it.
+            let target = confirmingCopy ? Target.confirmation : Target.practice
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                scroller?.scrollTo(target, anchor: .bottom)
+            }
+        }
     }
 
     private func pair<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -309,20 +421,78 @@ struct DeckPointerSettings: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    @ViewBuilder private var customControls: some View {
+        pair {
+            preset(.custom)
+            if style != .standard && style != .custom {
+                button("copy", {
+                    editing = nil
+                    let saved = preferences.profile.map(for: .custom)
+                    if saved != .preset(.custom) && saved != map { confirmingCopy = true }
+                    else { copyToCustom() }
+                }, revealPractice: true) {
+                    Label(deckText("复制到自定义", "Copy to Custom"), systemImage: "doc.on.doc")
+                        .font(.subheadline.bold()).foregroundStyle(DeckInk.active)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+            }
+        }
+        #if !IDECK_MAC_LAB
+        .background {
+            if let prefix {
+                if confirmingCopy {
+                    BCDTouchFocusClaim(id: prefix + ".pointer.confirm.cancel")
+                } else if style == .custom {
+                    BCDTouchFocusClaim(id: prefix + ".pointer.custom", onlyIfLost: true)
+                } else if style != .standard {
+                    BCDTouchFocusClaim(id: prefix + ".pointer.copy", onlyIfLost: true)
+                }
+            }
+        }
+        #endif
+        if confirmingCopy {
+            note(deckText("替换本游戏的自定义手势和灵敏度？来源方案保持不变。",
+                          "Replace this game’s custom gestures and sensitivity? The source profile stays unchanged."), warning: true)
+            pair {
+                button("confirm.cancel", { confirmingCopy = false }) {
+                    Text(deckText("取消", "Cancel"))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(DeckInk.base, in: RoundedRectangle(cornerRadius: 10))
+                }
+                button("confirm.replace", copyToCustom, revealPractice: true) {
+                    Text(deckText("替换自定义", "Replace Custom"))
+                        .foregroundStyle(DeckInk.warning)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(DeckInk.base, in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
+            .id(Target.confirmation)
+        }
+    }
+
+    private func copyToCustom() {
+        confirmingCopy = false
+        editing = nil
+        preferences.update { $0.copyToCustom() }
+        hidePad()
+    }
+
     private func preset(_ choice: DeckPointerStyle) -> some View {
         let selected = choice == style
         return button(choice.rawValue, {
             editing = nil
+            confirmingCopy = false
             preferences.update { $0.style = choice }
             if choice != .standard { hidePad() }
-        }) {
+        }, revealPractice: choice != .standard) {
             HStack(spacing: 6) {
                 Image(systemName: choice.symbol)
                 Text(choice.title).fixedSize(horizontal: false, vertical: true)
             }
             .font(.subheadline.bold())
             .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, minHeight: 48)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .foregroundStyle(selected ? DeckInk.onAccent : DeckInk.shell)
             .background(selected ? DeckInk.active : DeckInk.base, in: RoundedRectangle(cornerRadius: 11))
         }
@@ -339,6 +509,7 @@ struct DeckPointerSettings: View {
 
     @ViewBuilder private func binding(_ gesture: DeckPointerGesture) -> some View {
         let open = editing == gesture
+        let title = map.gestureName(gesture)
         let label = map.bindingName(gesture)
         button(gesture.rawValue, {
             // A controller action can outlive the render that registered it.
@@ -349,13 +520,13 @@ struct DeckPointerSettings: View {
         }) {
             HStack(spacing: 7) {
                 Image(systemName: gesture.symbol).foregroundStyle(DeckInk.muted).frame(width: 20)
-                Text(gesture.title)
+                Text(title)
                 Spacer(minLength: 3)
                 Text(label).foregroundStyle(DeckInk.active).multilineTextAlignment(.trailing)
                 Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption)
             }
         }
-        .accessibilityLabel(gesture.title).accessibilityValue(label)
+        .accessibilityLabel(title).accessibilityValue(label)
         #if !IDECK_MAC_LAB
         .background {
             if !open, let prefix {
@@ -448,9 +619,12 @@ struct DeckPointerSettings: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func button<Content: View>(_ id: String, _ action: @escaping () -> Void,
+    private func button<Content: View>(_ id: String, _ action: @escaping () -> Void, revealPractice: Bool = false,
                                        @ViewBuilder _ content: () -> Content) -> some View {
-        let control = Button(action: action) {
+        let control = Button {
+            action()
+            if revealPractice { reveal &+= 1 }
+        } label: {
             content().font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
         }
@@ -505,35 +679,51 @@ struct DeckPointerSettings: View {
     }
 }
 
-/// This local sink never calls either guest bridge. The rectangle shows the
-/// two ends of a drag, even after a finger has left the practice area.
+/// This local sink never calls either guest bridge. Distinguish selection
+/// boxes from drags that move an item or pan a map.
 private struct DeckPointerTrial: View {
+    let style: DeckPointerStyle
     let map: DeckPointerMap
+    @State private var pressed: [Int32] = []
     @State private var message = ""
     @State private var origin: CGPoint?
     @State private var cursor: CGPoint?
     @State private var button: UInt32?
+    @State private var boxSelection = false
     @State private var modifier = DeckPointerShortcut.Modifier.none
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12).fill(DeckInk.base)
             if let origin, let cursor, origin != cursor {
-                Rectangle()
-                    .fill(DeckInk.active.opacity(0.14))
-                    .overlay(Rectangle().stroke(DeckInk.active, style: StrokeStyle(lineWidth: 1, dash: [4, 2])))
-                    .frame(width: abs(cursor.x - origin.x), height: abs(cursor.y - origin.y))
-                    .position(x: (origin.x + cursor.x) / 2, y: (origin.y + cursor.y) / 2)
+                if boxSelection {
+                    Rectangle()
+                        .fill(DeckInk.active.opacity(0.14))
+                        .overlay(Rectangle().stroke(DeckInk.active, style: StrokeStyle(lineWidth: 1, dash: [4, 2])))
+                        .frame(width: abs(cursor.x - origin.x), height: abs(cursor.y - origin.y))
+                        .position(x: (origin.x + cursor.x) / 2, y: (origin.y + cursor.y) / 2)
+                } else {
+                    Path { path in
+                        path.move(to: origin)
+                        path.addLine(to: cursor)
+                    }
+                    .stroke(DeckInk.active.opacity(0.7), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    Circle().fill(DeckInk.active).frame(width: 7, height: 7).position(origin)
+                }
+            }
+            if let cursor {
+                Circle().stroke(DeckInk.active, lineWidth: 2).frame(width: 18, height: 18).position(cursor)
             }
             VStack(spacing: 5) {
+                Label(style.title, systemImage: style.symbol)
+                    .font(.caption.weight(.semibold)).foregroundStyle(DeckInk.shell)
                 Text(message.isEmpty ? deckText("在这里试手势", "Try Gestures Here") : message)
                     .font(.subheadline.bold()).foregroundStyle(DeckInk.active)
                 Text(deckText("不会控制游戏", "No input is sent to the game")).font(.caption).foregroundStyle(DeckInk.muted)
             }
+            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             .padding(10)
-            if let cursor {
-                Circle().stroke(DeckInk.active, lineWidth: 2).frame(width: 18, height: 18).position(cursor)
-            }
+            .background(DeckInk.base.opacity(0.72), in: RoundedRectangle(cornerRadius: 10))
         }
         .frame(minHeight: 112).clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay {
@@ -543,15 +733,24 @@ private struct DeckPointerTrial: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("session.pointer.trial")
-        .accessibilityLabel(deckText("手势试用区", "Gesture Practice Area"))
+        .accessibilityLabel(style.title + " · " + deckText("手势试用区", "Gesture Practice Area"))
         .accessibilityValue(message)
         .accessibilityHint(deckText("在这里试手势，不会控制游戏。", "Try gestures here without sending input to the game."))
         .onChange(of: map) { _, _ in clear() }
+        .onChange(of: pressed) { previous, active in
+            // A diagonal can turn into a single direction without another
+            // key down. Keep the last complete direction when both lift.
+            if previous.count > 1, active.count == 1, let code = active.first {
+                message = DeckPointerShortcut(key: code).title
+            }
+        }
     }
 
     private func clear() {
         message = ""
+        pressed.removeAll(keepingCapacity: true)
         button = nil
+        boxSelection = false
         modifier = .none
         origin = nil
         cursor = nil
@@ -565,6 +764,7 @@ private struct DeckPointerTrial: View {
         case let .button(b, down, p):
             if down {
                 button = b
+                boxSelection = b == 0 && (style == .rts || map.sameActions(as: .preset(.rts)) || modifier == .shift)
                 origin = p
                 cursor = p
                 if modifier == .shift {
@@ -575,9 +775,9 @@ private struct DeckPointerTrial: View {
             } else {
                 button = nil
             }
-        case let .wheel(n, p):
+        case let .wheel(n, _):
             origin = nil
-            cursor = p
+            cursor = nil
             message = (n > 0 ? DeckPointerAction.wheelUp : .wheelDown).title
         case let .key(code, down):
             if let key = DeckPointerShortcut.Modifier(rawValue: code) {
@@ -585,13 +785,18 @@ private struct DeckPointerTrial: View {
                 if down { message = key.title }
                 return
             }
-            guard down else { return }
+            if !down {
+                pressed.removeAll { $0 == code }
+                return
+            }
             origin = nil
             cursor = nil
             if DeckPointerShortcut.supported.contains(code) {
-                message = DeckPointerShortcut(key: code, modifier: modifier).title
+                pressed.append(code)
+                message = pressed.map { DeckPointerShortcut(key: $0, modifier: modifier).title }.joined(separator: " + ")
+            } else {
+                message = DeckPointerGesture.hold.choices.first { $0.key == code }?.title ?? ""
             }
-            else { message = DeckPointerGesture.hold.choices.first { $0.key == code }?.title ?? "" }
         }
     }
 

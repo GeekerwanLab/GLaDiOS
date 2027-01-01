@@ -595,10 +595,13 @@ private struct DeckMacControls: View {
                     }
                     .padding(.horizontal, 14)
                     if tuning == .pointer {
-                        ScrollView {
-                            DeckPointerSettings(preferences: model.pointer, controller: model.touch.hasController,
-                                                windows: false) {
-                                if model.touch.hasController { model.setVisible(false) }
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                DeckPointerSettings(preferences: model.pointer, controller: model.touch.hasController,
+                                                    windows: false) {
+                                    if model.touch.hasController { model.setVisible(false) }
+                                }
+                                .environment(\.deckPointerScroll, proxy)
                             }
                         }
                     } else if let stick = model.items.first(where: { $0.action.padName == "RS" }) {

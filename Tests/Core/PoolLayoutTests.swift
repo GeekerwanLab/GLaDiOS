@@ -4,6 +4,27 @@ import XCTest
 final class PoolLayoutTests: XCTestCase {
     typealias Plan = DeckPoolLayout
 
+    func testDockDefaultsStayWithTheSelectedGame() throws {
+        let markers = [(Plan.gtaEnhancedID, "env.MADEIRA_THREAD_STACK_SPILL = 1"),
+                       (Plan.kingdomComeID, "d3d12-motion-tiles = 1"),
+                       (Plan.phantomID, "d3d12-pfv-1a = 0")]
+        let input = "env.MADEIRA_SC_PA_POOLS = 2"
+        let launches: [Int?] = markers.map { $0.0 } + [nil, 271590, 1174180]
+        for (id, _) in markers {
+            for dock in launches {
+                let matched = id == dock
+                XCTAssertEqual(Plan.launchID(id, dockGame: dock, installing: false), matched ? id : nil)
+                XCTAssertNil(Plan.launchID(id, dockGame: dock, installing: true))
+                XCTAssertEqual(Plan.usesLaunchDefaults(id, dockGame: dock), matched)
+                let result = try XCTUnwrap(Plan.settings(input, steamID: id, active: nil, global: nil, dockGame: dock))
+                if !matched { XCTAssertEqual(result, input) }
+                for (owner, marker) in markers {
+                    XCTAssertEqual(result.contains(marker), matched && owner == id, "\(id) / \(marker)")
+                }
+            }
+        }
+    }
+
     func testGTAEnhancedKeepsLowerCodeSpaceOnlyForTheTwoRunSteamLayout() {
         let game = 3240220, m: UInt = 1 << 20, upper: UInt = 0x148000000
         let measured: [(UInt, UInt)] = [(0x119000000, 624*m), (upper, 608*m)]
@@ -18,7 +39,7 @@ final class PoolLayoutTests: XCTestCase {
         XCTAssertNil(Plan.launchID(game, dockGame: 271590, installing: false))
         XCTAssertEqual(choose(measured), 608 << 20)
         XCTAssertEqual(choose([measured[0], (upper, 608*m + 16384)]), 608 << 20)
-        for id: Int? in [nil, 271590, 1174180, 4115450] { XCTAssertNil(choose(measured, id: id)) }
+        for id: Int? in [nil, 271590, 1174180, 4115450, 1771300] { XCTAssertNil(choose(measured, id: id)) }
         XCTAssertNil(choose(measured, request: 768))
         XCTAssertNil(choose(measured, single: 608))
         XCTAssertNil(choose(measured, base: upper + m))

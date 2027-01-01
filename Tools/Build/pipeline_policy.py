@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 GeekerwanLab
 # Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
-"""Compose the GLaDiOS PSO policies in the compiler scratch directory only."""
+"""Compose GLaDiOS graphics policies in the compiler scratch directory only."""
 from pathlib import Path
 import argparse
 
@@ -12,7 +12,36 @@ def change(text, anchor, replacement, expected=1):
     return text.replace(anchor, replacement)
 
 
+def upload_copies(text):
+    # Keep the reviewed recorder input intact. Both layouts zero the command
+    # and already retain cdata for an immutable, possibly detached recording.
+    text = change(text, 'UINT64 doff, soff, len; } bb;',
+                  'UINT64 doff, soff, len; unsigned upload; } bb;')
+    anchor = 'static void exec_copy(struct mad_exec *e, const struct mad_cmd *c) {'
+    text = change(text, anchor, '#include "DeckUploadCopy.h"\n' + anchor)
+    anchor = '    mad_rbt_copy(d, dst_off, s, src_off, len);'
+    text = change(text, anchor, '    deck_record_upload(l, c);\n' + anchor)
+    anchor = '        k.copy_length = c->u.bb.len;'
+    return change(text, anchor, anchor + '\n        if (c->u.bb.upload) deck_stage_upload(e, c, &k);')
+
+
+def motion_tiles(text):
+    anchor = 'static void mad_strict_drain(struct mad_device *d) {'
+    text = change(text, anchor, """static int deck_motion_shader(const struct mad_pso *);
+static UINT64 deck_motion_table(struct mad_exec *, const struct mad_rootsig *,
+                                const struct madeira_ir_root_param *, UINT64);
+""" + anchor)
+    anchor = '    UINT64 sd_root[MAD_ROOT_PARAM_MAX];'
+    text = change(text, anchor, '    const int motion_tiles = deck_motion_shader(pso);\n' + anchor)
+    anchor = '                    UINT64 v = root[i];'
+    text = change(text, anchor, anchor +
+                  '\n                    if (motion_tiles) v = deck_motion_table(e, rs, &rs->params[i], v);')
+    anchor = "/* A released resource's ids keep their slot"
+    return change(text, anchor, '#include "DeckMotionTiles.h"\n' + anchor)
+
+
 def pe(text):
+    text = motion_tiles(upload_copies(text))
     # The 32-bit ticket fits the alignment gap before rlock. Do not enqueue
     # until the lazy library drop and QueryInterface have both completed.
     text = change(text, '    SRWLOCK rlock;                 /* madeira-bcd:',

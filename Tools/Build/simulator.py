@@ -38,6 +38,8 @@ sources += sorted(sample.glob("*.swift"))
 sources += [app/'ConfigCatalog.swift',app/'ConfigCatalog.generated.swift',app/'GuestDisplay.swift']
 previewSettings=sample/'BCDSettingsPreviewData.swift'
 for source_name,old,new in (
+    ('BCDPreviewData', '    func play(_ game: BCDGame) {',
+     '    func play(_ game: BCDGame) {\n        DeckCloudPreview.shared.game = game'),
     ('BCDPreviewData', '"From DESKTOP-PC on this network · 790 MB so far"',
      'deckText("来自局域网内的 DESKTOP-PC · 已传输 790 MB", "From DESKTOP-PC on this network · 790 MB so far")'),
     ('BCDPreviewSession', '''"Steam couldn't start the game (error 8). Look in the diagnostic log for why."''',
@@ -47,7 +49,9 @@ for source_name,old,new in (
     ('BCDPreviewSession', '"These run once for this game. The next start skips them."',
      'deckText("此游戏只需安装一次，下次启动时会跳过。", "These run once for this game. The next start skips them.")'),
     ('BCDPreviewSession', '        return store.games.first { $0.id == "367520" }',
-     '''        if let demo = store.games.first(where: { $0.id == "steam.9100001" }) { return demo }
+     '''        if spec.hasPrefix("starting"), UserDefaults.standard.string(forKey: "DeckFactSample") == "cloud-synced",
+           let synced = store.games.first(where: { $0.id == "steam.2358720" }) { return synced }
+        if let demo = store.games.first(where: { $0.id == "steam.9100001" }) { return demo }
         return store.games.first { $0.id == "367520" }'''),
     # In a portrait phone preview there may be no rotation after launch.
     # Mount the session layer with the requested menu already populated.
@@ -165,9 +169,11 @@ for source_name,old,new in (
      'guard game.state.isInstalled else { DeckFixtures.facts(&d, game:game); return d }'),
     ('BCDGamePageSample','    func set(_ setting: String, to value: String, for game: BCDGame) {',
      '''    func set(_ setting: String, to value: String, for game: BCDGame) {
-        if ["fps", "touch"].contains(setting) { DeckFocusWalk.gameWrites.append(setting + "=" + value) }'''),
+        if ["fps", "touch", "metalfx-upscale", "deckMacSpatial"].contains(setting) || BCDLocalFX.settings.contains(setting) {
+            DeckFocusWalk.gameWrites.append(setting + "=" + value)
+        }'''),
     ('BCDGamePageSample','        return d\n    }\n\n    func opened',
-     '        DeckFixtures.facts(&d, game:game)\n        return d\n    }\n\n    func opened'),
+     '        DeckFixtures.facts(&d, game:game, values:values[game.id] ?? [:])\n        return d\n    }\n\n    func opened'),
     ('BCDControllerHubSample','reading.noteLast("Cross", .a)','reading.noteLast(BCDPadControl.a.title(.playStation), .a)'),
     ('BCDPreviewDock','s.lastResult = "BCD Dock ended without errors."','s.lastResult = deckText("GLaDiOS Dock 已正常退出。", "GLaDiOS Dock ended without errors.")'),
     ('BCDPreviewJIT','            s.message = "The built-in helper has attached."', '''            s.message = deckText("内置辅助进程已附加。", "The built-in helper has attached.")
@@ -221,6 +227,12 @@ write(session, (text[:text.index('    static let poolWaitWords =')] + words + te
 # Exercise the same display picker as on device, including its physical panel.
 i = next(i for i,f in enumerate(sources) if f.stem == 'BCDGamePageSample')
 data = sources[i].read_text()
+# The Epic cloud sample also shows the same sign-in note as the live game page.
+epic_note = 'd.storeNote = game.store == .epic ? '
+assert data.count(epic_note) == 1
+epic_english = data.split(epic_note, 1)[1].splitlines()[0]
+epic_chinese = json.loads((source/'Tools/Localization/Settings.json').read_text())['BCDEpic/BCDEpicRules'][epic_english]
+data = data.replace(epic_note + epic_english, epic_note + f'deckText({epic_chinese}, {epic_english})')
 a = data.index('        var resolution = BCDGameSetting(id: "resolution"')
 b = data.index('        let fps = choice(', a)
 data = data[:a]+'''        let resolution = DeckResolutionPicker.setting(
@@ -244,6 +256,10 @@ write(sources[i], (data[:a]+data[b:]).encode())
 if previewSettings in sources:
     i=sources.index(previewSettings)
     data=previewSettings.read_text()
+    # Match the local-only controls backend in the installed app.
+    share_start = data.index('    var canShareLayouts:')
+    controls_start = data.index('    @Published private(set) var touchControls', share_start)
+    data = data[:share_start] + data[controls_start:]
     memory = 'let status = BCDMemoryStatus(limitBytes: 6_379_000_000, deviceBytes: 8_589_934_592, increasedLimit: true,'
     assert data.count(memory) == 1
     data = data.replace(memory, '''let status = BCDMemoryStatus(
@@ -317,6 +333,7 @@ if (source/'Tests/Simulator/PreviewData.swift').exists():
     assert text.count(wrapper) == 1
     text = text.replace(wrapper, wrapper + '''
                 .modifier(DeckInterfaceLocale())
+                .overlay(alignment: .bottom) { DeckCloudPreview.shared.note }
                 .onChange(of: DeckLanguage.current) { _, _ in DeckFixtures.refreshLanguage(store) }
                 .modifier(DeckMemoryStartup(focus: focus,
                     ready: UserDefaults.standard.bool(forKey: "DeckMemoryStartup"),

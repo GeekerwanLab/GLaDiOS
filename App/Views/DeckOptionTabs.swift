@@ -191,6 +191,10 @@ extension Array where Element: DeckOptionTab {
 }
 
 extension BCDGameOptionsPage {
+    func editor(for id: String) -> Self {
+        self == .group(DeckGameShortcut.upscaling.id) ? .quickChoice(id) : .setting(id)
+    }
+
     var choiceID: String? {
         switch self {
         case .setting(let id), .quickChoice(let id): id
