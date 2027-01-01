@@ -81,7 +81,13 @@ static void failedSelector(NSException *exception) {
 static BOOL hades;
 
 void DeckMacRuntimeIssue(int32_t kind, int32_t code) {
-    if (!NSThread.isMainThread) return;
+    if (!NSThread.isMainThread) {
+        // A managed startup can finish on a different thread from its
+        // first attempt. Record the result without waiting for the UI.
+        if (kind == 1 && code < 0) DeckObserveService(DeckServiceCoreCLR, code);
+        if (kind == 9 && code == 3) DeckObserveService(DeckServiceCoreCLR, 0);
+        return;
+    }
     Class<DeckSessionBridge> host = (Class)NSClassFromString(@"DeckMacSession");
     if ([host respondsToSelector:@selector(runtimeIssue:code:)]) [host runtimeIssue:kind code:code];
 }
@@ -239,12 +245,12 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         if (sink) fclose(sink);
         return 3;
     }
-    // Select a case policy only after the executable and all supplemental
-    // paths have passed validation. Keep the guest root in physical form.
-    DeckReadPolicy policy = DeckReadPolicyForProgram(appID, program);
-    char physical[PATH_MAX];
-    if (policy != DeckReadDefault && getcwd(physical, sizeof physical))
-        DeckSetReadRoot(physical, policy);
+    // Even a previously unseen Steam game can have an inaccessible parent
+    // above its verified installation. Dedicated ports keep their own paths.
+    if (program) {
+        BOOL unreal = [bridge respondsToSelector:@selector(usesUnrealReads)] && [bridge usesUnrealReads];
+        DeckConfigureReadRoot(appID, program, hashes, unreal);
+    }
     pool = (NativeCodeMemory){.executable = rx, .writable = rw, .size = length, .published = true};
     ng_set_profile_identifier(identifier);
     setenv("IDECK_MAC_DISPLAY", display, 1);

@@ -93,12 +93,17 @@ static void *hook(const char *name) {
     change(guest, "static bool case_insensitive_files;",
            'static bool case_insensitive_files;\n#include "DeckCaseVolume.inc"')
     adapters = '        dispatch_process_block=dlsym(RTLD_DEFAULT,"AKDispatchProcessBlock");'
-    change(guest, adapters, "        DeckInstallStrayAdapters();\n" + adapters)
+    change(guest, adapters, "        DeckInstallGameAdapters();\n" + adapters)
     paths = runtime / "GuestPaths.c"
     shutil.copy(LAB / "DeckCaseRoot.inc", runtime)
     change(paths, "static int real_exists(", '#include "DeckCaseRoot.inc"\n\nstatic int real_exists(')
     change(paths, "for (size_t start = 0; start < total;)",
-           "for (size_t start = deckReadStart(path); start < total;)")
+           """size_t root = deckReadStart(path);
+    bool confined = root && files == &real_files;
+    for (size_t start = root; start < total;)""")
+    search = "                Search search = {out + start, length, {0}, 0};"
+    change(paths, search, "                if (confined && !deckReadTarget(directory)) return false;\n" + search)
+    change(paths, "    return changed;", "    return changed && (!confined || deckReadTarget(out));")
     placed = "gl_placed(set,caller?&caller->image:&guest.image,caller?caller->path:guest.path,path,&index)"
     change(guest, f"    if ({placed}) {{", f"""    char corrected[PATH_MAX];
     if ({placed} ||

@@ -72,9 +72,21 @@ On supported devices, GLaDiOS scales the final Metal image, including the game�
 
 启动不按游戏编号分组放行。专用适配只决定已验证的构建使用哪些优化。通用流程会根据安装包结构查找 Unity、Godot 等引擎动态加载的运行库，并核对实际打开的每个程序文件。安装时的清单校验和启动时的检查都在设备上完成。
 
+首次尝试新游戏时，GLaDiOS 会根据已验证的安装内容选择兼容设置，无需手动指定引擎。读取资源时先按原文件名查找。只有找不到文件、且忽略大小写后仅有一个匹配项时，才重试读取。写入操作不会使用这条规则，文件名和存档位置保持不变。
+
+在同一应用包内识别到 Unreal 引擎目录和项目资源包时，游戏查询当前工作目录会得到与读取操作一致的大小写规则。设备磁盘格式保持不变。应用会按当前 Metal 设备的注册标识匹配显卡驱动信息。首次启动可能需要等待游戏编译着色器。《Stray》的纹理缓冲区处理和《杀戮尖塔 2》的单人启动参数仍仅用于各自的游戏。
+
 游戏使用 Unity Mono 或 Godot 的 .NET 脚本时，应用还会检查对应的程序集及启动配置。识别到受支持的目录结构后，应用可在设备上解释执行脚本。iOS 版运行库随 GLaDiOS 一起安装，游戏仍从当前账号的 Steam 游戏库下载。游戏自己的脚本、原生插件和数据不会打入通用安装包。新版本的引擎、桌面端专有接口和第三方插件仍可能需要额外适配。
 
 若游戏在首个窗口出现前中断，重新打开详情页可查看上次启动提示。系统拒绝游戏引擎额外申请的可执行内存时，请从应用切换器关闭 GLaDiOS。重新打开游戏详情后，可点「如何切换版本」了解 Windows 版的安装步骤。
+
+**若引擎仍在重试，请先查看等待页的实时日志。** 上述关闭应用的步骤适用于启动已经中断的情况。游戏自行重试成功后，对应的 .NET 初始化提示会消失。等待首个窗口满 30 秒时，支持退出请求的游戏会显示「请求退出游戏」。
+
+若游戏开窗后很快报错退出，也可在同一版本的游戏详情中查看上次启动提示。仅出现悬浮栏或帧率读数无法证明已经进入游戏。《控制》构建 `21225456` 需要在开窗后收到键盘、鼠标或手柄的按下事件，才会记入「最近玩过」。
+
+GLaDiOS selects engine settings from the verified installation. Read-only lookups try the original name first and retry only for a unique case-insensitive match. Recognized Unreal layouts use the same case rules for the current game directory and driver information for the active Metal device. The first launch may take time while shaders compile. Texture buffer adaptations and single-player arguments stay specific to their original titles.
+
+While the engine retries .NET startup, keep the launch screen open to follow the live log. Games that support **Request Quit** offer it after 30 seconds without a window. If a game exits with an error shortly after opening a window, check the last launch message on its details page. Control build `21225456` appears in **Recently Played** only after a key, mouse button or controller button is pressed while the game window is open.
 
 <a id="steam-on-device"></a>
 

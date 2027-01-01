@@ -19,9 +19,8 @@ import Darwin
     private typealias Issue = @convention(c) () -> UnsafePointer<CChar>?
     private let issue: Issue
     private(set) var returnIssue: DeckMacTrial.Startup.Issue?
-    var missingInterface: String? {
-        guard let name = issue() else { return nil }
-        return String(validatingUTF8: name)
+    func missingInterface(for status: Int32) -> String? {
+        DeckMacTrial.Startup.interfaceName(for: status, candidate: issue().flatMap { String(validatingUTF8: $0) })
     }
     private let run: Entry
     private let trial: TrialEntry
@@ -96,8 +95,9 @@ import Darwin
                 defer { DeckMacSession.firstWindow = nil }
                 if let verified {
                     let startup = DeckMacTrial.Startup.current
-                    let unity = verified.hashes.keys.contains { $0.hasSuffix("/Frameworks/UnityPlayer.dylib") }
+                    let unity = verified.engine == .unity
                     DeckMacSession.separatesTouchHover = unity
+                    LogStore.shared.log("[mac] engine=\(verified.engine.rawValue)")
                     startup.begin(id, build: build, issue: unity ? .unity : .interrupted)
                     var monitor = DeckMacTrial.Startup.Monitor()
                     let observation = DeckMacLaunchObservation.shared
@@ -130,6 +130,7 @@ import Darwin
                         }
                         if kind == 9 && code >= 0 {
                             LogStore.shared.log("[mac] managed stage=\(code)")
+                            if code == 3 { observation.managedRuntimeReady() }
                             return
                         }
                         if kind == 8 {
@@ -160,12 +161,15 @@ import Darwin
                         DeckMacSession.xbox?.firstPress = nil
                         observation.stop()
                         DeckMacSession.issueHandler = nil
+                        DeckMacSession.usesUnrealReads = false
                         DeckMacSession.updateService(nil)
                     }
+                    DeckMacSession.usesUnrealReads = verified.engine == .unreal
                     let status = trial(id, path, pool.rx, pool.rw, pool.length, mode,
                                        verified.executable, verified.hashes as CFDictionary,
                                        verified.supplemental as CFArray, verified.managed as CFDictionary)
-                    if !DeckMacSession.openedWindow && [8, 9, 11].contains(status) {
+                    if (!DeckMacSession.openedWindow && [8, 9].contains(status)) ||
+                        (status == 11 && self?.missingInterface(for: status) != nil) {
                         observation.record(.interface, onReturn: true)
                     } else if let failure = observation.issueOnReturn(status, monitor: monitor) {
                         self?.returnIssue = failure
