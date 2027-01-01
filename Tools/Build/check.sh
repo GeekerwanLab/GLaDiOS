@@ -23,7 +23,7 @@ xcrun swiftc -parse-as-library Core/DeckPoolLayout.swift "$tmp/LaunchRules.swift
     "$native/app/Madeira/DockGameEnd.swift" App/Integration/DeckWitcherExit.swift \
     "$tests/WitcherExit.swift" -o "$tmp/witcher-exit"
 "$tmp/witcher-exit"
-grep -Fq 'DeckWitcherExit.verdict(table, steamID: activeEntry?.steamAppID' "$native/app/Madeira/Library.swift"
+grep -Fq 'DeckWitcherExit.verdict(endTable, steamID: activeEntry?.steamAppID' "$native/app/Madeira/Library.swift"
 xcrun swiftc -swift-version 6 -parse-as-library Core/{DeckLanguage,DeckLoopbackEndpoint,DeckVPNPlan}.swift \
     App/Integration/DeckJITNetwork.swift "$tests/ThirdPartyVPN.swift" -o "$tmp/third-party-vpn"
 mkdir "$tmp/vpn-home"
@@ -32,6 +32,7 @@ python3 -B "$native/tests/host/check-anon-store-flush.py"
 for check in alias-release anon-adjacent self-write pool-low-images pool-placement lean-diag ctx-fp thread-sample-syscall; do
     python3 -B "$native/tests/host/check-$check.py"
 done
+python3 -B "$tests/stellar_pool.py" "$native"
 python3 -B "$tests/check_jit_alias_slots.py" "$native"
 python3 -B "$tests/check_fault_state.py" "$native" --require-high-va
 python3 -B "$tests/check_reclaim_exec_alias.py" "$native"

@@ -5,8 +5,6 @@
 def integrate(replace):
     core = 'AutoTuneCore'
     lib = 'Library'
-    replace(lib, 'let verdict = DockGameEndRules.verdict(table, places: .standard, grace: grace,',
-            'let verdict = DeckWitcherExit.verdict(table, steamID: activeEntry?.steamAppID, places: .standard, grace: grace,')
     # A saved analysis can finish before the library has reloaded. Resolve
     # the display copy in the view and keep the original for reports/actions.
     replace('AutoTuneViews', '''    func body(content: Content) -> some View {
@@ -52,8 +50,19 @@ def integrate(replace):
         quitRequestedAt = nil;''')
     # Use the very report that established the game's end. Polling again
     # would read a changing file, and the early-exit code alone is ambiguous.
-    verdict = '        let verdict = DockGameEndRules.verdict(table, places: .standard,'
-    replace(lib, verdict, '        var finalDockReport: MadeiraDock.Report?\n' + verdict)
+    # Keep one insertion point for the EA process table and the Witcher verdict.
+    replace(lib, '        let verdict = DockGameEndRules.verdict(table, places: .standard, grace: grace,',
+            '''        var finalDockReport: MadeiraDock.Report?
+        let endTable = DeckPartnerPlan.hotPursuitEnd(table, enabled: deckHotPursuit, rendered: rendered, closing: asked) {
+            let report = MainActor.assumeIsolated { MadeiraDock.pollReport() }
+            return report.result == 0 && report.fields["launch-game-running"] == "1"
+                && report.fields["launch-game-ended"] == "1" && report.fields["shutdown-complete"] == "1"
+        }
+        let verdict = DeckWitcherExit.verdict(endTable, steamID: activeEntry?.steamAppID,
+                                              places: .standard, grace: grace,''')
+    replace(lib, 'closeRenderedCleanExit: closeRenderedCleanExit) {',
+            '''closeRenderedCleanExit: closeRenderedCleanExit || (deckHotPursuit && drewFrames && !asked &&
+                                                   endTable != table && MadeiraConfig.flag("MADEIRA_DOCK_END_AFTER_CLEAN_EXIT", fallback: true))) {''')
     state = '            return DockHostState(gameRan: report.fields["launch-game-running"] == "1",'
     replace(lib, state, '            finalDockReport = report\n' + state)
     short = '                endedByDockShortExit = DockGameEndRules.shortExitWords('

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2027 GeekerwanLab
 // Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
+#if !BCD_PREVIEW
 import Foundation
 
 @MainActor enum DeckStellarBladeDisplay {
@@ -44,3 +45,4 @@ import Foundation
         }
     }
 }
+#endif

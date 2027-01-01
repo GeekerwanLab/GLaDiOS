@@ -88,7 +88,11 @@ assert "deckHotPursuit = false" in library
 watch = library.split("private func watchDockGameEnd()", 1)[1].split("switch verdict", 1)[0]
 assert "hotPursuitEnd(table, enabled: deckHotPursuit, rendered: rendered, closing: asked)" in watch
 assert 'report.fields["launch-game-ended"] == "1" && report.fields["shutdown-complete"] == "1"' in watch
-assert "DockGameEndRules.verdict(endTable, places: .standard, grace: grace," in watch
+verdict = "DeckWitcherExit.verdict(endTable, steamID: activeEntry?.steamAppID,"
+assert watch.count(verdict) == 1
+assert watch.index("var finalDockReport:") < watch.index("let endTable =") < watch.index(verdict)
+assert "places: .standard, grace: grace," in watch.split(verdict, 1)[1]
+assert watch.index(verdict) < watch.index("finalDockReport = report")
 assert "closeRenderedCleanExit || (deckHotPursuit && drewFrames && !asked &&" in watch
 assert 'endTable != table && MadeiraConfig.flag("MADEIRA_DOCK_END_AFTER_CLEAN_EXIT", fallback: true)' in watch
 assert session.count(".missedCallback()") == 1

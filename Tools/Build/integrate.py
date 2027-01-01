@@ -931,16 +931,6 @@ replace('ContentView', eaStart, '''        let watchEA = !keepInstallScript && D
         LibraryModel.shared.deckEALogin = watchEA ? DeckEALoginWindow(prefix: BCDGameSetup.prefix) : nil
         LibraryModel.shared.deckHotPursuit = watchEA && dockGame == DeckPartnerPlan.hotPursuit
 ''' + eaStart)
-replace('Library', '        let verdict = DockGameEndRules.verdict(table, places: .standard, grace: grace,',
-        '''        let endTable = DeckPartnerPlan.hotPursuitEnd(table, enabled: deckHotPursuit, rendered: rendered, closing: asked) {
-            let report = MainActor.assumeIsolated { MadeiraDock.pollReport() }
-            return report.result == 0 && report.fields["launch-game-running"] == "1"
-                && report.fields["launch-game-ended"] == "1" && report.fields["shutdown-complete"] == "1"
-        }
-        let verdict = DockGameEndRules.verdict(endTable, places: .standard, grace: grace,''')
-replace('Library', 'closeRenderedCleanExit: closeRenderedCleanExit) {',
-        '''closeRenderedCleanExit: closeRenderedCleanExit || (deckHotPursuit && drewFrames && !asked &&
-                                                   endTable != table && MadeiraConfig.flag("MADEIRA_DOCK_END_AFTER_CLEAN_EXIT", fallback: true))) {''')
 replace('BCDSessionLive', '    private var logShown = false',
         '''    private var logShown = false
     private let deckEALoginStalled = LibraryModel.shared.deckEALogin?.missedCallback() == true''')
