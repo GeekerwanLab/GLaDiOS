@@ -144,6 +144,42 @@ import XCTest
         }
     }
 
+    func testLibraryBatteryNotifications() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for language in ["zh-Hans", "en"] {
+            app.launchArguments = ["-GLaDiOS.interfaceLanguage", language, "-BCDTab", "library",
+                                   "-BCDOrientation", "device", "-DeckBatteryTest", "charging"]
+            app.launch()
+            expectOrientation(landscape: true)
+            let search = button("deck.search")
+            let battery = app.descendants(matching: .any)["deck.battery"].firstMatch
+            // The compact header intentionally omits the system readout.
+            if app.frame.width < 1081 {
+                XCTAssertFalse(battery.exists)
+            } else {
+                let english = language == "en"
+                func check(_ label: String) {
+                    XCTAssertTrue(battery.wait(for: \.label, toEqual: label, timeout: 4), label)
+                }
+                check(english ? "Battery about 9%, charging" : "电量约 9%，正在充电")
+                XCTAssertGreaterThan(battery.frame.minX, button("tab.downloads").frame.maxX)
+                XCTAssertLessThan(battery.frame.maxX, search.frame.minX)
+                captureScreen("Battery charging \(language)")
+                battery.tap()
+                check(english ? "Battery about 9%" : "电量约 9%")
+                battery.tap()
+                check(english ? "Battery about 8%" : "电量约 8%")
+                battery.tap()
+                XCUIDevice.shared.press(.home)
+                app.activate()
+                check(english ? "Battery about 7%" : "电量约 7%")
+            }
+            app.terminate()
+        }
+    }
+
     func testCloudSavesOnGamePage() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

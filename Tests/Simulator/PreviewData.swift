@@ -36,6 +36,32 @@ extension BCDGame {
 }
 
 @MainActor enum DeckFixtures {
+    // Simulator status bar overrides don't supply UIDevice readings.
+    static var battery: (level: Float, state: UIDevice.BatteryState)? = {
+        let settings = UserDefaults.standard
+        switch settings.string(forKey: "DeckBatteryTest") {
+        case "charging": return (0.09, .charging)
+        case "unplugged": return (0.16, .unplugged)
+        case "unknown": return (-1, .unknown)
+        default: return settings.bool(forKey: "DeckBatteryTest") ? (1, .full) : nil
+        }
+    }()
+
+    // Advance only when the UI test has read the previous state. Leave the
+    // last change unannounced so a foreground refresh has to pick it up.
+    static func advanceBattery() {
+        guard let sample = battery else { return }
+        if sample.state == .charging {
+            battery = (sample.level, .unplugged)
+            NotificationCenter.default.post(name: UIDevice.batteryStateDidChangeNotification, object: UIDevice.current)
+        } else if sample.level == 0.09 {
+            battery = (0.08, .unplugged)
+            NotificationCenter.default.post(name: UIDevice.batteryLevelDidChangeNotification, object: UIDevice.current)
+        } else {
+            battery = (0.07, .unplugged)
+        }
+    }
+
     // Exercise BCDGameFact.list with the same English model values the live adapter supplies.
     static func facts(_ details: inout BCDGameDetails, game: BCDGame, values: [String:String] = [:]) {
         let sample = UserDefaults.standard.string(forKey: "DeckFactSample")

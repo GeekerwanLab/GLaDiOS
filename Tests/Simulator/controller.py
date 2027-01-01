@@ -837,7 +837,7 @@ def main():
         tests.append((name,tab,seed,keys,flags,end,section,portrait,gap))
 
     add("home","home.recent."+GAME,"down",end="home.library")
-    add("header","home.continue."+GAME,"up "+"right "*6,end="deck.header.settings")
+    add("header","home.continue."+GAME,"up "+"right "*6,flags="-DeckBatteryTest unplugged",end="deck.header.settings")
     add("downloads","downloads.storage","down","downloads","-DeckNoDownloads YES","downloads.library")
     add("shop","store.game.1","right down","store","-DeckShopSynthetic YES","store.game.4")
     add("shop-links","store.game.1","up up right right up","store","-DeckShopSynthetic YES","deck.header.settings")
