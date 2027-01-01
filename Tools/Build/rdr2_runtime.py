@@ -35,7 +35,7 @@ REUSE_FILES = {
 # changes from the specified parents. No branch tips are used at build time.
 BASE = {BCD: '4441268cf4202ee3c38382567f2b51f1ef32bb21', DXMT: 'e7ec22603d0c480759bddfa77fa123d86fd319a5'}
 REVIEWED = {
-    BCD: 'a92d52b51fcef62ce29b259dad7eeb54ba5227fafe44aa0386987935dd140111',
+    BCD: 'a144fa644696398284de175d4c9289107d56a92443c5f0be1361a0754c5fbb69',
     DXMT: '7ac587e93fb717dda979ea52dca6035d90f90b7d7a9bcc6703c81c5bb550bd85',
 }
 FILES = {
@@ -51,7 +51,12 @@ FILES = {
         'tests/host/HighVA.c', 'tests/host/HighVAFault.c', 'tests/host/HighVAWine.c',
         'tests/host/check-anon-store-flush.py', 'tests/host/check-dock-game-end.py',
         'tests/host/check-helper-memory.py', 'tests/host/check-high-va.py',
-        'tests/host/check-self-write.py', 'tests/host/check-session-end.py',
+        'tests/host/check-pool-carve-merge.py', 'tests/host/check-pool-code-exit.py',
+        'tests/host/check-pool-code-policy.py', 'tests/host/check-pool-startup-budget.py',
+        'tests/host/check-rdr2-service-env.py', 'tests/host/check-sc-cef-gate.py',
+        'tests/host/check-sc-helper-binary.py', 'tests/host/check-sc-ipc-split.py',
+        'tests/host/check-sc-render-loop.py', 'tests/host/check-self-write.py',
+        'tests/host/check-session-end.py',
         'tests/host/check-swap-cap.py', 'tests/host/check-swap-coverage.py',
     },
     DXMT: {'src/winemetal/unix/DeckPipelineArchive.h', 'src/winemetal/unix/winemetal_unix.c'},
@@ -60,10 +65,10 @@ FILES = {
 # the repository blobs in the manifest. Cover both command recorder layouts.
 RESTORED = {
     BCD: {
-        '838a74bd6c61c0faf9d20dfa12a198974050ed89baf9180e37cd4041030fe042':
-            'de315ce8141c4f7d5eb45913ff81403b05308d75ab4de7382e1430a42efda2d0',
-        'de4581c5c93cf12c22868562bf0be1897ec0e3738ddc0468ead8922e9a15c977':
-            'f76d1351149bda8776ba7412dcedb3966262eb9c6103dd6b3bb7ebe8810a396a',
+        '337b890e47e5d3f98939ea06eae4ef9eb69d95aa861dc7a5621d7dd5a4f48ad1':
+            '8bfffa2dfe2ac04ddf9c18c51edcbdd5d7422e2930d9775c967303bf1d34df60',
+        'ae2d5796ceed55ef12b8ec976d3c21bd56880afa3258762dd74c6bac8ac522fd':
+            'a89a9eefcb7ddba6b8ec33f05f6cff52f7e02ea2cb3054b7a86e5fab1eb98026',
     },
     DXMT: {
         'a927d0aad2382e991668359dbacd8d180f71f386728c6659f7eb0e0224b3a27d':
@@ -245,16 +250,6 @@ def install(native, env, releases):
             subprocess.run(command, **opts)
         require(fingerprint(root, name) == expected, name + ' output')
     install_reuse(native / 'dxmt', env, releases[DXMT])
-
-
-def prepare_rockstar(native):
-    """Extend the paired Wine sources used for process.o and virtual.o."""
-    patch = ROOT / 'Runtime/Launch/GTAVEnhanced.patch'
-    cmd = ['git', 'apply', '--whitespace=error-all']
-    paths = subprocess.check_output(cmd + ['--numstat', patch], cwd=native, text=True)
-    require([line.split('\t')[-1] for line in paths.splitlines()] ==
-            ['build/ntdll-unix/process_ios.c', 'build/ntdll-unix/virtual_ios.c'], 'GTA V Enhanced files')
-    subprocess.run(cmd + [patch], cwd=native, check=True)
 
 
 def check_package(ipa):

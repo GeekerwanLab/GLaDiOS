@@ -3,33 +3,22 @@
 # Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 """Run the service and Social Club code-buffer decisions with a mock environment."""
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 
 if len(sys.argv) != 2:
-    raise SystemExit('请指定 bcd-games 源码根目录。 Provide the bcd-games source root.')
+    raise SystemExit('请指定还原后的源码根目录。 Provide the restored source root.')
 native = Path(sys.argv[1])
 process_file = native / 'build/ntdll-unix/process_ios.c'
+virtual_file = process_file.with_name('virtual_ios.c')
 bridge_file = native / 'app/Madeira/WineProcessBridge.m'
-if not process_file.is_file() or not bridge_file.is_file():
-    raise SystemExit('缺少运行时源码，请检查 BCD_GAMES。 Missing runtime sources. Check BCD_GAMES.')
+if not all(path.is_file() for path in (process_file, virtual_file, bridge_file)):
+    raise SystemExit('缺少运行时源码，请检查还原目录。 Missing runtime sources. Check the restored source root.')
 source = process_file.read_text()
-if 'static WCHAR *ios_fex_service_env(' not in source:
-    raise SystemExit('请使用包含服务修订的 bcd-games 源码。 Use a bcd-games checkout with the service fix.')
-
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'Tools/Build'))
-from rdr2_runtime import prepare_rockstar
-with tempfile.TemporaryDirectory() as fixture:
-    dest = Path(fixture) / 'build/ntdll-unix'
-    dest.mkdir(parents=True)
-    for unit in ('process_ios.c', 'virtual_ios.c'):
-        shutil.copyfile(process_file.with_name(unit), dest / unit)
-    prepare_rockstar(Path(fixture))
-    source = (dest / 'process_ios.c').read_text()
-    virtual = (dest / 'virtual_ios.c').read_text()
+virtual = virtual_file.read_text()
+if 'static WCHAR *ios_fex_service_env(' not in source or 'static int ios_gta_cef_budget(' not in virtual:
+    raise SystemExit('请用当前依赖锁重新还原 Wine 源码。 Restore Wine sources with the current dependency lock.')
 
 
 def function(signature):

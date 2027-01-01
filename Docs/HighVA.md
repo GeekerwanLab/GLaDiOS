@@ -6,9 +6,9 @@
 
 ## 依赖与范围 | Dependency and scope
 
-[bcd-games #52](https://github.com/GeekerwanLab/bcd-games/pull/52) 提供映射、异常处理和原生测试。主仓从 [bcd-1023-gladios04](https://github.com/GeekerwanLab/bcd-games/releases/tag/bcd-1023-gladios04) 的累计增量还原这组改动。构建先核对锁文件、发布清单和 27 个路径的输入及输出，再从还原源码编译两个 Wine 单元。更新依赖时按[发布校验步骤](RDR2.md)同时验证 DXMT。
+[bcd-games #52](https://github.com/GeekerwanLab/bcd-games/pull/52) 提供映射、异常处理和原生测试。主仓从 [bcd-1023-gladios05](https://github.com/GeekerwanLab/bcd-games/releases/tag/bcd-1023-gladios05) 的累计增量还原这组改动。构建先核对锁文件、发布清单和 36 个路径的输入及输出，再从还原源码编译两个 Wine 单元。更新依赖时按[发布校验步骤](RDR2.md)同时验证 DXMT。
 
-[bcd-games #52](https://github.com/GeekerwanLab/bcd-games/pull/52) provides the mapping, fault handlers and native tests. GLaDiOS restores them from the cumulative delta in [bcd-1023-gladios04](https://github.com/GeekerwanLab/bcd-games/releases/tag/bcd-1023-gladios04). The build verifies the lock, release manifest and the inputs and outputs of all 27 paths before compiling the two Wine units. Follow the [release checks](RDR2.md) to verify DXMT alongside any dependency update.
+[bcd-games #52](https://github.com/GeekerwanLab/bcd-games/pull/52) provides the mapping, fault handlers and native tests. GLaDiOS restores them from the cumulative delta in [bcd-1023-gladios05](https://github.com/GeekerwanLab/bcd-games/releases/tag/bcd-1023-gladios05). The build verifies the lock, release manifest and the inputs and outputs of all 36 paths before compiling the two Wine units. Follow the [release checks](RDR2.md) to verify DXMT alongside any dependency update.
 
 ### 工作原理 | How it works
 

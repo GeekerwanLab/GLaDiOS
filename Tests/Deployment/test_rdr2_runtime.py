@@ -50,10 +50,16 @@ class ReleaseTests(unittest.TestCase):
         root = self.path.resolve()
         initial = runtime.fingerprint(root, runtime.BCD)
         paths = (
-            'build/ntdll-unix/virtual_ios.c', 'build/ntdll-unix/signal_arm64_ios.c',
+            'build/ntdll-unix/process_ios.c', 'build/ntdll-unix/virtual_ios.c',
+            'build/ntdll-unix/signal_arm64_ios.c',
             'build/ntdll-unix/DeckHighVA.h', 'build/ntdll-unix/DeckHighVAWine.h',
             'build/ntdll-unix/DeckHighVAFault.h', 'tests/host/check-anon-store-flush.py',
             'tests/host/check-self-write.py', 'tests/host/check-high-va.py',
+            'tests/host/check-pool-carve-merge.py', 'tests/host/check-pool-code-exit.py',
+            'tests/host/check-pool-code-policy.py', 'tests/host/check-pool-startup-budget.py',
+            'tests/host/check-rdr2-service-env.py', 'tests/host/check-sc-cef-gate.py',
+            'tests/host/check-sc-helper-binary.py', 'tests/host/check-sc-ipc-split.py',
+            'tests/host/check-sc-render-loop.py',
             'tests/host/HighVA.c', 'tests/host/HighVAFault.c', 'tests/host/HighVAWine.c',
         )
         for rel in paths:
