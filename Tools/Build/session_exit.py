@@ -5,6 +5,8 @@
 def integrate(replace):
     core = 'AutoTuneCore'
     lib = 'Library'
+    replace(lib, 'let verdict = DockGameEndRules.verdict(table, places: .standard, grace: grace,',
+            'let verdict = DeckWitcherExit.verdict(table, steamID: activeEntry?.steamAppID, places: .standard, grace: grace,')
     # A saved analysis can finish before the library has reloaded. Resolve
     # the display copy in the view and keep the original for reports/actions.
     replace('AutoTuneViews', '''    func body(content: Content) -> some View {
