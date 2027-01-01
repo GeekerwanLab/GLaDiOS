@@ -173,6 +173,7 @@ enum MadeiraDock {
 }
 """)
     subprocess.run(["xcrun", "swiftc", "-parse-as-library", root/"Core/DeckLanguage.swift", report,
+                    root / "App/Integration/DeckDockExit.swift",
                     root / "Tests/Runtime/DockLicence.swift", "-o", out], check=True)
     for language in ("en", "zh-Hans"):
         subprocess.run([out, "-GLaDiOS.interfaceLanguage", language], check=True)

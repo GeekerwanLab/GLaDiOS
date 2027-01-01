@@ -39,6 +39,7 @@ def integrate(replace):
     replace(lib, '    private var quitRequestedAt: Date?',
             '''    private var quitRequestedAt: Date?
     private var deckCancelledLogin = false
+    private var deckOfflineExit = false
 
     func deckCancelLogin() {
         deckCancelledLogin = true
@@ -47,10 +48,25 @@ def integrate(replace):
     replace(lib, '        quitRequested = false\n        quitRequestedAt = nil;',
             '''        quitRequested = false
         deckCancelledLogin = false
+        deckOfflineExit = false
         quitRequestedAt = nil;''')
+    # Use the very report that established the game's end. Polling again
+    # would read a changing file, and the early-exit code alone is ambiguous.
+    verdict = '        let verdict = DockGameEndRules.verdict(table, places: .standard,'
+    replace(lib, verdict, '        var finalDockReport: MadeiraDock.Report?\n' + verdict)
+    state = '            return DockHostState(gameRan: report.fields["launch-game-running"] == "1",'
+    replace(lib, state, '            finalDockReport = report\n' + state)
+    short = '                endedByDockShortExit = DockGameEndRules.shortExitWords('
+    replace(lib, short, '''                let hint = finalDockReport?.deckOfflineExitHint(
+                    appID: activeEntry?.steamAppID, file: file, status: status,
+                    presented: madeira_get_present_count() != launchPresent,
+                    crashReported: table.processes.contains { $0.crashReported })
+                deckOfflineExit = hint != nil
+                endedByDockShortExit = hint ?? DockGameEndRules.shortExitWords(''')
     replace(lib, '                                                 seconds: Date().timeIntervalSince(launchStarted)))',
             '''                                                 seconds: Date().timeIntervalSince(launchStarted),
                                                  deckCancelledLogin: deckCancelledLogin,
+                                                 deckWillReportOfflineExit: deckOfflineExit && MadeiraConfig.flag("MADEIRA_EXIT_REPORT"),
                                                  deckWillReportDockFailure: endedByDockFailure != nil &&
                                                      MadeiraConfig.flag("MADEIRA_EXIT_REPORT"),
                                                  deckWillReportCrash: crashed && sawProcess && !quitRequested &&
@@ -129,6 +145,7 @@ def integrate(replace):
     replace(core, '    var limitMB: Int?\n}',
             '''    var limitMB: Int?
     var deckCancelledLogin: Bool? = nil
+    var deckWillReportOfflineExit: Bool? = nil
     var deckWillReportDockFailure: Bool? = nil
     var deckWillReportCrash: Bool? = nil
 
@@ -167,6 +184,16 @@ def integrate(replace):
         f.dock && !f.dockGameRunning && !f.dockGameEnded && !f.gameWindowSeen && !f.frameSeen &&
         f.presentsLogged == 0 && (f.exitStatus == nil || f.exitStatus == 34) &&
         f.unhandled == 0 && f.gpuErrors == 0 && !f.runtimeErrorDialog && f.dialogs.isEmpty
+    }
+
+    // Steam started the process offline. A second prompt to tune the same
+    // settings would consume a trial without testing whether they work.
+    func deckReportedOfflineExit(_ f: AutoTuneLogFacts, report: AutoTuneReport) -> Bool {
+        deckWillReportOfflineExit == true && sawProcess && !quitRequested && !killed &&
+        userSaid == nil && crashStatus == nil && presents == 0 && f.closedBeforePicture && f.dock &&
+        f.dockGameRunning && f.dockGameEnded && !f.gameWindowSeen && !f.frameSeen &&
+        f.presentsLogged == 0 && f.crashEvidence == 0 && f.gpuErrors == 0 && f.dialogs.isEmpty &&
+        report.outcome == "exited-early" && report.matched.isEmpty
     }
 
     func deckSteamInitFailed(_ f: AutoTuneLogFacts) -> Bool {
@@ -239,6 +266,10 @@ def integrate(replace):
         }
         if end.deckReportedSteamTimeout(scanner.facts, matches: report.matched) {
             LogStore.shared.log("[autotune] Steam timed out before play, already reported by the library, no score")
+            return
+        }
+        if end.deckReportedOfflineExit(scanner.facts, report: report) {
+            LogStore.shared.log("[autotune] early exit after Steam fell back to offline mode, no score")
             return
         }
         if report.outcome == "inconclusive", end.deckUnansweredClose(scanner.facts) {
