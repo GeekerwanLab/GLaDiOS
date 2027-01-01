@@ -190,8 +190,8 @@ extension DeckMacPorts {
                     note = deckText("更新和修复会保留当前版本。请等任务结束后再更换版本。", "Updates and repairs keep the current version. Wait for the task to finish before switching.")
                 } else if SteamInstallPaths.isManaged(library: installed.library) {
                     let other = mac ? deckText("Windows 版", "Windows version") : deckText("Mac 版", "Mac version")
-                    note = deckText("如需改用\(other)，请先备份存档，在「游戏选项 › 管理」底部卸载这款游戏，再回到详情页选择版本。",
-                            "To switch to the \(other), back up your saves, uninstall the game under Game Options › Manage, then return here to choose a version.")
+                    note = deckText("如需改用\(other)，请先备份存档，点游戏详情页右上角的「卸载」，确认卸载后再回到详情页选择版本。",
+                            "To switch to the \(other), back up your saves, then tap Uninstall at the top right of the game page. After uninstalling, return to the game page to choose a version.")
                 } else {
                     note = deckText("此安装由外部游戏库管理。选择其他版本前，请先在原游戏库中处理现有安装。",
                             "An external library manages this installation. Manage it there before selecting another version.")

@@ -144,6 +144,32 @@ import XCTest
         }
     }
 
+    func testUninstallOnGamePage() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for language in ["zh-Hans", "en"] {
+            launch(language, game: true)
+            let chinese = language == "zh-Hans"
+            for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+                XCUIDevice.shared.orientation = orientation
+                expectOrientation(landscape: orientation.isLandscape)
+                let uninstall = button("detail.uninstall")
+                XCTAssertEqual(uninstall.label, chinese ? "卸载" : "Uninstall")
+                XCTAssertTrue(app.frame.contains(uninstall.frame))
+                XCTAssertGreaterThanOrEqual(uninstall.frame.height, 44)
+                XCTAssertLessThanOrEqual(button("detail.favorite").frame.maxX, uninstall.frame.minX)
+                XCTAssertLessThanOrEqual(uninstall.frame.maxY, button("game.main").frame.minY)
+                captureScreen("Game page \(language) \(orientation.rawValue)")
+                uninstall.tap()
+                expect(chinese ? "卸载《黑神话：悟空》？" : "Uninstall Black Myth: Wukong?")
+                captureScreen("Confirm uninstall \(language) \(orientation.rawValue)")
+                button(chinese ? "取消" : "Cancel").tap()
+                XCTAssertTrue(button("detail.uninstall").isHittable)
+            }
+        }
+    }
+
     func testCloudSavesOnGamePage() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
