@@ -41,5 +41,5 @@ def integrate(replace, section):
     replace('BCDFrameGen', '"Live upscaling and frame generation (experimental)"',
             '"实时超分与帧生成（实验性）"')
     section('BCDFrameGen', '    static let switchNote = ', '    static let guardDetail = ',
-            '''    static let switchNote = "允许在游戏菜单的「显示」中实时切换 MetalFX 超分与帧生成。此开关不会自动插帧。请在「游戏选项 › 推荐 › 帧生成」中选择方案。"
+            '''    static let switchNote = "允许在游戏菜单的「显示」中实时调整纯空域超分和帧生成。此开关不会自动启用两项功能。请在「游戏选项 › 推荐」中分别选择「超分」或「帧生成」。"
 ''')

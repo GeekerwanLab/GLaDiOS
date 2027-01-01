@@ -12,6 +12,12 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#ifdef TEST_HIGH_VA
+#define main high_va_registry_main
+#include "HighVA.c"
+#undef main
+#endif
+
 static int gets_neon, sets_neon, read_error, write_error;
 static arm_neon_state64_t regs;
 static kern_return_t capture(thread_t thread, int flavor, thread_state_t state, mach_msg_type_number_t *count)
@@ -45,6 +51,13 @@ static int madeira_diag_enabled;
 static uintptr_t backing;
 static uintptr_t ios_subfloor_translate(uint64_t addr, void *peb)
 {
+#ifdef TEST_HIGH_VA
+    if (addr == HIGH)
+    {
+        assert(peb == &first || peb == &second);
+        return 0;
+    }
+#endif
     assert(!peb);
     return addr == GUEST ? backing : 0;
 }
@@ -100,11 +113,45 @@ static int x18(uint32_t insn)
     return emulated;
 }
 
+#ifdef TEST_HIGH_VA
+/* Exercise the new dependency alongside the existing lazy sub-floor
+ * adapter. The handler must use the guest owner and leave the next low
+ * fault independent of the high-page vector snapshot. */
+static void high_pages(void)
+{
+    struct deck_va_ref page;
+    assert(reserve(&first, HIGH, PAGE_READWRITE) == DECK_VA_OK);
+    assert(deck_va_pin(&first, HIGH, 32, DECK_VA_LOAD, &page) == DECK_VA_OK);
+    reset();
+    word = 0xac814570; /* STP Q16,Q17 */
+    assert(!deck_va_mach(17, &mc.__ss, &second, HIGH) && !gets_neon);
+    assert(deck_va_mach(17, &mc.__ss, &first, HIGH));
+    assert(gets_neon == 1 && !sets_neon && !memcmp(&regs.__v[16], page.data, 32));
+    assert(REGn_sig(11, &context) == HIGH + 32 && ios_neon_valid);
+    assert(!fault.attempted);
+
+    /* The non-pool signal fallback already owns a complete context. */
+    reset();
+    word = 0x3d800004;
+    mc.__ns = regs;
+    assert(!ios_subfloor_service(&context, (void *)HIGH, "segv", &second, NULL));
+    assert(ios_subfloor_service(&context, (void *)HIGH, "segv", &first, NULL));
+    assert(!gets_neon && !sets_neon && !memcmp(&regs.__v[4], page.data, 16));
+    deck_va_unpin(&page);
+    assert(deck_va_free(&first, HIGH, 0, 1) == DECK_VA_OK);
+    assert(!ios_subfloor_service(&context, (void *)HIGH, "segv", &first, NULL));
+    puts("PASS guest high pages with lazy fault state and signal fallback");
+}
+#endif
+
 int main(void)
 {
     size_t pg = (size_t)getpagesize();
     backing = (uintptr_t)mmap(NULL, pg * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     assert(backing != (uintptr_t)MAP_FAILED);
+#ifdef TEST_HIGH_VA
+    high_pages();
+#endif
     reset();
     assert(service(0xb8bfc107, &fault) && REGn_sig(7, &context) == 0x6c6c6c6c); // LDAPR
     REGn_sig(21, &context) = 0x12345678;

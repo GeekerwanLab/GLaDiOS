@@ -15,12 +15,16 @@ xcrun swiftc -parse-as-library Core/DeckPoolLayout.swift \
     Runtime/Base/LocalChinese/{EarlySpace,WukongCheck}.swift Runtime/Launch/DeckSpaceLease.swift \
     "$tests/LaunchLease.swift" -o "$tmp/lease"
 "$tmp/lease"
+xcrun swiftc -swift-version 6 -parse-as-library Core/{DeckLanguage,DeckLoopbackEndpoint,DeckVPNPlan}.swift \
+    App/Integration/DeckJITNetwork.swift "$tests/ThirdPartyVPN.swift" -o "$tmp/third-party-vpn"
+mkdir "$tmp/vpn-home"
+HOME="$tmp/vpn-home" CFFIXED_USER_HOME="$tmp/vpn-home" "$tmp/third-party-vpn"
 python3 -B "$native/tests/host/check-anon-store-flush.py"
 for check in alias-release anon-adjacent self-write pool-low-images lean-diag ctx-fp thread-sample-syscall; do
     python3 -B "$native/tests/host/check-$check.py"
 done
 python3 -B "$tests/check_jit_alias_slots.py" "$native"
-python3 -B "$tests/check_fault_state.py" "$native"
+python3 -B "$tests/check_fault_state.py" "$native" --require-high-va
 python3 -B "$tests/check_reclaim_exec_alias.py" "$native"
 python3 -B "$tests/check_wine_returns.py" "$native"
 python3 -B "$tests/Translation/check_environment.py" "$native" "${@:2}"
@@ -48,6 +52,8 @@ PY
 xcrun clang -std=c11 -O2 -Wall -Werror -I "$tmp" "$tests/PoolReadout.c" -o "$tmp/pool-readout"
 "$tmp/pool-readout"
 app="$native/app/Madeira"
+bash Tests/Runtime/cloud_progress.sh "$app"
+bash "$tests/log_writes.sh" "$app" "$tmp"
 bash "$tests/rdr2_session.sh" "$native"
 rdr2=$(python3 -B - "$native" <<'PY3'
 from pathlib import Path
@@ -188,6 +194,7 @@ xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" -c "$app/Winios/WiniosGa
 xcrun swiftc -O -parse-as-library -I "$app/Winios" -import-objc-header "$tmp/TouchSwitch.h" \
     "$tmp/TouchGamepad.swift" "$tests/TouchSwitch.swift" "$tmp/TouchSwitch.o" -o "$tmp/touch-switch"
 "$tmp/touch-switch"
+python3 -B "$root/Tests/Controls/visibility.py" "$native"
 python3 -B "$native/tests/host/check-bcd-turbo.py" --require-swift --skip-preview
 bash "$tests/touch_turbo.sh" "$app"
 xcrun clang -std=c11 -O2 -Wall -Werror -I "$app/Winios" "$tests/NFSWindow.c" \
@@ -295,6 +302,12 @@ xcrun swiftc Core/DeckLanguage.swift -parse-as-library "$tmp/EngineAdapter.swift
 "$tmp/adapter-tests"
 xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all Tests/Graphics/DeckCommands.c -o "$tmp/commands"
 "$tmp/commands"
+xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckUploadCopy.c -o "$tmp/upload-copy"
+"$tmp/upload-copy"
+xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckMotionTiles.c -o "$tmp/motion-tiles"
+"$tmp/motion-tiles"
 mkdir -p "$tmp/d3d12-opt-inc"
 python3 -B - "$native/madeira-d3d12/src/pe/madeira_d3d12.c" "$tmp/d3d12-opt-inc" <<'PY'
 from pathlib import Path
@@ -672,6 +685,7 @@ xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fno-objc-arc -O1 -g \
     -framework Foundation -framework Metal -framework MetalFX -o "$tmp/mtl4-op63-dispatch"
 MTL_DEBUG_LAYER=1 "$tmp/mtl4-op63-dispatch"
 cmp Runtime/Graphics/DeckDXMTOptPolicy.hpp "$native/dxmt/src/dxmt/dxmt_opt_policy.hpp"
+python3 -B Tests/Graphics/check_dynamic_reuse.py "$native"
 xcrun clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
     -fsanitize=address,undefined -fno-sanitize-recover=all \
     Tests/Graphics/DeckDXMTOptTest.cpp -o "$tmp/dxmt-opt"

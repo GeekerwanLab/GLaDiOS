@@ -48,6 +48,18 @@
 - **操控** 可以显示或隐藏悬浮栏和虚拟手柄，切换布局、编辑按键、调节右摇杆和打开键盘。「游戏选项 → 设置 → 操控」可选择让悬浮栏跟随全局设置。Mac 版的控件与 Windows 版独立保存。
 - **工具** 可以查看运行帮助、打开实时日志，或把日志叠加到游戏画面上。日志可能含个人信息，分享前请检查。
 
+### 在 Mac 游戏中使用 MetalFX
+
+在「游戏选项 → 推荐」直接开启 **MetalFX 空域超分**。「游戏选项 → 设置 → 显示」保留同一个开关。也可随时打开「游戏菜单 → 显示」切换并查看状态。开关按游戏保存，默认关闭，关闭性能浮窗不影响超分。
+
+- 支持的 iPhone 和 iPad 可以将游戏交给屏幕的低分辨率 Metal 画面等比放大，宽高最多各放大 2 倍。看到「生效中」及输入、输出尺寸，表示已显示超分画面。无需连接 Mac。
+- 画面已达到显示区域的分辨率时，可尝试降低游戏内的输出分辨率。没有兼容画面时会保留原画面。游戏若直接呈现画面、没有通过 Metal 命令缓冲区提交显示，开关可能一直显示「等待」，此时超分尚未生效。GLaDiOS 不会改写游戏内设置，也不会改变触控坐标。
+- 游戏自带的 MetalFX 选项由游戏决定。GLaDiOS 的开关处理最终画面，包含游戏界面。它不提供需要游戏运动矢量的时域超分或插帧。
+
+**MetalFX in Mac games.** Turn on **MetalFX Spatial Upscaling** on the first tab of **Game Options**. The same switch is available under **Settings → Display** in Game Options. You can also switch it on or off and check its status under **Display** in the in-game menu. The setting is off by default and saved per game. It works with the Performance HUD off and without a Mac.
+
+On supported devices, GLaDiOS scales the final Metal image, including the game’s UI, by up to 2× per axis. **Active** and the input and output sizes confirm that an upscaled frame has reached the display. If the image is already at display resolution, try lowering the output resolution in the game. Incompatible surfaces keep the original image. Games that call the drawable’s presentation method directly can stay in the waiting state. The upscaler currently observes presentation through a Metal command buffer. Upscaling is inactive in that state. Game settings and touch coordinates stay unchanged. A game’s own MetalFX options are separate. Temporal scaling and frame generation require additional input from the game.
+
 ### 其他 Steam Mac 游戏的实验性启动
 
 点一次「尝试运行」即可。请把应用留在前台。应用向 Steam 核对当前账号、公开版本和内容清单，检查主程序、动态库、架构和所需内存，再申请本机 JIT。准备期间可取消。没有专用适配也能发起尝试，同一款游戏更新到其他公开构建后也可以走通用流程。
@@ -60,34 +72,45 @@
 
 启动不按游戏编号分组放行。专用适配只决定已验证的构建使用哪些优化。通用流程会根据安装包结构查找 Unity、Godot 等引擎动态加载的运行库，并核对实际打开的每个程序文件。安装时的清单校验和启动时的检查都在设备上完成。
 
+首次尝试新游戏时，GLaDiOS 会根据已验证的安装内容选择兼容设置，无需手动指定引擎。读取资源时先按原文件名查找。只有找不到文件、且忽略大小写后仅有一个匹配项时，才重试读取。写入操作不会使用这条规则，文件名和存档位置保持不变。
+
+在同一应用包内识别到 Unreal 引擎目录和项目资源包时，游戏查询当前工作目录会得到与读取操作一致的大小写规则。设备磁盘格式保持不变。应用会按当前 Metal 设备的注册标识匹配显卡驱动信息。首次启动可能需要等待游戏编译着色器。《Stray》的纹理缓冲区处理和《杀戮尖塔 2》的单人启动参数仍仅用于各自的游戏。
+
 游戏使用 Unity Mono 或 Godot 的 .NET 脚本时，应用还会检查对应的程序集及启动配置。识别到受支持的目录结构后，应用可在设备上解释执行脚本。iOS 版运行库随 GLaDiOS 一起安装，游戏仍从当前账号的 Steam 游戏库下载。游戏自己的脚本、原生插件和数据不会打入通用安装包。新版本的引擎、桌面端专有接口和第三方插件仍可能需要额外适配。
 
-首次尝试新游戏时，应用会按安装内容自动选择兼容处理，无需手动指定引擎。读取资源时优先使用原文件名，找不到时才尝试大小写不同的唯一匹配。有多个候选时不会代选。应用不会为此改名、覆盖文件或调整游戏的存档位置。
+若游戏在首个窗口出现前中断，重新打开详情页可查看上次启动提示。系统拒绝游戏引擎额外申请的可执行内存时，请从应用切换器关闭 GLaDiOS。重新打开游戏详情后，可点「如何切换版本」了解 Windows 版的安装步骤。
 
-识别到 Unreal 的引擎目录和同一应用包内的项目资源包时，游戏查询当前工作目录会得到读取层使用的大小写规则，设备磁盘格式保持不变。应用还会按本机 Metal 设备的注册标识匹配显卡，为游戏提供对应的驱动信息。首次启动可能需要等待游戏编译着色器。
+**若引擎仍在重试，请先查看等待页的实时日志。** 上述关闭应用的步骤适用于启动已经中断的情况。游戏自行重试成功后，对应的 .NET 初始化提示会消失。等待首个窗口满 30 秒时，支持退出请求的游戏会显示「请求退出游戏」。
 
-部分游戏还需要单独适配图形接口或桌面服务。《Stray》的纹理缓冲区处理和《杀戮尖塔 2》的本机单人参数仍各自独立。
+若游戏开窗后很快报错退出，也可在同一版本的游戏详情中查看上次启动提示。仅出现悬浮栏或帧率读数无法证明已经进入游戏。《控制》构建 `21225456` 需要在开窗后收到键盘、鼠标或手柄的按下事件，才会记入「最近玩过」。
 
-如果游戏申请额外的可执行内存或初始化 .NET 失败，等待页会保留实时日志。游戏自行重试成功后，相应的 .NET 提示会消失。等待首个窗口超过 30 秒时，支持退出请求的游戏会显示「请求退出游戏」。
+GLaDiOS selects engine settings from the verified installation. Read-only lookups try the original name first and retry only for a unique case-insensitive match. Recognized Unreal layouts use the same case rules for the current game directory and driver information for the active Metal device. The first launch may take time while shaders compile. Texture buffer adaptations and single-player arguments stay specific to their original titles.
 
-若游戏未开窗就中断，或开窗后很快报错退出，可回到同一版本的游戏详情查看上次启动提示。悬浮栏出现或有帧率读数都无法单独证明已进入游戏。启动中断后可能需要从应用切换器关闭 GLaDiOS。重新打开游戏详情后，可点「如何切换版本」了解 Windows 版的安装步骤。
-
-For new games, GLaDiOS selects compatibility settings from the installed package. Read-only name matching never chooses between ambiguous spellings. Recognized Unreal layouts use the guest reader’s case handling for the current game directory. Driver information is matched to the active Metal device by its registry ID. The first launch may take time while shaders compile. Texture buffer adaptations and single-player arguments stay specific to their original titles. The launch screen keeps the live log available during .NET startup retries. If a game exits with an error shortly after opening its first window, check the last launch message on its details page.
+While the engine retries .NET startup, keep the launch screen open to follow the live log. Games that support **Request Quit** offer it after 30 seconds without a window. If a game exits with an error shortly after opening a window, check the last launch message on its details page. Control build `21225456` appears in **Recently Played** only after a key, mouse button or controller button is pressed while the game window is open.
 
 <a id="steam-on-device"></a>
 
 #### 用设备上的 Steam 账号启动单人模式 / On-device Steam single-player
 
-以下两个 Mac 公开版本支持设备端单人模式。已安装普通版 GLaDiOS 并设置好本机 JIT 后，下载游戏和每次启动都不需要 Mac。
+下表列出了可在设备上尝试单人启动的 Mac 公开版本。《控制》目前只验证到许可协议页。已安装普通版 GLaDiOS 并设置好本机 JIT 后，下载游戏和每次启动都不需要 Mac。
 
 | 游戏 / Game | Steam App ID | Mac 公开构建 / Public build |
 | --- | --- | --- |
 | 潜水员戴夫 / DAVE THE DIVER | 1868140 | 27054572 |
 | 苏丹的游戏 / Sultan’s Game | 3117820 | 25901963 |
+| 控制 终极合辑 / Control Ultimate Edition | 870780 | 21225456 |
 
-1. 在 iPhone 或 iPad 的 GLaDiOS 里登录拥有该游戏的 Steam 账号。打开详情页，选择「Mac 版」并点「安装」。已有同版安装时无需重下。
+1. 在 iPhone 或 iPad 的 GLaDiOS 里登录拥有游戏的 Steam 账号。《控制》还支持下文所述的 Steam 家庭共享。打开详情页，选择「Mac 版」并点「安装」。已有同版安装时无需重下。
 2. 保持联网，点「尝试运行」。按提示完成本机 JIT 设置。启动时会向 Steam 确认游戏授权和当前版本。若提示账号正在别处游戏，先在另一台设备上保存并退出。
 3. 在游戏菜单中可查看运行帮助。游戏只能使用本次授权范围内的单人功能。游戏内的 Steam 云存档、成就写入、创意工坊查询和联机功能不可用。GLaDiOS 的存档检查仍遵循原设置。启动会向 Steam 报告游玩状态，可能累计游玩时间。
+
+**《控制》的首次启动与 Steam 家庭共享**
+
+使用安装游戏的账号启动。成人账号可以使用 Steam 确认可借的家庭副本。家人在玩另一款游戏时，仍可借用《控制》。家里只有一份《控制》且有人正在玩时，请等对方退出。家里有多份时，GLaDiOS 会在当前账号获准使用的副本中选择空闲的一份，并等 Steam 确认分配。若未能确认，请检查网络和家庭库，刷新游戏库后重试。
+
+首次启动时，等片头播完，在标题画面按一次手柄 **A**。如果许可协议只显示 `MENU_EULA_TEXT`，或者英文正文提到《心灵杀手 2》（Alan Wake 2），请勿确认。退出游戏，在 [Steam 上核对《控制》的许可协议](https://store.steampowered.com/eula/870780_eula_1)。GLaDiOS 不会代为接受协议。
+
+目前仅支持借用游戏本体。家庭共享期间请保持联网。退出游戏时会归还副本。若 Steam 撤销授权或账号断线，单人服务也会断开。儿童账号请通过 Steam 客户端启动游戏，以便应用家长控制设置。
 
 《苏丹的游戏》首次进入标题画面时可能询问是否收集数据。请自行选择。若《潜水员戴夫》提示无法取得分级所需的地区信息，请检查网络并重新登录 Steam。切换界面语言不会改变游戏地区或已安装的语言。
 
@@ -95,16 +118,24 @@ For new games, GLaDiOS selects compatibility settings from the installed package
 
 **《潜水员戴夫》的操作和存档**
 
-- 在输入设备选择页和菜单中，用默认虚拟手柄的左摇杆移动，按 Y 确认（空格），按 B 返回。在船头看到「潜水」时，持续按住 Y 直到提示消失。入水后用左摇杆游动。可点按悬浮栏中的 **i** 查看操作说明。
+- 使用 Xbox 手柄时请按游戏提示操作。若游戏不响应，选择「键鼠映射」并重启游戏。在此模式下，用左摇杆移动，按 Y 确认（空格），按 B 返回。在船头看到「潜水」时，持续按住 Y 直到提示消失。入水后用左摇杆游动。可点按悬浮栏中的 **i** 查看操作说明。
 - 游戏会先读取自己的本地存档。GLaDiOS 另在应用的文稿目录下保留一份可备份的进度，路径为 `GLaDiOS/MacSaves/1868140/账号编号/`。首次启动时，若两边都没有该账号的目录，GLaDiOS 会复制这个账号在设备上已有的 Steam 存档。若已有一边，启动时只补齐缺少的目录，保留现有进度。
 - 每次启动后，GLaDiOS 首次改写或删除文稿目录中的某个存档前，会在 `Previous` 中保留一份副本。本地进度不会自动上传到 Steam 云。其他设备上的变化也不会自动覆盖这里的进度。
 - 换机或卸载应用前，退出游戏并备份文稿中的整个账号文件夹。在新设备上，首次运行游戏前将它放回相同位置。若准备存档失败，请保留原件，检查可用空间，等同步结束后重试。
 
-The two public Mac builds above support single-player startup on the device. No Mac or desktop Steam client is needed to download or launch them.
+You can try single-player startup on this device with the public Mac builds above. Testing for Control reached the license agreement. No Mac or desktop Steam client is needed to download or launch them.
 
-1. Sign in to the Steam account that owns the game in GLaDiOS on your iPhone or iPad. Open the game page, select **Mac version** and tap **Install**. You can keep a matching installation.
+1. In GLaDiOS on your iPhone or iPad, sign in to the Steam account that owns the game. Control also supports Steam Families as described below. Open the game page, select **Mac version** and tap **Install**. You can keep a matching installation.
 2. Stay online, tap **Try Running** and follow the on-device JIT instructions. GLaDiOS checks the license and build with Steam. If the account is playing elsewhere, save and quit on the other device first.
 3. Open the in-game menu for runtime help. In-game Steam Cloud, achievement updates, Workshop queries and multiplayer are unavailable. GLaDiOS keeps your existing save-check settings. Steam receives the playing status and may count playtime.
+
+**Starting Control and using Steam Families**
+
+Use the account that installed the game. Adult accounts can borrow a copy that Steam confirms is available. You can play Control while a family member plays a different game. If someone is playing the family’s only copy of Control, wait for them to quit. If your family owns several copies, GLaDiOS selects an available copy your account can borrow and waits for Steam to confirm the assignment. If confirmation fails, check your connection and family library, refresh the game library and try again.
+
+On first launch, wait for the intro to finish. Press **A** once at the title screen. If you see `MENU_EULA_TEXT` or an agreement that names Alan Wake 2, leave it unconfirmed. Quit and [check Control’s agreement on Steam](https://store.steampowered.com/eula/870780_eula_1). GLaDiOS never accepts the agreement for you.
+
+Borrowing currently covers the base game only. Stay online while playing. Quitting returns the copy. Single-player services disconnect if Steam withdraws access or your account loses its connection. For child accounts, use the Steam client so parental controls apply.
 
 Sultan’s Game may ask for your data collection preference at the title screen. Choose the option you prefer. If DAVE THE DIVER can’t get the region needed for its age rating, check your connection and sign in to Steam again. Switching interface languages does not change the game’s region or installed language.
 
@@ -112,7 +143,7 @@ If you see “Not enough contiguous JIT memory,” close GLaDiOS from the app sw
 
 **DAVE THE DIVER controls and saves**
 
-- On the input selection screen and in menus, use the default virtual controller’s left stick to navigate, Y to confirm (Space) and B to go back. At the bow, hold Y until the Dive prompt disappears. Use the left stick to swim. Tap **i** in the floating toolbar for help.
+- Follow the in-game prompts for Xbox Controller. If the game does not respond, select **Keyboard and Mouse** and restart the game. In this mode, use the left stick to navigate, Y to confirm (Space) and B to go back. At the bow, hold Y until the Dive prompt disappears. Use the left stick to swim. Tap **i** in the floating toolbar for help.
 - The game reads its own local saves first. GLaDiOS also keeps a copy you can back up under `GLaDiOS/MacSaves/1868140/account-number/` in Documents. If neither account folder exists on first launch, GLaDiOS copies the current account’s existing Steam saves on this device. If one folder already exists, GLaDiOS copies it to the missing location and preserves the original.
 - Before changing or deleting an existing save in Documents for the first time each session, GLaDiOS saves a copy in `Previous`. Local progress does not upload to Steam Cloud. Changes from other devices do not replace this copy automatically.
 - Before changing devices or removing the app, quit the game and back up the entire account folder in Documents. On a new device, restore it to the same location before the first launch. If save preparation fails, keep the originals, check free space and retry after sync finishes.
@@ -125,9 +156,7 @@ If you see “Not enough contiguous JIT memory,” close GLaDiOS from the app sw
 - 若一直停在加载画面，打开「游戏菜单 → 推荐」，查看是否有「请求退出游戏」。有进度时先保存。确认后，GLaDiOS 会按 Mac 应用的标准流程请求退出。游戏可以延迟或取消退出。若游戏完全无响应，请从应用切换器关闭 GLaDiOS，未保存的进度可能丢失。
 - 游戏出现窗口后仍可能退出。若游戏自带的 Steam 组件初始化失败，随后游戏在首个窗口出现后一分钟内以非零状态退出，且本次尚未计入最近游玩，详情页会保留提示。提示只关联本机安装的游戏和构建版本，不影响再次尝试。重新下载通常无法补齐桌面服务。
 
-通用启动会在窗口收到首次按键或鼠标点击后更新「最近游玩」。触控按键和直接点按游戏画面也会触发这类输入。为兼顾片头播放和外接手柄，未报告 Steam 或托管入口问题的游戏也能在开窗约 15 秒后计入。游戏报告没有运行中的桌面客户端或无法载入托管入口时，暂缓更新。
-
-《控制》终极合辑 Mac 版的 Steam 构建 `21225456` 在兼容性测试中出现了持续超过 15 秒的黑色窗口，随后异常退出。这个构建需要收到游戏输入才会计入「最近游玩」。仅打开窗口或在 GLaDiOS 菜单中操作不会更新游玩时间。
+通用启动会在窗口收到首次按键或鼠标点击后更新「最近游玩」。触控按键、直接点按游戏画面，以及游戏读取 Xbox 手柄后的首次按键都能触发更新。为兼顾片头播放和外接手柄，未报告 Steam 或托管入口问题的游戏也能在开窗约 15 秒后计入。游戏报告没有运行中的桌面客户端或无法载入托管入口时，暂缓更新。
 
 ### 已配对但无法开启 JIT
 
@@ -139,9 +168,37 @@ If you see “Not enough contiguous JIT memory,” close GLaDiOS from the app sw
 
 ### 外接手柄
 
-建议在启动游戏前连好手柄。默认由 Mac 游戏通过系统的 GameController 接口读取设备。游戏能否识别手柄、支持几名玩家取决于游戏自身。
+打开 **游戏选项 → 设置 → 操控 → 手柄输入方式**，为当前 Mac 游戏选择输入方式。下次启动游戏时生效。原先已开启键鼠映射的游戏会保留该设置。
 
-如果游戏只支持键鼠，或在游戏库能使用手柄、进入游戏却没反应，可在这款游戏的 **游戏选项 → 设置 → 操控** 中开启「外接手柄映射为键鼠」，下次启动生效。此时系统当前使用的手柄沿用下方「完整手柄」的键位，隐藏虚拟手柄后仍可操作。为避免重复输入，游戏不会同时读到原生手柄。为兼容《赛博朋克 2077》的启动流程，这款游戏始终使用键鼠映射。
+- **Xbox 手柄**（默认）将「完整手柄」和当前外接手柄合为一个 Xbox 手柄。隐藏屏幕按键后，外接手柄仍可操作。游戏是否显示 Xbox 按键提示取决于它的手柄支持。
+- **键鼠映射** 适用于仅支持键鼠或不响应手柄的游戏。两种手柄都发送下方的键鼠操作。
+- **外接手柄直连** 让游戏直接读取系统手柄，例如在需要分别识别多个手柄时使用。建议在启动前连接。此时屏幕上的「完整手柄」发送键鼠操作。《赛博朋克 2077》无法处理部分系统设备通知，保留 Xbox 手柄和键鼠映射两种方式。
+
+Choose **Game Options → Settings → Controls → Controller Input** for each Mac game. Changes take effect on the next launch. Games that already used keyboard and mouse mapping keep that setting.
+
+- **Xbox Controller** is the default. Full Controller and the active external gamepad share one Xbox controller. Hiding the on-screen buttons leaves the external controller active. Button prompts depend on the game.
+- **Keyboard and Mouse** maps both controllers to keys and mouse input. Try it for games that ignore controllers.
+- **Native Controller** lets the game detect connected controllers individually. Connect them before launching. Full Controller still sends keys and mouse input. Cyberpunk 2077 only offers the first two options because it cannot handle some device notifications.
+
+#### 《赛博朋克 2077》 / Cyberpunk 2077
+
+默认情况下，游戏把「完整手柄」和当前外接手柄识别为一个 Xbox 手柄。两根摇杆和扳机都保留模拟量。隐藏屏幕按键后，外接手柄仍可使用。
+
+1. 片头出现跳过提示时按 **B**。到标题画面后，按「完整手柄」右下角的 **☰（Menu）** 继续。
+2. 用方向键选择，**A** 确认，**B** 返回。在游戏的「设置 → 控制」中按 **X** 查看 Xbox 键位图，用 **LT / RT** 切换按键方案。
+3. 用悬浮栏的 Esc 后，轻按方向键即可切回 Xbox 提示。如果仍显示键盘提示，在「手柄输入方式」中选择「Xbox 手柄」并重启游戏。
+
+By default, the game sees **Full Controller** and the active external gamepad as one Xbox controller. Both sticks and triggers retain their analog range. You can hide the on-screen buttons and keep using the external controller.
+
+1. Press **B** when the skip prompt appears during the intro. At the title screen, press **Menu (☰)** at the bottom right of Full Controller to continue.
+2. Use the D-pad to navigate, **A** to confirm and **B** to go back. In the game’s **Settings → Controls**, press **X** to see the Xbox button layout. Use **LT / RT** to change the control scheme.
+3. After using Esc on the floating bar, tap the D-pad to restore Xbox prompts. If keyboard prompts persist, select **Xbox Controller** under **Controller Input** and restart the game.
+
+#### 键鼠映射 / Keyboard and mouse mapping
+
+用左摇杆控制 WASD，右摇杆移动指针。RT 单击鼠标左键，LT 单击右键。A、B、Y 对应回车、Esc 和空格，X、LB、RB 对应 E、Q、R。
+
+The left stick sends WASD and the right stick moves the pointer. RT left-clicks and LT right-clicks. A, B and Y send Return, Esc and Space. X, LB and RB send E, Q and R.
 
 ### 虚拟手柄
 
@@ -151,7 +208,7 @@ If you see “Not enough contiguous JIT memory,” close GLaDiOS from the app sw
 
 需要点选、框选或翻页时，可从「操控」或四格图标打开[触控方案](触控方案.md)。选择方案后可从悬浮栏切回原手柄布局。
 
-- **完整手柄** 将触控按键映射为键鼠输入。A 是回车，Y 是空格，B 和悬浮栏展开后的 Esc 都向游戏发送 Esc 键。左摇杆对应 WASD，右摇杆移动光标，RT 和 LT 分别对应鼠标左键和右键。X、LB、RB 分别对应 E、Q、R。
+- **完整手柄** 默认发送 Xbox 手柄输入。若游戏只支持键鼠，按上方说明选择「键鼠映射」。
 - **方向键 + Z / X / C** 适用于用方向键移动的游戏。左侧摇杆发送方向键，右侧提供 Z、X、C 等按键。跳跃、攻击的具体键位请查看游戏内的控制设置。
 - **键盘和鼠标** 提供 WASD 摇杆、常用按键和鼠标左右键。点悬浮栏的手柄图标可隐藏虚拟手柄，直接点按游戏画面。Unity 会先更新光标再接收点击。
 
@@ -226,6 +283,20 @@ On iPad mini (A20 Pro), DAVE THE DIVER (27054572) downloaded its manifest and ba
 
 On iPhone 18 Pro Max, Sultan’s Game (25901963) downloaded its public manifest and base game from Steam with LAN transfers disabled. All 6,929 chunks passed verification. All 3,972 files matched the previous installation. A cold start reached the main menu with the data collection prompt open. No option was selected and no save was loaded.
 
+在 iPad Pro（M4）上，Steam 为当前成人账号分配了一份空闲的家庭共享副本。《控制》终极合辑（21225456）播放片头后进入动态标题画面。按屏幕手柄 **A** 可打开游戏的许可协议页。仅在游戏收到按键或点击后才计入「最近游玩」。中文环境中协议页显示占位符，英文环境中正文提到了另一款游戏。实测到此停止，未接受协议，也未进入主菜单、关卡或存档界面。
+
+On iPad Pro (M4), Steam assigned an available family copy to the current adult account. Control Ultimate Edition (21225456) played the intro and reached its animated title screen. Pressing **A** on the on-screen controller opened the game's license agreement. Recently Played updates only after the game receives a button press or click. The Chinese screen showed placeholders. The English text named a different game. We stopped before accepting the agreement. The main menu, gameplay and saves remain untested.
+
+### 《赛博朋克 2077》手柄复测 / Cyberpunk 2077 controller tests
+
+在 iPhone 18 Pro Max 上，Steam Mac 版《赛博朋克 2077》（构建 `27201887`）用「完整手柄」两次冷启动进入主菜单，均正常退出并返回游戏库。测试覆盖方向键、A 和 B、LB 和 RB 切换设置标签、X 查看 Xbox 键位图、摇杆移动光标和滚动、扳机切换按键方案，以及键盘和 Xbox 提示之间的切换。
+
+另在同一台手机的独立测试程序中，用 Apple 的系统虚拟手柄验证外接输入的连接、断开和重连。未使用蓝牙实体手柄，未读档或测试游戏世界内的移动、战斗和驾驶。
+
+On iPhone 18 Pro Max, the Steam Mac build of Cyberpunk 2077 (`27201887`) reached the main menu with Full Controller on two cold starts. Both sessions exited normally to the library. We checked D-pad navigation, A and B, LB and RB for switching settings tabs, X for the Xbox layout, both sticks for cursor movement and scrolling, the triggers for changing control schemes, and switching between keyboard and Xbox prompts.
+
+A separate test app on the same phone used Apple’s virtual controller to check connection, disconnection and reconnection through the external controller input path. We did not test a physical Bluetooth controller, load a save or test movement, combat or driving in the game world.
+
 ### iPad 上此前的启动结果
 
 在 iPad Pro（M4）上用 GLaDiOS 自带的 Steam 会话和本机 JIT 助手进行测试。电脑通过 USB 部署应用、操作界面和观察结果，未向游戏提供调试器、运行文件或 Steam 客户端。未做物理拔线复测。表中结果只对应列出的公开构建，供玩家参考。其他游戏也可从详情页发起尝试。
@@ -246,13 +317,17 @@ On iPhone 18 Pro Max, Sultan’s Game (25901963) downloaded its public manifest 
 | Stray · 12863654 | 通过安装核验和 JIT 准备 | 3252522 解决了首个桌面会话接口缺失的问题，随后在链接阶段停止，未显示游戏窗口 |
 | 冰汽时代 2 · 27505773 | 完成显示接口解析并出现 Unreal Engine 提示 | 3252522 中引擎报告文件系统区分大小写，点 Quit 后退出。未进入游戏菜单，重新下载不能改变文件系统行为 |
 
-《逃离鸭科夫》在标题画面显示「点击屏幕继续」时，用完整手柄的 **RT** 发送鼠标左键。也可以点悬浮栏的手指图标隐藏按键，直接点菜单。进入场景后点手柄图标恢复按键，左摇杆移动，展开悬浮栏后点 Esc 暂停。返回主菜单时请留意未保存进度的提示。
+《逃离鸭科夫》在标题画面显示「点击屏幕继续」时，可以点悬浮栏的手指图标隐藏按键，直接点菜单。使用「键鼠映射」时，也可按完整手柄的 **RT** 发送鼠标左键。进入场景后点手柄图标恢复按键，左摇杆移动，展开悬浮栏后点 Esc 暂停。返回主菜单时请留意未保存进度的提示。
+
+In Escape from Duckov, tap the finger icon on the floating bar to hide the controls and tap the title screen. With **Keyboard and Mouse** selected, **RT** also sends a left click. Tap the controller icon to bring back the buttons.
 
 macrun44 在《缺氧》的语言资源初始化期间出现 Mono 互斥锁错误。macrun48 和 macrun49 均已越过该故障点。另一次本地诊断确认，游戏的 Steam 管理器在语言资源加载前就请求退出。这些游戏可以在请求退出后继续执行一段初始化和清理代码。
 
 macrun49 上，《逃离鸭科夫》也记录了 Steam 初始化失败，仍然可以从中文标题页进入单机场景。测试了左摇杆移动、暂停和不保存返回。《丝之歌》复测了中文菜单、方向键和 Z/X/C 布局、第四槽存档识别和正常退出，未重新进入关卡。四款未进入主菜单的游戏均未更新「最近游玩」。单凭 Steam 组件的返回值无法判断一款游戏能否继续运行。
 
-《空洞骑士：丝之歌》可点悬浮栏的四格图标，选「方向键 + Z / X / C」。用左摇杆选择菜单，按右上角「回车」确认。开局按住 A 缚丝，Z 跳跃，X 攻击，Esc 暂停。游戏中的字母提示对应键盘，完整手柄上的 A 则对应回车。其他按键可在游戏内「选项 → 键盘」查看，再用悬浮栏的滑杆图标添加。
+《空洞骑士：丝之歌》可点悬浮栏的四格图标，选「方向键 + Z / X / C」。用左摇杆选择菜单，按右上角「回车」确认。开局按住 A 缚丝，Z 跳跃，X 攻击，Esc 暂停。字母提示对应键盘。若用「完整手柄」配合「键鼠映射」，手柄上的 A 对应回车。其他按键可在游戏内「选项 → 键盘」查看，再用悬浮栏的滑杆图标添加。
+
+In Hollow Knight: Silksong, use the arrow-key layout with Z, X and C for keyboard prompts. Hold the keyboard **A** key to bind. When Full Controller uses **Keyboard and Mouse**, its **A** button sends Return.
 
 《极乐迪斯科》还验证了横屏触摸开局房间内的窗户，角色走到窗前并打开交互选项，点「离开」返回。测试使用本地自动存档。游戏日志仍有桌面 Steam 服务和网络连接提示。菜单退出可能同时结束 GLaDiOS 进程。
 

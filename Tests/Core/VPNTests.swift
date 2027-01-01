@@ -66,6 +66,45 @@ final class VPNTests: XCTestCase {
         XCTAssertEqual(P.nativeStep(link:.connected,route:.local,requested:true,reachable:true),.ready)
         XCTAssertEqual(P.nativeStep(link:.disconnected,route:.direct,requested:true,reachable:false),.ended)
     }
+    func testThirdPartyRequiresReflectionAndDeviceService() throws {
+        typealias Route = DeckVPNPlan.ReflectedRoute
+        let vpn = try XCTUnwrap(Route(interface:"utun9", address:"198.18.0.2", isVPN:true))
+        XCTAssertNil(Route(interface:"en0", address:"10.7.1.1", isVPN:false))
+        XCTAssertNil(Route(interface:"?", address:"10.7.1.1", isVPN:true))
+        XCTAssertNil(Route(interface:"utun9", address:DeckLoopback.peer, isVPN:true))
+        XCTAssertThrowsError(try Route.verify(current:{nil}, reflect:{ _ in XCTFail(); return true },
+                                               service:{ _ in XCTFail(); return true })) {
+            XCTAssertEqual($0 as? Route.Failure, .missingVPN)
+        }
+        XCTAssertThrowsError(try Route.verify(current:{vpn}, reflect:{ _ in false },
+                                               service:{ _ in XCTFail(); return true })) {
+            XCTAssertEqual($0 as? Route.Failure, .noReflection)
+        }
+        XCTAssertThrowsError(try Route.verify(current:{vpn}, reflect:{ _ in true }, service:{ _ in false })) {
+            XCTAssertEqual($0 as? Route.Failure, .noService)
+        }
+        let verified = try Route.verify(current:{vpn}, reflect:{ $0 == vpn.address }, service:{ $0 == vpn })
+        XCTAssertEqual(verified, vpn)
+        // Success in this mode does not grant the standard flow disconnect rights.
+        XCTAssertEqual(DeckVPNPlan.Route.classify(isVPN:true, address:verified.address, identified:true), .otherVPN)
+    }
+    func testThirdPartyRejectsRouteChangesDuringEitherCheck() throws {
+        typealias Route = DeckVPNPlan.ReflectedRoute
+        let vpn = try XCTUnwrap(Route(interface:"utun5", address:"198.18.0.2", isVPN:true))
+        for replacement in [nil, Route(interface:"utun6", address:vpn.address, isVPN:true),
+                            Route(interface:vpn.interface, address:"198.18.0.3", isVPN:true)] {
+            var current: Route? = vpn
+            XCTAssertThrowsError(try Route.verify(current:{current}, reflect:{ _ in current = replacement; return true },
+                                                   service:{ _ in XCTFail(); return true })) {
+                XCTAssertEqual($0 as? Route.Failure, .changed)
+            }
+            current = vpn
+            XCTAssertThrowsError(try Route.verify(current:{current}, reflect:{ _ in true },
+                                                   service:{ _ in current = replacement; return true })) {
+                XCTAssertEqual($0 as? Route.Failure, .changed)
+            }
+        }
+    }
     func testURLCannotActAsProof() throws {
         let url = try XCTUnwrap(URL(string:"ideckjitreturn://"))
         XCTAssertTrue(DeckVPNPlan.isReturn(url))
@@ -108,6 +147,15 @@ final class VPNTests: XCTestCase {
 }
 
 final class DeckJITPromptTests: XCTestCase {
+    func testThirdPartyUsesVerificationInsteadOfConnectOrDisconnect() {
+        func choice(paired:Bool = true, busy:Bool = false) -> DeckJITPrompt {
+            .action(builtIn:true, paired:paired, busy:busy, connected:false,
+                    automatic:true, available:true, conflict:true, manualProvider:false, thirdParty:true)
+        }
+        XCTAssertEqual(choice(), .enable)
+        XCTAssertEqual(choice(paired:false), .pair)
+        XCTAssertEqual(choice(busy:true), .busy)
+    }
     func testManualEntryAndSetupActions() {
         func choice(_ builtIn:Bool=true,paired:Bool=true,busy:Bool=false,connected:Bool=false,
                     automatic:Bool=true,available:Bool=true,conflict:Bool=false,manual:Bool=false) -> DeckJITPrompt {

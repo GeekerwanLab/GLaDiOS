@@ -75,11 +75,13 @@ def build(app, work, bundle):
     sources.append(work / "Input.swift")
     sources[-1].write_text("\n".join(inputs))
     page = (app / "BCDGamePageLive.swift").read_text()
-    settings = ["""func update(_ setting: String, _ game: GameProfile, _ on: Bool) {
+    settings = ["""func update(_ setting: String, _ game: GameProfile, _ on: Bool, _ choice: String? = nil) {
     func setLine(_ profile: GameProfile, _ key: String, _ value: String) { profile.set(key, value.isEmpty ? nil : value) }
     func appID(_ profile: GameProfile) -> Int? { 1145350 }
+    let value = choice ?? (on ? "1" : "0")
     switch setting {"""]
     for key, row in (("deckEarlyPad", 'Self.toggle("deckEarlyPad"'),
+                     ("deckMacSpatial", "DeckGameOptions.macDisplay(gameID)"),
                      ("deckMacPadKeys", "DeckGameOptions.macControls(gameID)")):
         case = f'        case "{key}":'
         if page.count(case) != 1 or row not in page:
@@ -91,6 +93,7 @@ def build(app, work, bundle):
     sources[-1].write_text("\n".join(settings))
     sources.append(Path(__file__).with_name("Gamepads.swift"))
     sources.append(ROOT / "App/Integration/DeckPictureHost.swift")
+    sources.append(ROOT / "Core/DeckMacFX.swift")
 
     header = work / "Bridge.h"
     header.write_text('#import <UIKit/UIKit.h>\n#import "DeckInput.h"\n#import "PadOutput.h"\n'

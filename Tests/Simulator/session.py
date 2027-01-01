@@ -261,6 +261,33 @@ def main():
            reset[-1]["pointerTap"] == "left" and reset[-1]["pointerHold"] == 500 and
            reset[-4]["id"] == "menu.touch.pointer.drag" and reset[-1]["id"] == "menu.touch.pointer",
            "profile reset and Back dismisses action picker then profile")
+    for style in ("cards", "builder", "adventure", "tactics", "action", "survival", "inventory", "custom", "grid"):
+        game = walk("pointer-" + style, pointer + f"focus=menu.touch.pointer.{style} a wait", portrait=True)[-1]
+        verify(game["pointerStyle"] == style and game["pointerHelp"], ("genre and gesture guide", style))
+        if style == "tactics":
+            left = "双指左划" if args.system_language == "zh-Hans" else "Two-Finger Swipe Left"
+            verify(left + " · Q" in game["pointerHelp"], "the gesture guide distinguishes two-finger swipes")
+        if style == "custom" and "menu.touch.pointer.reset" in game["targets"]:
+            # A previous preview run may have left a different custom setup.
+            walk("pointer-custom-clear", pointer + "focus=menu.touch.pointer.reset a wait", portrait=True)
+    verify(game["pointerTap"] == "off" and game["pointerLeft"] == [37], "grid swipes use arrow keys")
+    copied = walk("pointer-custom-copy", pointer + "focus=menu.touch.pointer.copy a wait", portrait=True)[-1]
+    verify(copied["pointerStyle"] == "custom" and copied["pointerLeft"] == [37] and
+           copied["id"] == "menu.touch.pointer.custom", "copy preset into Custom and retain focus")
+    restored = walk("pointer-custom-return", pointer + "focus=menu.touch.pointer.grid a wait", portrait=True)
+    verify(restored[0]["pointerStyle"] == "custom" and restored[-1]["pointerLeft"] == [37], "copy persists separately")
+    replace = pointer + "focus=menu.touch.pointer.rts a wait focus=menu.touch.pointer.copy a wait "
+    ask = walk("pointer-custom-question", replace, portrait=True)[-1]
+    verify(ask["id"] == "menu.touch.pointer.confirm.cancel", "default to cancelling the replacement")
+    cancel_copy = walk("pointer-custom-cancel", replace + "b wait", portrait=True)[-1]
+    verify(cancel_copy["id"] == "menu.touch.pointer.copy" and cancel_copy["pointerStyle"] == "rts" and
+           "menu.touch.pointer.confirm.cancel" not in cancel_copy["targets"], "Back cancels replacement")
+    kept = walk("pointer-custom-kept", pointer + "focus=menu.touch.pointer.custom a wait", portrait=True)[-1]
+    verify(kept["pointerLeft"] == [37], "cancellation preserves the previous custom gestures")
+    changed = walk("pointer-custom-replace", replace + "right wait a wait", portrait=True)
+    verify(changed[-4]["id"] == "menu.touch.pointer.confirm.replace" and
+           changed[-1]["pointerStyle"] == "custom" and not changed[-1]["pointerLeft"] and
+           changed[-1]["id"] == "menu.touch.pointer.custom", "explicit replacement uses the selected source")
     original = walk("pointer-original", pointer + "focus=menu.touch.pointer.standard a wait")
     verify(original[-1]["pointerStyle"] == "standard" and not original[-1]["pointerKeep"], "original policy")
     for portrait in (False, True):

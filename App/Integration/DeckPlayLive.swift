@@ -11,22 +11,30 @@ struct DeckPlayLive: View {
     let report: (CGRect) -> Void
     let menu: () -> Void
     @ObservedObject private var model = TouchControlsModel.shared
+    @ObservedObject private var feel = BCDTouchFeelModel.shared
     @ObservedObject private var pointer = DeckPointerPreferences.shared
     @ObservedObject private var fold = FoldTabletop.shared
 
     var body: some View {
         let live = BCDTouchLive.shared
         let area = fold.bottom ?? CGRect(origin: .zero, size: viewport)
-        DeckPlayBar(viewport: viewport, insets: insets, visible: model.visible,
+        let visible = model.visible && !feel.hidden
+        DeckPlayBar(viewport: viewport, insets: insets, visible: visible,
                     showsLayouts: TouchControlsOverlay.showsLayoutMenu(model),
                     quickSwitch: (pointer.profile.style != .standard || pointer.profile.keepPad) && model.deckHasPad &&
                         (TouchMouseGate.override ?? TouchMouseGate.mode) != .off,
-                    obstacles: model.visible ? DeckPlayLayout.controls(live.items, scale: model.sizeScale, area: area) : [],
+                    obstacles: visible ? DeckPlayLayout.controls(live.items, scale: model.sizeScale, area: area) : [],
                     report: report, keyboard: {
             if LibraryModel.shared.current == nil { MetalBackedView.toggleKeyboard() }
             else if LibraryKeyboard.window != nil { LibraryKeyboard.hide() }
             else { LibraryKeyboard.show() }
         }, toggleVisible: {
+            // Auto-hide removes the controls but keeps the pad connected.
+            // A tap on the bar never reaches the game's wake-up handler.
+            if feel.hidden {
+                feel.gameTouched()
+                if model.visible { return }
+            }
             live.setVisible(!model.visible)
         }, layouts: {
             if LibraryModel.shared.current != nil { LibraryKeyboard.hide() }

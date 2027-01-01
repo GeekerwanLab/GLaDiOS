@@ -86,7 +86,7 @@ final class MenuTests: XCTestCase {
         let menu = DeckGameMenu(groups + ["cloud","recommended","remove","config","report"],
                                 shortcuts:Set(DeckGameShortcut.allCases))
         let quick = menu.sections(in:.recommended).flatMap(\.items)
-        XCTAssertEqual(quick, ["quick.resolution","quick.fps","quick.framegen","quick.orientation",
+        XCTAssertEqual(quick, ["quick.resolution","quick.fps","quick.framegen","quick.upscaling","quick.orientation",
                                "quick.hud","quick.touch","quick.sound.volume","cloud"])
         XCTAssertEqual(menu.tab(for:"recommended"),.settings)
         XCTAssertEqual(menu.tab(for:"config"),.settings)
@@ -147,7 +147,7 @@ final class MenuTests: XCTestCase {
     }
 
     func testDetailMenusOnlyFoldRelatedRowsWhenTheySaveSpace() {
-        let display = ["resolution","scaling","orientation","fps","framegen","bcd-fx-mode","bcd-fx-input",
+        let display = ["resolution","scaling","orientation","fps","framegen","bcd-fx-mode","metalfx-upscale","bcd-fx-input",
                        "bcd-fx-temporal","bcd-fx-summary","presentfx","postfx-preset","postfx-lut","future"]
         let controls = ["touch","opacity","size","controller","binds","env.MADEIRA_PAD_MODE","padauto","hud"]
         for (group, keys, expected) in [("display",display,[DeckGameSubmenu.upscaling,.effects]),
@@ -157,11 +157,33 @@ final class MenuTests: XCTestCase {
             let hidden = nodes.flatMap { node in keys.filter(node.contains) }
             XCTAssertEqual(hidden.count,Set(hidden).count)
             XCTAssertTrue(Set(hidden).isDisjoint(with:DeckGameSubmenu.priority(in:group)))
-            XCTAssertFalse(hidden.contains("bcd-fx-mode"))
+            if group == "display" {
+                XCTAssertTrue(hidden.contains("bcd-fx-mode"))
+                XCTAssertTrue(hidden.contains("metalfx-upscale"))
+            }
             XCTAssertFalse(hidden.contains("future"))
         }
         XCTAssertEqual(DeckGameSubmenu.visible(in:"controls",keys:["opacity","padauto"]),[])
-        XCTAssertEqual(DeckGameSubmenu.visible(in:"display",keys:["presentfx","bcd-fx-mode","bcd-fx-summary"]),[])
+        XCTAssertEqual(DeckGameSubmenu.visible(in:"display",keys:["presentfx","bcd-fx-mode","bcd-fx-summary"]),[.upscaling])
         XCTAssertTrue(DeckGameSubmenu.visible(in:"unknown",keys:display+controls).isEmpty)
+    }
+
+    func testUpscalingKeepsBothMethodsAheadOfCustomFieldsAndReceipts() {
+        let menu = DeckGameSubmenu.upscaling
+        let modes = ["bcd-fx-mode", "metalfx-upscale"]
+        XCTAssertEqual(DeckGameSubmenu.priority(in: menu.id), modes)
+        XCTAssertEqual(DeckGameSubmenu.visible(in: "display", keys: modes), [menu])
+        for mode in modes {
+            XCTAssertTrue(DeckGameSubmenu.visible(in: "display", keys: [mode, "scaling", "presentfx"]).isEmpty)
+        }
+        XCTAssertEqual(Array(DeckGameSubmenu.priority(in: "display").prefix(4)), ["resolution", "fps", "framegen", menu.id])
+        XCTAssertEqual(menu.title(in: .chinese), "超分")
+        XCTAssertEqual(menu.title(in: .english), "Upscaling")
+        for key in ["bcd-fx-source", "bcd-fx-input", "bcd-fx-spatial", "bcd-fx-actual", "bcd-fx-error"] {
+            XCTAssertTrue(menu.contains(key), key)
+        }
+        for key in ["scaling", "framegen", "presentfx", "postfx-preset", "deckMacSpatial"] {
+            XCTAssertFalse(menu.contains(key), key)
+        }
     }
 }

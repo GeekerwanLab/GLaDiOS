@@ -3,6 +3,39 @@
 import SwiftUI
 import NetworkExtension
 
+extension DeckVPNPlan.ReflectedRoute {
+    static func current() -> Self? {
+        guard let route = LoopbackProbe.route() else { return nil }
+        return Self(interface:route.interface, address:route.address, isVPN:route.isVPN)
+    }
+
+    static func check() throws -> Self {
+        try verify(current:current, reflect:{
+            DeckLoopbackProof.verify(localAddress:$0, timeout:1.5)
+        }, service:{
+            DeckLoopbackProof.serviceAvailable(localAddress:$0.address, timeout:0.6)
+        })
+    }
+}
+
+extension DeckVPNPlan.ReflectedRoute.Failure: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .missingVPN:
+            deckText("请先在第三方 VPN 中开启本机环回并连接，确认 10.7.0.1/32 走该 VPN。",
+                     "Enable loopback in your VPN, connect it, and make sure it handles 10.7.0.1/32.")
+        case .noReflection:
+            deckText("未收到本机回送。请确认 VPN 支持将 10.7.0.1/32 的流量送回本机。仅设置直连或代理规则无法建立环回。",
+                     "No traffic returned to this device. Your VPN must reflect 10.7.0.1/32 locally. A direct or proxy rule alone won’t do this.")
+        case .changed:
+            deckText("验证期间 VPN 连接已变化，请重新测试。", "The VPN changed during verification. Test again.")
+        case .noService:
+            deckText("环回已通过，但本机服务未响应。请打开 Wi-Fi 并检查开发者模式后重试。",
+                     "Loopback works, but the device service didn’t respond. Check Wi-Fi and Developer Mode, then try again.")
+        }
+    }
+}
+
 enum DeckVPNError: Error, LocalizedError {
     case unavailable, busy, conflict, unreachable, stillConnected, interrupted, configuration, duplicate, foreground, cellular, shortcuts
     var errorDescription: String? {
@@ -40,20 +73,25 @@ enum DeckVPNError: Error, LocalizedError {
     @Published private var allowWireGuard = UserDefaults.standard.bool(forKey:wireGuardSetting)
     @Published private var allowDefault: Bool
     private var pinnedWireGuard: Bool?
-    var embedded: Bool { hasTunnel && !usesWireGuard }
-    var automatic: Bool { usesWireGuard ? allowWireGuard : allowDefault }
+    @Published private(set) var thirdParty: Bool
+    private var verifiedRoute: DeckVPNPlan.ReflectedRoute?
+    private var routeRevision = 0
+    private var attachedViaThirdParty = false
+    var embedded: Bool { !thirdParty && hasTunnel && !usesWireGuard }
+    var automatic: Bool { !thirdParty && (usesWireGuard ? allowWireGuard : allowDefault) }
     @Published private(set) var configured = false
     @Published private(set) var connected = false
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var notice: String?
     @Published private(set) var conflict = false
     enum Phase {
-        case idle, saving, starting, attaching, mapping, stopping
+        case idle, saving, starting, testing, attaching, mapping, stopping
         var title: String {
             switch self {
             case .idle: ""
             case .saving: deckText("等待允许添加 VPN 配置", "Waiting for VPN permission…")
             case .starting: deckText("正在连接本机", "Connecting locally…")
+            case .testing: deckText("正在验证本机环回", "Verifying local loopback…")
             case .attaching: deckText("正在开启 JIT", "Enabling JIT…")
             case .mapping: deckText("正在准备游戏代码区", "Preparing game code space…")
             case .stopping: deckText("正在断开 VPN", "Disconnecting VPN…")
@@ -76,7 +114,7 @@ enum DeckVPNError: Error, LocalizedError {
     private var generation = 0
     var busy: Bool { phase != .idle }
     private var shortcutFailed = false
-    var available: Bool { embedded || usesWireGuard || LocalDevVPN.isInstalled }
+    var available: Bool { thirdParty || embedded || usesWireGuard || LocalDevVPN.isInstalled }
     var usesWireGuard: Bool { pinnedWireGuard ?? WireGuardLoopback.shared.enabled }
     private var selectedRoute: DeckVPNPlan.Route {
         if usesWireGuard, let route = LoopbackProbe.route() {
@@ -86,7 +124,9 @@ enum DeckVPNError: Error, LocalizedError {
         return Self.route
     }
     var managesBuiltIn: Bool {
-        DeckVPNPlan.managesPlay(enabled:automatic, installed:available,
+        // The coordinator must verify third-party routes even with automation off.
+        if thirdParty { return true }
+        return DeckVPNPlan.managesPlay(enabled:automatic, installed:available,
             builtIn:true, paired:JITPairingFileStore.isImported, wireGuard:usesWireGuard,
             inContainer:getenv("LC_HOME_PATH") != nil, shortcuts:allowWireGuard)
     }
@@ -95,6 +135,7 @@ enum DeckVPNError: Error, LocalizedError {
     }
     private init() {
         let standard = UserDefaults.standard
+        thirdParty = standard.bool(forKey:DeckVPNPlan.thirdPartyKey) && !WireGuardLoopback.shared.enabled
         allowDefault = standard.object(forKey: Self.setting) as? Bool ??
             (Bundle.main.object(forInfoDictionaryKey: "IDeckAutoJITDefault") as? Bool == true)
     }
@@ -125,7 +166,7 @@ enum DeckVPNError: Error, LocalizedError {
     }
 
     func setAutomatic(_ value: Bool) {
-        guard !busy else { return }
+        guard !busy, !thirdParty else { return }
         if usesWireGuard {
             DeckVPNPlan.rememberShortcutLanguage()
             allowWireGuard = value
@@ -136,8 +177,50 @@ enum DeckVPNError: Error, LocalizedError {
         Self.record(value ? "automatic.on" : "automatic.off")
     }
 
+    func setThirdParty(_ value: Bool) {
+        guard value != thirdParty, !busy, !lease, !JITCoordinator.shared.busy,
+              !value || !usesWireGuard else { return }
+        generation += 1
+        thirdParty = value
+        UserDefaults.standard.set(value, forKey:DeckVPNPlan.thirdPartyKey)
+        verifiedRoute = nil
+        manualAttachment = false
+        notice = nil
+        refresh()
+    }
+
+    // Tests and actual JIT requests both require a fresh round trip. Never
+    // cache permission to use a tunnel, even when iOS reuses an interface.
+    private func verifyThirdParty() async throws {
+        let revision = routeRevision
+        verifiedRoute = nil
+        connected = false
+        let route = try await Task.detached(priority:.userInitiated) {
+            try DeckVPNPlan.ReflectedRoute.check()
+        }.value
+        guard revision == routeRevision, thirdParty, phase == .testing,
+              route == DeckVPNPlan.ReflectedRoute.current() else {
+            throw DeckVPNPlan.ReflectedRoute.Failure.changed
+        }
+        verifiedRoute = route
+        update()
+        guard connected else { throw DeckVPNPlan.ReflectedRoute.Failure.changed }
+        Self.record("loopback.verified")
+    }
+
+    func testThirdParty() {
+        guard thirdParty, !busy, !lease, !JITCoordinator.shared.busy else { return }
+        notice = nil
+        phase = .testing
+        Task {
+            defer { phase = .idle }
+            do { try await verifyThirdParty() }
+            catch { report(error) }
+        }
+    }
+
     func boot() {
-        guard !booted else { return }
+        guard !booted, !thirdParty else { return }
         booted = true
         Self.record(embedded ? "boot.native" : "boot.standard")
         if embedded {
@@ -150,7 +233,7 @@ enum DeckVPNError: Error, LocalizedError {
             Task {
                 do {
                     try await tunnel.load()
-                    guard !busy else { return }
+                    guard !busy, embedded else { return }
                     configured = tunnel.manager != nil
                     update()
                     if tunnel.link.active && !StikJITHelper.ready && automatic {
@@ -173,6 +256,13 @@ enum DeckVPNError: Error, LocalizedError {
     }
 
     private func update() {
+        if thirdParty {
+            configured = true
+            conflict = false
+            if verifiedRoute != DeckVPNPlan.ReflectedRoute.current() { verifiedRoute = nil }
+            connected = verifiedRoute != nil
+            return
+        }
         let route = selectedRoute
         if embedded {
             configured = tunnel.manager != nil
@@ -199,12 +289,18 @@ enum DeckVPNError: Error, LocalizedError {
         }
     }
     func enteredBackground() {
+        if thirdParty { changed() }
         if exchangeActive { leftApp = true }
     }
     func active() {
         if exchangeActive, leftApp { callback = true }
     }
     func changed() {
+        if thirdParty {
+            routeRevision += 1
+            verifiedRoute = nil
+            connected = false
+        }
         if !busy { update() }
     }
     func handle(_ url: URL) -> Bool {
@@ -249,6 +345,7 @@ enum DeckVPNError: Error, LocalizedError {
     }
 
     private func enableLink() async throws {
+        if thirdParty { return try await verifyThirdParty() }
         guard !JITNetworkShortcut.shared.cellularOnly else { throw DeckVPNError.cellular }
         if embedded {
             if lease { UserDefaults.standard.set(Date().timeIntervalSince1970 + DeckLoopback.lifetime + 20, forKey:Self.pending) }
@@ -276,7 +373,8 @@ enum DeckVPNError: Error, LocalizedError {
 
     private func report(_ error: Error) {
         let ns = error as NSError
-        let value = (error as? DeckVPNError)?.errorDescription ??
+        let value = (error as? DeckVPNPlan.ReflectedRoute.Failure)?.errorDescription ??
+            (error as? DeckVPNError)?.errorDescription ??
             (ns.domain == NEVPNErrorDomain ? DeckVPNError.configuration.errorDescription : DeckVPNError.interrupted.errorDescription)
         notice = value
         Self.record("error.\(ns.code)")
@@ -296,7 +394,7 @@ enum DeckVPNError: Error, LocalizedError {
     }
 
     func manual(_ on: Bool, then ready: (() -> Void)? = nil) {
-        guard !busy && !lease else { return }
+        guard !busy, !lease, !thirdParty else { return }
         phase = on ? .starting : .stopping
         generation += 1
         notice = nil
@@ -321,17 +419,21 @@ enum DeckVPNError: Error, LocalizedError {
         guard !busy, !lease else { stopped(DeckVPNError.busy.localizedDescription); return }
         notice = nil
         generation += 1
-        phase = .starting
+        let ticket = generation
+        phase = thirdParty ? .testing : .starting
         pinnedWireGuard = usesWireGuard
         lease = true
         Self.record(purpose.rawValue + ".begin")
         Task {
+            guard ticket == generation else { stopped(DeckVPNError.interrupted.localizedDescription); return }
             do {
                 try await enableLink()
+                guard ticket == generation else { stopped(DeckVPNError.interrupted.localizedDescription); return }
                 guard UIApplication.shared.applicationState == .active else { throw DeckVPNError.foreground }
                 phase = .attaching
                 ready()
             } catch {
+                guard ticket == generation else { stopped(DeckVPNError.interrupted.localizedDescription); return }
                 report(error)
                 let message = notice ?? DeckVPNError.interrupted.localizedDescription
                 finish(reason:"connect.failed") { _ in stopped(message) }
@@ -340,12 +442,13 @@ enum DeckVPNError: Error, LocalizedError {
     }
     func attached(forPlay: Bool) {
         guard lease, phase == .attaching else { return }
+        attachedViaThirdParty = thirdParty
         Self.record("jit.attached")
         if forPlay { phase = .mapping; return }
         // The debugger still needs the device link until the first pool is
         // mapped. Do not keep phase=busy here, as that would block Play.
         lease = false
-        manualAttachment = true
+        manualAttachment = !thirdParty
         pinnedWireGuard = nil
         update()
         phase = .idle
@@ -354,7 +457,8 @@ enum DeckVPNError: Error, LocalizedError {
     /// A manual JIT attach may have occurred before Play. Reuse a confirmed
     /// link and release it only at the same post-allocation boundary.
     func adoptIfNeeded() {
-        guard !lease, !busy, (managesPlay || (manualAttachment && automatic)), selectedRoute == .local else { return }
+        guard !thirdParty, !attachedViaThirdParty, !lease, !busy,
+              (managesPlay || (manualAttachment && automatic)), selectedRoute == .local else { return }
         if embedded && !tunnel.link.active { return }
         generation += 1
         pinnedWireGuard = usesWireGuard
@@ -366,6 +470,17 @@ enum DeckVPNError: Error, LocalizedError {
 
     func finish(reason: String, completion: @escaping (Bool) -> Void = { _ in }) {
         guard lease else { completion(true); return }
+        if thirdParty {
+            // Only end our JIT transaction. The VPN belongs to the user.
+            generation += 1
+            routeRevision += 1
+            lease = false
+            pinnedWireGuard = nil
+            phase = .idle
+            Self.record(reason)
+            completion(true)
+            return
+        }
         finishers.append(completion)
         guard phase != .stopping else { return }
         phase = .stopping

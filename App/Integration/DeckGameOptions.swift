@@ -5,23 +5,25 @@ extension BCDGameDetails {
     // Navigation uses a copy. The backend still owns the original groups,
     // choice IDs, defaults, locks and text drafts.
     func deckGroup(_ id: String) -> BCDGameSettingGroup? {
-        if let folder = DeckGameSubmenu.allCases.first(where: { $0.id == id }),
+        let target = id == DeckGameShortcut.upscaling.id ? DeckGameSubmenu.upscaling.id : id
+        var group: BCDGameSettingGroup
+        if let folder = DeckGameSubmenu.allCases.first(where: { $0.id == target }),
            let parent = groups.first(where: { $0.id == folder.parent }) {
-            return BCDGameSettingGroup(id: id, title: folder.title, symbol: parent.symbol,
+            group = BCDGameSettingGroup(id: id, title: folder.title, symbol: parent.symbol,
                 settings: parent.settings.filter { folder.contains($0.id) }, parent: parent.id)
+        } else {
+            guard let original = groups.first(where: { $0.id == id }) else { return nil }
+            group = original
         }
-        guard var group = groups.first(where: { $0.id == id }) else { return nil }
-        let priority = DeckGameSubmenu.priority(in: group.id)
+        let priority = DeckGameSubmenu.priority(in: target)
         guard !priority.isEmpty else { return group }
         let folders = DeckGameSubmenu.visible(in: group.id, keys: group.settings.map(\.id))
-        let first = priority.compactMap { key in group.settings.first { $0.id == key } }
-        let remaining = group.settings.filter { item in
-            !priority.contains(item.id) && !folders.contains { $0.contains(item.id) }
-        }
         let links = folders.map { folder in
             BCDGameSetting(id: folder.id, title: folder.title, kind: .opens(.section(folder.id)))
         }
-        group.settings = first + remaining + links
+        let items = group.settings.filter { item in !folders.contains { $0.contains(item.id) } } + links
+        let first = priority.compactMap { key in items.first { $0.id == key } }
+        group.settings = first + items.filter { !priority.contains($0.id) }
         return group
     }
 }
@@ -31,21 +33,43 @@ extension BCDGameDetails {
 struct DeckGameOptions {
     let plan: DeckGameMenu
     private let rows: [String:BCDGameRow]
-    private let picks: [String:BCDGameSetting]
+    private let picks: [String:(DeckGameShortcut, BCDGameSetting)]
     private let hasCover: Bool
 
     /// Distinguish the tested configuration and reset page from Quick Picks.
     static var presetsTitle: String { deckText("游戏预设", "Game Presets") }
 
+    @MainActor static func macDisplay(_ game: UInt32) -> BCDGameSettingGroup {
+        let available = DeckMacSpatial.available
+        let enabled = DeckMacFX.enabled(for: game)
+        let row = BCDGameSetting(id: "deckMacSpatial", title: DeckMacSpatial.title,
+            kind: .toggle, value: enabled ? "1" : "0", defaultValue: "0",
+            note: available ? DeckMacSpatial.guide : DeckMacSpatial.unsupported,
+            locked: available || enabled ? nil : DeckMacSpatial.unsupported)
+        let summary = available ? (enabled ? deckText("MetalFX 空域超分已开启", "MetalFX Spatial Upscaling On") :
+                                              deckText("MetalFX 空域超分已关闭", "MetalFX Spatial Upscaling Off")) :
+                                  DeckMacSpatial.unsupported
+        return BCDGameSettingGroup(id: "display", title: deckText("显示", "Display"), symbol: "display",
+                                   settings: [row], headline: summary)
+    }
+
     static func macControls(_ game: UInt32) -> BCDGameSettingGroup {
-        let required = DeckMacPad.requiresMapping(game)
-        let row = BCDGameSetting(id: "deckMacPadKeys", title: deckText("外接手柄映射为键鼠", "Map Controller to Keyboard and Mouse"),
-            kind: required ? .info : .toggle,
-            value: required ? deckText("已启用", "Enabled") : (DeckMacPad.mapsToKeys(game) ? "1" : "0"),
-            defaultValue: required ? deckText("已启用", "Enabled") : "0",
-            note: (required ? deckText("为避免这款游戏启动时崩溃，手柄通过键鼠操作游戏。", "This game uses keyboard and mouse input from your controller to prevent a crash at startup. ") :
-                deckText("默认由游戏直接读取手柄。游戏不支持手柄时可开启映射，下次启动生效。", "Games read the controller directly by default. For games without controller support, turn on mapping and restart the game. ")) +
-                deckText("左摇杆控制 WASD，右摇杆移动鼠标，左右扳机分别为右键和左键，A 确认，B 返回。", "Use the left stick for WASD and the right stick to move the pointer. The left trigger right-clicks and the right trigger left-clicks. Press A to confirm or B to go back."))
+        let direct = DeckMacPad.permitsNative(game)
+        var routes = [
+            BCDGameChoice(value: DeckMacPad.Route.xbox.rawValue, label: deckText("Xbox 手柄", "Xbox Controller")),
+            BCDGameChoice(value: DeckMacPad.Route.keyboard.rawValue, label: deckText("键鼠映射", "Keyboard and Mouse"))
+        ]
+        if direct {
+            routes.append(BCDGameChoice(value: DeckMacPad.Route.native.rawValue,
+                                        label: deckText("外接手柄直连", "Native Controller")))
+        }
+        let note = deckText("默认将「完整手柄」和外接手柄合为一个 Xbox 手柄。游戏不支持手柄时可改用键鼠映射。",
+                            "Full Controller and your external controller share one Xbox controller. For games without controller support, choose Keyboard and Mouse. ") +
+            (direct ? deckText("直连时由游戏读取外接手柄，屏幕按键仍模拟键鼠。", "Native Controller lets the game read external controllers directly. Touch controls still send keys and mouse input. ") : "") +
+            deckText("下次启动游戏生效。", "Changes apply the next time you start the game.")
+        let row = BCDGameSetting(id: "deckMacPadKeys", title: deckText("手柄输入方式", "Controller Input"),
+            kind: .choice(routes), deckSearchAlias: DeckGameAliases.keywords[direct ? "deckMacPadKeys" : "deckMacXbox"],
+            value: DeckMacPad.route(game).rawValue, defaultValue: DeckMacPad.Route.xbox.rawValue, note: note)
         let bar = BCDGameSetting(id: "deckMacBar", title: deckText("游戏悬浮栏", "Floating Bar"), kind: .choice([
             BCDGameChoice(value: "", label: DeckPlayVisibility.global
                           ? deckText("跟随默认（显示）", "Default (Shown)") : deckText("跟随默认（隐藏）", "Default (Hidden)")),
@@ -78,23 +102,34 @@ struct DeckGameOptions {
     static func describe(_ row: inout BCDGameRow, details: BCDGameDetails) {
         guard let folder = DeckGameSubmenu.allCases.first(where: { $0.id == row.id }),
               let items = details.deckGroup(folder.id)?.settings else { return }
-        row.value = deckText("\(items.count) 项", "\(items.count) options")
+        row.value = folder == .upscaling ? DeckUpscaling.summary(items)
+            : deckText("\(items.count) 项", "\(items.count) options")
         row.changed = items.contains(where: \.changed)
     }
 
     init(_ items: [BCDGameRow], details: BCDGameDetails) {
         var shortcuts = Set<DeckGameShortcut>()
-        var settings = [String:BCDGameSetting]()
+        var settings = [String:(DeckGameShortcut, BCDGameSetting)]()
         for shortcut in DeckGameShortcut.allCases {
-            guard let (group, setting) = details.setting(shortcut.rawValue),
-                  group.id == shortcut.group, group.parent == nil, !setting.destructive else { continue }
+            let setting: BCDGameSetting
+            if shortcut == .upscaling {
+                guard let display = details.deckGroup(shortcut.group), display.parent == nil,
+                      let pick = DeckUpscaling.shortcut(in: display) else { continue }
+                setting = pick
+            } else {
+                guard let (group, original) = details.setting(shortcut.rawValue),
+                      group.id == shortcut.group, group.parent == nil else { continue }
+                setting = original
+            }
+            guard !setting.destructive else { continue }
             switch setting.kind {
             case .choice(let choices) where !choices.isEmpty: break
-            case .toggle where shortcut == .touch: break
+            case .toggle where shortcut == .touch || shortcut == .upscaling: break
+            case .opens(.section) where shortcut == .upscaling: break
             default: continue
             }
             shortcuts.insert(shortcut)
-            settings[shortcut.id] = setting
+            settings[shortcut.id] = (shortcut, setting)
         }
         picks = settings
         hasCover = details.setting("cover")?.group.id == "library"
@@ -216,7 +251,7 @@ struct DeckGameOptions {
               row: (BCDGameSetting) -> BCDGameRow) -> [BCDGameSection] {
         plan.sections(in: plan.visibleTab(tab)).map { group in
             let items=group.items.compactMap { key -> BCDGameRow? in
-                if let setting = picks[key], let shortcut = DeckGameShortcut(rawValue: setting.id) {
+                if let (shortcut, setting) = picks[key] {
                     // The full note is still on the choice page. Keep locks,
                     // warnings and feedback visible even in the compact list.
                     var item = row(setting)
@@ -226,6 +261,8 @@ struct DeckGameOptions {
                     if case .choice = setting.kind {
                         item.value = setting.choices.first { $0.value == setting.value }?.label ?? setting.value
                         item.run = { show(.quickChoice(setting.id), nil) }
+                    } else if case .opens(.section) = setting.kind {
+                        item.run = { show(.group(key), nil) }
                     }
                     return item
                 }
@@ -249,6 +286,7 @@ private extension DeckGameShortcut {
         case .resolution: "display"
         case .fps: "speedometer"
         case .framegen: "square.stack.3d.up"
+        case .upscaling: "arrow.up.left.and.arrow.down.right"
         case .orientation: "rotate.right"
         case .hud: "chart.xyaxis.line"
         case .touch: "hand.tap"

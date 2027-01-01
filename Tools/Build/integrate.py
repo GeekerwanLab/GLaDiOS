@@ -697,7 +697,7 @@ replace('ContentView','''            WireGuardLoopback.stopRelayAsync()
 replace('BCDJIT','''                if BCDJITRules.builtInBlock(platform) == nil { pairingCard }
                 vpnCard''','''                if showConnectionFirst { vpnCard }
                 if BCDJITRules.builtInBlock(platform) == nil {
-                    if !showConnectionFirst || gameLink.available {
+                    if !gameLink.thirdParty && (!showConnectionFirst || gameLink.available) {
                         DeckVPNControl(blocked:state.busy)
                     }
                     pairingCard
@@ -716,7 +716,8 @@ replace('BCDScreenshotLive','model.activeEntry?.title ?? "BCD"','model.activeEnt
 replace('BCDSessionCore','name.isEmpty ? "BCD" : name','name.isEmpty ? "GLaDiOS" : name')
 
 replace('BCDJITLive','''        WireGuardLoopback.shared.enabled = on''',
-'''        WireGuardLoopback.shared.enabled = on
+'''        guard !DeckJITNetwork.shared.thirdParty, !DeckJITNetwork.shared.busy else { return }
+        WireGuardLoopback.shared.enabled = on
         DeckJITNetwork.shared.refresh()''')
 # Keep existing user profiles. Newly exported loopback files show the app name.
 replace('JITNetwork','appendingPathComponent("BCD-Loopback.conf")','appendingPathComponent("GLaDiOS-Loopback.conf")')
@@ -728,7 +729,7 @@ replace('BCDSetupView','''        if !JITShortcutFile.supported || !localDevVPNI
             note("游戏启动时会自动使用内置 VPN。首次请允许添加「GLaDiOS JIT」配置，JIT 代码区就绪后会自动断开。", symbol:"bolt.shield")
         } else if !JITShortcutFile.supported || !localDevVPNInstalled || getenv("LC_HOME_PATH") != nil {''')
 replace('BCDSetupView','''        if JITShortcutFile.supported, localDevVPNInstalled, getenv("LC_HOME_PATH") == nil, JITShortcutFile.url != nil {''',
-'''        if jit.method == .builtIn && DeckJITNetwork.shared.automatic && DeckJITNetwork.shared.available {
+'''        if DeckJITNetwork.shared.thirdParty || (jit.method == .builtIn && DeckJITNetwork.shared.automatic && DeckJITNetwork.shared.available) {
             model.next()
         } else if JITShortcutFile.supported, localDevVPNInstalled, getenv("LC_HOME_PATH") == nil, JITShortcutFile.url != nil {''')
 replace('BCDJIT','''    var localDevVPNInstalled: Bool?''','''    var embeddedVPN = false
@@ -737,7 +738,7 @@ replace('BCDJITLive','        next.localRouteDetected = LoopbackProbe.vpnInterfa
 '''        next.localRouteDetected = LoopbackProbe.vpnInterfaceUp
         next.embeddedVPN = DeckJITNetwork.shared.embedded && next.resolved == .builtIn''')
 replace('BCDJITLive','''            if shortcut.canStart {
-                next.fixes.append(.runShortcut)''','''            if next.embeddedVPN {
+                next.fixes.append(.runShortcut)''','''            if next.embeddedVPN || DeckJITNetwork.shared.thirdParty {
                 // The native controls are present beside the JIT status.
             } else if shortcut.canStart {
                 next.fixes.append(.runShortcut)''')
@@ -792,7 +793,7 @@ replace("BCDSetupView",'''        if jitPath != .stikDebug && DeckJITNetwork.sha
 replace("BCDSetupView",'''        } else if !JITShortcutFile.supported || !localDevVPNInstalled || getenv("LC_HOME_PATH") != nil {''',
 '''        } else if jitPath != .stikDebug && link.automatic && link.available && !link.usesWireGuard && getenv("LC_HOME_PATH") == nil {
             note("点「开始游戏」时会短暂打开 LocalDevVPN，JIT 就绪后自动断开并返回。", symbol:"network")
-        } else if link.embedded || !JITShortcutFile.supported || !localDevVPNInstalled || getenv("LC_HOME_PATH") != nil {''')
+        } else if link.thirdParty || link.embedded || !JITShortcutFile.supported || !localDevVPNInstalled || getenv("LC_HOME_PATH") != nil {''')
 # The generic freeSpace helper can walk up to an internal parent. Only
 # read the registered root and keep the last value for the same mount.
 replace("BCDLiveStore", "system.freeExternalBytes = target.flatMap { externalFree[$0.name] }",
@@ -1082,7 +1083,7 @@ device_display(replace, section)
 import memory_access
 memory_access.integrate(replace, section)
 import automatic_fx
-automatic_fx.integrate(replace)
+automatic_fx.integrate(replace, section)
 import stores
 stores.integrate(read, files, replace, section)
 import frame_generation
@@ -1182,6 +1183,8 @@ import auto_tune
 auto_tune.integrate(replace, section, read)
 import palette
 palette.integrate(read, files, replace, section)
+import cloud_saves
+cloud_saves.integrate(read, files, replace, section)
 import bilingual
 bilingual.integrate(read, files, replace, section)
 emit()

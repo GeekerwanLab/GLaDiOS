@@ -1,6 +1,22 @@
 """JIT settings, manual attach, Play, and connection recovery use the same owner."""
 def integrate(replace):
     def setup(old,new):replace("JITSetup",old,new)
+    # Leave the existing shortcut preference alone. Even an old "done"
+    # callback must not take over a user-managed VPN during game launch.
+    replace('JITNetwork', 'enabled && JITShortcutFile.supported && getenv("LC_HOME_PATH") == nil && LocalDevVPN.isInstalled',
+            'enabled && !DeckJITNetwork.shared.thirdParty && JITShortcutFile.supported && getenv("LC_HOME_PATH") == nil && LocalDevVPN.isInstalled')
+    replace('JITNetwork', 'guard let input = pending else { completion(); return }',
+            'guard let input = pending, !DeckJITNetwork.shared.thirdParty else { completion(); return }')
+    replace('BCDJITLive', '        if state.localRouteDetected, probe == .notRun { testConnection() }',
+            '        if !DeckJITNetwork.shared.thirdParty, state.localRouteDetected, probe == .notRun { testConnection() }')
+    replace('BCDJITLive', '        next.localRouteDetected = LoopbackProbe.vpnInterfaceUp',
+            '''        if DeckJITNetwork.shared.thirdParty {
+            probeRequest = nil
+            probe = .notRun
+        }
+        next.localRouteDetected = !DeckJITNetwork.shared.thirdParty && LoopbackProbe.vpnInterfaceUp''')
+    replace('BCDJITLive', '        guard probe != .checking else { return }',
+            '        guard !DeckJITNetwork.shared.thirdParty, probe != .checking else { return }')
     # Do not start a failing helper if the phone didn't even answer and no
     # local route or container could still provide the requested transport.
     setup('''            enableBuiltIn(loopbackAnswered: loopbackAnswered) { [weak self] result in''',
@@ -49,7 +65,7 @@ def integrate(replace):
     func prepareBuiltIn() {''')
     setup('''        status = "正在检查设备连接并准备开发者磁盘映像…"
         _ = WireGuardLoopback.shared.ensure()''','''        let network=DeckJITNetwork.shared
-        if network.managesBuiltIn, !network.connected, !StikJITHelper.ready, !LoopbackProbe.vpnInterfaceUp {
+        if network.thirdParty || (network.managesBuiltIn && !network.connected && !StikJITHelper.ready && !LoopbackProbe.vpnInterfaceUp) {
             status="正在为配置检查连接本机 VPN…"
             network.prepare(.check,then:{
                 self.checkDevice(pairing:pairing,release:true)
@@ -86,7 +102,7 @@ def integrate(replace):
     # A device with no local transport needs a way to set one up. Apple's
     # redownload page is only relevant after choosing LocalDevVPN.
     setup('''        } else {
-            Button(LocalDevVPN.actionTitle)''','''        } else if problem != .pairing && !LocalDevVPN.isInstalled {
+            Button(LocalDevVPN.actionTitle)''','''        } else if problem != .pairing && (DeckJITNetwork.shared.thirdParty || !LocalDevVPN.isInstalled) {
             Button("查看 JIT 设置") { dismiss(); JITCoordinator.shared.showSetup = true }
         } else if problem != .pairing {
             Button(LocalDevVPN.actionTitle)''')
@@ -104,13 +120,29 @@ def integrate(replace):
                 } else if problem != .pairing && JITNetworkShortcut.shared.canStart {
                     actions.append(item("shortcut", "Run the JIT shortcut")''')
     replace("BCDLiveFrontEnd",'''                } else {
-                    actions.append(item("vpn", LocalDevVPN.actionTitle)''','''                } else if problem != .pairing && !LocalDevVPN.isInstalled {
+                    actions.append(item("vpn", LocalDevVPN.actionTitle)''','''                } else if problem != .pairing && (DeckJITNetwork.shared.thirdParty || !LocalDevVPN.isInstalled) {
                     actions.append(item("help","查看 JIT 设置") { dismiss();jit.showSetup=true })
                 } else if problem != .pairing {
                     actions.append(item("vpn", LocalDevVPN.actionTitle)''')
 
 
     def jit(a,b):replace("BCDJIT",a,b)
+    jit('                if state.shortcutAvailable || state.shortcutOn { shortcutCard }',
+        '                if !gameLink.thirdParty && (state.shortcutAvailable || state.shortcutOn) { shortcutCard }')
+    jit('            Text(BCDJITRules.builtInBlock(platform) == nil',
+        '''            if state.wireGuardAvailable || gameLink.thirdParty {
+                DeckThirdPartyControl(active:gameLink.thirdParty, builtIn:state.resolved == .builtIn, wireGuard:state.wireGuardOn,
+                    blocked:state.busy || state.probe == .checking, prefix:Self.prefix, refresh:backend.refresh)
+            }
+            if !gameLink.thirdParty { standardVPNControls }
+        }
+    }
+
+    @ViewBuilder private var standardVPNControls: some View {
+        Group {
+            Text(BCDJITRules.builtInBlock(platform) == nil''')
+    jit('        let connectionTestPassed = state.probe == .answered',
+        '        let connectionTestPassed = gameLink.thirdParty ? gameLink.connected : state.probe == .answered')
     # A paired phone without a tunnel should see its setup options before
     # re-pairing or a disabled automatic switch. Keep the card in place
     # while the user enables WireGuard and shares the configuration.
@@ -118,7 +150,8 @@ def integrate(replace):
         r'ForEach(state.fixes.filter { !showConnectionFirst || $0 != .connectVPN }, id: \.self) { fix in fixButton(fix) }')
     jit('    private var automaticPlay: Bool {','''    @State private var connectionHelp = false
     private var showConnectionFirst: Bool {
-        state.resolved == .builtIn && state.pairingFile != .none && state.wireGuardAvailable &&
+        if gameLink.thirdParty { return true }
+        return state.resolved == .builtIn && state.pairingFile != .none && state.wireGuardAvailable &&
         !state.embeddedVPN && state.localDevVPNInstalled == false && !state.localRouteDetected &&
         !gameLink.connected && !gameLink.conflict && state.now != .on && state.now != .impossible
     }
@@ -177,7 +210,7 @@ def integrate(replace):
     jit('detail: "可在此开启，或直接点“开始游戏”，GLaDiOS 会在启动前自动开启 JIT。"',
         'detail: prompt == .enable ? "可在此开启，或直接点「开始游戏」。" : nil')
     jit('detail: "可能会短暂打开其他应用，随后自动返回。"',
-        'detail: gameLink.embedded ? "请保持在 GLaDiOS 内，等待本机连接完成。" : "可能会短暂打开其他应用，随后自动返回。"')
+        'detail: gameLink.embedded || gameLink.thirdParty ? "请保持在 GLaDiOS 内，等待本机连接完成。" : "可能会短暂打开其他应用，随后自动返回。"')
 
     jit('''            let pairingActive: Bool = {
                 switch state.pairing {

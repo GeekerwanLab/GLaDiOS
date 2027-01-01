@@ -3,12 +3,96 @@ import SwiftUI
 import UIKit
 import GameController
 
+/// One writable Apple profile per game, independent of the hardware roster.
+/// The guest can enumerate off the main thread. Publish the profile before
+/// entering the guest, and only mutate its controls from the focused surface.
+@objc(DeckMacGamepad) final class DeckMacGamepad: NSObject {
+    private static let lock = NSLock()
+    private static var published: GCExtendedGamepad?
+    private static var requested = false
+    @objc static var guestProfile: GCExtendedGamepad? {
+        lock.withLock {
+            requested = published != nil
+            return published
+        }
+    }
+
+    // Like DeckServiceFirstPress for keyboard and mouse, report only a
+    // delivered press on a profile the game has actually requested.
+    @MainActor var firstPress: (() -> Void)?
+
+    // Individual setters only notify the element's observers. Stage one
+    // frame, then copy it through GameController so both element and
+    // profile handlers receive the same input without synthetic callbacks.
+    private let staging = GCController.withExtendedGamepad()
+    private let device = GCController.withExtendedGamepad()
+    private var last = GamepadSample()
+    private weak var owner: DeckTouch?
+
+    @MainActor static func prepare(enabled: Bool) -> DeckMacGamepad? {
+        let pad = enabled ? DeckMacGamepad() : nil
+        let profile = pad?.device.extendedGamepad
+        lock.withLock {
+            published = profile
+            requested = false
+        }
+        return pad
+    }
+
+    @MainActor func update(_ state: GamepadSample, from input: DeckTouch) {
+        if input.target?.window?.isKeyWindow == true { owner = input }
+        // Hiding a window can cancel UIKit touches after the game returned.
+        // Do not publish those late releases to a retired guest.
+        guard owner === input, state != last, let pad = staging.extendedGamepad,
+              let output = device.extendedGamepad else { return }
+        let (current, requested) = Self.lock.withLock { (Self.published, Self.requested) }
+        guard current === output else { return }
+        let old = last
+        last = state
+        let changed = state.buttons ^ old.buttons
+        func button(_ mask: UInt16, _ element: GCControllerButtonInput?) {
+            if changed & mask != 0 { element?.setValue(state.buttons & mask != 0 ? 1 : 0) }
+        }
+        button(0x1000, pad.buttonA)
+        button(0x2000, pad.buttonB)
+        button(0x4000, pad.buttonX)
+        button(0x8000, pad.buttonY)
+        button(0x0100, pad.leftShoulder)
+        button(0x0200, pad.rightShoulder)
+        button(0x0040, pad.leftThumbstickButton)
+        button(0x0080, pad.rightThumbstickButton)
+        button(0x0010, pad.buttonMenu)
+        button(0x0020, pad.buttonOptions)
+        button(0x0400, pad.buttonHome)
+        if changed & 15 != 0 {
+            func bit(_ mask: UInt16) -> Float { state.buttons & mask != 0 ? 1 : 0 }
+            pad.dpad.setValueForXAxis(bit(8) - bit(4), yAxis: bit(1) - bit(2))
+        }
+        if state.lt != old.lt { pad.leftTrigger.setValue(Float(state.lt) / 255) }
+        if state.rt != old.rt { pad.rightTrigger.setValue(Float(state.rt) / 255) }
+        func axis(_ value: Int16) -> Float { Float(value) / (value < 0 ? 32768 : 32767) }
+        if state.lx != old.lx || state.ly != old.ly {
+            pad.leftThumbstick.setValueForXAxis(axis(state.lx), yAxis: axis(state.ly))
+        }
+        if state.rx != old.rx || state.ry != old.ry {
+            pad.rightThumbstick.setValueForXAxis(axis(state.rx), yAxis: axis(state.ry))
+        }
+        output.setStateFrom(pad)
+        if requested, changed & state.buttons != 0, input.target?.window?.isKeyWindow == true,
+           let notify = firstPress {
+            firstPress = nil
+            notify()
+        }
+    }
+}
+
 /// The regular GLaDiOS touch layer owns all hit shapes, haptics, multitouch
 /// and gestures. Only its output changes for a Mac game.
 @MainActor final class DeckTouch: NSObject, BCDTouchInput {
     var deckInputGeneration: Int { resetGeneration }
     weak var target: (UIView & DeckInputTarget)?
     weak var keyboard: DeckKeyboard?
+    var gamepad: DeckMacGamepad?
     private var pad = TouchGamepadState()
     private var external: GCExtendedGamepad?
     private var physical = GamepadSample()
@@ -75,8 +159,17 @@ import GameController
         }
     }
 
+    // Use the resting thresholds solely for input ownership. Preserve
+    // small stick deflections and trigger values in the Xbox profile.
+    private func atRest(_ sample: GamepadSample) -> Bool {
+        sample.buttons == 0 && sample.lt <= 30 && sample.rt <= 30 &&
+            hypot(Double(sample.lx), Double(sample.ly)) <= 7849 &&
+            hypot(Double(sample.rx), Double(sample.ry)) <= 8689
+    }
+
     private func updateOwnership(force: Bool = false) {
-        let direct = !mappingPaused && prompt && hasController && !pad.hasActiveTouches && latch.isEmpty && vector == .zero
+        let direct = !mappingPaused && prompt && hasController && !pad.hasActiveTouches && latch.isEmpty && vector == .zero &&
+            (gamepad == nil || atRest(physical))
         guard force || direct != acceptsPromptTap else { return }
         acceptsPromptTap = direct
         target?.setControllerActive(mappingPaused || (hasController && !direct))
@@ -137,7 +230,7 @@ import GameController
         applyPad()
     }
 
-    // Only for the Mac desktop mapping. Share the pointer's display link
+    // Both isolated input routes share the pointer's display link
     // without taking over GameController callbacks or creating a touch owner.
     func follow(_ profile: GCExtendedGamepad?) {
         guard profile !== external else { return }
@@ -155,22 +248,23 @@ import GameController
             // The menu chord must not also send Tab and Escape.
             if next.buttons & 0x30 == 0x30 { waitingForRelease = true }
             #endif
-            // A resting physical trigger or stick must not drag the mouse.
-            // Leave the touch surface's own dead zones unchanged.
-            if next.lt <= 30 { next.lt = 0 }
-            if next.rt <= 30 { next.rt = 0 }
-            // A deflection too small for WASD must not mask a touch stick.
-            if BCDTouchRules.direction(dx: Double(next.lx), dy: -Double(next.ly), diameter: 65_536) < 0 {
-                next.lx = 0
-                next.ly = 0
+            if gamepad == nil {
+                // Only desktop mapping turns the left stick into four keys
+                // and applies a pointer response curve to the right stick.
+                if next.lt <= 30 { next.lt = 0 }
+                if next.rt <= 30 { next.rt = 0 }
+                if BCDTouchRules.direction(dx: Double(next.lx), dy: -Double(next.ly), diameter: 65_536) < 0 {
+                    next.lx = 0
+                    next.ly = 0
+                }
+                let length = hypot(Double(next.rx), Double(next.ry))
+                let scale = length <= 8689 ? 0 : min(1, (length - 8689) / (32767 - 8689)) / length
+                next.rx = GamepadSample.axis(Double(next.rx) * scale)
+                next.ry = GamepadSample.axis(Double(next.ry) * scale)
             }
-            let length = hypot(Double(next.rx), Double(next.ry))
-            let scale = length <= 8689 ? 0 : min(1, (length - 8689) / (32767 - 8689)) / length
-            next.rx = GamepadSample.axis(Double(next.rx) * scale)
-            next.ry = GamepadSample.axis(Double(next.ry) * scale)
             if waitingForRelease {
-                if next == GamepadSample() { waitingForRelease = false }
-                else { next = GamepadSample() }
+                if gamepad == nil ? next == GamepadSample() : atRest(next) { waitingForRelease = false }
+                next = GamepadSample()
             }
         }
         guard next != physical else { return }
@@ -180,6 +274,18 @@ import GameController
 
     private func applyPad() {
         let sample = GamepadSample.merge(physical: physical, touch: pad.sample)
+        if let gamepad {
+            gamepad.update(sample, from: self)
+            // Reset may also have left an explicit key or mouse button to
+            // release. Never synthesize any desktop action from this pad.
+            if !held.isEmpty { applyDesktop(GamepadSample()) }
+            if prompt { updateOwnership() }
+            return
+        }
+        applyDesktop(sample)
+    }
+
+    private func applyDesktop(_ sample: GamepadSample) {
         var keys = Set(TouchPadAction.buttons.compactMap { (name, bit) in
             sample.buttons & bit == 0 ? nil : DeckMacButton.pad(name)
         })
@@ -308,6 +414,7 @@ import GameController
             held = Set(latch.keys)
             latch = latch.mapValues { _ in 1 }
             applyPad()
+            if gamepad != nil { updateLink() }
         } else {
             latch.removeAll()
             held.removeAll()

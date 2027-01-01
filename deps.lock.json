@@ -32,7 +32,7 @@
       "visibility": "public",
       "mode": "standalone",
       "branch": "gladios/main",
-      "commit": "95b3a48cc981b980756f43cfcd55532100c7ae50",
+      "commit": "cae3fd25b11c235d292723b6ef5099fbeca83e47",
       "path": "vendor/bcd-games",
       "profiles": [
         "windows-rt",
@@ -52,11 +52,11 @@
       ],
       "notes": "Standalone clean-slate split from BCD 0.1.1023 with GLaDiOS Waves 1-13 & PR #11.",
       "rdr2_runtime": {
-        "tag": "bcd-1023-gladios03",
+        "tag": "bcd-1023-gladios04",
         "sha256": {
-          "SHA256SUMS": "f4bf3940a33b15f4d2dd2446f1ebaaf70274b5b6ba6f8de90c4fb4deeea5e2e7",
-          "rdr2-runtime.diff": "5bd1182a54cf9b16bdce09f106429aa5a0555bf1e98bda578416f71d13290c92",
-          "rdr2-runtime.json": "35273462efc2cce4cad032ae38ab0c64b7f9eece9f14aead79586a3f707192be"
+          "SHA256SUMS": "6be6805c33a88e48e79937acbf90c482ea7cb7d19da57ecac33e93b997013ba5",
+          "rdr2-runtime.diff": "a92d52b51fcef62ce29b259dad7eeb54ba5227fafe44aa0386987935dd140111",
+          "rdr2-runtime.json": "a43116ed92d1edcdb4edbc06f1bdc1bc0518970dcc3d7f941d530e65f5e62bfb"
         }
       }
     },
@@ -120,7 +120,7 @@
       "visibility": "public",
       "mode": "fork",
       "branch": "gladios/main",
-      "commit": "473ea6c91d948a1d5c81382cdf9cee7af03f8245",
+      "commit": "c635ff9cfc5e0c853b37e9562a031b68b9022f5f",
       "path": "vendor/dxmt",
       "profiles": [
         "windows-rt",
@@ -134,15 +134,20 @@
         "SHA256SUMS",
         "libdxmt_combined.a",
         "rdr2-runtime.diff",
-        "rdr2-runtime.json"
+        "rdr2-runtime.json",
+        "dynamic-reuse.diff",
+        "dynamic-reuse.json",
+        "dxmt-pe-1023.zip"
       ],
       "notes": "Official Public Fork of 3Shain/dxmt with D3D9 frontend & Metal 3/4 Waves 1-13.",
       "rdr2_runtime": {
-        "tag": "dxmt-0.80-gladios02",
+        "tag": "dxmt-0.80-gladios03",
         "sha256": {
-          "SHA256SUMS": "ad9a42f31f567af280bed4c3ac8cc5c85abc3237fe6c795cb68e89738ce0694c",
+          "SHA256SUMS": "dad924b2800d08a1903658286672266d84963fa8d4b82c7695f5105ab6870588",
           "rdr2-runtime.diff": "7ac587e93fb717dda979ea52dca6035d90f90b7d7a9bcc6703c81c5bb550bd85",
-          "rdr2-runtime.json": "f665cbf96dd3a73eede360e25b87e59dab3cd7ce2905ce88bfbcae978caacef4"
+          "rdr2-runtime.json": "784a077e6b1aee503be324cd1b4ef9707483579c8d115d116b72ba99829516d1",
+          "dynamic-reuse.diff": "85d55d846a40b30cb4dbc9545bb513eb96ff8ee27307c62424f843990b7f795c",
+          "dynamic-reuse.json": "3c6537eca1f40cb9f51352a5cd0a321e974f7f150792f9804fd6c37b41a8ef1c"
         }
       }
     },

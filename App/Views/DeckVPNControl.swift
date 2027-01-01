@@ -6,7 +6,9 @@ import NetworkExtension
 /// Layout fixture only. Simulator cannot own a device tunnel.
 @MainActor final class DeckJITNetwork: ObservableObject {
     static let shared = DeckJITNetwork()
-    @Published var automatic = true
+    @Published private var allowAutomatic = true
+    @Published var thirdParty = false
+    var automatic: Bool { !thirdParty && allowAutomatic }
     @Published var configured = false
     @Published var connected = false
     let embedded = true, available = true, busy = false, usesWireGuard = false
@@ -14,12 +16,14 @@ import NetworkExtension
     init() {
         connected = UserDefaults.standard.bool(forKey:"DeckConnected")
         configured = UserDefaults.standard.bool(forKey:"DeckConfigured")
-        automatic = !UserDefaults.standard.bool(forKey:"DeckManual")
+        allowAutomatic = !UserDefaults.standard.bool(forKey:"DeckManual")
     }
     let notice: String? = nil
     let phase = Stage.idle
     enum Stage { case idle; var title: String { "" } }
-    func setAutomatic(_ on: Bool) { automatic = on }
+    func setAutomatic(_ on: Bool) { allowAutomatic = on }
+    func setThirdParty(_ on: Bool) { thirdParty = on; connected = false }
+    func testThirdParty() { connected = false }
     func install() { configured = true }
     func manual(_ on:Bool,then ready: (() -> Void)? = nil) { connected = on; ready?() }
     func refresh() {}
@@ -31,7 +35,8 @@ extension DeckJITNetwork {
     func prompt(builtIn:Bool, paired:Bool, waiting:Bool) -> DeckJITPrompt {
         .action(builtIn:builtIn,paired:paired,busy:waiting || busy,
                 connected:connected,automatic:automatic,available:available,
-                conflict:conflict,manualProvider:usesWireGuard || getenv("LC_HOME_PATH") != nil)
+                conflict:conflict,manualProvider:usesWireGuard || getenv("LC_HOME_PATH") != nil,
+                thirdParty:thirdParty)
     }
     var quickPrompt: DeckJITPrompt {
         #if BCD_PREVIEW
@@ -40,6 +45,63 @@ extension DeckJITNetwork {
         prompt(builtIn:JITCoordinator.shared.resolvedMethod == .builtIn,
                paired:JITPairingFileStore.isImported,waiting:false)
         #endif
+    }
+}
+
+/// The user connects and disconnects this VPN in its own app. Never display
+/// an automation or connection button that could operate another profile.
+struct DeckThirdPartyControl: View {
+    @ObservedObject private var link = DeckJITNetwork.shared
+    // The settings page can move the entire connection card when a mode
+    // changes. Only the new card should register the new controller action.
+    let active: Bool
+    let builtIn: Bool
+    let wireGuard: Bool
+    let blocked: Bool
+    let prefix: String
+    let refresh: () -> Void
+
+    private var detail: String {
+        if wireGuard {
+            return deckText("请先关闭下方的 WireGuard 环回连接。", "Turn off WireGuard loopback below first.")
+        }
+        if !builtIn {
+            return deckText("请先选择「内置」JIT 方式。", "Select the Built-in JIT method first.")
+        }
+        return deckText("仅用于支持将 10.7.0.1/32 送回本机的可信 VPN。请在 VPN 应用中开启环回并连接，GLaDiOS 不会切换或断开它。",
+                        "Use only a trusted VPN that reflects 10.7.0.1/32 to this device. Enable loopback and connect in your VPN app. GLaDiOS won’t switch or disconnect it.")
+    }
+
+    var body: some View {
+        BCDSectionKit.SwitchRow(title:deckText("第三方 VPN 环回（实验性）", "Third-party VPN loopback (Experimental)"),
+            detail:detail, isOn:active, id:prefix+"thirdParty",
+            enabled:!blocked && !link.busy && (active || (builtIn && !wireGuard))) {
+            link.setThirdParty($0)
+            refresh()
+        }
+        .onAppear { if link.thirdParty { link.refresh() } }
+        .onReceive(NotificationCenter.default.publisher(for:.NEVPNStatusDidChange)) { _ in
+            if link.thirdParty { link.changed() }
+        }
+        if active {
+            VStack(alignment:.leading, spacing:12) {
+                if link.busy {
+                    BCDSectionKit.Note(text:link.phase.title, symbol:"hourglass")
+                } else if let notice = link.notice {
+                    BCDSectionKit.Note(text:notice, symbol:"exclamationmark.circle", tone:.warn)
+                } else if link.connected {
+                    BCDSectionKit.Note(text:deckText("连接成功。请点「检查配置」验证设备，再开启 JIT。",
+                        "Connected. Tap Check Setup to verify this device, then enable JIT."),
+                        symbol:"checkmark.circle.fill", tone:.good)
+                } else {
+                    BCDSectionKit.Note(text:deckText("连接后点「测试」，确认环回和本机服务可用。",
+                        "Once connected, tap Test to check loopback and the device service."), symbol:"network")
+                }
+                BCDSectionKit.ActionButton(title:deckText("测试", "Test"),
+                    symbol:"antenna.radiowaves.left.and.right", kind:.quiet, id:prefix+"thirdParty.test",
+                    enabled:builtIn && !blocked && !link.busy) { link.testThirdParty() }
+            }
+        }
     }
 }
 
@@ -66,7 +128,8 @@ struct DeckVPNControl: View {
     }
     private var detail: String {
         if let notice = link.notice { return notice }
-        if link.conflict { return deckText("请先断开其他 VPN。GLaDiOS 会保留原有配置。", "Disconnect the other VPN first. GLaDiOS will keep its configuration.") }
+        if link.conflict { return deckText("若当前 VPN 支持本机环回，可在「本地连接」选择「第三方 VPN 环回」。否则请先断开其他 VPN。",
+            "If your VPN supports local loopback, choose Third-party VPN Loopback under Local Connection. Otherwise, disconnect the other VPN first.") }
         if !link.available { return deckText("可使用独立 LocalDevVPN，或在 JIT 设置中选择 WireGuard。", "Use the standalone LocalDevVPN app or select WireGuard in JIT settings.") }
         if link.usesWireGuard {
             return DeckVPNPlan.shortcutGuide()

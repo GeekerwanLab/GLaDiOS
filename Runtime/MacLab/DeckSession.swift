@@ -27,13 +27,42 @@ enum BCDTouchFeel {
 
 @MainActor @objc(DeckMacSession) final class DeckMacSession: NSObject, DeckSessionBridge {
     private(set) static var controlGame: UInt32?
-    private(set) static var mapsGamepad = false
+    private(set) static var padRoute = DeckMacPad.Route.native
+    private(set) static var xbox: DeckMacGamepad?
 
     static func prepareGamepad(for game: UInt32) -> Bool {
         controlGame = game
-        mapsGamepad = DeckMacPad.mapsToKeys(game)
-        return mapsGamepad
+        padRoute = DeckMacPad.route(game)
+        xbox = DeckMacGamepad.prepare(enabled: padRoute == .xbox)
+        return padRoute != .native
     }
+
+    fileprivate static let windowWillClose = Notification.Name("GLaDiOSMacWindowWillClose")
+
+    /// A game can return from its main loop without closing its AppKit
+    /// windows. Retire every attached input surface before UIKit transfers
+    /// focus, so that no final pad or key event re-enters the exited game.
+    static func gameReturned(in scene: UIWindowScene) {
+        guard controlGame != nil, padRoute != .native else { return }
+        let windows = scene.windows.filter { window in
+            window.rootViewController?.viewIfLoaded?.subviews.contains { $0 is DeckMacSurface } == true
+        }
+        xbox = DeckMacGamepad.prepare(enabled: false)
+        for window in windows {
+            NotificationCenter.default.post(name: windowWillClose, object: window)
+        }
+        for window in windows where !window.isHidden { window.isHidden = true }
+    }
+
+    static var controllerHelp: String {
+        if padRoute == .xbox {
+            return deckText("「完整手柄」和外接手柄共用一个 Xbox 手柄。按手柄键切换游戏提示。隐藏虚拟手柄后，外接手柄仍可使用。",
+                            "Full Controller and your external controller share one Xbox controller. Press a gamepad button to switch prompts. Your external controller still works when you hide the on-screen controls.")
+        }
+        return deckText("完整手柄的左摇杆发送 WASD，右摇杆移动指针，RT 发送鼠标左键。",
+                        "In Full Controller, the left stick sends WASD, the right stick moves the pointer and RT left-clicks.")
+    }
+
     fileprivate static let serviceChanged = Notification.Name("GLaDiOSMacServiceChanged")
     fileprivate static var serviceNote: String?
     fileprivate static var clientPrompt = false
@@ -75,6 +104,7 @@ enum BCDTouchFeel {
         let surface = DeckMacSurface(frame: parent.view.bounds)
         surface.isMultipleTouchEnabled = true
         let model = surface.model
+        model.touch.gamepad = xbox
         model.touch.target = input
         surface.keyboard.target = input
         model.touch.keyboard = surface.keyboard
@@ -108,7 +138,7 @@ private final class DeckMacSurface: UIView {
     private var clearQuitMessage: Task<Void, Never>?
     private var padObservers: [NSObjectProtocol] = []
     #if IDECK_MAC_LAB
-    private var observesPad: Bool { DeckMacSession.mapsGamepad }
+    private var observesPad: Bool { DeckMacSession.padRoute != .native }
     #else
     private var observesPad: Bool { true }
     #endif
@@ -134,7 +164,7 @@ private final class DeckMacSurface: UIView {
                 window.addInteraction(claim)
             }
             nc.addObserver(self, selector: #selector(closing),
-                           name: Notification.Name("GLaDiOSMacWindowWillClose"), object: window)
+                           name: DeckMacSession.windowWillClose, object: window)
             nc.addObserver(self, selector: #selector(serviceChanged), name: DeckMacSession.serviceChanged, object: nil)
             if let target = model.touch.target {
                 nc.addObserver(self, selector: #selector(quitDeclined(_:)),
@@ -183,7 +213,7 @@ private final class DeckMacSurface: UIView {
         let current = GCController.current
         let preferred = roster.entries.first { $0.device === current }?.profile
         let pad = preferred ?? roster.entries.lazy.compactMap(\.profile).first
-        if DeckMacSession.mapsGamepad { model.touch.follow(pad) }
+        if DeckMacSession.padRoute != .native { model.touch.follow(pad) }
         #if !IDECK_MAC_LAB
         model.overlay.activate(pad)
         #endif
@@ -566,10 +596,13 @@ private struct DeckMacControls: View {
                     }
                     .padding(.horizontal, 14)
                     if tuning == .pointer {
-                        ScrollView {
-                            DeckPointerSettings(preferences: model.pointer, controller: model.touch.hasController,
-                                                windows: false) {
-                                if model.touch.hasController { model.setVisible(false) }
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                DeckPointerSettings(preferences: model.pointer, controller: model.touch.hasController,
+                                                    windows: false) {
+                                    if model.touch.hasController { model.setVisible(false) }
+                                }
+                                .environment(\.deckPointerScroll, proxy)
                             }
                         }
                     } else if let stick = model.items.first(where: { $0.action.padName == "RS" }) {
@@ -729,8 +762,9 @@ private struct DeckMacControls: View {
                 Button(kind.title) { model.choose(kind) }
             }
         } message: {
-            Text(deckText("按游戏保存。横版游戏可试「方向键 + Z / X / C」。完整手柄用左杆发送 WASD，右杆移动光标。隐藏手柄后可直接点按画面。",
-                    "Saved per game. Try Arrows + Z / X / C for side-scrollers. Full Controller sends WASD with the left stick and moves the pointer with the right. Hide the controller to touch the screen directly."))
+            if DeckMacSession.padRoute == .xbox { Text(DeckMacSession.controllerHelp) }
+            else { Text(deckText("按游戏保存。横版游戏可试「方向键 + Z / X / C」。完整手柄用左杆发送 WASD，右杆移动光标。隐藏手柄后可直接点按画面。",
+                    "Saved per game. Try Arrows + Z / X / C for side-scrollers. Full Controller sends WASD with the left stick and moves the pointer with the right. Hide the controller to touch the screen directly.")) }
         }
         #else
         return bar

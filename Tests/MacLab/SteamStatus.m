@@ -6,6 +6,7 @@
 typedef struct {
     const GuestLinkSet *set;
     const GuestImage *image;
+    const char *path;
 } GuestBinder;
 static GuestLinkSet sample;
 static GuestImage entry, other;
@@ -51,7 +52,7 @@ int main(void) {
         sample.count = 1;
         sample.libraries[0].path = "/test/libsteam_api.dylib";
         sample.libraries[0].install_name = (char *)provider;
-        GuestBinder bind = {&sample, &entry};
+        GuestBinder bind = {&sample, &entry, "/test/Game"};
         uint64_t exact = (uintptr_t)client;
         assert(DeckNativeService(&bind, 1, name, provider, 0) == 0);
         assert(DeckNativeService(&bind, 1, name, "other", exact) == exact);

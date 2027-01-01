@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 GeekerwanLab
 # Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
-"""Apply the two reviewed runtime deltas to a disposable, restored BCD tree."""
+"""Verify the paired releases and apply their reviewed deltas to a restored BCD tree."""
 from functools import partial
 import hashlib
 import json
@@ -20,11 +20,22 @@ BCD, DXMT = 'bcd-games', 'dxmt'
 PE = 'madeira-d3d12/src/pe/madeira_d3d12.c'
 SUMS, DELTA, INDEX = 'SHA256SUMS', 'rdr2-runtime.diff', 'rdr2-runtime.json'
 ASSETS = (SUMS, DELTA, INDEX)
+REUSE_DELTA, REUSE_INDEX = 'dynamic-reuse.diff', 'dynamic-reuse.json'
+PE_ARCHIVE = 'dxmt-pe-1023.zip'
+# The reuse delta starts at gladios02, after the separate WineMetal changes.
+REUSE_BASE = '473ea6c91d948a1d5c81382cdf9cee7af03f8245'
+REUSE_REVIEWED = '85d55d846a40b30cb4dbc9545bb513eb96ff8ee27307c62424f843990b7f795c'
+REUSE_FILES = {
+    'src/d3d11/d3d11_buffer.cpp', 'src/dxmt/DeckDynamicReuse.hpp',
+    'src/dxmt/dxmt_buffer.cpp', 'src/dxmt/dxmt_buffer.hpp',
+    'src/dxmt/dxmt_command_queue.cpp', 'src/dxmt/dxmt_command_queue.hpp',
+    'src/dxmt/dxmt_dynamic.cpp', 'src/dxmt/dxmt_dynamic.hpp', 'src/dxmt/dxmt_mem_census.cpp',
+}
 # A release may use a merge commit. Only accept the reviewed bytes and
 # changes from the specified parents. No branch tips are used at build time.
 BASE = {BCD: '4441268cf4202ee3c38382567f2b51f1ef32bb21', DXMT: 'e7ec22603d0c480759bddfa77fa123d86fd319a5'}
 REVIEWED = {
-    BCD: '5bd1182a54cf9b16bdce09f106429aa5a0555bf1e98bda578416f71d13290c92',
+    BCD: 'a92d52b51fcef62ce29b259dad7eeb54ba5227fafe44aa0386987935dd140111',
     DXMT: '7ac587e93fb717dda979ea52dca6035d90f90b7d7a9bcc6703c81c5bb550bd85',
 }
 FILES = {
@@ -34,10 +45,13 @@ FILES = {
         'app/Madeira/WineProcessBridge.m', 'app/Madeira/Winios/DeckRDRFocus.h',
         'app/Madeira/Winios/Winios.m', 'build/ntdll-unix/loader_ios.c',
         'build/ntdll-unix/process_ios.c', 'build/ntdll-unix/signal_arm64_ios.c',
-        'build/ntdll-unix/virtual_ios.c',
+        'build/ntdll-unix/virtual_ios.c', 'build/ntdll-unix/DeckHighVA.h',
+        'build/ntdll-unix/DeckHighVAFault.h', 'build/ntdll-unix/DeckHighVAWine.h',
         'build/tools/autotune_rules.py', PE,
+        'tests/host/HighVA.c', 'tests/host/HighVAFault.c', 'tests/host/HighVAWine.c',
         'tests/host/check-anon-store-flush.py', 'tests/host/check-dock-game-end.py',
-        'tests/host/check-helper-memory.py', 'tests/host/check-session-end.py',
+        'tests/host/check-helper-memory.py', 'tests/host/check-high-va.py',
+        'tests/host/check-self-write.py', 'tests/host/check-session-end.py',
         'tests/host/check-swap-cap.py', 'tests/host/check-swap-coverage.py',
     },
     DXMT: {'src/winemetal/unix/DeckPipelineArchive.h', 'src/winemetal/unix/winemetal_unix.c'},
@@ -46,14 +60,10 @@ FILES = {
 # the repository blobs in the manifest. Cover both command recorder layouts.
 RESTORED = {
     BCD: {
-        '4f931e74f529057787e608a807fab301321d3ccb7f3ee67127b8d63351266b8d':
-            'bbc4425b7ebfcceb6b6ac91b4b6a99b389ec2553b75cd66a0b82431fd2ca9341',
-        'a76dae1fab3a1417fb7d5fa52b5d6bb1b9d0f80f94cdea5f9060d4614ea225b8':
-            'acbc078581bc7c2727a32dd80740e87496b140abbb37342d4cd0f513f2b5cf31',
-        'b35e20705da958c2d7a623943931b9af60d7516d5ecb1b0ba21c710fb9d269e8':
-            'b415c780e713e8b575fc1ec20357824b7d1868d130428bf25efeddf9b02db236',
-        '40f1a7156f5e9299c2596a45d8d74b6258b19f0d34c6a50fceba07e344cb4258':
-            'eaf8c75205e6f814572ddbce5691fbb1ef1ad2873574d344cf3475a8c7b8c8fd',
+        '838a74bd6c61c0faf9d20dfa12a198974050ed89baf9180e37cd4041030fe042':
+            'de315ce8141c4f7d5eb45913ff81403b05308d75ab4de7382e1430a42efda2d0',
+        'de4581c5c93cf12c22868562bf0be1897ec0e3738ddc0468ead8922e9a15c977':
+            'f76d1351149bda8776ba7412dcedb3966262eb9c6103dd6b3bb7ebe8810a396a',
     },
     DXMT: {
         'a927d0aad2382e991668359dbacd8d180f71f386728c6659f7eb0e0224b3a27d':
@@ -64,33 +74,44 @@ RESTORED = {
 
 def require(valid, item):
     if not valid:
-        raise ValueError(f'RDR2 构建输入不匹配，请核对依赖锁和发布文件。 Check RDR2 locks and assets ({item}).')
+        raise ValueError(f'运行时构建输入不匹配，请核对依赖锁和发布文件。 Check dependency locks and release assets ({item}).')
 
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def source_assets(name):
+    # Only pinning needs the prebuilts. Normal builds recompile the DLLs from source.
+    return ASSETS + (REUSE_DELTA, REUSE_INDEX) if name == DXMT else ASSETS
+
+
 def locked(path=ROOT / 'deps.lock.json'):
     deps = json.loads(path.read_bytes())['dependencies']
     pair = {name: deps[name] for name in BASE}
-    if not any('rdr2_runtime' in d or set(d['release_assets']).intersection((DELTA, INDEX)) for d in pair.values()):
+    markers = {DELTA, INDEX, REUSE_DELTA, REUSE_INDEX, PE_ARCHIVE}
+    if not any('rdr2_runtime' in d or markers.intersection(d['release_assets']) for d in pair.values()):
         return {}
     for name, dep in pair.items():
         pin = dep.get('rdr2_runtime', {})
         hashes = pin.get('sha256', {})
+        assets = set(source_assets(name))
         require(dep['repo'] == 'GeekerwanLab/' + name and dep['branch'] == 'gladios/main'
                 and re.fullmatch(r'[a-f0-9]{40}', dep['commit'])
                 and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}', pin.get('tag', ''))
-                and set(ASSETS).issubset(dep['release_assets']) and set(hashes) == set(ASSETS)
+                and assets.issubset(dep['release_assets']) and set(hashes) == assets
                 and all(re.fullmatch(r'[a-f0-9]{64}', h) for h in hashes.values())
                 and hashes[DELTA] == REVIEWED[name], name)
+        if name == DXMT:
+            require(PE_ARCHIVE in dep['release_assets'] and hashes[REUSE_DELTA] == REUSE_REVIEWED, REUSE_DELTA)
     return pair
 
 
 def verify_release(name, dep, data):
     hashes = dep['rdr2_runtime']['sha256']
-    for asset in ASSETS:
+    assets = source_assets(name)
+    require(set(assets) == set(hashes) and hashes.keys() <= data.keys(), name + ' source assets')
+    for asset in assets:
         require(digest(data[asset]) == hashes[asset], name + '/' + asset)
     require(hashes[DELTA] == REVIEWED[name], name)
     sums = {}
@@ -99,17 +120,24 @@ def verify_release(name, dep, data):
         require(match and match[2] not in sums, name + '/' + SUMS)
         sums[match[2]] = match[1]
     require(set(sums) == set(dep['release_assets']) - {SUMS}
-            and all(sums[item] == hashes[item] for item in (INDEX, DELTA)), name + '/' + SUMS)
-    files = {}
-    for chunk in data[DELTA].decode().split('diff --git ')[1:]:
-        match = re.match(r'a/(\S+) b/\1\n(?:new file mode 100644\n)?index ([0-9a-f]{40})\.\.([0-9a-f]{40})', chunk)
-        require(match and match[1] not in files, name + '/' + DELTA)
-        files[match[1]] = {'before': None if match[2] == '0' * 40 else match[2], 'after': match[3]}
-    require(set(files) == FILES[name] and json.loads(data[INDEX]) == {
-        'schema_version': 1, 'repo': 'GeekerwanLab/' + name, 'base': BASE[name],
-        'commit': dep['commit'], 'files': files,
-    }, name + '/' + INDEX)
+            and all(sums.get(item) == hashes[item] for item in assets if item != SUMS), name + '/' + SUMS)
+    verify_delta(name, dep['commit'], data[DELTA], data[INDEX], BASE[name], FILES[name])
+    if name == DXMT:
+        require(hashes[REUSE_DELTA] == REUSE_REVIEWED and PE_ARCHIVE in sums, REUSE_DELTA)
+        verify_delta(name, dep['commit'], data[REUSE_DELTA], data[REUSE_INDEX], REUSE_BASE, REUSE_FILES)
     return sums
+
+
+def verify_delta(name, commit, delta, index, base, paths):
+    files = {}
+    for chunk in delta.decode().split('diff --git ')[1:]:
+        match = re.match(r'a/(\S+) b/\1\n(?:new file mode 100644\n)?index ([0-9a-f]{40})\.\.([0-9a-f]{40})', chunk)
+        require(match and match[1] not in files, name + ' diff')
+        files[match[1]] = {'before': None if match[2] == '0' * 40 else match[2], 'after': match[3]}
+    require(set(files) == paths and json.loads(index) == {
+        'schema_version': 1, 'repo': 'GeekerwanLab/' + name, 'base': base,
+        'commit': commit, 'files': files,
+    }, name + ' manifest ' + base[:8])
 
 
 def cached(path, sha, url, offline, *, retry=None):
@@ -127,7 +155,7 @@ def public_asset(dep, filename, releases):
     # Never follow a metadata-supplied URL or pass account credentials to curl.
     repo, pin = dep['repo'], dep['rdr2_runtime']
     tag, sha = pin['tag'], pin['sha256'][filename]
-    require(repo in ('GeekerwanLab/' + name for name in BASE) and filename in ASSETS, filename)
+    require(any(repo == 'GeekerwanLab/' + name and filename in source_assets(name) for name in BASE), filename)
     base = f'https://api.github.com/repos/{repo}/releases/'
     url = base + 'tags/' + tag
     if url not in releases:
@@ -156,9 +184,9 @@ def resolve(cache, offline, pair):
         prefix = f"https://github.com/{dep['repo']}/releases/download/{pin['tag']}/"
         folder = cache / 'rdr2' / name / pin['sha256'][SUMS]
         data = {asset: cached(folder / asset, pin['sha256'][asset], prefix + asset, offline,
-                              retry=partial(public_asset, dep, asset, releases)) for asset in ASSETS}
+                              retry=partial(public_asset, dep, asset, releases)) for asset in source_assets(name)}
         verify_release(name, dep, data)
-        result[name] = data[DELTA]
+        result[name] = data
     return result
 
 
@@ -171,11 +199,35 @@ def fingerprint(root, name):
     return digest(json.dumps(entries, sort_keys=True).encode())
 
 
-def install(native, env, deltas):
-    if not deltas:
+def install_reuse(root, env, data):
+    # Unlike the WineMetal overlay, all nine files match the upstream Git blobs.
+    delta = data[REUSE_DELTA]
+    files = json.loads(data[REUSE_INDEX])['files']
+    require(digest(delta) == REUSE_REVIEWED and set(files) == REUSE_FILES, REUSE_DELTA)
+
+    def check(stage):
+        for rel, ids in files.items():
+            path = root / rel
+            require(path.resolve() == path and (not path.exists() or path.is_file()), rel)
+            blob = None
+            if path.exists():
+                raw = path.read_bytes()
+                blob = hashlib.sha1(f'blob {len(raw)}\0'.encode() + raw).hexdigest()
+            require(blob == ids[stage], f'{rel} {stage}')
+
+    check('before')
+    command = ['git', 'apply', '-p1', '--whitespace=error']
+    subprocess.run(command + ['--check'], input=delta, cwd=root, env=env, check=True)
+    subprocess.run(command, input=delta, cwd=root, env=env, check=True)
+    check('after')
+
+
+def install(native, env, releases):
+    if not releases:
         return
-    require(set(deltas) == set(BASE), 'bcd-games + dxmt')
-    for name, delta in deltas.items():
+    require(set(releases) == set(BASE), 'bcd-games + dxmt')
+    for name, data in releases.items():
+        delta = data[DELTA]
         root = native if name == BCD else native / 'dxmt'
         expected = RESTORED[name].get(fingerprint(root, name))
         require(expected and digest(delta) == REVIEWED[name], name + ' input')
@@ -192,6 +244,7 @@ def install(native, env, deltas):
         else:
             subprocess.run(command, **opts)
         require(fingerprint(root, name) == expected, name + ' output')
+    install_reuse(native / 'dxmt', env, releases[DXMT])
 
 
 def check_package(ipa):

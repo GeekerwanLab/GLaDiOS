@@ -173,8 +173,11 @@ static void *hook(const char *name) {
             uint64_t bound = DeckMonoDirectImport(binder,symbol,provider,own_value);
             if (own_value && !bound && !weak) return false;
             own_value = bound;
-            if (ordinal > 0)
-                own_value = DeckNativeService(binder,ordinal,symbol,provider,own_value);
+            if (ordinal > 0) {
+                bound = DeckNativeService(binder,ordinal,symbol,provider,own_value);
+                if (own_value && !bound && !weak) return false;
+                own_value = bound;
+            }
         }
         *value=own_value; return true;''')
     adopt = '        ng_operator_new_adopt(own[0],own[1],own[2],own[3],own[4]);'
@@ -202,10 +205,16 @@ static void *hook(const char *name) {
         pointer = DeckModLogImport(binder->path, name, pointer);
     }
 """ + end)
-    # Keep only the unresolved system interface, never the game's path or
-    # the loader's diagnostic stream. Do not change any binding result.
+    # Coherent GT imports legacy Security APIs at launch. Only supply missing
+    # strong bindings from the named host library, after regular resolution.
+    # Keep diagnostics limited to any remaining unresolved interface name.
     unresolved = '    if (!pointer && !weak) LOG("[native] unresolved'
-    change(guest, unresolved, '''    if (!pointer && !weak && [native_profile_identifier isEqualToString:@"steam-macos"]) {
+    change(guest, unresolved, '''    if (!pointer && !weak && named && host && !absent &&
+        [native_profile_identifier isEqualToString:@"steam-macos"]) {
+        extern void *DeckCoherentSecurity(const char *, const char *, const char *);
+        pointer = DeckCoherentSecurity(binder->path, binder->image->dylibs[ordinal-1], name);
+    }
+    if (!pointer && !weak && [native_profile_identifier isEqualToString:@"steam-macos"]) {
         extern void DeckMacMissingImport(const char *);
         DeckMacMissingImport(name);
     }
@@ -306,6 +315,7 @@ def compile_engine(source: Path, dest: Path, simulator: bool, *, steam_usb=False
     files = sorted(f for f in runtime.iterdir() if f.suffix in (".m", ".S", ".c", ".cpp"))
     files.extend((LAB / "DeckRuntime.m", LAB / "DeckSteamPacks.m", LAB / "DeckMacInspect.m", LAB / "DeckCLRHost.m", LAB / "DeckMonoHost.m"))
 
+    files.append(LAB / "Adapters/DeckMacSpatial.m")
     if steam_usb:
         from steam_usb_api import emit
         emit(runtime / "DeckSteamExports.inc")
@@ -339,6 +349,7 @@ def compile_engine(source: Path, dest: Path, simulator: bool, *, steam_usb=False
                     *inputs, widgets, "-L" + sdkroot + "/usr/lib/swift", "-framework", "SwiftUI",
                     "-lobjc", "-framework", "Foundation", "-framework", "CoreFoundation", "-framework", "CoreGraphics",
                     "-framework", "UIKit", "-framework", "Metal", "-framework", "GameController",
+                    "-framework", "QuartzCore", *([] if simulator else ["-framework", "MetalFX"]),
                     "-framework", "Security", "-lz", "-o", dest], check=True)
 
 

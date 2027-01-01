@@ -89,6 +89,25 @@ index 11f8b4e..e30bb21 100644
          tail?.setDisplayPaused(suppress)
          rescheduleFlush()
          fputs("[ui-log-idle] display parsing suspended=\(suppress ? 1 : 0); file capture unchanged\n", stderr)
+@@ -388,12 +394,11 @@ final class LogStore: ObservableObject {
+             fputs(line, stderr)
+             return
+         }
+-        if let data = line.data(using: .utf8) {
+-            if let handle = try? FileHandle(forWritingTo: logFileURL) {
+-                handle.seekToEndOfFile()
+-                handle.write(data)
+-                handle.closeFile()
+-            }
+-        }
++        // The legacy FileHandle methods raise an Objective-C exception on a full disk.
++        // Drop only this line and allow the next append to retry.
++        guard let handle = try? FileHandle(forWritingTo: logFileURL) else { return }
++        defer { try? handle.close() }
++        guard (try? handle.seekToEnd()) != nil else { return }
++        try? handle.write(contentsOf: Data(line.utf8))
+     }
+ }
 diff --git a/app/Madeira/LogTail.swift b/app/Madeira/LogTail.swift
 index 850375c..0d72f1e 100644
 --- a/app/Madeira/LogTail.swift

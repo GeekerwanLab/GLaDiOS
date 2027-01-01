@@ -15,6 +15,7 @@ import QuartzCore
     private var timer: Timer?
     private weak var measured: CAMetalLayer?
     private var source: DeckMacFrameSource?
+    private let spatial = DeckMacSpatial()
     #if !IDECK_PREVIEW
     private var cpu: CPUMeter?
     #endif
@@ -49,10 +50,21 @@ import QuartzCore
             rows.append(.init(id: "moveHUD", title: deckText("移动性能浮窗", "Move Performance HUD"), symbol: "arrow.up.and.down.and.arrow.left.and.right",
                               kind: .action()))
         }
+        let requested = DeckMacFX.enabled(for: session.id)
+        let fx = BCDMenuRow(id: "deckMacSpatial", title: DeckMacSpatial.title,
+                            detail: spatial.detail(requested: requested), symbol: "sparkles",
+                            kind: .toggle(requested), enabled: requested || DeckMacSpatial.available)
         let size = session.mode.replacingOccurrences(of: "x", with: " × ")
-        return [.init(id: "performance", rows: rows),
+        return [.init(id: "spatial", rows: [fx]),
+                .init(id: "performance", rows: rows),
                 .init(id: "mode", rows: [.init(id: "display", title: deckText("Mac 桌面 · \(size)", "Mac Desktop · \(size)"),
                     detail: deckText("游戏内部渲染分辨率由游戏设置决定。", "Change the rendering resolution in the game’s own settings."), symbol: "display", kind: .note(.soft))])]
+    }
+
+    func chooseSpatial(_ enabled: Bool) {
+        guard let session, !enabled || DeckMacSpatial.available else { return }
+        DeckMacFX.setEnabled(enabled, for: session.id)
+        refresh()
     }
 
     func choose(_ mode: BCDHUDLayout) {
@@ -77,6 +89,7 @@ import QuartzCore
 
     func suspend() {
         active = false
+        spatial.stop()
         resetMeter()
         timer?.invalidate()
         timer = nil
@@ -99,15 +112,22 @@ import QuartzCore
     }
 
     private func refresh() {
-        guard active, let session, session.setup.layout.shown else {
-            timer?.invalidate()
-            timer = nil
+        let measure = active && session?.setup.layout.shown == true
+        let upscale = active && DeckMacSpatial.available && (session.map { DeckMacFX.enabled(for: $0.id) } ?? false)
+        if !upscale { spatial.stop() }
+        if !measure {
             resetMeter()
             feed.plan = nil
+        }
+        guard let session, measure || upscale else {
+            timer?.invalidate()
+            timer = nil
             return
         }
-        feed.places = session.setup.places
-        feed.shapeKey = session.setup.layout.rawValue
+        if measure {
+            feed.places = session.setup.places
+            feed.shapeKey = session.setup.layout.rawValue
+        }
         update()
         guard timer == nil else { return }
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] timer in
@@ -124,6 +144,8 @@ import QuartzCore
     // keyboard or a display link would incorrectly report the panel's Hz.
     private func gameLayer(_ root: CALayer) -> CAMetalLayer? {
         guard !root.isHidden, root.opacity > 0 else { return nil }
+        // Never select our own output layer or count its frames twice.
+        guard root.name != "GLaDiOS.mac.spatial.output" else { return nil }
         var best = root as? CAMetalLayer
         for child in root.sublayers ?? [] {
             guard let candidate = gameLayer(child) else { continue }
@@ -195,8 +217,17 @@ import QuartzCore
     }
 
     private func update() {
-        guard let session, let layout, let view = layout.touch.target, view.window?.isKeyWindow == true else { return }
+        guard let session, let layout, let view = layout.touch.target, let window = view.window, window.isKeyWindow else {
+            spatial.stop()
+            return
+        }
         let layer = gameLayer(view.layer)
+        if DeckMacFX.enabled(for: session.id) && DeckMacSpatial.available {
+            let previous = spatial.state
+            spatial.update(layer: layer, window: window)
+            if spatial.state != previous { layout.menu?.changed() }
+        }
+        guard session.setup.layout.shown else { return }
         if layer !== measured || (layer == nil && source != nil) {
             resetMeter()
             if let layer, let type = NSClassFromString("DeckMacFrameClock") as? DeckMacFrameSource.Type {

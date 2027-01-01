@@ -63,14 +63,21 @@ static void *DeckServiceSymbol(const GuestLinkSet *set, const char *symbol, void
     return (void *)DeckObserveBooleanInit;
 }
 
-// Only accept a direct import by the executable from the verified library
-// that actually supplied the entry. Neither look up nor supply missing APIs.
+// Only accept a direct import by the executable, or the verified native
+// game client, from the library that actually supplied the entry.
 static uint64_t DeckNativeService(const GuestBinder *binder, int ordinal, const char *symbol,
                                   const char *provider, uint64_t value) {
     if (!value || !symbol || symbol[0] != '_' || strncmp(symbol + 1, "Steam", 5) ||
-        ordinal <= 0 || !provider || !binder || !binder->set || !binder->image ||
-        binder->image != binder->set->executable_image) return value;
+        ordinal <= 0 || !provider || !binder || !binder->set || !binder->image) return value;
     const GuestLibrary *lib = gl_library_at(binder->set, value);
     if (!lib || !lib->install_name || strcmp(provider, lib->install_name)) return value;
+    if (binder->image != binder->set->executable_image) {
+#if GLADIOS_MAC_GAME_CLIENT
+        extern bool DeckLinkedGameClient(const char *, const char *);
+        if (!DeckLinkedGameClient(binder->path, lib->path)) return value;
+#else
+        return value;
+#endif
+    }
     return (uintptr_t)DeckServiceSymbol(binder->set, symbol + 1, (void *)(uintptr_t)value);
 }

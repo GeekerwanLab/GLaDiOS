@@ -344,7 +344,8 @@ private final class MacView: UIView, DeckInputTarget {
         let view = MacView(frame: root.view.bounds)
         root.view.addSubview(view)
         guest.makeKeyAndVisible()
-        _ = DeckMacAdapters(DeckMacSession.self, 1145350)
+        update("deckMacPadKeys", game, false, "native")
+        try check(String(cString: DeckMacAdapters(DeckMacSession.self, 1145350)) == "")
         DeckMacSession.attach(to: root, input: view)
         try check(guest.interactions.contains { $0 is GCEventInteraction })
         var guestPressed = false
@@ -361,8 +362,13 @@ private final class MacView: UIView, DeckInputTarget {
         profile.buttonA.pressedChangedHandler = nil
         log("PASS reconnect, native Mac callback ownership and no duplicate keys")
 
+        update("deckMacSpatial", game, true)
+        try check(DeckMacFX.enabled(for: 1145350) && !DeckMacFX.enabled(for: 1086940))
         update("deckMacPadKeys", game, true)
-        try check(String(cString: DeckMacAdapters(DeckMacSession.self, 1145350)) == "GameController:MetalFX")
+        try check(DeckMacFX.enabled(for: 1145350))
+        update("deckMacSpatial", game, false)
+        try check(!DeckMacFX.enabled(for: 1145350))
+        try check(String(cString: DeckMacAdapters(DeckMacSession.self, 1145350)) == "GameController")
         DeckMacSession.attach(to: root, input: view)
         root.view.layoutIfNeeded()
         try await wait { view.events == ["36 true"] }
@@ -375,8 +381,65 @@ private final class MacView: UIView, DeckInputTarget {
         try await wait { view.events == ["36 true", "36 false"] }
         NotificationCenter.default.post(name: Notification.Name("GLaDiOSMacWindowWillClose"), object: guest)
         guest.isHidden = true
+        // A system controller connected after 2077 opened its window
+        // drives the same guest profile, including with touch controls hidden.
+        UserDefaults.standard.set(false, forKey: "GLaDiOS.mac.pad.v1.1091500.visible")
+        let xboxWindow = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        xboxWindow.rootViewController = host
+        let inputView = MacView(frame: host.view.bounds)
+        host.view.addSubview(inputView)
+        xboxWindow.makeKeyAndVisible()
+        try check(String(cString: DeckMacAdapters(DeckMacSession.self, 1091500)) == "GameController:MetalFX")
+        DeckMacSession.attach(to: host, input: inputView)
+        host.view.layoutIfNeeded()
+        guard let xbox = DeckMacGamepad.guestProfile else { throw Failure(line: #line) }
+        var edges = [Bool]()
+        var buttonEvents = 0
+        xbox.valueChangedHandler = { pad, element in
+            if element === pad.buttonB { buttonEvents += 1 }
+        }
+        xbox.buttonB.valueChangedHandler = { _, _, down in
+            precondition(Thread.isMainThread)
+            edges.append(down)
+        }
+        try await virtual.connect()
+        virtual.setValue(1, forButtonElement: GCInputButtonB)
+        virtual.setPosition(CGPoint(x: 0.36, y: -0.41), forDirectionPadElement: GCInputLeftThumbstick)
+        virtual.setValue(0.52, forButtonElement: GCInputRightTrigger)
+        try await wait {
+            edges == [true] && buttonEvents == 1 && xbox.buttonB.isPressed && abs(xbox.leftThumbstick.xAxis.value - 0.36) < 0.01 &&
+                abs(xbox.leftThumbstick.yAxis.value + 0.41) < 0.01 && abs(xbox.rightTrigger.value - 0.52) < 0.01
+        }
+        try check(virtual.controller?.extendedGamepad !== xbox && inputView.events.isEmpty)
+        try check(virtual.controller?.extendedGamepad?.valueChangedHandler == nil)
+        virtual.disconnect()
+        try await wait { edges == [true, false] && buttonEvents == 2 && GamepadSample.physical(xbox) == GamepadSample() }
+        xbox.valueChangedHandler = nil
+        xbox.buttonB.valueChangedHandler = nil
+        try await virtual.connect()
+        virtual.setValue(1, forButtonElement: GCInputButtonA)
+        try await wait { xbox.buttonA.isPressed }
+        try check(DeckMacGamepad.guestProfile === xbox && inputView.events.isEmpty && xinput().connected == 0)
+        virtual.disconnect()
+        try await wait { !xbox.buttonA.isPressed }
+        // Some games leave their window visible on return. Only the
+        // attached guest windows should retire, even with a button held.
+        try await virtual.connect()
+        virtual.setValue(1, forButtonElement: GCInputButtonA)
+        try await wait { xbox.buttonA.isPressed }
+        DeckMacSession.gameReturned(in: scene)
+        try check(xboxWindow.isHidden && window?.isHidden == false && DeckMacGamepad.guestProfile == nil)
+        virtual.disconnect()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        try check(inputView.events.isEmpty && xbox.buttonA.isPressed)
+        log("PASS Mac Xbox gamepad hot-plug, analog input, hidden controls, disconnect, reconnect and exit")
+
         update("deckMacPadKeys", game, false)
-        try check(String(cString: DeckMacAdapters(DeckMacSession.self, 1145350)) == "MetalFX")
+        try check(String(cString: DeckMacAdapters(DeckMacSession.self, 1145350)) == "GameController")
+        try check(DeckMacSession.padRoute == .xbox && DeckMacGamepad.guestProfile != nil)
+        DeckMacSession.gameReturned(in: scene)
+        try check(DeckMacGamepad.guestProfile == nil)
         input.endMacSession()
         try check(BCDControllerHub.shared.isOn)
         log("PASS Mac desktop mapping, release on disconnect and library return")

@@ -254,9 +254,12 @@ import GameController
                 rows.append(.init(id: "stick", title: deckText("右摇杆设置", "Right Stick Settings"), symbol: "circle.dotted", kind: .action()))
             }
             rows.append(keyboardRow)
-            let route = DeckMacSession.mapsGamepad
-                ? deckText("外接手柄映射为键鼠", "Controller Mapped to Keyboard and Mouse")
-                : deckText("由游戏直接读取外接手柄", "Native Controller Input")
+            let route: String
+            switch DeckMacSession.padRoute {
+            case .xbox: route = deckText("Xbox 手柄输入", "Xbox Controller Input")
+            case .keyboard: route = deckText("手柄映射为键鼠", "Controller Mapped to Keyboard and Mouse")
+            case .native: route = deckText("由游戏直接读取外接手柄", "Native Controller Input")
+            }
             return [.init(id: "controls", rows: rows),
                     .init(id: "input", rows: [.init(id: "native", title: route,
                                                     detail: deckText("可在「游戏选项 › 设置 › 操控」中调整。", "Change this in Game Options › Settings › Controls."),
@@ -305,9 +308,7 @@ import GameController
                                     "Use Show Virtual Controller under Controls to show or hide the buttons.")
             }
             notes.append(.init(id: "touch", title: controls, kind: .note(.normal)))
-            notes.append(.init(id: "sticks", title: deckText("完整手柄的左摇杆发送 WASD，右摇杆移动指针，RT 发送鼠标左键。",
-                               "In Full Controller, the left stick sends WASD, the right stick moves the pointer and RT left-clicks."),
-                               kind: .note(.normal)))
+            notes.append(.init(id: "sticks", title: DeckMacSession.controllerHelp, kind: .note(.normal)))
             if let profile = layout?.pointer.profile, profile.style != .standard {
                 notes.append(.init(id: "profile", title: profile.style.title, symbol: "hand.tap", kind: .note(.normal)))
                 for (index, binding) in profile.gestureHelp.enumerated() {
@@ -352,6 +353,7 @@ import GameController
             session.bar.setVisible(on)
             layout.showsBar = on
             DeckMacPad.setBar(session.bar.override, for: session.id)
+        case "deckMacSpatial": hud.chooseSpatial(on)
         case "pad": layout.setVisible(on)
         case "pauseLog": logPage.pause(on)
         case "showLog":

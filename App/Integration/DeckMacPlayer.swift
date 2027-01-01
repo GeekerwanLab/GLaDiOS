@@ -351,7 +351,7 @@ import os
         GamepadInput.shared.beginMacSession()
         SteamOwnedLibrary.shared.sessionChanged(active: true)
         let id = install.match.appID
-        DeckStickPreferences.shared.select("mac." + String(id), pointer: true)
+        DeckStickPreferences.shared.select("mac." + String(id), pointer: DeckMacPad.route(id) != .xbox)
         LogStore.shared.log("[mac] preparing JIT app=\(id) build=\(install.match.buildID)")
         let lock = BCDOrientationLock.shared
         let previousOrientation = lock.choice
@@ -404,6 +404,7 @@ import os
                                                  },
                                                  played: markPlayed, report: { progress.report($0) })
                 LogStore.shared.log("[mac] returned status=\(status)")
+                DeckMacSession.gameReturned(in: scene)
                 if status == 0 && !DeckMacSession.openedWindow {
                     LogStore.shared.log("[mac] exited before first window")
                     failed(deckText("Mac 游戏在显示第一个窗口前退出。当前运行环境可能缺少游戏所需的组件。请完全退出 GLaDiOS 后再试。", "The Mac game quit before opening its first window. A required component may be missing. Close GLaDiOS in the app switcher and try again."), on: progress)

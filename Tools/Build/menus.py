@@ -28,6 +28,13 @@ def settings_details(read, replace):
             '                .accessibilityIdentifier("settings.all.search")\n                .focused($typing, equals: .search)')
     replace(unit, '"Direct3D, DXMT and MetalFX in All settings."',
             'deckText("在「高级设置」中调整 Direct3D、DXMT 和 MetalFX。", "Adjust Direct3D, DXMT and MetalFX in Advanced Settings.")')
+    replace(unit, 'title: "MetalFX upscaling",',
+            'title: deckText("MetalFX 纯空域超分", "MetalFX Spatial Upscaling"),')
+    replace(unit, 'BCDSettingsChoice(value: BCDUpscale.fit, label: "To the screen")',
+            'BCDSettingsChoice(value: BCDUpscale.fit, label: DeckUpscaling.fit)')
+    replace(unit, '''"Apple's MetalFX draws each frame smaller and scales it up: faster, a little softer."''',
+            '''deckText("这是 Windows 游戏的默认空域倍率。单款游戏可在「游戏选项 › 推荐 › 超分」中单独设置。开启分级超分后不会再叠加此倍率。",
+                                                "Default spatial scale for Windows games. To change it for one game, open Upscaling on the first tab of Game Options. Two-stage upscaling uses its own scale.")''')
     replace(unit, '"Every logging switch in All settings."',
             'deckText("在「高级设置」中查看全部日志开关。", "See all logging switches in Advanced Settings.")')
     replace("BCDGamePageLive",
@@ -86,8 +93,7 @@ def settings_details(read, replace):
     layout = source[start:source.index('                }\n                BCDSettingsActionRow(id: id("edit")', start)]
     replace(unit, layout, "")
     advanced = '            DeckSettingsDisclosure(topic: .pointer,'
-    layout_group = '''            if backend.layoutsShown, backend.canSaveLayouts ||
-                (backend.canShareLayouts && backend.layouts.contains { $0.id == backend.activeLayout && !$0.builtIn }) {
+    layout_group = '''            if backend.layoutsShown, backend.canSaveLayouts {
                 DeckSettingsDisclosure(topic: .layouts) {
 ''' + layout + '''                }
             }
@@ -485,9 +491,19 @@ def integrate(read, files, replace, section):
           '''        case .root: return nil
         case .search(let tab, let anchor):
             return (.root(tab), anchor ?? BCDGameOptionsList.firstRow(.root(tab), details, game:game) ?? "game.panel.close")
-        case .quickChoice(let id): return owner("quick." + id)
+        case .quickChoice(let id):
+            if DeckGameSubmenu.upscaling.contains(id) {
+                let shortcut = DeckGameShortcut.upscaling.id
+                if let group = details.setting(id)?.group,
+                   DeckGameOptions.owner(of: id, in: group) == DeckGameSubmenu.upscaling.id {
+                    return (.group(shortcut), "game.panel.row." + id)
+                }
+                return owner(shortcut)
+            }
+            return owner("quick." + id)
         case .folder(let folder): return owner(folder.id)
-        case .group(let id):''')
+        case .group(let id):
+            if id == DeckGameShortcut.upscaling.id { return owner(id) }''')
     patch('            if let parent = details.groups.first(where: { $0.id == id })?.parent { return (.group(parent), "game.panel.row." + id) }',
           '            if let link=DeckGameOptions.parentLink(to:id,in:details) { return (.group(link.group),link.focus) }')
     patch('            return (.main, "game.panel.row.group." + id)', '            return owner("group."+id)')
@@ -549,9 +565,19 @@ def integrate(read, files, replace, section):
                       current.locked == nil else { return }
                 model.request(.set(id, current.isOn ? "0" : "1"))
             }''')
+    note = '''            if let note = setting.note {
+                Text(note).font(BCDStyle.body(12)).foregroundStyle(BCDStyle.textSoft)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.top, 6)'''
+    patch(note, note.replace('setting.note', 'DeckUpscaling.choiceNote(setting)'))
+    # Keep the entry point through a preset change, text edit or cancellation.
     for kind in ("choice", "text"):
         anchor = f"        case .{kind}:\n            row.value = setting.summary"
-        patch(anchor, anchor + "\n            row.enabled = setting.locked == nil")
+        action = "            row.chevron = true\n            row.run = { show(.setting(id), nil) }"
+        updated = anchor + "\n            row.enabled = setting.locked == nil\n"
+        updated += action.replace(".setting(id)", "page.editor(for: id)")
+        if kind == "choice":
+            updated += "\n            DeckUpscaling.describe(&row, setting: setting)"
+        patch(anchor + "\n" + action, updated)
     for radius, action in [(10, "run"), (14, "pick")]:
         anchor = f'        .bcdFocusable(id, cornerRadius: {radius}, action: {action})\n        .id(id)'
         patch(anchor, anchor + '.accessibilityIdentifier(id)')

@@ -36,7 +36,7 @@ struct TouchPadSurface: View {
         DeckPadSurface(control: control, action: action, sinkID: ObjectIdentifier(sink),
                        generation: mac.map { input in { [weak input] in input?.resetGeneration ?? 0 } },
                        diameter: floatDiameter, follow: floatFollow, latches: latches,
-                       tuning: preferences.value, compensate: mac == nil,
+                       tuning: preferences.value, compensate: mac == nil || mac?.gamepad != nil,
                        changed: changed, landed: landed) { [weak sink, control, action] owner, point in
             sink?.touch(owner: owner, control: control, value: point.map {
                 TouchPadAction.sample(action, x: $0.x, y: -$0.y)

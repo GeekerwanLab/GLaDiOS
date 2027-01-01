@@ -96,6 +96,10 @@ extension DeckMacPorts {
 
     private static func localPlayNote(_ id: Int, build: UInt32) -> String? {
         if let app = UInt32(exactly: id), DeckMacClientProfile.match(app, build: build) != nil {
+            if app == 870780 {
+                return deckText("可在本机尝试单人模式。请保持 Steam 在线并开启本机 JIT。GLaDiOS 仅支持成人账号借用空闲的家庭共享副本。游戏内的 Steam 云存档、成就写入和联机服务不可用。",
+                                "You can try single-player on this device. Stay online with Steam and enable on-device JIT. GLaDiOS supports borrowing an available family copy on adult accounts only. In-game Steam Cloud, achievement updates and multiplayer are unavailable.")
+            }
             let play = deckText("可在本机下载并进入单人模式，无需连接 Mac。请保持联网，登录拥有游戏的 Steam 账号并开启本机 JIT。",
                                 "Download and start single-player on this device without a Mac. Stay online, sign in to the Steam account that owns the game and enable on-device JIT.")
             let limits = app == 1868140

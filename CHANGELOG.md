@@ -2,6 +2,96 @@
 
 > SemVer tracking starts at [`VERSION`](VERSION) (starting at `0.2.0`). Historical pre-SemVer entries (`1023-*`) are preserved below in Chinese.
 
+## [v0.7.1] - 2027-01-01
+
+### 主要变化
+
+- Windows 和 Mac 游戏新增 8 套触控预设，共 11 套。每款游戏都能复制现有键位和灵敏度，或从空白方案开始。左手布局方向和赛车踏板标签已修正。已有自定义布局会保留，仍可在本机编辑和恢复。此版本移除了布局文件的导入、导出和分享。（[#325](https://github.com/GeekerwanLab/GLaDiOS/pull/325)）
+- 虚拟手柄自动隐藏后，点一次悬浮栏上的手柄按钮就能唤回。图标和无障碍提示也会跟随手柄的实际显示状态。（[#327](https://github.com/GeekerwanLab/GLaDiOS/pull/327)）
+- 开启云存档后，可在「开始游戏」下方查看 Steam 的同步文件数和进度，或 Epic 的传输进度。打开这一栏即可重试或处理存档冲突。启动前等待同步时，进度始终对应正在启动的游戏。（[#328](https://github.com/GeekerwanLab/GLaDiOS/pull/328)）
+- 在「游戏选项 › 推荐」中，打开「帧生成」下方的「超分」，可查看 MetalFX 分级超分和纯空域超分的适用条件。关闭分级超分后会恢复之前保存的纯空域倍率。（[#329](https://github.com/GeekerwanLab/GLaDiOS/pull/329)）
+- 修复 Steam 版《皇牌空战 8》启动器申请高地址缓冲区失败的问题。仅对这款游戏默认开启。若需关闭，请在游戏配置中写入 `env.MADEIRA_HIGH_VA_PAGES = 0` 后重启游戏。此项不增加设备可用内存，关卡中的稳定性仍在验证。（[#326](https://github.com/GeekerwanLab/GLaDiOS/pull/326)）
+- 修复 Steam 版《天国：拯救 2》同时安装两个游戏模块时的启动崩溃，减少马鬃闪蓝、地形暗闪和运动模糊重影。保留手动设置的启动参数和游戏画质。作者在 iPad mini 上验证了游戏 1.5.6 版的部分场景。（[#331](https://github.com/GeekerwanLab/GLaDiOS/pull/331)）
+
+### Highlights
+
+- Windows and Mac games now offer 11 touch presets, including eight new ones. Copy bindings and sensitivity from an existing preset or start with a blank layout for each game. Left-handed directions and racing pedal labels are fixed. Saved layouts remain available to edit and restore on this device. Layout file import, export and sharing have been removed. ([#325](https://github.com/GeekerwanLab/GLaDiOS/pull/325))
+- Tap the gamepad button on the floating bar once to bring back an auto-hidden gamepad. The icon and accessibility label now reflect whether the gamepad is visible. ([#327](https://github.com/GeekerwanLab/GLaDiOS/pull/327))
+- With cloud saves enabled, check Steam file counts and sync progress or Epic transfer progress below Play. Open the row to retry or resolve a save conflict. While a launch waits for sync, the progress stays with the game you started. ([#328](https://github.com/GeekerwanLab/GLaDiOS/pull/328))
+- In Game Options, open Upscaling below Frame Generation on Recommended or Quick Picks. The page explains when to use Two-Stage MetalFX Upscaling or Spatial Upscaling Only. Turning off two-stage upscaling restores the saved spatial scale. ([#329](https://github.com/GeekerwanLab/GLaDiOS/pull/329))
+- Fixed a high-address buffer allocation failure in the ACE COMBAT 8 Steam launcher. This compatibility setting is enabled by default only for this title. To disable it, add `env.MADEIRA_HIGH_VA_PAGES = 0` to the game configuration and restart the game. The device memory budget stays the same. Mission stability is still under review. ([#326](https://github.com/GeekerwanLab/GLaDiOS/pull/326))
+- Fixed a startup crash in the Steam version of Kingdom Come: Deliverance II when both game modules are installed. The update reduces blue flashes on horse manes, dark flashes on terrain and ghosting during motion blur. It preserves custom launch options and in-game graphics settings. The author tested selected scenes in version 1.5.6 on an iPad mini. ([#331](https://github.com/GeekerwanLab/GLaDiOS/pull/331))
+
+### 新功能 · Features
+- feat(menu): group upscaling below frame generation in Quick Picks (`a48caff`)
+- feat(cloud): show save progress on the game page and before play (`b55a66d`)
+- feat(controls): tune eleven touch presets and keep customization local (`cbc0613`)
+
+### 修复 · Bug Fixes
+- fix(d3d12): stabilize Kingdom Come Deliverance II startup and rendering (`362ef16`)
+- fix(controls): wake auto-hidden gamepads from the floating bar (`1cf10cb`)
+- fix(controls): correct left-handed directions and racing pedal labels (`a7af9c9`)
+
+### 构建与依赖 · Build, Dependencies & CI
+- chore(deps): pin bcd-1023-gladios04 and refresh notices (`ad58e43`)
+- build(wine): restore high guest pages from bcd-games (`f9ece9b`)
+
+### 测试与文档 · Tests and documentation
+- test(wine): reject incomplete high VA integrations (`3cb69ab`)
+- test(wine): check high guest pages with lazy ARM64 fault state (`d10500f`)
+
+## [v0.7.0] - 2027-01-01
+
+### 主要变化
+
+- 修复设备储存空间用尽、日志无法写入时，应用在显示游戏库前闪退的问题。腾出空间后，下一条日志会重新尝试写入，无需重启。([#322](https://github.com/GeekerwanLab/GLaDiOS/pull/322))
+- 修复《影之刃零》反复打开、关闭世界地图时可能卡死的问题。([#302](https://github.com/GeekerwanLab/GLaDiOS/pull/302))
+- Steam Mac 版《潜水员戴夫》（构建 27054572）和《苏丹的游戏》（构建 25901963）可以使用设备上已登录的 Steam 账号进入单人模式。启动需要联网和游戏授权。游戏内云存档上传、成就写入、创意工坊及联机仍不可用。([#319](https://github.com/GeekerwanLab/GLaDiOS/pull/319))
+- Steam Mac 版《赛博朋克 2077》可以识别外接手柄和屏幕上的「完整手柄」。在标题画面按手柄的 Menu 键继续。([#320](https://github.com/GeekerwanLab/GLaDiOS/pull/320))
+- Steam Mac 正式版《DELTARUNE》沿用试玩版的资源路径修复，默认显示方向键和 Z、X、C。已保存的个人布局仍然优先。([#315](https://github.com/GeekerwanLab/GLaDiOS/pull/315))
+- Mac 游戏新增「MetalFX 空域超分」，默认关闭，可在游戏选项或游戏内菜单的「显示」页按游戏开启。支持的画面最多放大到原宽高的 2 倍。《潜水员戴夫》等直接呈现画面的游戏仍显示原图，状态为「等待」。 ([#323](https://github.com/GeekerwanLab/GLaDiOS/pull/323))
+- 修正 Mac 游戏分配 Metal 堆内存时，系统误拒绝部分有效资源请求的问题。([#318](https://github.com/GeekerwanLab/GLaDiOS/pull/318))
+- 本地 ARM64EC D3D11 游戏可以复用更多已完成的动态缓冲区，减少连续写入时的重复分配。分段写入默认关闭，远程 Metal 和 32 位路径不变。([#321](https://github.com/GeekerwanLab/GLaDiOS/pull/321))
+- 内置 JIT 新增「第三方 VPN 环回（实验性）」，默认关闭。仅适用于能将 `10.7.0.1/32` 送回本机的可信 VPN。请先在 VPN 应用中连接，再到「设置 › JIT 与 VPN › 本地连接」开启并测试。GLaDiOS 会保留该连接。([#314](https://github.com/GeekerwanLab/GLaDiOS/pull/314))
+
+### Highlights
+
+- GLaDiOS can now open the library when storage is full and logging fails. After you free up space, the next log entry retries the write without a restart. ([#322](https://github.com/GeekerwanLab/GLaDiOS/pull/322))
+- Fixed a freeze when repeatedly opening and closing the world map in Phantom Blade Zero. ([#302](https://github.com/GeekerwanLab/GLaDiOS/pull/302))
+- The Steam Mac versions of DAVE THE DIVER (build 27054572) and Sultan’s Game (build 25901963) can start single-player sessions using the Steam account signed in on the device. Launch requires an internet connection and game ownership. In-game cloud uploads, achievement writes, Workshop and multiplayer remain unavailable. ([#319](https://github.com/GeekerwanLab/GLaDiOS/pull/319))
+- Cyberpunk 2077 for Steam on Mac recognizes a connected controller and the full on-screen gamepad as Xbox input. Press Menu at the title screen to continue. ([#320](https://github.com/GeekerwanLab/GLaDiOS/pull/320))
+- The full Steam Mac release of DELTARUNE now uses the demo’s resource path fix and defaults to the arrow keys and Z, X and C. Saved layouts still take priority. ([#315](https://github.com/GeekerwanLab/GLaDiOS/pull/315))
+- Mac games now offer per-game MetalFX Spatial Upscaling, off by default. Enable it under Display in Game Options or the in-game menu. Supported frames can scale up to 2× per axis. Games that present directly, such as DAVE THE DIVER, keep the original image and show a waiting status. ([#323](https://github.com/GeekerwanLab/GLaDiOS/pull/323))
+- Fixed a Metal heap allocation mismatch that could reject valid resource requests from Mac games. ([#318](https://github.com/GeekerwanLab/GLaDiOS/pull/318))
+- Local ARM64EC D3D11 games can reuse more completed dynamic buffers during bursts of writes. Slicing remains off by default. Remote Metal and 32-bit behavior is unchanged. ([#321](https://github.com/GeekerwanLab/GLaDiOS/pull/321))
+- Built-in JIT has an experimental third-party VPN loopback option, off by default. It requires a trusted VPN that routes `10.7.0.1/32` back to this device. Connect in your VPN app, then enable and test the option under Settings › JIT & VPN › Local Connection. GLaDiOS leaves that connection in place. ([#314](https://github.com/GeekerwanLab/GLaDiOS/pull/314))
+
+### Features
+- feat(mac): add per-game MetalFX spatial upscaling (`7d1a169`)
+- feat(jit): verify loopback over a user-managed third-party VPN (`38ad3e4`)
+
+### Performance
+- perf(dxmt): retain completed rename bursts within pressure budgets (`fc8a07e`)
+
+### Bug Fixes
+- fix(startup): keep GLaDiOS open when the log file cannot grow (`90547fb`)
+- fix(mac): expose one Xbox controller to Cyberpunk 2077 (`e67e379`)
+- fix(mac): start DAVE and Sultan with the device Steam session (`caa99f5`)
+- fix(mac): align Metal placement heaps with resource sizing (`1a31b80`)
+- fix(mac): apply DELTARUNE runner settings to the full Steam game (`331bf5d`)
+- fix(build): load the map fix from the shared runtime release (`782f55d`)
+- fix(launch): preserve SMC on steered aliases and non-exec sub-pages (`dadd6e4`)
+
+### Build, Dependencies & CI
+- chore(deps): pin dxmt-0.80-gladios03 and refresh notices (`f3eddf9`)
+- build(dxmt): restore buffer reuse from the verified release delta (`bd2a6ac`)
+- chore(deps): pin bcd-1023-gladios03 and refresh notices (`b588537`)
+
+### Documentation & Legal
+- test(dxmt): exercise local defaults and remote slice opt-in (`74f7830`)
+- legal(dxmt): complete reuse source, test and guide notices (`7aedf08`)
+- test(dxmt): verify constant buffer copies, command replay and shader reads in D3D11 (`09b0c99`)
+
 ## [v0.6.0] - 2026-12-31
 
 ### 主要变化

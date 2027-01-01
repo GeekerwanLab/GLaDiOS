@@ -1,7 +1,7 @@
 """Select the SR bridge for installed titles at their existing launch boundary."""
 
 
-def integrate(replace):
+def integrate(replace, section):
     # Reuse Steam's actual selection, including non-contiguous option indices.
     # Resolve once, after folder validation and before choosing the display.
     view = 'ContentView'
@@ -24,11 +24,13 @@ def integrate(replace):
                 // A first Play in Steam settings may have no saved profile yet.
                 // Keep the original Dock defaults for every other title.
                 let candidate = library.steamEntry(game).matchingPanel()
+                let firstPlay = game.id == DeckPoolLayout.kingdomComeID && !candidate.startsSteamGameDirectly
+                    ? candidate : nil
                 if !candidate.startsSteamGameDirectly,
                    BCDLocalFXLive.automatic(candidate,values:GameProfile(windowsPath:candidate.windowsPath).values,option:selected) {
                     let session = BCDLocalFXLive.session(candidate,option:selected)
-                    profile = session.config != candidate.config ? session : nil
-                } else { profile = nil }
+                    profile = session.config != candidate.config ? session : firstPlay
+                } else { profile = firstPlay }
             }
             try profile?.validate()''')
 
@@ -69,28 +71,28 @@ def integrate(replace):
     replace(live, 'String(cString:path)=="ngx" else', '["ngx","dual"].contains(String(cString:path)) else')
     replace(live, '请在游戏内选择对应的超分选项，按建议调整渲染比例。原分辨率抗锯齿模式可能不提交时域超分帧。',
             '请在游戏内选择对应的超分选项。只有收到时域 GPU 回执，才能确认 MetalFX 时域重建生效。')
-    replace(live, 'let state = supported ? p.gameNote(path:path,wukong:entry.steamAppID == 2358720)',
-            'let state = supported ? (mode == "auto" && component?.dual == true ? "优先选择 DLSS。若无此选项，请在游戏内选择 XeSS。" : p.gameNote(path:path,wukong:entry.steamAppID == 2358720))')
     # Keep the legacy per-game controls and the full panel consistent. Clearing
     # an explicit choice must not re-enable automatic detection.
     replace(live, 'if raw.isEmpty { return "" }', 'if raw.isEmpty { return key == FX.key ? "off" : "" }')
     replace(live, '|| raw == "custom") ? raw : nil', '|| ["custom","auto","off"].contains(raw)) ? raw : nil')
-    replace(live, '''        let values = file.values
-        let mode = values[FX.key] ?? ""''', '''        let stored = file.values
+    # Keep capability checks, launch selection and GPU receipts in the live
+    # adapter. The offline preview exercises the same choices and guidance.
+    section(live, '        let values = file.values\n        let mode = values[FX.key]',
+            '        var completed = [BCDGameSetting]()', '''        let stored = file.values
         let component = automaticComponent(entry,values:stored,option:nil)
         let values = DeckAutomaticFX.effective(stored,component:component)
-        let mode = values[FX.key] == "off" ? "" : (values[FX.key] ?? "")''')
-    replace(live, 'let list: [BCDGameChoice] = [BCDGameChoice(value:"",label:"关闭")] + FX.presets.map',
-            '''let inferred = component.map { [BCDGameChoice(value:"auto",label:$0.dual ? "自动 · DLSS 优先，XeSS 备用" : $0 == .standby ? "自动 · XeSS 待命" : $0.source == "xess" ? "自动 · XeSS → MetalFX" : "自动 · DLSS → MetalFX")] } ?? []
-        let list: [BCDGameChoice] = [BCDGameChoice(value:"",label:"关闭")] + inferred + FX.presets.map''')
-    replace(live, 'rows.append(BCDGameSetting(id:FX.source,title:"时域输入"',
-            'if mode != "auto" { rows.append(BCDGameSetting(id:FX.source,title:"时域输入"')
-    replace(live, '可改用游戏自带时域超分。"))', '可改用游戏自带时域超分。")) }')
-    replace(live, 'BCDGameChoice(value:"ngx",label:"DLSS 接口 → MetalFX"),',
-            'BCDGameChoice(value:"ngx",label:"DLSS 接口 → MetalFX")] + (permitsXeSS(entry) ? [BCDGameChoice(value:"xess",label:"XeSS 接口 → MetalFX")] : []) + [')
-    replace(live, 'defaultValue:"ngx",note:own ?', 'defaultValue:"ngx",note:path == "xess" ? "在游戏内选择 XeSS 超分。GLaDiOS 将颜色、深度和运动矢量交给 MetalFX 时域重建。请关闭帧生成。" : own ?')
-    replace('BCDGamePageLive', 'if (profile.get(BCDLocalFX.key) ?? "") != "" {',
-            'if fx.contains(where: { $0.id == BCDLocalFX.key && !$0.value.isEmpty }) {')
+        let rows = DeckUpscaling.stages(values, component:component, resolution:entry.resolution,
+                                        screen:pixels, canXeSS:permitsXeSS(entry), capability:capability,
+                                        wukong:entry.steamAppID == 2358720)
+''')
+    section(live, '        if mode.isEmpty {return rows + completed}', '        return rows + completed', '')
+    replace('BCDGamePageLive', '''        if !fx.isEmpty {
+            let index = settings.firstIndex(where: { $0.id == "metalfx-upscale" }) ?? settings.count
+            if (profile.get(BCDLocalFX.key) ?? "") != "" {
+                settings.removeAll { $0.id == "metalfx-upscale" }
+            }
+            settings.insert(contentsOf:fx, at:min(index,settings.count))
+        }''', '''        DeckUpscaling.install(fx, in: &settings, inherited: MadeiraConfig.get(DeckUpscaling.spatial))''')
 
     # The automatic plan is deliberately not persisted. Observe its completion
     # even if Steam only determined the architecture at launch. refreshFX

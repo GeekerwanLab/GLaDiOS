@@ -111,6 +111,7 @@ import Darwin
                     observation.start(startup, id: id, build: build, player: player, onChange: refresh)
                     DeckMacSession.firstWindow = {
                         observation.opened(keepingIssue: monitor.persistent != nil)
+                        DeckMacSession.xbox?.firstPress = observation.controllerPressed
                         refresh()
                         didOpen()
                         let timer = Timer(timeInterval: DeckMacLaunchObservation.recentDelay, repeats: false) { _ in
@@ -157,6 +158,7 @@ import Darwin
                     }
                     defer {
                         recentTimer?.invalidate()
+                        DeckMacSession.xbox?.firstPress = nil
                         observation.stop()
                         DeckMacSession.issueHandler = nil
                         DeckMacSession.usesUnrealReads = false

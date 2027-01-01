@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
 
-/// The pinned runtime's GameController adapter hides all devices. Cyberpunk
-/// needs that workaround at startup. Other titles can use iOS controllers
-/// directly unless the player requests desktop controls for this game.
+/// The existing keyboard toggle and the new direct route are per game.
+/// Keep the legacy 0/1 choice values independent of the interface language.
 enum DeckMacPad {
-    static func requiresMapping(_ game: UInt32) -> Bool { game == 1091500 }
+    enum Route: String { case xbox = "0", keyboard = "1", native = "native" }
+
+    // Cyberpunk cannot handle native iOS keyboard and mouse notifications.
+    static func permitsNative(_ game: UInt32) -> Bool { game != 1091500 }
+
+    static func route(_ game: UInt32, defaults: UserDefaults = .standard) -> Route {
+        if mapsToKeys(game, defaults: defaults) { return .keyboard }
+        if permitsNative(game), defaults.bool(forKey: nativeKey(game)) { return .native }
+        return .xbox
+    }
 
     private static func key(_ game: UInt32) -> String { "GLaDiOS.mac.pad.v1.\(game).keys" }
+    private static func nativeKey(_ game: UInt32) -> String { "GLaDiOS.mac.pad.v1.\(game).native" }
 
     static func barOverride(_ game: UInt32, defaults: UserDefaults = .standard) -> Bool? {
         defaults.object(forKey: "GLaDiOS.mac.pad.v1.\(game).bar") as? Bool
@@ -18,13 +27,15 @@ enum DeckMacPad {
     }
 
     static func mapsToKeys(_ game: UInt32, defaults: UserDefaults = .standard) -> Bool {
-        requiresMapping(game) || defaults.bool(forKey: key(game))
+        defaults.bool(forKey: key(game))
     }
 
-    static func setMapping(_ enabled: Bool, for game: UInt32, defaults: UserDefaults = .standard) {
-        guard !requiresMapping(game) else { return }
-        if enabled { defaults.set(true, forKey: key(game)) }
+    static func setRoute(_ route: Route, for game: UInt32, defaults: UserDefaults = .standard) {
+        guard route != .native || permitsNative(game) else { return }
+        if route == .keyboard { defaults.set(true, forKey: key(game)) }
         else { defaults.removeObject(forKey: key(game)) }
+        if route == .native { defaults.set(true, forKey: nativeKey(game)) }
+        else { defaults.removeObject(forKey: nativeKey(game)) }
     }
 }
 

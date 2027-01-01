@@ -28,12 +28,11 @@ struct DeckFXHistory {
     let commit: (DeckFXDraft) throws -> Void
 
     func problem(_ draft: DeckFXDraft) -> String? {
+        if let issue = DeckUpscaling.inputIssue(draft, canXeSS: canXeSS) { return issue }
         switch draft.plan(resolution:resolution,screen:screen) {
         case .failure(let error): return error.message
         case .success(nil): return nil
         case .success(let plan?):
-            if draft.xess && !canXeSS { return deckText("XeSS 接口需要 64 位 DX12 游戏。请确认游戏的启动方式和图形设置。",
-                    "XeSS requires a 64-bit DirectX 12 game. Check the game’s launch and graphics settings.") }
             if draft.bridged && !temporal { return deckText("此设备不支持 MetalFX 时域重建，可使用游戏自身的时域算法。",
                     "This device doesn’t support MetalFX temporal upscaling. Use the game’s own temporal upscaler.") }
             if !spatial && plan.middle != plan.output { return deckText("此设备不支持 MetalFX 空域放大，请将空域倍率设为 1。", "This device doesn’t support MetalFX spatial upscaling. Set the spatial scale to 1.") }
@@ -44,15 +43,24 @@ struct DeckFXHistory {
     static func open(_ model: BCDGamePageModel) throws -> DeckFXSession {
         guard let game=model.game, !game.isWindowsDesktop, !game.thirtyTwoBit else { throw DeckFXWriteError.unsupported }
         #if IDECK_PREVIEW
-        let values=UserDefaults.standard.dictionary(forKey:"deck.preview."+game.id) as? [String:String] ?? [FX.key:"speed"]
+        // Closing Game Options releases the model's settings. Read the same
+        // preview backend when opening the shortcut on the details page.
+        guard let details = model.backend?.details(for: game, settings: true),
+              let preset = details.setting(FX.key)?.setting else { throw DeckFXWriteError.unsupported }
+        let values = details.groups.flatMap(\.settings).reduce(into: [String: String]()) { result, setting in
+            if FX.settings.contains(setting.id) { result[setting.id] = setting.value }
+        }
+        let detected = preset.choices.contains { $0.value == "auto" }
+        let canXeSS = details.setting(FX.source)?.setting.choices.contains { $0.value == "xess" } ?? true
         let pixels = UIScreen.main.nativeBounds.size
         let mode = DeckDisplayPolicy.recommended(pixels)
         let panel = DeckDisplayPolicy.landscape(pixels) ?? mode
         return .init(title:game.title,resolution:mode.value,screen:.init(panel.w,panel.h),
                      wukong:game.deckSteamID==2358720,temporal:true,spatial:true,overrides:false,
-                     automaticRoute:.unrealDual,canXeSS:true,saved:.init(values),last:nil) { draft in
-            let result=values.merging(draft.changes) { _,new in new }
-            UserDefaults.standard.set(result,forKey:"deck.preview."+game.id)
+                     automaticRoute:detected ? .unrealDual : nil,canXeSS:canXeSS,saved:.init(values),last:nil) { [weak model] draft in
+            guard let model, let backend = model.backend, model.game?.id == game.id else { throw DeckFXWriteError.changed }
+            for (key, value) in draft.changes { backend.set(key, to: value, for: game) }
+            model.reload()
         }
         #else
         guard !model.details.deckMacInstall, let backend=model.backend as? BCDGamePageLive,
