@@ -16,6 +16,7 @@ enum DeckPoolLayout {
     static let phantomLarge = 272
     static let phantomSmall = phantomMain - phantomLarge
     static let kingdomComeID = 1771300
+    static let witcher3ID = 292030
     static let handoff = Notification.Name("iDeck.releaseLaunchSpace.v1")
 
     // Inject only into the temporary launch settings, never a profile file.
@@ -33,7 +34,7 @@ enum DeckPoolLayout {
     static let baseConfig = "exe-window-mb = \(window)\n" + poolConfig(main)
 
     private static func requiresDockMatch(_ id: Int?) -> Bool {
-        id == phantomID || id == kingdomComeID || id == gtaEnhancedID
+        id == phantomID || id == kingdomComeID || id == gtaEnhancedID || id == witcher3ID
     }
 
     static func launchID(_ profile: Int?, dockGame: Int?, installing: Bool) -> Int? {
@@ -217,6 +218,22 @@ enum DeckPoolLayout {
 
     static func settings(_ text: String?, steamID: Int?, active: URL?, global: URL?,
                          dockGame: Int? = nil, previewAllDefaults: Bool = false) -> String? {
+        if steamID == witcher3ID, dockGame == witcher3ID {
+            // The 5.02 DX12 renderer repeatedly rebinds its descriptor heaps on
+            // the tier 2 path before its first Present. Limit the alternative
+            // binding path to this Steam game and respect all explicit choices.
+            guard let profile = fileSettings(active), let general = fileSettings(global) else { return text }
+            let specified = Set(assignments(text ?? "").keys).union(profile.values.keys).union(general.values.keys)
+            // Movie shaders use static plane ranges. In the world, the same
+            // thread submits a compute Wait and the future direct Signal.
+            let defaults = [("d3d12-binding-tier", 3), ("dxbc-static-planes", 1),
+                            ("d3d12-defer-compute-wait", 1), ("env.MADEIRA_DOCK_END_AFTER_CLEAN_EXIT", 1)]
+            let lines = defaults.filter { !specified.contains($0.0) }.map { "\($0.0) = \($0.1)" }
+            guard !lines.isEmpty else { return text }
+            let proposed = (text.map { $0 + "\n" } ?? "") + lines.joined(separator: "\n")
+            guard previewAllDefaults || proposed.utf8.count + 1 + profile.mergedBytes <= 65_535 else { return text }
+            return proposed
+        }
         if steamID == kingdomComeID, dockGame == kingdomComeID {
             guard let profile = fileSettings(active), let general = fileSettings(global) else { return text }
             let specified = Set(assignments(text ?? "").keys).union(profile.values.keys).union(general.values.keys)

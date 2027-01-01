@@ -15,6 +15,15 @@ xcrun swiftc -parse-as-library Core/DeckPoolLayout.swift \
     Runtime/Base/LocalChinese/{EarlySpace,WukongCheck}.swift Runtime/Launch/DeckSpaceLease.swift \
     "$tests/LaunchLease.swift" -o "$tmp/lease"
 "$tmp/lease"
+# Use the same process classification and host verdict as the integrated app.
+{ echo 'import Foundation'
+  sed -n '/^\/\/ MARK: - Rules/,/^\/\/ MARK: - Model/p' "$native/app/Madeira/DockStartScreen.swift"
+} > "$tmp/LaunchRules.swift"
+xcrun swiftc -parse-as-library Core/DeckPoolLayout.swift "$tmp/LaunchRules.swift" \
+    "$native/app/Madeira/DockGameEnd.swift" App/Integration/DeckWitcherExit.swift \
+    "$tests/WitcherExit.swift" -o "$tmp/witcher-exit"
+"$tmp/witcher-exit"
+grep -Fq 'DeckWitcherExit.verdict(table, steamID: activeEntry?.steamAppID' "$native/app/Madeira/Library.swift"
 xcrun swiftc -swift-version 6 -parse-as-library Core/{DeckLanguage,DeckLoopbackEndpoint,DeckVPNPlan}.swift \
     App/Integration/DeckJITNetwork.swift "$tests/ThirdPartyVPN.swift" -o "$tmp/third-party-vpn"
 mkdir "$tmp/vpn-home"
@@ -306,6 +315,15 @@ xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanit
 xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     Tests/Graphics/DeckUploadCopy.c -o "$tmp/upload-copy"
 "$tmp/upload-copy"
+xcrun clang -std=c11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckDXBCPlanes.c -o "$tmp/dxbc-planes"
+"$tmp/dxbc-planes"
+xcrun clang -std=c11 -pthread -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckComputeWait.c -o "$tmp/compute-wait"
+"$tmp/compute-wait"
+xcrun clang -std=c11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckTerrainGrid.c -o "$tmp/terrain-grid"
+"$tmp/terrain-grid"
 xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     Tests/Graphics/DeckMotionTiles.c -o "$tmp/motion-tiles"
 "$tmp/motion-tiles"
