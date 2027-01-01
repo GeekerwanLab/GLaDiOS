@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -9,16 +10,18 @@ struct DeckHeader: View {
 
     @Environment(\.accessibilityReduceTransparency) private var solid
     @Environment(\.colorSchemeContrast) private var contrast
+    @State private var tabsWidth: CGFloat = 0
 
     var body: some View {
         let width = m.width - 2*m.margin
+        let showSystem = width >= 990 && !m.accessibility && !m.compact
         HStack(spacing: m.compact ? 4 : m.upright ? 5 : 9) {
             DeckWordmark(side: m.compact ? 27 : 32, size: m.upright ? 20 : 22,
                          showName: !m.narrow || m.upright)
                 .frame(minHeight: 44)
             Spacer(minLength:6)
             HStack(spacing:7) {
-                if width >= 990 && !m.accessibility && !m.compact {
+                if showSystem {
                     DeckSystem()
                     Divider().frame(height:21).padding(.horizontal,3)
                 }
@@ -38,10 +41,15 @@ struct DeckHeader: View {
                 .accessibilityHidden(nav.coversShell || focus.layerOpen)
                 .deckControlGroup()
             }
+            // Leave the centered tabs and their controller hints unobstructed.
+            .frame(width: showSystem ? max(0, (width - tabsWidth) / 2 - 8) : nil, alignment: .trailing)
         }
         .padding(.horizontal,m.margin)
         .overlay {
-            if !m.upright { DeckTabs(footer:false) }
+            if !m.upright {
+                DeckTabs(footer:false)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabsWidth = $0 }
+            }
         }
         .frame(height:m.bar)
         .padding(.top,m.safeTop)
@@ -135,66 +143,130 @@ struct DeckTabs: View {
     }
 }
 
-/// Status updates are isolated from the game carousel. The clock changes once
-/// per minute. Battery state uses notifications and only while in the shell.
+/// Keep status updates local to the header. The existing minute tick also
+/// catches delayed battery notifications without running another timer.
 private struct DeckSystem: View {
     @EnvironmentObject private var store: BCDStore
-    @Environment(\.deck) private var m
-    @State private var battery: Int?
+    @Environment(\.scenePhase) private var phase
+    @State private var battery: DeckBattery?
+    @State private var visible = false
     @State private var ownsBattery = false
     @State private var low = ProcessInfo.processInfo.isLowPowerModeEnabled
 
-    var body: some View {
-        HStack(spacing:8) {
-            if store.system.controllerName != nil {
-                Image(systemName:"gamecontroller.fill")
-            }
-            if let level = battery {
-                HStack(spacing:4) {
-                    Image(systemName:icon(level)).font(.system(size:20))
-                    if m.width > 1030 {
-                        Text("\(level)%").monospacedDigit().fixedSize()
-                    }
-                }.foregroundStyle(low ? DeckInk.warning : DeckInk.muted)
-                .accessibilityElement(children:.ignore)
-                .accessibilityLabel(deckText("电量 \(level)%", "Battery \(level)%"))
-            }
-            TimelineView(.everyMinute) { tick in
-                Text(tick.date,format:.dateTime.hour(.twoDigits(amPM:.omitted)).minute(.twoDigits))
-                    .font(.system(size:15,weight:.medium,design:.rounded)).monospacedDigit()
-            }
-        }.font(.system(size:15,weight:.medium)).foregroundStyle(.white.opacity(0.85))
-        .lineLimit(1).fixedSize(horizontal:true,vertical:false)
-        .onAppear {
-            if !UIDevice.current.isBatteryMonitoringEnabled {
-                UIDevice.current.isBatteryMonitoringEnabled = true
-                ownsBattery = true
-            }
-            sync()
-        }.onDisappear {
-            if ownsBattery {
-                UIDevice.current.isBatteryMonitoringEnabled = false
-                ownsBattery = false
-            }
+    private static let powerChanges = Publishers.Merge3(
+        NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification),
+        NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification),
+        NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
+    ).receive(on: DispatchQueue.main)
+
+    @ViewBuilder private var controller: some View {
+        if store.system.controllerName != nil {
+            Image(systemName: "gamecontroller.fill")
         }
-        .onReceive(NotificationCenter.default.publisher(for:UIDevice.batteryLevelDidChangeNotification)) { _ in sync() }
-        .onReceive(NotificationCenter.default.publisher(for:.NSProcessInfoPowerStateDidChange)) { _ in sync() }
     }
+
+    @ViewBuilder private var readout: some View {
+        if let battery {
+            HStack(spacing: 4) {
+                icon(battery)
+                Text(verbatim: battery.caption).monospacedDigit()
+            }
+            .foregroundStyle(low ? DeckInk.warning : DeckInk.muted)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: battery.accessibilityLabel()))
+            .accessibilityIdentifier("deck.battery")
+            #if IDECK_PREVIEW
+            .onTapGesture { DeckFixtures.advanceBattery() }
+            #endif
+        }
+    }
+
+    var body: some View {
+        TimelineView(.everyMinute) { tick in
+            let clock = Text(tick.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+                .font(.system(size: 15, weight: .medium, design: .rounded)).monospacedDigit()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    controller
+                    readout
+                    clock
+                }.fixedSize()
+                VStack(spacing: 3) {
+                    readout
+                    HStack(spacing: 6) {
+                        controller
+                        clock
+                    }
+                }.fixedSize()
+            }
+            .onChange(of: tick.date) { sync() }
+        }.font(.system(size:15,weight:.medium)).foregroundStyle(.white.opacity(0.85))
+        .lineLimit(1)
+        .onAppear {
+            visible = true
+            sync()
+        }
+        .onDisappear {
+            visible = false
+            stopMonitoring()
+        }
+        .onChange(of: phase) { _, phase in
+            if phase == .active { sync() }
+            if phase == .background { stopMonitoring() }
+        }
+        .onReceive(Self.powerChanges) { _ in sync() }
+    }
+
     private func sync() {
-        let level = UIDevice.current.batteryLevel
+        guard visible, phase == .active else { return }
+        let device = UIDevice.current
+        // The in-game HUD can turn off this process-wide switch on exit.
+        if !device.isBatteryMonitoringEnabled {
+            ownsBattery = true
+            device.isBatteryMonitoringEnabled = true
+        }
+        var level = device.batteryLevel
+        var state = device.batteryState
         #if IDECK_PREVIEW
-        if UserDefaults.standard.bool(forKey:"DeckBatteryTest") { battery=100; return }
+        if let sample = DeckFixtures.battery { (level, state) = sample }
         #endif
-        battery = level < 0 || !level.isFinite ? nil : min(100, Int((level * 100).rounded()))
+        let power: DeckBattery.State = switch state {
+        case .unplugged: .unplugged
+        case .charging: .charging
+        case .full: .full
+        default: .unknown
+        }
+        battery = DeckBattery(level: level, state: power)
         low = ProcessInfo.processInfo.isLowPowerModeEnabled
     }
-    private func icon(_ n: Int) -> String {
-        switch n {
-        case ..<13: "battery.0percent"
-        case ..<38: "battery.25percent"
-        case ..<63: "battery.50percent"
-        case ..<88: "battery.75percent"
-        default: "battery.100percent"
+
+    private func stopMonitoring() {
+        guard ownsBattery else { return }
+        ownsBattery = false
+        UIDevice.current.isBatteryMonitoringEnabled = false
+    }
+
+    // A fixed full-battery bolt would contradict a low reading while charging.
+    private func icon(_ reading: DeckBattery) -> some View {
+        HStack(spacing: 1) {
+            RoundedRectangle(cornerRadius: 4)
+                .strokeBorder(lineWidth: 1.5)
+                .frame(width: 26, height: 14)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .frame(width: 21 * CGFloat(reading.percent) / 100, height: 9)
+                        .padding(.leading, 2.5)
+                }
+                .overlay {
+                    if reading.state == .charging || reading.state == .full {
+                        Image(systemName: reading.state == .charging ? "bolt.fill" : "powerplug.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(low ? DeckInk.warning : DeckInk.success)
+                            .padding(1)
+                            .background(DeckInk.base, in: Capsule())
+                    }
+                }
+            Capsule().frame(width: 2, height: 5)
         }
     }
 }
