@@ -24,7 +24,6 @@ def add(root, app, obj, sources, write):
         out = obj / ("Mac" + name + ".swift")
         write(out, source.encode())
         sources.append(out)
-    sources.append(app / "TouchGamepad.swift")
     lab = root / "Runtime/MacLab"
     sources.extend([lab / "DeckSession.swift", lab / "DeckTouch.swift"])
     header = obj / "MacSession.h"

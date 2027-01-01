@@ -33,6 +33,7 @@ def invoke(*cmd):
 
 sources = sorted(f for f in app.glob("BCD*.swift") if f.name not in preview["ENGINE_BOUND"])
 sources += sorted(sample.glob("*.swift"))
+sources.append(app / "TouchGamepad.swift")
 # Use the actual 1023 engine catalog. The upstream preview models older
 # options, including one no longer shipped. Keep its in-memory backend.
 sources += [app/'ConfigCatalog.swift',app/'ConfigCatalog.generated.swift',app/'GuestDisplay.swift']

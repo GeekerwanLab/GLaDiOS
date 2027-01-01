@@ -23,6 +23,7 @@ def signing_advice(text):
 
 LANGUAGES = ("en", "zh-Hans")
 PURPOSES = {
+    "NSMotionUsageDescription": "GLaDiOS uses device motion to steer or aim when you enable motion controls in a game.",
     "NSLocalNetworkUsageDescription": "GLaDiOS uses the local network to pair this device for JIT without a computer. If enabled, it can also download Steam games from a local PC or send live logs to your own devices on this Wi-Fi network.",
     "NSPhotoLibraryAddUsageDescription": "GLaDiOS saves your game screenshots to Photos. It never reads your photos.",
 }
@@ -65,6 +66,8 @@ def language_resources(app):
     host = check_staged_pair(app, ("InfoPlist.strings", "Localizable.strings"))
     en, zh = host["InfoPlist.strings"]
     en.update(PURPOSES)
+    zh["NSMotionUsageDescription"] = "在游戏中开启体感操控后，GLaDiOS 使用设备的运动数据控制方向盘或瞄准。"
+    info["NSMotionUsageDescription"] = PURPOSES["NSMotionUsageDescription"]
     for key in info:
         if key.endswith("UsageDescription"):
             if not zh.get(key) or not en.get(key):

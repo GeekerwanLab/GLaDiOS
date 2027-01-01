@@ -297,6 +297,37 @@ private final class MacView: UIView, DeckInputTarget {
         try check(xinput().connected == 0)
         log("PASS disconnect, reservation round trip, keyboard mode and opt-out")
 
+        launch("xbox360")
+        input.configureTouch(controls: [control])
+        var wheel = DeckRaceWheel()
+        let t = DeckRaceTuning(mode: .easy)
+        var contacts = DeckRaceContacts<Int>()
+        func race(_ axis: Double, stick: Bool = false) {
+            let frame = contacts.frame(mode: .easy, steering: axis)
+            input.touch(owner: owner, control: control, value: frame.gamepad(stickPedals: stick))
+        }
+        for i in 0...60 {
+            let angle = Double(i) * .pi / 180
+            race(wheel.update(.init(time: Double(i) / 100, gravityX: cos(angle), gravityY: sin(angle),
+                                    rotationZ: -.pi / 1.8), tuning: t))
+        }
+        try await wait { xinput().lx == 32767 && xinput().right_trigger == 255 && hid().lx == 32767 && hid().right_trigger == 255 }
+        contacts.begin(1, key: .brake, at: .zero)
+        race(-0.5)
+        try await wait { xinput().lx == -16384 && xinput().right_trigger == 0 && xinput().left_trigger == 255 &&
+            hid().right_trigger == 0 && hid().left_trigger == 255 }
+        race(0, stick: true)
+        try await wait { xinput().ry == -32768 && hid().ry == -32768 && xinput().left_trigger == 0 }
+        contacts.end(1)
+        race(0, stick: true)
+        try await wait { xinput().ry == 32767 && hid().ry == 32767 }
+        input.configureTouch(controls: [control], acceptingInput: false)
+        race(1)
+        try await wait { xinput().lx == 0 && xinput().ry == 0 && xinput().right_trigger == 0 && hid().right_trigger == 0 }
+        input.configureTouch(controls: [])
+        try await wait { xinput().connected == 0 && hid().connected == 0 }
+        log("PASS racing through XInput and HID, brake priority, pedal mappings and menu release")
+
         // No reservation and no physical device. Exercise the real publisher
         // with one Windows controller exposed through both APIs.
         launch("xbox360")

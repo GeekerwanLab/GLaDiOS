@@ -36,6 +36,7 @@ def method(src, name):
 swift = """import Foundation
 import CoreGraphics
 struct DeckPadHitMap { mutating func invalidate() {} }
+struct DeckRacePreferences { static let windows = Self(); func turnOff() {} }
 """
 swift += span((app / "TouchGamepad.swift").read_text(), "struct GamepadSample:", "struct TouchGamepadState {")
 swift += span(view, "enum ControlAction: Codable,", "    static func diameter(") + """

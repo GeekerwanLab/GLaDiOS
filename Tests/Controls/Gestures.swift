@@ -69,6 +69,50 @@ import XCTest
         XCTAssertEqual(state["up"], 1)
     }
 
+    func testRacingPedalsAndWheel() {
+        for mode in ["standard", "easy"] {
+            app.launchArguments = ["-raceMode", mode, "-AppleLanguages", "(zh-Hans)"]
+            app.launch()
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let traceLabel = app.staticTexts["trace"]
+            XCTAssertTrue(traceLabel.waitForExistence(timeout: 6))
+            let width = Int(app.frame.width)
+            let ready = expectation(for: NSPredicate(format: "value CONTAINS %@", "raceWidth=\(width)"),
+                                    evaluatedWith: traceLabel)
+            wait(for: [ready], timeout: 5)
+            let sample = trace()
+            func key(_ name: String) -> XCUICoordinate {
+                return point(0, 0).withOffset(CGVector(dx: sample["x." + name]!, dy: sample["y." + name]!))
+            }
+            if mode == "standard" {
+                let gas = key("gas")
+                gas.press(forDuration: 0.12, thenDragTo: gas.withOffset(CGVector(dx: 0, dy: -70)))
+                XCTAssertGreaterThan(trace()["feathered"] ?? 0, 0)
+                XCTAssertEqual(trace()["neutral"], 1)
+            } else {
+                XCTAssertNil(sample["x.gas"])
+                XCTAssertEqual(sample["gas"], 255)
+                key("secondBrake").press(forDuration: 0.15)
+                XCTAssertEqual(trace()["gas"], 255)
+                XCTAssertGreaterThan(trace()["braked"] ?? 0, 0)
+            }
+            let before = trace()["braked"] ?? 0
+            key("brake").press(forDuration: 0.12)
+            XCTAssertGreaterThan(trace()["braked"] ?? 0, before)
+            let wheel = key("wheel")
+            for dx in [-100, 100] {
+                wheel.press(forDuration: 0.05, thenDragTo: wheel.withOffset(CGVector(dx: dx, dy: 0)))
+            }
+            key("A").tap()
+            let final = trace()
+            for event in ["turnedLeft", "turnedRight", "handbrake"] { XCTAssertNotNil(final[event], "\(event) \(final)") }
+            XCTAssertEqual(final["brake"], 0)
+            XCTAssertEqual(final["gas"], mode == "easy" ? 255 : 0)
+            for event in ["overlap", "down", "up", "pointer"] { XCTAssertNil(final[event]) }
+            app.terminate()
+        }
+    }
+
     func testPointAndClickProfilesAndLegacyExclusion() {
         launch(mode: "relative", hidden: true, profile: "rts")
         let target = point(0.35, 0.45)
