@@ -244,6 +244,48 @@ final class ProbeController: UIViewController {
     private var fullPad: UIHostingController<BCDTouchLayer>?
     private var lastScreen: ControlPresetScreen?
     weak var macSurface: UIView?
+    private var secondWindow: UIWindow?
+    private let viewport = DeckControlViewport()
+
+    /// Reproduce the cold-launch race with a second, non-key window that
+    /// still has portrait bounds after the game has entered landscape.
+    private func checkViewport(in game: UIWindow) {
+        guard let scene = game.windowScene, game.bounds.width > game.bounds.height else { return }
+        if let secondWindow {
+            viewport.follow(game, overlay: secondWindow)
+            return
+        }
+        let window = UIWindow(windowScene: scene)
+        secondWindow = window
+        window.windowLevel = .normal + 1
+        let host = UIHostingController(rootView: GeometryReader { proxy in
+            Button("Menu") { Trace.hit("menuTap") }
+                .accessibilityIdentifier("farMenu")
+                .position(x: proxy.size.width - 100, y: 80)
+            Button("Pad") { Trace.hit("padTap") }
+                .accessibilityIdentifier("farPad")
+                .position(x: proxy.size.width - 105, y: proxy.size.height - 80)
+        }.ignoresSafeArea())
+        host.view.backgroundColor = .clear
+        window.rootViewController = host
+        window.isHidden = false
+        window.frame = CGRect(x: 0, y: 0, width: game.bounds.height, height: game.bounds.width)
+        host.view.frame = window.bounds
+        Trace.hit("stale", value: window.bounds.width < game.bounds.width ? 1 : 0)
+        viewport.follow(game, overlay: window)
+        viewport.check(window)
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window, let root = window.rootViewController?.view else { return }
+            let size = game.bounds.size
+            if window.bounds.size == size, root.bounds.size == size, !window.isKeyWindow {
+                Trace.hit("fitted")
+            }
+            // A late UIKit layout can restore a stale hosting view alone.
+            root.frame.size = CGSize(width: size.height, height: size.width)
+            self.viewport.check(window)
+        }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         let params = UserDefaults.standard
@@ -369,6 +411,9 @@ final class ProbeController: UIViewController {
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if ProcessInfo.processInfo.environment["DECK_TEST_VIEWPORT"] == "1", let source = view.window {
+            checkViewport(in: source)
+        }
         game.frame = view.bounds
         // XCTest spaces the fingers across the entire accessible frame.
         // Keep both contacts within the scene and clear of system edges.

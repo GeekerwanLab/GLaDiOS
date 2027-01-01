@@ -46,6 +46,7 @@ def project(folder, app, *, mac_session=False):
     (folder / "Touch/TouchControlPresets.swift").write_text(presets[:end] + "\n")
     extract(app, folder)
     files = controls.swift_files(folder) + [folder / "Probe.swift", app / "BCDTouchAcceleration.swift"]
+    files.append(ROOT / "App/Integration/DeckControlViewport.swift")
     suite = "MacSessionGestures.swift" if mac_session else "Gestures.swift"
     return ui_project(folder, files, Path(__file__).with_name(suite).resolve())
 

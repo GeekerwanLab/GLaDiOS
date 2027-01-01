@@ -4,6 +4,137 @@ import XCTest
 final class PoolLayoutTests: XCTestCase {
     typealias Plan = DeckPoolLayout
 
+    func testDockDefaultsStayWithTheSelectedGame() throws {
+        let markers = [(Plan.gtaEnhancedID, "env.MADEIRA_THREAD_STACK_SPILL = 1"),
+                       (Plan.kingdomComeID, "d3d12-motion-tiles = 1"),
+                       (Plan.phantomID, "d3d12-pfv-1a = 0")]
+        let input = "env.MADEIRA_SC_PA_POOLS = 2"
+        let launches: [Int?] = markers.map { $0.0 } + [nil, 271590, 1174180]
+        for (id, _) in markers {
+            for dock in launches {
+                let matched = id == dock
+                XCTAssertEqual(Plan.launchID(id, dockGame: dock, installing: false), matched ? id : nil)
+                XCTAssertNil(Plan.launchID(id, dockGame: dock, installing: true))
+                XCTAssertEqual(Plan.usesLaunchDefaults(id, dockGame: dock), matched)
+                let result = try XCTUnwrap(Plan.settings(input, steamID: id, active: nil, global: nil, dockGame: dock))
+                if !matched { XCTAssertEqual(result, input) }
+                for (owner, marker) in markers {
+                    XCTAssertEqual(result.contains(marker), matched && owner == id, "\(id) / \(marker)")
+                }
+            }
+        }
+    }
+
+    func testGTAEnhancedKeepsLowerCodeSpaceOnlyForTheTwoRunSteamLayout() {
+        let game = 3240220, m: UInt = 1 << 20, upper: UInt = 0x148000000
+        let measured: [(UInt, UInt)] = [(0x119000000, 624*m), (upper, 608*m)]
+        func choose(_ runs: [(UInt, UInt)], id: Int? = 3240220, request: Int = 896,
+                    single: Int = 624, base: UInt = 0x148000000, size: UInt = 608) -> Int? {
+            Plan.gtaUpperRun(steamID: id, requested: request << 20, single: single << 20,
+                             earlyBase: base, earlySize: size*m, runs: runs)
+        }
+        XCTAssertEqual(Plan.launchID(game, dockGame: game, installing: false), game)
+        XCTAssertNil(Plan.launchID(game, dockGame: game, installing: true))
+        XCTAssertNil(Plan.launchID(game, dockGame: nil, installing: false))
+        XCTAssertNil(Plan.launchID(game, dockGame: 271590, installing: false))
+        XCTAssertEqual(choose(measured), 608 << 20)
+        XCTAssertEqual(choose([measured[0], (upper, 608*m + 16384)]), 608 << 20)
+        for id: Int? in [nil, 271590, 1174180, 4115450, 1771300] { XCTAssertNil(choose(measured, id: id)) }
+        XCTAssertNil(choose(measured, request: 768))
+        XCTAssertNil(choose(measured, single: 608))
+        XCTAssertNil(choose(measured, base: upper + m))
+        XCTAssertNil(choose(measured, size: 592))
+        XCTAssertNil(choose([]))
+        XCTAssertNil(choose([measured[0]]))
+        XCTAssertNil(choose([measured[0], (upper, 608*m - 16384)]))
+        XCTAssertNil(choose([measured[0], (upper, 624*m)]))
+        XCTAssertNil(choose([measured[0], (upper + 16384, 608*m)]))
+        XCTAssertNil(choose([(0x119004000, 624*m - 16384), measured[1]]))
+        XCTAssertNil(choose(measured + [(0x174fc0000, 176*m)]))
+        XCTAssertNil(choose(measured.reversed()))
+    }
+
+    func testGTAEnhancedDefaultsRequireTheGameAndSocialClubLayout() {
+        let game = Plan.gtaEnhancedID, text = "env.MADEIRA_SC_PA_POOLS = 2"
+        func settings(_ app: Int?, _ dock: Int?, _ input: String? = nil) -> String? {
+            Plan.settings(input, steamID: app, active: nil, global: nil, dockGame: dock)
+        }
+        XCTAssertTrue(Plan.usesLaunchDefaults(game, dockGame: game))
+        XCTAssertTrue(Plan.usesLaunchDefaults(2358720, dockGame: nil))
+        XCTAssertTrue(Plan.usesLaunchDefaults(Plan.phantomID, dockGame: Plan.phantomID))
+        XCTAssertFalse(Plan.usesLaunchDefaults(Plan.phantomID, dockGame: nil))
+        for other: Int? in [nil, 271590, 1174180] {
+            XCTAssertFalse(Plan.usesLaunchDefaults(other, dockGame: other))
+            XCTAssertFalse(Plan.usesLaunchDefaults(game, dockGame: other))
+            XCTAssertEqual(settings(game, other, text), text)
+            XCTAssertEqual(settings(other, game, text), text)
+            XCTAssertEqual(settings(other, other, text), text)
+        }
+        XCTAssertNil(settings(game, game))
+        for config in ["", "env.MADEIRA_SC_PA_POOLS = 20", text + "\nenv.MADEIRA_SC_PA_POOLS = 1"] {
+            XCTAssertEqual(settings(game, game, config), config)
+        }
+        let expected = text + "\nenv.MADEIRA_THREAD_STACK_SPILL = 1\npool-window-cut = 1"
+        XCTAssertEqual(settings(game, game, text), expected)
+        XCTAssertEqual(settings(game, game, expected), expected)
+    }
+
+    func testGTAEnhancedHonorsAutoTuneAndUserChoicesWithoutWritingAProfile() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let game = Plan.gtaEnhancedID, active = folder.appendingPathComponent("active.cfg")
+        let global = folder.appendingPathComponent("bcd.cfg")
+        let layout = "env.MADEIRA_SC_PA_POOLS = 2"
+        let spill = "env.MADEIRA_THREAD_STACK_SPILL = 1", cut = "pool-window-cut = 1"
+        func settings(_ launch: String? = nil) -> String? {
+            Plan.settings(launch, steamID: game, active: active, global: global, dockGame: game)
+        }
+        try Data(layout.utf8).write(to: global)
+        XCTAssertEqual(settings(), spill + "\n" + cut)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: active.path))
+        try Data((layout + "\n" + spill).utf8).write(to: active)
+        XCTAssertEqual(settings(), cut)
+        XCTAssertEqual(settings("pool-window-cut = 0"), "pool-window-cut = 0")
+        XCTAssertEqual(try Data(contentsOf: active), Data((layout + "\n" + spill).utf8))
+        for explicit in ["env.MADEIRA_NO_EXE_WINDOW = 1", "pool-window-cut =", "exe-window-mb = 512"] {
+            XCTAssertEqual(settings(explicit), explicit)
+        }
+        try Data("pool-window-cut = 0".utf8).write(to: global)
+        try Data((layout + "\nenv.MADEIRA_THREAD_STACK_SPILL = 0").utf8).write(to: active)
+        XCTAssertNil(settings())
+        XCTAssertEqual(settings("other = 1"), "other = 1")
+        try Data("env.MADEIRA_THREAD_STACK_SPILL = 0".utf8).write(to: global)
+        try Data(layout.utf8).write(to: active)
+        XCTAssertEqual(settings(), cut)
+        try Data("env.MADEIRA_SC_PA_POOLS = 0".utf8).write(to: active)
+        XCTAssertEqual(settings(layout), layout)
+        try Data([0xff]).write(to: active)
+        XCTAssertEqual(settings(layout), layout)
+    }
+
+    func testGTAEnhancedPreflightCountsBothOptionsAndProtectsTrailingProfile() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("银行-\(UUID()).cfg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let game = Plan.gtaEnhancedID
+        let header = "# BCD: the game's own file (\(file.lastPathComponent)), after the lines above so it wins\n"
+        let profile = "env.MADEIRA_SC_PA_POOLS = 2\nother = 选项"
+        try Data(profile.utf8).write(to: file)
+        let spill = "env.MADEIRA_THREAD_STACK_SPILL = 1", cut = "pool-window-cut = 1"
+        let full = "\n" + spill + "\n" + cut
+        let room = 65_535 - (full + "\n" + header + profile + "\n").utf8.count
+        for (overflow, suffix) in [(0, full), (1, "\n" + spill), (cut.utf8.count + 2, "\n" + cut), (full.utf8.count, "")] {
+            let text = String(repeating: "#", count: room + overflow)
+            func plan(_ preview: Bool) -> String? {
+                Plan.settings(text, steamID: game, active: file, global: nil, dockGame: game,
+                              previewAllDefaults: preview)
+            }
+            XCTAssertEqual(plan(false), text + suffix)
+            XCTAssertEqual(plan(true), text + full)
+        }
+        XCTAssertEqual(try Data(contentsOf: file), Data(profile.utf8))
+    }
+
     func testMacImageMustFitInOneMeasuredRun() {
         let m: UInt = 1 << 20, base: UInt = 0x148000000
         func needs(_ runs: [(UInt, UInt)], _ size: UInt = 336, request: Int = 414,

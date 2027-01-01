@@ -73,7 +73,8 @@ if [[ -n "$rdr2" ]]; then
     python3 -B "$tests/check_fex_service.py" "$native"
     # The standalone UI fixtures use BCD strings and an OpenStep project.
     # rdr2_session.sh exercises the bilingual app and XML target above.
-    for check in sc-layout rdr2-va-hold swap-cap swap-coverage; do
+    for check in sc-layout sc-cef-gate rdr2-service-env rdr2-va-hold swap-cap swap-coverage \
+                 pool-code-policy pool-carve-merge pool-code-exit pool-startup-budget; do
         python3 -B "$native/tests/host/check-$check.py"
     done
 fi

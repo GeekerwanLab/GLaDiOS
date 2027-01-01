@@ -10,6 +10,7 @@ enum DeckPoolLayout {
     static let prefix = 28
     static let suffix = main - prefix
     static let phantomID = 4115450
+    static let gtaEnhancedID = 3240220
     static let phantomWindow = 480
     static let phantomMain = 448
     static let phantomLarge = 272
@@ -31,13 +32,17 @@ enum DeckPoolLayout {
     }
     static let baseConfig = "exe-window-mb = \(window)\n" + poolConfig(main)
 
+    private static func requiresDockMatch(_ id: Int?) -> Bool {
+        id == phantomID || id == kingdomComeID || id == gtaEnhancedID
+    }
+
     static func launchID(_ profile: Int?, dockGame: Int?, installing: Bool) -> Int? {
-        if (profile == phantomID || profile == kingdomComeID) && (installing || dockGame != profile) { return nil }
+        if requiresDockMatch(profile) && (installing || dockGame != profile) { return nil }
         return profile
     }
 
     static func usesLaunchDefaults(_ id: Int?, dockGame: Int?) -> Bool {
-        id == 2358720 || (id == dockGame && (id == phantomID || id == kingdomComeID))
+        id == 2358720 || (id == dockGame && requiresDockMatch(id))
     }
 
     // The Windows ARM game module fails during Scaleform startup on the bridge.
@@ -58,6 +63,22 @@ enum DeckPoolLayout {
             guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return user }
         }
         return (user.isEmpty ? "" : user + " ") + "+sys_dll_game WHGame"
+    }
+
+    // GTA V Enhanced on iPhone 15 Pro Max. With just these two runs the
+    // clipped lower census starts at the JIT floor, but first-fit can begin
+    // several pages below it. The upper placeholder can still hold all image
+    // copies and leaves 496 MiB for code after the default 128 MiB margin.
+    static func gtaUpperRun(steamID: Int?, requested: Int, single: Int,
+                            earlyBase: UInt, earlySize: UInt,
+                            runs: [(base: UInt, size: UInt)]) -> Int? {
+        let lower: UInt = 0x119000000, upper: UInt = 0x148000000
+        guard steamID == gtaEnhancedID, requested == 896 << 20, single == 624 << 20,
+              earlyBase == upper, earlySize == 608 << 20,
+              runs.count == 2, runs[0].base == lower, runs[0].size == UInt(single),
+              runs[1].base == upper, runs[1].size >= earlySize, runs[1].size < UInt(single)
+        else { return nil }
+        return Int(earlySize)
     }
 
     // A Mac image must fit in one run. A short run at the end of our unused
@@ -177,6 +198,23 @@ enum DeckPoolLayout {
         fileSettings(url)?.values.keys.contains(where: controlsPool) == false
     }
 
+    private static func adding(_ optional: [String], to text: String?, defaults: [String] = [],
+                               mergedBytes: Int, previewAllDefaults: Bool) -> String? {
+        // The native reader reserves one byte for NUL. Include each LF and
+        // the profile appended by applyGame. Preflight needs the full cost.
+        var lines = defaults
+        let prefix = text.map { $0.utf8.count + 1 } ?? 0
+        var used = lines.reduce(prefix + mergedBytes) { $0 + $1.utf8.count + 1 }
+        for option in optional {
+            let bytes = option.utf8.count + 1
+            guard previewAllDefaults || used + bytes <= 65_535 else { continue }
+            lines.append(option)
+            used += bytes
+        }
+        guard !lines.isEmpty else { return text }
+        return (text.map { $0 + "\n" } ?? "") + lines.joined(separator: "\n")
+    }
+
     static func settings(_ text: String?, steamID: Int?, active: URL?, global: URL?,
                          dockGame: Int? = nil, previewAllDefaults: Bool = false) -> String? {
         if steamID == kingdomComeID, dockGame == kingdomComeID {
@@ -205,10 +243,28 @@ enum DeckPoolLayout {
             guard previewAllDefaults || proposed.utf8.count + 1 + profile.mergedBytes <= 65_535 else { return text }
             return proposed
         }
-        if steamID == phantomID, dockGame == phantomID {
+        if (steamID == phantomID || steamID == gtaEnhancedID), dockGame == steamID {
             guard let profile = fileSettings(active), let general = fileSettings(global) else { return text }
             let launch = assignments(text ?? "")
             let specified = Set(launch.keys).union(profile.values.keys).union(general.values.keys)
+            if steamID == gtaEnhancedID {
+                let layout = "env.MADEIRA_SC_PA_POOLS"
+                let value = profile.values[layout] ?? launch[layout] ?? general.values[layout]
+                guard value?.trimmingCharacters(in: .whitespaces) == "2" else { return text }
+                var options = [String]()
+                // Preserve the 8 MiB user stacks. Under address pressure, let
+                // eligible kernel and emulator stacks use the OS fallback.
+                if !specified.contains("env.MADEIRA_THREAD_STACK_SPILL") {
+                    options.append("env.MADEIRA_THREAD_STACK_SPILL = 1")
+                }
+                // The JIT census can include part of the image when the
+                // initial executable window reservation fails.
+                if specified.isDisjoint(with: ["pool-window-cut", "env.MADEIRA_NO_EXE_WINDOW", "exe-window-mb"]) {
+                    options.append("pool-window-cut = 1")
+                }
+                return adding(options, to: text, mergedBytes: profile.mergedBytes,
+                              previewAllDefaults: previewAllDefaults)
+            }
             // Stock auto-tune and per-game options may already set individual
             // switches. Do not append a second value, even for an empty key.
             // PBZ's voxelization shaders require the specialized vertex entry
@@ -230,22 +286,11 @@ enum DeckPoolLayout {
                 for key in ["env.MADEIRA_POOL_LOW_IMAGES", "env.MADEIRA_POOL_RECYCLE_IMAGES"]
                     where !specified.contains(key) { lines.append(key + " = 1") }
             }
-            // The native reader reserves one byte of its 64 KiB buffer for NUL.
-            // Count UTF-8 bytes after all original defaults, including each LF.
-            let prefix = text.map { $0.utf8.count + 1 } ?? 0
-            var used = lines.reduce(prefix + profile.mergedBytes) { $0 + $1.utf8.count + 1 }
-            func appendIfRoom(_ option: String) {
-                let bytes = option.utf8.count + 1
-                // A performance trial must fit alongside the defaults. Count
-                // them before deciding whether the trial itself has room.
-                guard previewAllDefaults || used + bytes <= 65_535 else { return }
-                lines.append(option)
-                used += bytes
-            }
+            var optional = [String]()
             // PFV-1A causes a yellow cast and missing shadows in PBZ's bamboo grove.
             // Keep the base render-target compression policy and respect explicit overrides.
             if !specified.contains("d3d12-pfv-1a"), !specified.contains("env.MADEIRA_D3D12_PFV_1A") {
-                appendIfRoom("d3d12-pfv-1a = 0")
+                optional.append("d3d12-pfv-1a = 0")
             }
             // Dual sessions offer XeSS as well as NGX. The game chooses later,
             // after compute pipelines have captured their declared bindings.
@@ -256,17 +301,17 @@ enum DeckPoolLayout {
                let backend = launch["bcd-fx-backend"]?.trimmingCharacters(in: .whitespaces),
                backend == "xess" || backend == "dual",
                validXeSSPlan(launch["bcd-fx-plan"]) {
-                appendIfRoom("xess-psv = 1")
+                optional.append("xess-psv = 1")
             }
             // PBZ hit effects repeat across the screen when a shader reads
             // from the aligned buffer base instead of the view's first element.
             // Let the runtime probe the GPU and keep explicit view policies.
             if specified.isDisjoint(with: ["typed-view-exact", "typed-view-align",
                                             "typed-view-shadow", "typed-view-unlocked"]) {
-                appendIfRoom("typed-view-exact = 1")
+                optional.append("typed-view-exact = 1")
             }
-            guard !lines.isEmpty else { return text }
-            return (text.map { $0 + "\n" } ?? "") + lines.joined(separator: "\n")
+            return adding(optional, to: text, defaults: lines, mergedBytes: profile.mergedBytes,
+                          previewAllDefaults: previewAllDefaults)
         }
         guard steamID == 2358720, !assignments(text ?? "").keys.contains(where: controlsPool) else { return text }
         let reply = NSMutableDictionary(dictionary: ["query": true])

@@ -25,7 +25,7 @@ A normal paired build keeps the optimized FEX modules. The build reads only veri
 
 如果日志中反复出现 `SocialClubHelper.exe`，始终没有启动 `RDR2.exe`，先查找 `[sc-cef] layout 2`。若同时出现 `[0x7000000000,+4GB) is not free`，说明游戏库加载期间已有映射占用了 Social Club 需要的地址。在同时安装 Steam 版《影之刃零》的设备上可以复现。
 
-检测到 Steam 的 `appmanifest_1174180.acf` 时，App 在载入游戏库前尝试预留这段 4 GiB 虚拟地址。预留页不可访问，也不覆盖现有映射。启动配置选用布局 2 时，日志会显示 `adopted early libcef hold`。其他布局会在 JIT 分配前归还这段地址。无需改动全局配置或删除其他游戏。
+检测到 Steam 的 `appmanifest_1174180.acf` 或 GTA V 增强版的 `appmanifest_3240220.acf` 时，App 在载入游戏库前尝试预留这段 4 GiB 虚拟地址。预留页不可访问，也不覆盖现有映射。启动配置选用布局 2 时，日志会显示 `adopted early libcef hold`。其他布局会在 JIT 分配前归还这段地址。无需改动全局配置或删除其他游戏。
 
 复测时从完全退出的 App 开始，先等待游戏库封面载入，再从游戏详情页启动。确认日志里出现 `RDR2.exe`。如果游戏提示未通过最低内存检查，选择“确定”继续。
 
@@ -35,7 +35,7 @@ A normal paired build keeps the optimized FEX modules. The build reads only veri
 
 If `SocialClubHelper.exe` repeatedly starts without reaching `RDR2.exe`, look for `[sc-cef] layout 2` and `[0x7000000000,+4GB) is not free`. Library loading can occupy this range, including on devices with Steam's Phantom Blade Zero installed.
 
-When the Steam manifest for app 1174180 is present, the app tries to reserve the 4 GiB virtual range before library loading. The reservation is inaccessible and leaves existing mappings alone. Layout 2 logs `adopted early libcef hold` on handoff. Other layouts return the range before JIT allocation. No global changes or game removals are needed.
+When the Steam manifest for RDR2 (1174180) or GTA V Enhanced (3240220) is present, the app tries to reserve the 4 GiB virtual range before library loading. The reservation is inaccessible and leaves existing mappings alone. Layout 2 logs `adopted early libcef hold` on handoff. Other layouts return the range before JIT allocation. No global changes or game removals are needed.
 
 For a cold launch test, wait for library art to load, start the game from its detail page and check for `RDR2.exe`. Acknowledge the game's minimum RAM warning if shown.
 
@@ -72,11 +72,11 @@ If a direct transfer fails, the build can retry these eight small files through 
 
 1. 先在依赖仓复审并合入。用实际发布提交导出增量。两个发布目录分别包含已复核的预编译件、`rdr2-runtime.diff`、`rdr2-runtime.json` 和 `SHA256SUMS`。DXMT 还包含 `dynamic-reuse.diff`、`dynamic-reuse.json` 和 `dxmt-pe-1023.zip`。主仓不保存临时补丁。
 2. 逐仓核对标签指向的实际提交、下载的发布文件及摘要。将文件放到 `$ASSETS/bcd-games` 与 `$ASSETS/dxmt`。在主仓接入 PR 中生成候选，审查差异后再替换锁。将锁和自动生成的声明一并单独提交，关联对应的依赖 PR 和发行页。
-3. 标准构建在还原后核对 27 个 BCD 路径、2 个 WineMetal 路径和 9 个 [DXMT 动态缓冲区复用](DXMT动态缓冲复用.md)路径。BCD 清单包含 [#51](https://github.com/GeekerwanLab/bcd-games/pull/51) 的信号处理源文件和匿名写入测试，以及 [#52](https://github.com/GeekerwanLab/bcd-games/pull/52) 的[高地址处理和主机测试](HighVA.md)。构建会重编 Wine 的 loader、process、virtual、signal_arm64，重编 WineMetal、呈现器、D3D11 和 D3D12。检查实际对象和最终安装包。这里没有替换缓存引擎或引入两仓全部历史改动。
+3. 标准构建在还原后核对 36 个 BCD 路径、2 个 WineMetal 路径和 9 个 [DXMT 动态缓冲区复用](DXMT动态缓冲复用.md)路径。BCD 清单包含 [#51](https://github.com/GeekerwanLab/bcd-games/pull/51) 的信号处理源文件和匿名写入测试，[#52](https://github.com/GeekerwanLab/bcd-games/pull/52) 的[高地址处理和主机测试](HighVA.md)，以及 [#53](https://github.com/GeekerwanLab/bcd-games/pull/53) 的 Rockstar 服务、Social Club 代码池策略和相关测试。构建会重编 Wine 的 loader、process、virtual、signal_arm64，重编 WineMetal、呈现器、D3D11 和 D3D12。检查实际对象和最终安装包。这里没有替换缓存引擎或引入两仓全部历史改动。
 
 1. Review and merge the dependency PRs first. Export from the actual release commits. Each release must include its verified prebuilt files, `rdr2-runtime.diff`, `rdr2-runtime.json` and `SHA256SUMS`. DXMT also supplies `dynamic-reuse.diff`, `dynamic-reuse.json` and `dxmt-pe-1023.zip`. Keep deltas in the dependency releases.
 2. Verify each release tag, commit and downloaded asset. Place the downloaded files in `$ASSETS/bcd-games` and `$ASSETS/dxmt`. Generate and review the candidate in the main integration PR. Commit the lock and generated notices together in a separate commit. Link the dependency PRs and releases.
-3. The default build checks 27 BCD paths, two WineMetal paths and nine DXMT buffer reuse paths after restoration. The BCD manifest includes the signal handler and anonymous store test from [#51](https://github.com/GeekerwanLab/bcd-games/pull/51) and the [high-address handlers and host tests](HighVA.md) from [#52](https://github.com/GeekerwanLab/bcd-games/pull/52). The build recompiles Wine loader, process, virtual, signal_arm64, WineMetal, the presenter, D3D11 and D3D12. Check the archive objects and final IPA. The engine cache stays unchanged. Each delta covers only the reviewed paths.
+3. The default build checks 36 BCD paths, two WineMetal paths and nine DXMT buffer reuse paths after restoration. The BCD manifest includes the signal handler and anonymous store test from [#51](https://github.com/GeekerwanLab/bcd-games/pull/51), the [high-address handlers and host tests](HighVA.md) from [#52](https://github.com/GeekerwanLab/bcd-games/pull/52), and the Rockstar service, Social Club code-buffer policy and tests from [#53](https://github.com/GeekerwanLab/bcd-games/pull/53). The build recompiles Wine loader, process, virtual, signal_arm64, WineMetal, the presenter, D3D11 and D3D12. Check the archive objects and final IPA. The engine cache stays unchanged. Each delta covers only the reviewed paths.
 
 ```sh
 python3 -B Tools/Build/pin_rdr2.py "$ASSETS" \

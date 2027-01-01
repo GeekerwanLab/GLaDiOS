@@ -372,8 +372,33 @@ def integrate(read, files, replace, section):
         controls.deckPicking = false
         controls.sessionPanel = false
         TouchControlsHost.finishSession()''')
+    # A forced interface rotation need not produce a device orientation
+    # notification. Follow the app's game window after either layout pass.
+    replace(content, 'final class ControlsWindow: UIWindow {',
+            '''final class ControlsWindow: UIWindow {
+    let deckViewport = DeckControlViewport()
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        deckViewport.check(self)
+    }
+''')
+    replace(content, '            applyDisplayMode(reason: "layout")',
+            '''            TouchControlsHost.follow(w)
+            applyDisplayMode(reason: "layout")''')
+    replace(content, '        window?.frame = scene.coordinateSpace.bounds',
+            '''        if let game = MetalBackedView.keyboardTarget?.window, game.windowScene === scene {
+            follow(game)
+        } else {
+            window?.frame = scene.coordinateSpace.bounds
+        }''')
     replace(content, '    private static var window: ControlsWindow?\n\n    static func attach() {',
             '''    private static var window: ControlsWindow?
+
+    @MainActor static func follow(_ game: UIWindow) {
+        guard let window else { return }
+        window.deckViewport.follow(game, overlay: window)
+    }
 
     static func finishSession() {
         guard let old = window else { return }
@@ -383,7 +408,7 @@ def integrate(read, files, replace, section):
         UIDevice.current.endGeneratingDeviceOrientationNotifications()
     }
 
-    static func attach() {
+    @MainActor static func attach() {
         // A delayed rotation notification may arrive after the game ended.
         guard LibraryModel.shared.current != nil else { return }''')
     replace(content, '        if sessionModel.desktopHome || (BCDDuoFeatures.active && sessionModel.current == nil) { return nil }',

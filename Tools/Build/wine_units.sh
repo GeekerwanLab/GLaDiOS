@@ -9,7 +9,7 @@ flags=(-O2 -fPIC -fvisibility=hidden -fno-stack-protector)
 case "$2" in
     loader) name=loader; source="$src/loader_ios.c"; symbol=_load_builtin; mark='[fx-xess] Wine SR builtin' ;;
     file) name=file; source=wine/dlls/ntdll/unix/file.c; symbol=_NtReadFile; mark='[fx-file]' ;;
-    process) name=process; source="$src/process_ios.c"; symbol=_NtCreateUserProcess; mark='[fex-host] mode=%c added=%u'
+    process) name=process; source="$src/process_ios.c"; symbol=_NtCreateUserProcess; mark='[fex-host] mode=%c added=%u steam=%s'
              flags+=(-fno-strict-aliasing) ;;
     *) exit 2 ;;
 esac
