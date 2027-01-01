@@ -28,6 +28,7 @@ def compile_chinese(app,out,tag,mode='daily'):
  source=source[:i]+r'''        let phantom = DeckSpaceLease.phantomState(documents: docs, support: support)
         let hold = DeckSpaceLease.prepare(documents: docs, support: support, state: WukongCheck.current)
         hold.includePhantom(phantom)
+        hold.includeHotPursuit(documents: docs, support: support)
         hold.includeDave(documents: docs)
         let amount = hold.amount
         let stateURL = cache.appendingPathComponent("BCDLauncher.state")
@@ -36,6 +37,7 @@ def compile_chinese(app,out,tag,mode='daily'):
         try? Data((initial + "state=starting\n").utf8).write(to: stateURL, options: .atomic)
         DispatchQueue.main.async {
             hold.recheckPhantom()
+            hold.includeHotPursuit(documents: docs, support: support)
             hold.includeDave(documents: docs)
             LaunchObserver.shared.install(files, cache: stateURL, summary: summary + hold.summary,
                                           chinese: chinese, expansion: hold.requested > 0)

@@ -198,6 +198,19 @@ enum DeckPoolLayout {
         fileSettings(url)?.values.keys.contains(where: controlsPool) == false
     }
 
+    // A saved per-game copy of the launch defaults is also safe. Keep
+    // partial layouts, overrides and global settings under user control.
+    static func permitsHotPursuit(_ url: URL) -> Bool {
+        guard let profile = fileSettings(url) else { return false }
+        let overrides = profile.values.filter { controlsPool($0.key) }
+        guard !overrides.isEmpty else { return true }
+        let expected = ["pool-split": "1", "pool-above-window": "1", "pool-page-fit": "1",
+                        "pool-low": "1", "pool-low-margin": "32"]
+        return overrides.count == expected.count && overrides.allSatisfy {
+            expected[$0.key] == $0.value.trimmingCharacters(in: .whitespaces)
+        }
+    }
+
     private static func adding(_ optional: [String], to text: String?, defaults: [String] = [],
                                mergedBytes: Int, previewAllDefaults: Bool) -> String? {
         // The native reader reserves one byte for NUL. Include each LF and

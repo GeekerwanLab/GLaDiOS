@@ -20,7 +20,9 @@ def integrate(read, replace):
         guard !scHoldStaged, !scHoldTaken,
               let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
         let steam = docs.appendingPathComponent("wine/drive_c/Program Files (x86)/Steam/steamapps")
-        let manifests = ["appmanifest_1174180.acf", "appmanifest_3240220.acf"]
+        // EA Desktop also uses layout 2. Even the first page of this range
+        // being occupied can make its browser allocator abort on launch.
+        let manifests = ["appmanifest_1174180.acf", "appmanifest_3240220.acf", "appmanifest_1328660.acf"]
         guard manifests.contains(where: { FileManager.default.fileExists(atPath: steam.appendingPathComponent($0).path) })
         else { return }
         var address = scLayout2Hold

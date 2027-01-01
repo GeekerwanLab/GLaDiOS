@@ -920,14 +920,27 @@ session_exit.integrate(replace)
 # Keep the file position on the current session, away from logs and reports.
 replace('Library', '    private var launchStarted = Date()',
         '''    var deckEALogin: DeckEALoginWindow?
+    var deckHotPursuit = false
     private var launchStarted = Date()''')
 replace('Library', '        current = nil; activeEntry = nil; menu = false; sessionMessage = ""',
-        '''        deckEALogin = nil
+        '''        deckHotPursuit = false
+        deckEALogin = nil
         current = nil; activeEntry = nil; menu = false; sessionMessage = ""''')
 eaStart = '        let eaInstallerSession = DockInstallers.runsEAAppInstaller'
 replace('ContentView', eaStart, '''        let watchEA = !keepInstallScript && DeckPartnerPlan.usesInstalledEABrowser(app: dockGame ?? 0, ea: dockEA)
         LibraryModel.shared.deckEALogin = watchEA ? DeckEALoginWindow(prefix: BCDGameSetup.prefix) : nil
+        LibraryModel.shared.deckHotPursuit = watchEA && dockGame == DeckPartnerPlan.hotPursuit
 ''' + eaStart)
+replace('Library', '        let verdict = DockGameEndRules.verdict(table, places: .standard, grace: grace,',
+        '''        let endTable = DeckPartnerPlan.hotPursuitEnd(table, enabled: deckHotPursuit, rendered: rendered, closing: asked) {
+            let report = MainActor.assumeIsolated { MadeiraDock.pollReport() }
+            return report.result == 0 && report.fields["launch-game-running"] == "1"
+                && report.fields["launch-game-ended"] == "1" && report.fields["shutdown-complete"] == "1"
+        }
+        let verdict = DockGameEndRules.verdict(endTable, places: .standard, grace: grace,''')
+replace('Library', 'closeRenderedCleanExit: closeRenderedCleanExit) {',
+        '''closeRenderedCleanExit: closeRenderedCleanExit || (deckHotPursuit && drewFrames && !asked &&
+                                                   endTable != table && MadeiraConfig.flag("MADEIRA_DOCK_END_AFTER_CLEAN_EXIT", fallback: true))) {''')
 replace('BCDSessionLive', '    private var logShown = false',
         '''    private var logShown = false
     private let deckEALoginStalled = LibraryModel.shared.deckEALogin?.missedCallback() == true''')

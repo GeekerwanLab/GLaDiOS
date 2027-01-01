@@ -34,10 +34,11 @@ public func ideckFinalizeGameLibraries() -> Int32 {
 }
 
 enum DeckPartnerPlan {
-    /// Crysis 3 and Need for Speed Most Wanted (2012) share the installed
-    /// EA Desktop browser. Match only a selected Steam-to-EA launch option.
+    static let hotPursuit = 1328660
+
+    /// Use the installed EA Desktop browser only for a known Steam-to-EA option.
     static func usesInstalledEABrowser(app: Int, ea: Bool) -> Bool {
-        ea && (app == 1282690 || app == 1262560)
+        ea && (app == 1282690 || app == 1262560 || app == hotPursuit)
     }
 
     /// Only return a replacement if this session needs a change. Auto-tune
@@ -78,6 +79,7 @@ enum DeckPartnerPlan {
     static func sessionSettings(app: Int, ea: Bool, active: String, global: [String: String],
                                 inherited: String?, launcher: [String] = [], tuned: Set<String> = [],
                                 installing: Bool = false, eaRenderer: String? = nil,
+                                hasEnvironment: (String) -> Bool = { _ in false },
                                 allowReturnReserve: () -> Bool = { true }) -> String? {
         let key = "env.MADEIRA_OPTIN_DLLS"
         let values = global.merging(MadeiraConfig.parse(active)) { $1 }
@@ -127,10 +129,10 @@ enum DeckPartnerPlan {
                 for name in ["pool-split", "env.MADEIRA_X64_IMAGE_NOCOPY"] where values[name] == nil {
                     extra.append(name + " = 1")
                 }
-                // The 2012 Steam launch keeps several GB of the FEX arena
-                // after EA's helpers exit. Reuse their mappings and trim the
-                // unused return stacks only with the standard EA layout.
-                if app == 1262560, defaults[browser] == "1", defaults["env.MADEIRA_SC_PA_POOLS"] == "2" {
+                // Both racing games can leave several GB of the FEX arena in
+                // exited EA helpers. Keep the return-stack override opt-in.
+                let standardEA = defaults[browser] == "1" && defaults["env.MADEIRA_SC_PA_POOLS"] == "2"
+                if (app == 1262560 || app == hotPursuit), standardEA {
                     if values["env.MADEIRA_FEX_ARENA"] == nil, values["env.MADEIRA_FEX_ARENA_REAP"] == nil {
                         extra.append("env.MADEIRA_FEX_ARENA_REAP = 1")
                     }
@@ -138,8 +140,30 @@ enum DeckPartnerPlan {
                        allowReturnReserve() {
                         extra.append("env.MADEIRA_FEX_CALLRET_RESERVE_KB = 64")
                     }
-                    if values["env.MADEIRA_NFS13_WINDOW"] == nil {
+                    if app == 1262560, values["env.MADEIRA_NFS13_WINDOW"] == nil {
                         extra.append("env.MADEIRA_NFS13_WINDOW = 1")
+                    }
+                    if app == hotPursuit {
+                        // EA waits 15 s for the suspended game. On M5 its
+                        // optional overlay delayed resume by over a minute.
+                        // Leave the launcher, services and login intact.
+                        // Use EA's 32-bit helper budget and avoid invalidating
+                        // sections that never held executable code.
+                        let session = [("WINEDLLOVERRIDES", "igo64="),
+                                       ("MADEIRA_WOW_MIN_FREE_GB", "2"),
+                                       ("MADEIRA_FEX_SECTION_SKIP", "1")]
+                        for (name, value) in session where values["env." + name] == nil
+                            && defaults["env." + name] == nil && !hasEnvironment(name) {
+                            extra.append("env." + name + " = " + value)
+                        }
+                        // The 32-bit EA helper also probes Vulkan. Use the
+                        // bundled loader for this session unless the user
+                        // chose a driver or explicitly switched it off.
+                        if values["vulkan"] == nil, defaults["vulkan"] == nil,
+                           values["env.MADEIRA_VULKAN_LIBRARY"] == nil,
+                           !hasEnvironment("MADEIRA_VULKAN_LIBRARY") {
+                            extra.append("vulkan = moltenvk")
+                        }
                     }
                 }
                 // Keep FEX code in the lower run when available. Otherwise
@@ -150,11 +174,33 @@ enum DeckPartnerPlan {
                 let retryLow = tuned.contains(margin) && global[margin] == nil && values[margin] == "112"
                 let customPool = values.keys.contains { key in
                     if key == margin && retryLow { return false }
+                    if app == hotPursuit && key == "pool-split-retry" { return false }
                     return key == "pool" || (key.hasPrefix("pool-") && key != "pool-split")
-                        || key.hasPrefix("exe-window")
+                        || key.hasPrefix("exe-window") || (app == hotPursuit && key == "env.MADEIRA_NO_EXE_WINDOW")
                 }
                 if !customPool, (values["pool-split"] ?? "1") == "1" {
                     extra += ["pool-low = 1", "pool-page-fit = 1"]
+                    if app == hotPursuit, standardEA {
+                        // The fixed image needs 448 MiB on build 10351285.
+                        // Preserve automatic measurement and both upper runs.
+                        extra.append("pool-above-window = 1")
+                        if values[margin] == nil { extra.append("pool-low-margin = 32") }
+                        if values["pool-split-retry"] == nil { extra.append("pool-split-retry = 1") }
+                        for key in ["env.MADEIRA_POOL_LOW_IMAGES", "env.MADEIRA_POOL_RECYCLE_IMAGES"]
+                            where values[key] == nil {
+                            extra.append(key + " = 1")
+                        }
+                        if values["env.MADEIRA_POOL_CODE_FOREGROUND"] == nil,
+                           values["env.MADEIRA_POOL_CARVE_MERGE"] == nil,
+                           values["env.MADEIRA_POOL_CODE_KEEP_BIG"] == nil {
+                            extra.append("env.MADEIRA_POOL_CODE_FOREGROUND = 1")
+                        }
+                        // Narrow the installed EA launcher's VC helper rule
+                        // to its own directory. Leave first-run installs alone.
+                        if values["env.MADEIRA_SPAWN_BLOCK"] == nil {
+                            extra.append(#"env.MADEIRA_SPAWN_BLOCK = \EA Desktop\VC\vc_redist-"#)
+                        }
+                    }
                 }
             }
         }
@@ -335,6 +381,7 @@ enum DeckPartnerPlan {
                         inherited: getenv("MADEIRA_OPTIN_DLLS").map { String(cString: $0) },
                         launcher: launcher, tuned: tuned, installing: installing,
                         eaRenderer: getenv("IDECK_EA_RENDERER").map { String(cString: $0) },
+                        hasEnvironment: { getenv($0) != nil },
                         allowReturnReserve: { returnReserveUnclaimed() && originalAllowsReserve() })
     }
 
@@ -370,6 +417,52 @@ enum DeckPartnerPlan {
                                                            omittingEmptySubsequences: false).first
             return route == "steam2ea://launchgame/\(app)" || route == "link2ea://launchgame/\(app)"
         }
+    }
+
+    // After a failed start or an in-game quit, the two EA services can
+    // outlive both launchers. Never stop or reclassify the actual services.
+    // Filter only the verdict's copy. The regular Dock grace period, host
+    // checks and any other running program still veto a session end.
+    static func hotPursuitEnd(_ table: DockProcessTable, enabled: Bool, rendered: Bool, closing: Bool,
+                              steamFinished: () -> Bool) -> DockProcessTable {
+        guard enabled, table.complete, table.untracked == 0 else { return table }
+        let inGameExit = rendered && !closing
+        let grace = inGameExit ? 15.0 : 3.0
+        let games = table.processes.filter { $0.fileName == "nfs11remastered.exe" }
+        guard !games.isEmpty, games.allSatisfy({ !$0.helper && !$0.running && $0.endedAgo.isFinite && $0.endedAgo >= grace }),
+              !table.processes.contains(where: { $0.running && ["easteamlauncher.exe", "eadesktop.exe"].contains($0.fileName) })
+        else { return table }
+        let root = #"c:\program files\electronic arts\ea desktop\"#
+        var result = table
+        var resident = false
+        var finishedLaunchers = Set<String>()
+        for (index, p) in table.processes.enumerated() where !p.helper {
+            let path = SteamLaunchScene.path(p.path)
+            guard path.hasPrefix(root) else { continue }
+            let parts = path.dropFirst(root.count).split(separator: "\\", omittingEmptySubsequences: false)
+            guard (2...3).contains(parts.count), parts[parts.count - 2] == "ea desktop" else { continue }
+            if parts.count == 3 {
+                let version = parts[0]
+                guard version.first?.isNumber == true, version.last?.isNumber == true,
+                      version.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 || $0 == 45 }) else { continue }
+            }
+            switch p.fileName {
+            case "eabackgroundservice.exe", "ealocalhostsvc.exe":
+                if p.running { resident = true }
+            case "easteamlauncher.exe", "eadesktop.exe":
+                // A clean launcher exit can otherwise mask the game's error.
+                guard !p.running, p.status == 0, !p.crashReported else { continue }
+                if p.endedAgo.isFinite, p.endedAgo >= 3, games.allSatisfy({ $0.endedAgo >= p.endedAgo }) {
+                    finishedLaunchers.insert(p.fileName)
+                }
+            default: continue
+            }
+            result.processes[index].helper = true
+        }
+        // A rendered game may be uploading a save. Require both clients
+        // to have shut down normally as well as a final Steam report.
+        guard !inGameExit || finishedLaunchers.count == 2 else { return table }
+        return resident && steamFinished() ? result : table
     }
 
     /// A read-only first-run check. Calling prepare() here would consume reset

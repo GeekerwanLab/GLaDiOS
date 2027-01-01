@@ -97,6 +97,66 @@ import Foundation
         let saved = try Data(contentsOf: backup)
         precondition(count == 2 && updated == expected && saved == input)
 
+        // Steam installs both registry views and one EA locale file for the remaster.
+        let hot = 1328660
+        let product = "Need For Speed Hot Pursuit Remastered"
+        let key = #"EA Games\"# + product
+        let file = "Origin.OFR.50.0004030.dat"
+        let loc = root.appendingPathComponent("__Installer/LOC")
+        let source = loc.appendingPathComponent(file)
+        let dest = drive.appendingPathComponent("ProgramData/Origin/LocalContent/" + product + "/" + file)
+        let payload = Data("fixture".utf8)
+        let src = #"%INSTALLDIR%\__Installer\LOC\"# + file
+        let dst = #"%PROGRAMDATA%\Origin\LocalContent\"# + product + "\\" + file
+        func installHPR(_ input: String, _ output: String, both: Bool = true) throws -> Int {
+            let registry = block(32, key, token) + (both ? "\n" + block(64, key, token) : "")
+            let text = """
+            "InstallScript" {
+                "Registry" { \(registry) }
+                "Copy Files" { "LocFiles" {
+                    "SrcFile1" "\(SteamInstallRegistry.quoted(input))"
+                    "DstFile1" "\(SteamInstallRegistry.quoted(output))"
+                } }
+            }
+            """
+            try Data(text.utf8).write(to: vdf)
+            return try run(hot)
+        }
+        try fm.createDirectory(at: loc, withIntermediateDirectories: true)
+        try payload.write(to: source)
+        count = try installHPR(src, dst)
+        precondition(count == 0 && !fm.fileExists(atPath: dest.path))
+        try Data([1]).write(to: root.appendingPathComponent("NFS11Remastered.exe"))
+        count = try installHPR(src, dst, both: false)
+        precondition(count == 1 && !fm.fileExists(atPath: dest.path))
+        count = try installHPR(src, dst + ".other")
+        let hprReg = try String(contentsOf: reg, encoding: .utf8)
+        precondition(count == 1 && !fm.fileExists(atPath: dest.deletingLastPathComponent().path))
+        precondition(hprReg.contains(#"[Software\\EA Games\\Need For Speed Hot Pursuit Remastered]"#))
+        precondition(hprReg.contains(#"[Software\\Wow6432Node\\EA Games\\Need For Speed Hot Pursuit Remastered]"#))
+        count = try installHPR(src + ".other", dst)
+        precondition(count == 0 && !fm.fileExists(atPath: dest.path))
+        let redirected = drive.appendingPathComponent("ProgramData")
+        try fm.createSymbolicLink(at: redirected, withDestinationURL: prefix)
+        count = try installHPR(src, dst)
+        precondition(count == 0 && !fm.fileExists(atPath: dest.path))
+        try fm.removeItem(at: redirected)
+        try fm.removeItem(at: source)
+        try fm.createSymbolicLink(at: source, withDestinationURL: backup)
+        count = try installHPR(src, dst)
+        precondition(count == 0 && !fm.fileExists(atPath: dest.path))
+        try fm.removeItem(at: source)
+        try payload.write(to: source)
+        count = try installHPR(src, dst)
+        let copied = try Data(contentsOf: dest)
+        precondition(count == 0 && copied == payload)
+        try Data("updated".utf8).write(to: source)
+        count = try run(hot)
+        let retained = try Data(contentsOf: dest)
+        let retainedRegistry = try String(contentsOf: reg, encoding: .utf8)
+        precondition(count == 0 && retained == payload && retainedRegistry == hprReg)
+
+        try script(block(64, crysis, token + "\\"))
         try fm.removeItem(at: reg)
         try fm.createSymbolicLink(at: reg, withDestinationURL: backup)
         count = try run(1282690)
@@ -378,7 +438,71 @@ import Foundation
         }
     }
 
+    static func checkPursuitEnd() {
+        let root = #"C:\Program Files\Electronic Arts\EA Desktop\"#
+        let game = DockProcess(path: #"C:\Games\NFS11Remastered.exe"#, helper: false, running: false,
+                               status: 0xc0000135, endedAgo: 25)
+        let client = DockProcess(path: root + #"13.847.2.6362-123\EA Desktop\EASteamLauncher.exe"#,
+                                 helper: false, running: false, endedAgo: 12)
+        let service = DockProcess(path: root + #"EA Desktop\EABackgroundService.exe"#,
+                                  helper: false, running: true)
+        let base = DockProcessTable(processes: [game, client, service])
+        func result(_ table: DockProcessTable, enabled: Bool = true, rendered: Bool = false,
+                    closing: Bool = false, finished: Bool = true) -> DockProcessTable {
+            DeckPartnerPlan.hotPursuitEnd(table, enabled: enabled, rendered: rendered, closing: closing) { finished }
+        }
+        var expected = base
+        expected.processes[1].helper = true
+        expected.processes[2].helper = true
+        precondition(result(base) == expected && result(base, rendered: true, closing: true) == expected)
+        precondition(result(base, rendered: true) == base && result(base, enabled: false) == base)
+        precondition(result(base, finished: false) == base)
+        // Quitting from the game's menu leaves both services up even
+        // after EA has synchronised and both launchers have gone.
+        var afterPlay = base
+        afterPlay.processes[0].status = 0xc0000005
+        afterPlay.processes.append(.init(path: root + #"EA Desktop\EADesktop.exe"#,
+                                         helper: false, running: false, endedAgo: 9))
+        afterPlay.processes.append(.init(path: root + #"EA Desktop\EALocalHostSvc.exe"#,
+                                         helper: false, running: true))
+        var ended = afterPlay
+        for index in 1...4 { ended.processes[index].helper = true }
+        precondition(result(afterPlay, rendered: true) == ended)
+        precondition(result(afterPlay, rendered: true, finished: false) == afterPlay)
+        for change: (inout DockProcessTable) -> Void in [
+            { $0.processes[0].running = true }, { $0.processes[0].endedAgo = 12 },
+            { $0.processes[3].running = true }, { $0.processes[3].endedAgo = 1 },
+            { $0.processes[3].endedAgo = 27 }, { $0.processes[1].status = 1 },
+            { $0.processes[3].crashReported = true }, { $0.processes[3].path = #"C:\Other\EADesktop.exe"# },
+            { $0.untracked = 1 }, { $0.complete = false },
+            { $0.processes[1].endedAgo = .infinity }
+        ] {
+            var active = afterPlay
+            change(&active)
+            precondition(result(active, rendered: true) == active)
+        }
+        for change: (inout DockProcessTable) -> Void in [
+            { $0.untracked = 1 }, { $0.complete = false }, { $0.processes[0].running = true },
+            { $0.processes[0].endedAgo = 0.3 }, { $0.processes[1].running = true },
+            { $0.processes[0].path = "OtherGame.exe" }, { $0.processes[2].path = #"C:\Other\EABackgroundService.exe"# },
+            { $0.processes[2].path = root + #"Other\EA Desktop\EABackgroundService.exe"# },
+            { $0.processes.append(DockProcess(path: "EADesktop.exe", helper: true, running: true)) },
+            { $0.processes.removeLast() }
+        ] {
+            var other = base
+            change(&other)
+            precondition(result(other) == other)
+        }
+        var extra = base
+        extra.processes[1].crashReported = true
+        extra.processes.append(.init(path: #"C:\Tools\Editor.exe"#, helper: false, running: true))
+        let filtered = result(extra)
+        precondition(!filtered.processes[1].helper && !filtered.processes[3].helper)
+        precondition(filtered.processes[0] == game && filtered.processes[3].running)
+    }
+
     static func main() throws {
+        checkPursuitEnd()
         let requests = DeckLibraryRequest()
         requests.stage(app: 4115450, ea: false)
         precondition(requests.take(app: 4115450, existing: "mfplay,msmpeg2vdec") == "mfplay,msmpeg2vdec,tbs,msauddecmft")
@@ -405,7 +529,7 @@ import Foundation
         let pbz = "tbs,msmpeg2vdec,msauddecmft"
         precondition(DeckPartnerPlan.optionalLibraries(app: 4115450) == pbz)
         precondition(DeckPartnerPlan.optionalLibraries(app: 1282690, ea: true) == "rstrtmgr,msi,mspatcha,odbccp32,sxs,dxva2")
-        for id in [1262560, 1282690] {
+        for id in [1262560, 1282690, 1328660] {
             requests.stage(app: id, ea: true)
             precondition(requests.take(app: id, existing: "DXVA2.DLL;MSI;dbgcore") ==
                          "DXVA2.DLL;MSI;dbgcore,rstrtmgr,mspatcha,odbccp32,sxs")
@@ -481,15 +605,15 @@ import Foundation
                       "env.MADEIRA_ALIAS_RELEASE = 1"]
         func settings(_ id: Int = 1282690, ea: Bool = true, active: String = "",
                       global: [String: String] = [:], tuned: Set<String> = [], batch: Bool = false,
-                      renderer: String? = nil) -> [String: String] {
+                      renderer: String? = nil, environment: Set<String> = []) -> [String: String] {
             let copy = DeckPartnerPlan.sessionSettings(app: id, ea: ea, active: active, global: global,
                                                        inherited: nil, launcher: layout, tuned: tuned, installing: batch,
-                                                       eaRenderer: renderer)
+                                                       eaRenderer: renderer, hasEnvironment: environment.contains)
             if let copy {
                 precondition(copy.hasPrefix(active))
                 precondition(DeckPartnerPlan.sessionSettings(app: id, ea: ea, active: copy,
                     global: global, inherited: nil, launcher: layout, tuned: tuned, installing: batch,
-                    eaRenderer: renderer) == nil)
+                    eaRenderer: renderer, hasEnvironment: environment.contains) == nil)
             }
             return MadeiraConfig.parse(copy ?? active)
         }
@@ -520,6 +644,56 @@ import Foundation
         let stack = "env.MADEIRA_FEX_CALLRET_RESERVE_KB"
         let window = "env.MADEIRA_NFS13_WINDOW"
         let race = [arena: "1", stack: "64", window: "1"]
+        let hpr = 1328660
+        let remaster = SteamLaunchOption(executable: "steam2ea://launchgame/1328660?platform=steam&theme=NFSHP", index: 2)
+        precondition(DeckPartnerPlan.usesEA([remaster], app: hpr, selected: 2))
+        precondition(!DeckPartnerPlan.usesEA([remaster], app: hpr, selected: 0))
+        precondition(!DeckPartnerPlan.usesEA(options, app: hpr))
+        let foreground = "env.MADEIRA_POOL_CODE_FOREGROUND"
+        let block = "env.MADEIRA_SPAWN_BLOCK"
+        let overrides = "env.WINEDLLOVERRIDES"
+        let wow = "env.MADEIRA_WOW_MIN_FREE_GB"
+        let skip = "env.MADEIRA_FEX_SECTION_SKIP"
+        let pursuit = [
+            arena: "1", stack: "64", foreground: "1", block: #"\EA Desktop\VC\vc_redist-"#,
+            overrides: "igo64=", wow: "2", skip: "1", "vulkan": "moltenvk",
+            "env.MADEIRA_POOL_LOW_IMAGES": "1", "env.MADEIRA_POOL_RECYCLE_IMAGES": "1",
+            "pool-low-margin": "32", "pool-above-window": "1", "pool-split-retry": "1"
+        ]
+        precondition(settings(hpr) == settings().merging(pursuit) { _, _ in fatalError() })
+        precondition(settings(hpr)[window] == nil && settings(hpr, renderer: "separate") == separate)
+        precondition(settings(hpr, ea: false).isEmpty)
+        precondition(settings(hpr, batch: true) == [dll: "rstrtmgr,msi,mspatcha,odbccp32,sxs,dxva2"])
+        for key in [overrides, wow, skip] {
+            let name = String(key.dropFirst("env.".count))
+            precondition(settings(hpr, environment: [name])[key] == nil)
+            precondition(settings(hpr, active: "pool = 768")[key] == pursuit[key])
+            precondition(settings(wanted)[key] == nil && settings()[key] == nil)
+        }
+        let userOverrides = "version=n,b;igo64=n"
+        let own = settings(hpr, active: overrides + " = " + userOverrides)
+        precondition(own[overrides] == userOverrides && own[skip] == "1")
+        precondition(settings(hpr, global: [overrides: userOverrides])[overrides] == nil)
+        precondition(settings(hpr, active: wow + " = 8")[wow] == "8")
+        precondition(settings(hpr, active: "vulkan = off")["vulkan"] == "off")
+        precondition(settings(hpr, active: "vulkan = kosmickrisp")["vulkan"] == "kosmickrisp")
+        precondition(settings(hpr, environment: ["MADEIRA_VULKAN_LIBRARY"])["vulkan"] == nil)
+        precondition(settings(hpr, active: "env.MADEIRA_VULKAN_LIBRARY = custom")["vulkan"] == nil)
+        for key in pursuit.keys {
+            precondition(settings(hpr, active: "\(key) = 0")[key] == "0")
+            precondition(settings(hpr, global: [key: "0"])[key] == nil)
+            precondition(settings(hpr, active: "\(browser) = 0")[key] == nil)
+        }
+        for key in ["pool", "pool-split", "pool-low", "exe-window-mb", "env.MADEIRA_NO_EXE_WINDOW"] {
+            precondition(settings(hpr, active: "\(key) = 0")["pool-above-window"] == nil)
+        }
+        for key in ["env.MADEIRA_POOL_CARVE_MERGE", "env.MADEIRA_POOL_CODE_KEEP_BIG"] {
+            precondition(settings(hpr, global: [key: "1"])[foreground] == nil)
+        }
+        precondition(settings(hpr, active: "pool-split-retry = 0")["pool-above-window"] == "1")
+        precondition(settings(hpr, active: "env.MADEIRA_FEX_CALLRET_ELIDE = 0")[stack] == nil)
+        precondition(settings(hpr, active: "env.MADEIRA_FEX_ARENA = 0")[arena] == nil)
+        precondition(settings(hpr, active: "\(block) = Custom.exe")[block] == "Custom.exe")
         precondition(settings(wanted) == settings().merging(race) { _, _ in fatalError() })
         precondition(settings(wanted, renderer: "separate") == separate)
         for key in race.keys {

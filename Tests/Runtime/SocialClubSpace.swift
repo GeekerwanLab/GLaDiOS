@@ -28,6 +28,7 @@ extension StikJITHelper {
         let steam = docs.appendingPathComponent("wine/drive_c/Program Files (x86)/Steam/steamapps")
         let legacy = steam.appendingPathComponent("appmanifest_271590.acf")
         let enhanced = steam.appendingPathComponent("appmanifest_3240220.acf")
+        let pursuit = steam.appendingPathComponent("appmanifest_1328660.acf")
         let manifest = steam.appendingPathComponent("appmanifest_1174180.acf")
         let base: vm_address_t = 0x7000000000
         let alias: vm_address_t = 0x7900000000
@@ -46,6 +47,19 @@ extension StikJITHelper {
         stageSocialClubSpace()
         precondition(available())
         try fm.removeItem(at: legacy)
+
+        // With just Hot Pursuit installed, preserve EA's range and release it
+        // for the desktop or another title that does not use the EA layout.
+        try Data().write(to: pursuit)
+        stageSocialClubSpace()
+        precondition(!available() && rwAliasHint() == base && available())
+        MadeiraConfig.game = "2"
+        stageSocialClubSpace()
+        precondition(!available() && rwAliasHint() == alias && !available())
+        rwAliasDrop(KERN_NO_SPACE)
+        precondition(available())
+        MadeiraConfig.game = nil
+        try fm.removeItem(at: pursuit)
 
         // Enhanced alone needs the same early hold, gated by the effective setting.
         try Data().write(to: enhanced)
