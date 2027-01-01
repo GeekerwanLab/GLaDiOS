@@ -168,8 +168,11 @@ static void *hook(const char *name) {
             uint64_t bound = DeckMonoDirectImport(binder,symbol,provider,own_value);
             if (own_value && !bound && !weak) return false;
             own_value = bound;
-            if (ordinal > 0)
-                own_value = DeckNativeService(binder,ordinal,symbol,provider,own_value);
+            if (ordinal > 0) {
+                bound = DeckNativeService(binder,ordinal,symbol,provider,own_value);
+                if (own_value && !bound && !weak) return false;
+                own_value = bound;
+            }
         }
         *value=own_value; return true;''')
     adopt = '        ng_operator_new_adopt(own[0],own[1],own[2],own[3],own[4]);'

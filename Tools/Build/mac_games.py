@@ -844,21 +844,43 @@ def integrate_pack_source(replace, owned, download):
     """Use Steam's active library and normal depot, manifest and chunk requests."""
     proto = "SwiftSteam/Core/SteamProtocol"
     session = "SwiftSteam/Core/SteamSession"
+    # ClientLicenseList uses owner_id = 12. Field 14 is initial_time_unit.
+    replace("SwiftSteam/Proto/SteamProtoMessages", "case 14: license.ownerID =", "case 12: license.ownerID =")
+    fetch = "SwiftSteam/Library/SteamLibraryFetcher"
+    replace(fetch, 'class SteamLibraryFetcher {', '''class SteamLibraryFetcher {
+    var deckRequestedApp: UInt32?
+    private(set) var deckPackages = Set<UInt32>()''')
+    replace(fetch, '                    allAppIDs.formUnion(VDFParser.parsePackageAppIDs(from: pkg.buffer))',
+            '''                    let apps = VDFParser.parsePackageAppIDs(from: pkg.buffer)
+                    if let app = deckRequestedApp, apps.contains(app) { deckPackages.insert(pkg.packageid) }
+                    allAppIDs.formUnion(apps)''')
     replace(proto, 'enum SteamServiceMethod: String {', '''enum SteamServiceMethod: String {
+    case familyForUser = "FamilyGroups.GetFamilyGroupForUser#1"
+    case familyGroup = "FamilyGroups.GetFamilyGroup#1"
+    case familyApps = "FamilyGroups.GetSharedLibraryApps#1"
     case cloudClientGetAppQuotaUsage = "Cloud.ClientGetAppQuotaUsage#1"''')
     replace(proto, '    case clientLicenseList = 780', '''    case clientLicenseList = 780
     case clientGamesPlayed = 742
     case clientAccountInfo = 768
     case clientGetUserStats = 818
     case clientGetUserStatsResponse = 819
+    case clientSharedLibraryStopPlaying = 9406
     case clientPlayingSessionState = 9600''')
     replace(session, '    private(set) var connectionState: SteamConnectionState = .disconnected',
             '''    @ObservationIgnored weak var deckGame: DeckMacGameClient?
+    @ObservationIgnored weak var deckFamily: DeckMacFamily?
+    @ObservationIgnored private(set) var deckBorrowed = [UInt32: Set<UInt32>]()
     @ObservationIgnored private(set) var deckPlayingBlocked = false
     @ObservationIgnored private(set) var deckIPCountry = ""
     @ObservationIgnored private(set) var deckLicenseRevision: UInt64 = 0
     private(set) var connectionState: SteamConnectionState = .disconnected {
-        didSet { if connectionState != .authenticated { deckGame?.revoke() } }
+        didSet {
+            if connectionState != .authenticated {
+                deckBorrowed.removeAll()
+                deckFamily?.invalidate()
+                deckGame?.revoke()
+            }
+        }
     }''')
     replace(session, '                        outCellID = logonResponse.cellID',
             '''                        outCellID = logonResponse.cellID
@@ -867,6 +889,7 @@ def integrate_pack_source(replace, owned, download):
                         }''')
     replace(session, '            licenseListBox.reset()', '''            licenseListBox.reset()
             deckLicenseRevision &+= 1
+            deckBorrowed.removeAll()
             deckPlayingBlocked = false
             deckIPCountry = ""
             personaName = ""
@@ -876,15 +899,30 @@ def integrate_pack_source(replace, owned, download):
                     self?.deckIPCountry = code
                 }
             }
+            registerHandler(for: .clientSharedLibraryStopPlaying) { [weak self] message in
+                self?.deckFamily?.stop(message.body)
+            }
             registerHandler(for: .clientPlayingSessionState) { [weak self] message in
                 guard let self else { return }
                 deckPlayingBlocked = (try? DeckMacClientProfile.blocked(message.body)) ?? true
-                if deckPlayingBlocked { deckGame?.revoke() }
+                if deckPlayingBlocked { deckFamily?.invalidate(); deckGame?.revoke() }
             }''')
-    replace(session, '                    self.licenseListBox.set(packageIDs)',
+    replace(session, '                    let list = try CMsgClientLicenseList.deserialize(from: message.body)',
             '''                    self.deckLicenseRevision &+= 1
+                    self.deckFamily?.invalidate()
                     self.deckGame?.revoke()
-                    self.licenseListBox.set(packageIDs)''')
+                    self.deckBorrowed.removeAll()
+                    let list = try CMsgClientLicenseList.deserialize(from: message.body)
+                    if list.eresult == 1 {
+                        for item in list.licenses where DeckMacFamily.eligible(item) {
+                            self.deckBorrowed[item.packageID, default: []].insert(item.ownerID)
+                        }
+                    }''')
+    notify = '        // Dispatch to registered handlers'
+    replace(session, notify, '''        if message.rawEMsg == EMsg.serviceMethod.rawValue {
+            deckFamily?.receive(message.header.targetJobName, body: message.body)
+        }
+''' + notify)
     # Leave the library gate closed to other clients and downloads. A game
     # using this CM connection is the sole exception to transport suspension.
     replace(session, '    func suspend() async {', """    func suspend() async {

@@ -29,6 +29,43 @@ extension SteamMacCheck {
         precondition((try? DeckMacStats.read(body.data, app: app + 1)) == nil)
         precondition((try? DeckMacStats.read(Data(body.data.dropLast()), app: app)) == nil)
         precondition((try? DeckMacStats.read(body.data + body.data, app: app)) == nil)
+        // A malformed personal row cannot represent a new account.
+        for row: [UInt8] in [[8, 3], [16, 1], [8, 3, 8, 4, 16, 1], [8, 3, 16, 1, 16, 2], [8, 2, 16, 2]] {
+            var extra = ProtobufEncoder()
+            extra.writeBytes(fieldNumber: 5, value: Data(row))
+            precondition((try? DeckMacStats.read(body.data + extra.data, app: app)) == nil)
+        }
+        // A fresh account can receive the title's schema with no personal
+        // rows. Defaults apply only to defined integer counters in a
+        // successful, explicitly empty Control response.
+        func fresh(_ game: UInt32 = 870780, status: UInt32 = 1, checksum: UInt32? = 0,
+                   partial: Bool = false) throws -> DeckMacStats? {
+            let initial = node("3", field("type", "INT") + field("name", "level") + field("default", "7"))
+            let counter = node("6", field("type", "int") + field("name", "visits") + field("default", "2"))
+            let invalid = node("5", field("type", "1") + field("name", "bad") + field("default", "invalid"))
+            let schema = node(String(game), node("stats", integer + initial + counter + invalid + floating + achievement))
+            var reply = ProtobufEncoder()
+            reply.writeFixed64(fieldNumber: 1, value: UInt64(game))
+            reply.writeUInt32(fieldNumber: 2, value: status)
+            if let checksum { reply.writeInt32Always(fieldNumber: 3, value: Int32(checksum)) }
+            reply.writeBytes(fieldNumber: 4, value: schema)
+            if partial {
+                var row = ProtobufEncoder()
+                row.writeUInt32(fieldNumber: 1, value: 6)
+                row.writeUInt32(fieldNumber: 2, value: 19)
+                reply.writeBytes(fieldNumber: 5, value: row.data)
+            }
+            return try DeckMacStats.read(reply.data, app: game)
+        }
+        let newPlayer = try fresh()
+        precondition(newPlayer?.integers == ["score": 0, "level": 7, "visits": 2])
+        precondition(newPlayer?.achievements.isEmpty == true && newPlayer?.floats.isEmpty == true)
+        precondition((try? fresh(1868140))?.integers.isEmpty == true)
+        precondition((try? fresh(status: 2)) == nil)
+        precondition((try? fresh(checksum: nil))?.integers.isEmpty == true)
+        precondition((try? fresh(checksum: 1))?.integers.isEmpty == true)
+        precondition((try? fresh(partial: true))?.integers == ["visits": 19])
+
         var info = ProtobufEncoder()
         info.writeString(fieldNumber: 2, value: "ignore")
         info.writeString(fieldNumber: 1, value: "玩家")

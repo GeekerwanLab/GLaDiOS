@@ -383,8 +383,9 @@ int WaitingEnds(void);
         link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/QuitFeedback.m",
              "-o", "quit-feedback")
         execute("quit-feedback")
-        link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/GameClient.m", "-o", "game-client")
-        for profile in ("dave", "sultan"):
+        link("-fobjc-arc", "-I.", "-framework", "Foundation", ROOT / "Tests/MacLab/GameClient.m",
+             ROOT / "Tests/MacLab/ControlABI.cpp", "-lc++", "-o", "game-client")
+        for profile in ("dave", "sultan", "control"):
             execute("game-client", profile)
         # With the client compiled in, other SDK providers must still see
         # their own unmodified result and diagnostic buffer.

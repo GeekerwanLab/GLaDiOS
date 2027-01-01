@@ -80,16 +80,25 @@ On supported devices, GLaDiOS scales the final Metal image, including the game�
 
 #### 用设备上的 Steam 账号启动单人模式 / On-device Steam single-player
 
-以下两个 Mac 公开版本支持设备端单人模式。已安装普通版 GLaDiOS 并设置好本机 JIT 后，下载游戏和每次启动都不需要 Mac。
+下表列出了可在设备上尝试单人启动的 Mac 公开版本。《控制》目前只验证到许可协议页。已安装普通版 GLaDiOS 并设置好本机 JIT 后，下载游戏和每次启动都不需要 Mac。
 
 | 游戏 / Game | Steam App ID | Mac 公开构建 / Public build |
 | --- | --- | --- |
 | 潜水员戴夫 / DAVE THE DIVER | 1868140 | 27054572 |
 | 苏丹的游戏 / Sultan’s Game | 3117820 | 25901963 |
+| 控制 终极合辑 / Control Ultimate Edition | 870780 | 21225456 |
 
-1. 在 iPhone 或 iPad 的 GLaDiOS 里登录拥有该游戏的 Steam 账号。打开详情页，选择「Mac 版」并点「安装」。已有同版安装时无需重下。
+1. 在 iPhone 或 iPad 的 GLaDiOS 里登录拥有游戏的 Steam 账号。《控制》还支持下文所述的 Steam 家庭共享。打开详情页，选择「Mac 版」并点「安装」。已有同版安装时无需重下。
 2. 保持联网，点「尝试运行」。按提示完成本机 JIT 设置。启动时会向 Steam 确认游戏授权和当前版本。若提示账号正在别处游戏，先在另一台设备上保存并退出。
 3. 在游戏菜单中可查看运行帮助。游戏只能使用本次授权范围内的单人功能。游戏内的 Steam 云存档、成就写入、创意工坊查询和联机功能不可用。GLaDiOS 的存档检查仍遵循原设置。启动会向 Steam 报告游玩状态，可能累计游玩时间。
+
+**《控制》的首次启动与 Steam 家庭共享**
+
+使用安装游戏的账号启动。成人账号可以使用 Steam 确认可借的家庭副本。家人在玩另一款游戏时，仍可借用《控制》。家里只有一份《控制》且有人正在玩时，请等对方退出。家里有多份时，GLaDiOS 会在当前账号获准使用的副本中选择空闲的一份，并等 Steam 确认分配。若未能确认，请检查网络和家庭库，刷新游戏库后重试。
+
+首次启动时，等片头播完，在标题画面按一次手柄 **A**。如果许可协议只显示 `MENU_EULA_TEXT`，或者英文正文提到《心灵杀手 2》（Alan Wake 2），请勿确认。退出游戏，在 [Steam 上核对《控制》的许可协议](https://store.steampowered.com/eula/870780_eula_1)。GLaDiOS 不会代为接受协议。
+
+目前仅支持借用游戏本体。家庭共享期间请保持联网。退出游戏时会归还副本。若 Steam 撤销授权或账号断线，单人服务也会断开。儿童账号请通过 Steam 客户端启动游戏，以便应用家长控制设置。
 
 《苏丹的游戏》首次进入标题画面时可能询问是否收集数据。请自行选择。若《潜水员戴夫》提示无法取得分级所需的地区信息，请检查网络并重新登录 Steam。切换界面语言不会改变游戏地区或已安装的语言。
 
@@ -102,11 +111,19 @@ On supported devices, GLaDiOS scales the final Metal image, including the game�
 - 每次启动后，GLaDiOS 首次改写或删除文稿目录中的某个存档前，会在 `Previous` 中保留一份副本。本地进度不会自动上传到 Steam 云。其他设备上的变化也不会自动覆盖这里的进度。
 - 换机或卸载应用前，退出游戏并备份文稿中的整个账号文件夹。在新设备上，首次运行游戏前将它放回相同位置。若准备存档失败，请保留原件，检查可用空间，等同步结束后重试。
 
-The two public Mac builds above support single-player startup on the device. No Mac or desktop Steam client is needed to download or launch them.
+You can try single-player startup on this device with the public Mac builds above. Testing for Control reached the license agreement. No Mac or desktop Steam client is needed to download or launch them.
 
-1. Sign in to the Steam account that owns the game in GLaDiOS on your iPhone or iPad. Open the game page, select **Mac version** and tap **Install**. You can keep a matching installation.
+1. In GLaDiOS on your iPhone or iPad, sign in to the Steam account that owns the game. Control also supports Steam Families as described below. Open the game page, select **Mac version** and tap **Install**. You can keep a matching installation.
 2. Stay online, tap **Try Running** and follow the on-device JIT instructions. GLaDiOS checks the license and build with Steam. If the account is playing elsewhere, save and quit on the other device first.
 3. Open the in-game menu for runtime help. In-game Steam Cloud, achievement updates, Workshop queries and multiplayer are unavailable. GLaDiOS keeps your existing save-check settings. Steam receives the playing status and may count playtime.
+
+**Starting Control and using Steam Families**
+
+Use the account that installed the game. Adult accounts can borrow a copy that Steam confirms is available. You can play Control while a family member plays a different game. If someone is playing the family’s only copy of Control, wait for them to quit. If your family owns several copies, GLaDiOS selects an available copy your account can borrow and waits for Steam to confirm the assignment. If confirmation fails, check your connection and family library, refresh the game library and try again.
+
+On first launch, wait for the intro to finish. Press **A** once at the title screen. If you see `MENU_EULA_TEXT` or an agreement that names Alan Wake 2, leave it unconfirmed. Quit and [check Control’s agreement on Steam](https://store.steampowered.com/eula/870780_eula_1). GLaDiOS never accepts the agreement for you.
+
+Borrowing currently covers the base game only. Stay online while playing. Quitting returns the copy. Single-player services disconnect if Steam withdraws access or your account loses its connection. For child accounts, use the Steam client so parental controls apply.
 
 Sultan’s Game may ask for your data collection preference at the title screen. Choose the option you prefer. If DAVE THE DIVER can’t get the region needed for its age rating, check your connection and sign in to Steam again. Switching interface languages does not change the game’s region or installed language.
 
@@ -128,10 +145,6 @@ If you see “Not enough contiguous JIT memory,” close GLaDiOS from the app sw
 - 游戏出现窗口后仍可能退出。若游戏自带的 Steam 组件初始化失败，随后游戏在首个窗口出现后一分钟内以非零状态退出，且本次尚未计入最近游玩，详情页会保留提示。提示只关联本机安装的游戏和构建版本，不影响再次尝试。重新下载通常无法补齐桌面服务。
 
 通用启动会在窗口收到首次按键或鼠标点击后更新「最近游玩」。触控按键、直接点按游戏画面，以及游戏读取 Xbox 手柄后的首次按键都能触发更新。为兼顾片头播放和外接手柄，未报告 Steam 或托管入口问题的游戏也能在开窗约 15 秒后计入。游戏报告没有运行中的桌面客户端或无法载入托管入口时，暂缓更新。
-
-《控制》终极合辑的 Mac 构建 `21225456` 已在 iPad Pro 上启动到动态标题画面。按手柄后提示从 Return 切换为 A，尚未进入主菜单。片头可能超过 15 秒。这个构建会等到游戏收到按键或点击后才更新「最近游玩」。仅打开窗口或操作 GLaDiOS 菜单不会触发更新。
-
-Control Ultimate Edition for Mac (build `21225456`) reached the animated title screen on iPad Pro. Controller input changed the prompt from Return to A. The main menu remained inaccessible in this test. The intro can last more than 15 seconds. For this build, Recently Played updates after a button press or click reaches the game. Opening a window or using the GLaDiOS menu does not count.
 
 ### 已配对但无法开启 JIT
 
@@ -257,6 +270,10 @@ On iPad mini (A20 Pro), DAVE THE DIVER (27054572) downloaded its manifest and ba
 在 iPhone 18 Pro Max 上，关闭局域网传输，重新从 Steam 获取《苏丹的游戏》（25901963）的公开清单和游戏本体。6,929 个分块校验通过，3,972 个文件与同版原安装逐一匹配。冷启动后看到主菜单和数据收集选项，未代选、未读档。
 
 On iPhone 18 Pro Max, Sultan’s Game (25901963) downloaded its public manifest and base game from Steam with LAN transfers disabled. All 6,929 chunks passed verification. All 3,972 files matched the previous installation. A cold start reached the main menu with the data collection prompt open. No option was selected and no save was loaded.
+
+在 iPad Pro（M4）上，Steam 为当前成人账号分配了一份空闲的家庭共享副本。《控制》终极合辑（21225456）播放片头后进入动态标题画面。按屏幕手柄 **A** 可打开游戏的许可协议页。仅在游戏收到按键或点击后才计入「最近游玩」。中文环境中协议页显示占位符，英文环境中正文提到了另一款游戏。实测到此停止，未接受协议，也未进入主菜单、关卡或存档界面。
+
+On iPad Pro (M4), Steam assigned an available family copy to the current adult account. Control Ultimate Edition (21225456) played the intro and reached its animated title screen. Pressing **A** on the on-screen controller opened the game's license agreement. Recently Played updates only after the game receives a button press or click. The Chinese screen showed placeholders. The English text named a different game. We stopped before accepting the agreement. The main menu, gameplay and saves remain untested.
 
 ### 《赛博朋克 2077》手柄复测 / Cyberpunk 2077 controller tests
 

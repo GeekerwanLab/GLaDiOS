@@ -51,6 +51,7 @@ xcrun swiftc Core/DeckLanguage.swift -parse-as-library -swift-version 5 \
     sed -n '/^    static func load(_ url: URL) -> Set<UInt64>/,/^    }/p' "$app/SwiftSteam/Content/DepotDownloader.swift"
     echo '}'
     sed -n '/^enum ProtoWireType:/,/^\/\/ MARK: - CMsgProtoBufHeader/p' "$app/SwiftSteam/Proto/SteamProtoMessages.swift"
+    sed -n '/^struct CMsgClientLicenseList {/,/^}/p' "$app/SwiftSteam/Proto/SteamProtoMessages.swift"
     sed -n '/^extension SteamAppInfo {/,/^\/\/ MARK: - Taking a DLC/p' "$app/BCDSteamDLC/BCDSteamDLC.swift"
     sed -n '/^struct SteamOwnedGame:/,/^}/p' "$app/SteamOwnedLibrary.swift"
     sed -n '/^struct BCDGameChoice:/,/^enum BCDVulkanOptions {/ { /^enum BCDVulkanOptions {/!p; }
@@ -88,10 +89,10 @@ xcrun clang -fobjc-arc -IRuntime/MacLab -framework Foundation -framework Securit
             /^    private static func libraryEntryPending(/,/^    }/p' App/Integration/DeckMacPlayer.swift
     echo '}'
 } >"$out/MacLaunchFailure.swift"
-xcrun swiftc Core/DeckLanguage.swift Core/DeckFileRoot.swift -O -whole-module-optimization -parse-as-library Core/DeckMac{Game,Bundle,JIT,Packs}.swift Core/DeckSteamRecovery.swift App/Integration/DeckMac{Catalog,Port,Files,Sparse,Storage,Stream,Trial,Probe,GameClient,Saves}.swift \
+xcrun swiftc Core/DeckLanguage.swift Core/DeckFileRoot.swift -O -whole-module-optimization -parse-as-library Core/DeckMac{Game,Bundle,JIT,Packs}.swift Core/DeckSteamRecovery.swift App/Integration/DeckMac{Catalog,Port,Files,Sparse,Storage,Stream,Trial,Probe,GameClient,Family,Saves}.swift \
     "$app"/SwiftSteam/{Library/SteamAppInfo,Install/AppManifestWriter}.swift "$app/SteamKeyValues.swift" \
     "$app"/SwiftSteam/{Core/SteamError,Content/DepotManifest}.swift \
-    -DGLADIOS_TEST_GAME_CLIENT "$out/MacLaunchFailure.swift" "$out/SteamFiles.swift" "$out/packs.o" Tests/Runtime/SteamMac{,Files,Library,JIT,Packs,Sparse,Trial,Probe,Client,Session,Saves}.swift \
+    -DGLADIOS_TEST_GAME_CLIENT "$out/MacLaunchFailure.swift" "$out/SteamFiles.swift" "$out/packs.o" Tests/Runtime/SteamMac{,Files,Library,JIT,Packs,Sparse,Trial,Probe,Client,Session,Family,Saves}.swift \
     -Xlinker -export_dynamic -o "$out/check"
 # A real universal Mac executable, an iOS arm64 control and a Mac library.
 # Only inspect these fixtures. Running an x86_64 target would require Rosetta.

@@ -129,6 +129,21 @@ extension SteamMacCheck {
         precondition(launch.serviceHelp(blocked: false).note == nil)
         launch.stop()
 
+        let control = UUID()
+        for build: UInt32 in [21225456, 21225457] {
+            launch.start(startup, id: 870780, build: build, player: control)
+            DeckMacLaunchObservation.observe(1, result: 0)
+            precondition(launch.serviceHelp(blocked: false).note == nil)
+            launch.opened(at: 10)
+            let help = launch.serviceHelp(blocked: false)
+            precondition(!help.clientPrompt)
+            precondition(help.note?.contains("MENU_EULA_TEXT") == (build == 21225456))
+            precondition(help.note?.contains(deckText("心灵杀手 2", "Alan Wake 2")) == (build == 21225456))
+            launch.disconnected(control)
+            precondition(launch.serviceHelp(blocked: false).note?.contains("MENU_EULA_TEXT") == false)
+            launch.stop()
+        }
+
         let dave = UUID()
         launch.start(startup, id: 1868140, build: 27054572, player: dave)
         launch.disconnected(sultan)
