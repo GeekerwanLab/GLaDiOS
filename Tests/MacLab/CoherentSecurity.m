@@ -99,6 +99,11 @@ static void templates(void) {
     assert(!SecAsn1CoderRelease(coder));
 }
 
+static bool optionEquals(const char *key, const char *expected) {
+    const char *value = getenv(key);
+    return value && !strcmp(value, expected);
+}
+
 int main(void) {
     @autoreleasepool {
         NSString *program = @"/fixture/Game.app/Contents/MacOS/Game";
@@ -113,16 +118,21 @@ int main(void) {
         assert(DeckBeginControl(870780, program, @{program: @1, core: @1}));
         assert(DeckBeginControl(870780, program, @{program: @1, js: @1}));
         assert(!DeckCoherentSecurity(module, security, "CSSM_SignData"));
-        assert(!strcmp(getenv("JSC_useJIT"), "true") && !getenv("JSC_useRegExpJIT"));
+        assert(optionEquals("JSC_useJIT", "true") && !getenv("JSC_useRegExpJIT"));
         assert(DeckBeginControl(870780, program, images));
-        assert(!strcmp(getenv("JSC_useJIT"), "false") && !strcmp(getenv("JSC_useRegExpJIT"), "false"));
+        assert(optionEquals("JSC_useJIT", "false") && optionEquals("JSC_useRegExpJIT", "false"));
         assert(!DeckCoherentSecurity("/other/libCoherentGTCore.dylib", security, "CSSM_SignData"));
         imports();
         unavailable();
         templates();
         DeckEndControl();
-        assert(!strcmp(getenv("JSC_useJIT"), "true") && !getenv("JSC_useRegExpJIT"));
+        assert(optionEquals("JSC_useJIT", "true") && !getenv("JSC_useRegExpJIT"));
         assert(!DeckCoherentSecurity(module, security, "CSSM_SignData"));
+        assert(!unsetenv("JSC_useJIT") && !setenv("JSC_useRegExpJIT", "true", 1));
+        assert(DeckBeginControl(870780, program, images));
+        assert(optionEquals("JSC_useJIT", "false") && optionEquals("JSC_useRegExpJIT", "false"));
+        DeckEndControl();
+        assert(!getenv("JSC_useJIT") && optionEquals("JSC_useRegExpJIT", "true"));
         puts("PASS: Control image selection, script and regex interpreters, desktop imports and record layouts");
     }
 }
