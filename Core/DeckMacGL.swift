@@ -22,6 +22,11 @@ enum DeckMacGL {
     /// Suggest the Desktop OpenGL Compatibility toggle only for OpenGL,
     /// GLU, CGL, or NSOpenGL missing-interface / selector failures.
     static func shouldSuggest(for missingInterface: String) -> Bool {
+        if missingInterface.hasPrefix("CGLayer") ||
+            missingInterface.hasPrefix("CGLibrary") ||
+            missingInterface.hasPrefix("glob") {
+            return false
+        }
         if missingInterface.hasPrefix("gl") || missingInterface.hasPrefix("glu") ||
             missingInterface.hasPrefix("CGL") || missingInterface.hasPrefix("NSOpenGL") ||
             missingInterface.hasPrefix("-[NSOpenGL") || missingInterface.hasPrefix("+[NSOpenGL") {

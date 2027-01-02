@@ -29,7 +29,9 @@ final class MacGLTests: XCTestCase {
             XCTAssertTrue(DeckMacGL.shouldSuggest(for: symbol), symbol)
         }
         for symbol in ["NSWindow", "MTLDevice", "SecKeychainOpen", "AudioUnitInitialize",
-                       "CFRunLoopRun", "AXUIElementCreateSystemWide", ""] {
+                       "CFRunLoopRun", "AXUIElementCreateSystemWide",
+                       "CGLayerCreateWithContext", "CGLayerRelease", "CGLibraryLoadFunction",
+                       "glob", "glob_b", "globfree", ""] {
             XCTAssertFalse(DeckMacGL.shouldSuggest(for: symbol), symbol)
         }
     }
