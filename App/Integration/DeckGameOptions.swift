@@ -46,11 +46,18 @@ struct DeckGameOptions {
             kind: .toggle, value: enabled ? "1" : "0", defaultValue: "0",
             note: available ? DeckMacSpatial.guide : DeckMacSpatial.unsupported,
             locked: available || enabled ? nil : DeckMacSpatial.unsupported)
+        let glCompat = DeckMacGL.enabled(for: game)
+        let glRow = BCDGameSetting(id: "deckMacGLCompat",
+            title: deckText("桌面 OpenGL 兼容模式", "Desktop OpenGL Compatibility"),
+            kind: .toggle, deckSearchAlias: DeckGameAliases.keywords["deckMacGLCompat"],
+            value: glCompat ? "1" : "0", defaultValue: "0",
+            note: deckText("为使用旧版桌面 OpenGL 的 Mac 游戏启用扩展兼容接口（含立即模式、矩阵栈和宽松像素格式）。GameMaker 游戏会自动启用；其他游戏遇到 OpenGL 报错或无法打开窗口时可尝试开启。下次启动游戏生效。",
+                           "Enables extended desktop OpenGL compatibility (immediate mode, matrix stack, and relaxed pixel formats) for older Mac games. Enabled automatically for GameMaker games; try turning this on if another game fails with OpenGL errors or won’t open a window. Changes apply the next time you start the game."))
         let summary = available ? (enabled ? deckText("MetalFX 空域超分已开启", "MetalFX Spatial Upscaling On") :
                                               deckText("MetalFX 空域超分已关闭", "MetalFX Spatial Upscaling Off")) :
                                   DeckMacSpatial.unsupported
         return BCDGameSettingGroup(id: "display", title: deckText("显示", "Display"), symbol: "display",
-                                   settings: [row], headline: summary)
+                                   settings: [row, glRow], headline: summary)
     }
 
     static func macControls(_ game: UInt32) -> BCDGameSettingGroup {

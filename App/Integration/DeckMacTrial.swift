@@ -165,8 +165,8 @@ enum DeckMacTrial {
                         "Steamworks failed to initialize and the game stopped. Signing in here enables downloads. Some games also require the Steam desktop client. Downloading again is unlikely to help.")
                 case .applicationMenu: deckText("无法载入这款 Mac 游戏的启动界面。当前版本可能还不兼容。",
                         "The Mac game’s startup interface couldn’t load. This version may need compatibility updates.")
-                case .desktopGL: deckText("上次启动中断前，游戏请求了暂不支持的桌面 OpenGL 图形环境。若游戏提供 Metal 渲染模式，可尝试切换。无需修复文件。",
-                        "The game requested an unsupported desktop OpenGL context before it stopped. Try Metal mode if the game offers it. No file repair is needed.")
+                case .desktopGL: deckText("上次启动中断前，游戏请求了暂不支持的桌面 OpenGL 图形环境。可在「游戏选项 › 显示」尝试开启「桌面 OpenGL 兼容模式」；若游戏提供 Metal 渲染模式，也可尝试切换。无需修复文件。",
+                        "The game requested an unsupported desktop OpenGL context before it stopped. Try turning on Desktop OpenGL Compatibility under Game Options › Display, or try Metal mode if the game offers it. No file repair is needed.")
                 case .steamClient: deckText("上次启动时，游戏未检测到桌面 Steam 客户端。应用内登录可下载游戏，依赖桌面客户端的功能仍可能不可用。无需修复文件。",
                         "The game couldn’t find the Steam desktop client. You can download games here, but features that require the desktop client may be unavailable. No file repair is needed.")
                 case .managedEntry: deckText("上次启动时 .NET 运行环境已就绪，但未能加载游戏的托管入口。无需重新下载游戏。",
@@ -323,6 +323,10 @@ enum DeckMacTrial {
             return !name.isEmpty && (parts[4] == name || parts[4] == "lib" + name + ".dylib")
         }
 
+        static func optionalModule(_ path: String) -> Bool {
+            unityModule(path) || path == "Frameworks/libYoYoGamepad.dylib"
+        }
+
         /// Supplemental entry points are chosen by engine layout, never by
         /// game ID. Every selected image and its dependencies still go through
         /// the same Mac loader and Steam digest checks as a linked library.
@@ -333,6 +337,9 @@ enum DeckMacTrial {
                 names.formUnion(["Frameworks/libmonobdwgc-2.0.dylib", "Frameworks/libmono-native.dylib",
                                  "Frameworks/libMonoPosixHelper.dylib", "Frameworks/GameAssembly.dylib"])
                 names.formUnion(paths.filter(unityModule))
+            }
+            if paths.contains("Frameworks/libYoYoGamepad.dylib") {
+                names.insert("Frameworks/libYoYoGamepad.dylib")
             }
             if paths.contains(where: { $0.hasSuffix("_macos_arm64/libhostpolicy.dylib") }) {
                 let host = "_macos_arm64/libhostfxr.dylib"
@@ -502,7 +509,7 @@ enum DeckMacTrial {
             guard candidates.count <= 128 else { throw Failure.dependencies }
             let extras = try candidates.filter { path in
                 try Task.checkCancellation()
-                guard Self.unityModule(String(path.dropFirst(prefix.count))) else { return true }
+                guard Self.optionalModule(String(path.dropFirst(prefix.count))) else { return true }
                 let file = root.appendingPathComponent(path)
                 guard DeckMacBundle.isRegularFile(file, under: root) else { throw Failure.installation }
                 return DeckMacBundle.isArmMacLibrary(file)

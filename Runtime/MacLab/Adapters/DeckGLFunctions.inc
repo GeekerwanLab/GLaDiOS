@@ -137,5 +137,7 @@ void *DeckWindowGLImport(const char *name) {
     };
     for (size_t i = 0; i < sizeof(entries) / sizeof(*entries); i++)
         if (!strcmp(name, entries[i].name)) return entries[i].function;
-    return sharedGLImport(name);
+    void *shared = sharedGLImport(name);
+    if (shared) return shared;
+    return atomic_load(&legacyGL) ? DeckLegacyGLImport(name) : NULL;
 }

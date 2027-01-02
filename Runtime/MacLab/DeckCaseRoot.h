@@ -35,6 +35,19 @@ static inline DeckReadPolicy DeckReadPolicyForLayout(uint32_t app, NSString *pro
         ? DeckReadUnreal : DeckReadDefault;
 }
 
+// Generalize GameMaker bundle alias resolution while preserving explicit rules.
+static inline DeckReadPolicy DeckReadPolicyForRunner(uint32_t app, NSString *program, BOOL unreal, BOOL runner) {
+    DeckReadPolicy policy = DeckReadPolicyForProgram(app, program);
+    if (policy != DeckReadDefault) return policy;
+    if (runner) {
+        NSString *macOS = program.stringByDeletingLastPathComponent;
+        NSString *bundle = macOS.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+        if ([macOS hasSuffix:@"/Contents/MacOS"] && [bundle.pathExtension.lowercaseString isEqual:@"app"])
+            return DeckReadRunner;
+    }
+    return DeckReadPolicyForLayout(app, program, unreal);
+}
+
 // Called only after the normal Steam image and dependency checks and chdir.
 // Match the POSIX namespace used by the loader, not a display or bundle name.
 static inline void DeckConfigureReadRoot(uint32_t app, NSString *program, NSDictionary *images, BOOL unreal) {
@@ -42,6 +55,13 @@ static inline void DeckConfigureReadRoot(uint32_t app, NSString *program, NSDict
     if (!program || !images[program] || !getcwd(physical, sizeof physical)) return;
     NSString *root = [NSString stringWithUTF8String:physical];
     if (!root || ![program hasPrefix:[root stringByAppendingString:@"/"]]) return;
-    DeckSetReadRoot(physical, DeckReadPolicyForLayout(app, program, unreal));
+    BOOL runner = NO;
+    NSString *macOS = program.stringByDeletingLastPathComponent;
+    if ([macOS hasSuffix:@"/Contents/MacOS"]) {
+        NSString *plist = [macOS.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Info.plist"];
+        NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:plist];
+        runner = [info[@"NSPrincipalClass"] isEqual:@"YYApplication"];
+    }
+    DeckSetReadRoot(physical, DeckReadPolicyForRunner(app, program, unreal, runner));
 }
 #endif

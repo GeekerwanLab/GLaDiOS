@@ -37,7 +37,7 @@ static void *DeckLegacyAPI(const char *name) {
     void *device = DeckDesktopDeviceAPI(name);
     if (device) return device;
     if (!strcmp(name, "OBJC_CLASS_$_NSFont")) return (__bridge void *)NSClassFromString(@"UIFont");
-    if (!strcmp(name, "glMapBuffer")) return (void *)DeckMapGLBuffer;
+    if (!strcmp(name, "glMapBuffer") || !strcmp(name, "glMapBufferARB")) return (void *)DeckMapGLBuffer;
     if (!strcmp(name, "SecTrustCopyAnchorCertificates")) return (void *)DeckUnavailableAnchors;
     if (!strcmp(name, "syslog$DARWIN_EXTSN")) return (void *)syslog;
     if (!strcmp(name, "SecCertificateCopyValues")) return (void *)DeckUnavailableCertificate;

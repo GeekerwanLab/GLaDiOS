@@ -82,6 +82,12 @@ On supported devices, GLaDiOS scales the final Metal image, including the game�
 
 使用 Cocoa 双缓冲 OpenGL 窗口的 Mac 游戏可以复用[窗口和图形接口适配](../Runtime/MacLab/Adapters/DeckDesktopGL.m)。系统 OpenGL 的直接导入、`dlopen` / `dlsym` 和通过系统框架查询的函数使用同一套窗口缓冲映射。支持一部分 3.2 Core 和旧版窗口调用，可转换常见的 GLSL 1.10、1.20、1.50 和 3.30 着色器前导。是否能运行还取决于着色器正文、纹理格式和其他引擎接口。需要 OpenGL 4.1、立体显示、多重采样窗口或独立 CGL 上下文的游戏仍有限制。
 
+遇到 OpenGL 报错或无法开窗的旧版桌面 OpenGL 游戏，可在「游戏选项 → 设置 → 显示」开启 **桌面 OpenGL 兼容模式**（下次启动生效）。该开关会启用扩展兼容接口（含立即模式、矩阵栈和宽松像素格式），GameMaker 游戏会自动启用。
+
+除 `GCController` 外，运行环境也提供虚拟 Xbox 360 的 IOKit HID 手柄桥接（`IOHIDManager`），便于直接轮询 HID 手柄的 macOS 游戏（例如使用 `libYoYoGamepad.dylib` 的 GameMaker 游戏）接收虚拟 Xbox 手柄输入。
+
+对于会在单进程内重启自身的 macOS 游戏（例如调用 `fork()` + `exec*()`、`exec*()`、`posix_spawn()` 或 `NSWorkspace` 重启自身的程序，如 GameMaker 多章节 `game_change()`），运行环境提供进程内安全重执行支持：保存并恢复非 ObjC 的可写数据段、清理旧一代的运行线程与定时/音频/显示回调，再使用新的命令行参数重新进入游戏入口，避免 iOS 禁止 `fork()` 导致的卡死。
+
 若游戏在首个窗口出现前中断，重新打开详情页可查看上次启动提示。系统拒绝游戏引擎额外申请的可执行内存时，请从应用切换器关闭 GLaDiOS。重新打开游戏详情后，可点「如何切换版本」了解 Windows 版的安装步骤。
 
 **若引擎仍在重试，请先查看等待页的实时日志。** 上述关闭应用的步骤适用于启动已经中断的情况。游戏自行重试成功后，对应的 .NET 初始化提示会消失。等待首个窗口满 30 秒时，支持退出请求的游戏会显示「请求退出游戏」。
@@ -89,6 +95,8 @@ On supported devices, GLaDiOS scales the final Metal image, including the game�
 若游戏开窗后很快报错退出，也可在同一版本的游戏详情中查看上次启动提示。仅出现悬浮栏或帧率读数无法证明已经进入游戏。《控制》构建 `21225456` 需要在开窗后收到键盘、鼠标或手柄的按下事件，才会记入「最近玩过」。
 
 GLaDiOS selects engine settings from the verified installation. Read-only lookups try the original name first and retry only for a unique case-insensitive match. Recognized Unreal layouts use the same case rules for the current game directory and driver information for the active Metal device. The first launch may take time while shaders compile. Texture buffer adaptations and single-player arguments stay specific to their original titles.
+
+For older desktop OpenGL games that hit OpenGL errors or fail to open a window, turn on **Desktop OpenGL Compatibility** under **Game Options → Settings → Display** (applied on the next launch) to enable extended immediate-mode, matrix-stack, and relaxed pixel-format support. GameMaker games enable this automatically. Alongside `GCController`, the runtime also exposes a virtual Xbox 360 IOKit HID gamepad bridge (`IOHIDManager`) for games that poll HID directly (such as GameMaker’s `libYoYoGamepad.dylib`). Single-process macOS games that relaunch themselves (`fork()` + `exec*()`, `exec*()`, `posix_spawn()`, or `NSWorkspace` self-relaunch, including GameMaker multi-chapter `game_change()`) use in-process self-re-exec: non-ObjC writable data sections are snapshotted and restored, prior-generation threads, timers, audio, and display links are torn down, and the game re-enters its main entry point with the new arguments instead of stalling on iOS’s blocked `fork()`.
 
 While the engine retries .NET startup, keep the launch screen open to follow the live log. Games that support **Request Quit** offer it after 30 seconds without a window. If a game exits with an error shortly after opening a window, check the last launch message on its details page. Control build `21225456` appears in **Recently Played** only after a key, mouse button or controller button is pressed while the game window is open.
 

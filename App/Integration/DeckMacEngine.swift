@@ -146,6 +146,10 @@ import Darwin
                             LogStore.shared.log("[mac] initialized data pages=\(code)")
                             return
                         }
+                        if kind == 13 {
+                            LogStore.shared.log("[mac] self-reexec generation=\(code)")
+                            return
+                        }
                         let previous = monitor.persistent
                         let detected = monitor.failure(kind: kind, code: code)
                         if previous != monitor.persistent { refresh() }
@@ -162,9 +166,13 @@ import Darwin
                         observation.stop()
                         DeckMacSession.issueHandler = nil
                         DeckMacSession.usesUnrealReads = false
+                        DeckMacSession.usesLegacyGL = false
                         DeckMacSession.updateService(nil)
                     }
                     DeckMacSession.usesUnrealReads = verified.engine == .unreal
+                    let legacyGL = DeckMacGL.enabled(for: id)
+                    DeckMacSession.usesLegacyGL = legacyGL
+                    if legacyGL { LogStore.shared.log("[mac] legacy-gl=1") }
                     let status = trial(id, path, pool.rx, pool.rw, pool.length, mode,
                                        verified.executable, verified.hashes as CFDictionary,
                                        verified.supplemental as CFArray, verified.managed as CFDictionary)

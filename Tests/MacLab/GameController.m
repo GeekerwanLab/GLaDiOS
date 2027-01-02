@@ -12,8 +12,10 @@
 @interface DeckMacGamepad : NSObject
 @end
 static GCExtendedGamepad *profile;
+static int claimCount;
 @implementation DeckMacGamepad
 + (id)guestProfile { return profile; }
++ (void)claimGameController { claimCount++; }
 @end
 
 int main(void) {
@@ -37,13 +39,16 @@ int main(void) {
         GCController *pad = [guest current];
         assert(pad && pad != source && [guest controllers].count == 1 && [guest controllers].firstObject == pad);
         assert([pad.productCategory isEqual:GCProductCategoryXboxOne]);
-        assert(pad.extendedGamepad == profile && pad.physicalInputProfile == profile);
-        assert(!pad.haptics && pad.playerIndex == GCControllerPlayerIndexUnset);
+        assert(claimCount == 0);
+        assert(pad.playerIndex == GCControllerPlayerIndexUnset && claimCount == 0);
         assert(profile.controller == source && profile.controller.playerIndex == GCControllerPlayerIndexUnset);
         profile.controller.playerIndex = GCControllerPlayerIndex2;
-        assert([guest current].playerIndex == GCControllerPlayerIndex2);
+        assert([guest current].playerIndex == GCControllerPlayerIndex2 && claimCount == 0);
         pad.playerIndex = GCControllerPlayerIndex1;
-        assert(profile.controller.playerIndex == GCControllerPlayerIndex1);
+        assert(profile.controller.playerIndex == GCControllerPlayerIndex1 && claimCount == 0);
+        assert(pad.extendedGamepad == profile && claimCount == 1);
+        assert(pad.physicalInputProfile == profile && claimCount == 2);
+        assert(!pad.haptics);
         [profile.buttonA setValue:1];
         assert([guest current].extendedGamepad.buttonA.pressed);
         assert([guest controllers].firstObject.playerIndex == GCControllerPlayerIndex1);

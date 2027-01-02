@@ -5,11 +5,16 @@
 #import <CoreVideo/CVBase.h>
 #import <CoreVideo/CVReturn.h>
 #import <mach/mach_time.h>
+#include <stdatomic.h>
+#include <unistd.h>
 
 typedef CVReturn (^DeckVideoHandler)(CFTypeRef, const CVTimeStamp *, const CVTimeStamp *, uint64_t, uint64_t *);
 typedef CVReturn (*DeckFrame)(CFTypeRef, const CVTimeStamp *, const CVTimeStamp *,
                               uint64_t, uint64_t *, void *);
-@interface DeckDisplayLink : NSObject
+@interface DeckDisplayLink : NSObject {
+@public
+    atomic_bool _pumpRunning;
+}
 @property (nonatomic) int fps;
 @property (nonatomic) DeckFrame callback;
 @property (nonatomic, copy) DeckVideoHandler handler;
@@ -17,9 +22,16 @@ typedef CVReturn (*DeckFrame)(CFTypeRef, const CVTimeStamp *, const CVTimeStamp 
 @property (nonatomic) size_t owner;
 @property (nonatomic) CADisplayLink *link;
 @property (nonatomic) NSThread *worker;
+@property (nonatomic) CFRunLoopRef runLoop;
 @property (nonatomic) BOOL active;
 @property (nonatomic) double interval;
 @end
+static NSHashTable<DeckDisplayLink *> *deckActiveLinks(void) {
+    static NSHashTable<DeckDisplayLink *> *links;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ links = [NSHashTable weakObjectsHashTable]; });
+    return links;
+}
 @implementation DeckDisplayLink
 - (void)frame:(CADisplayLink *)link {
     @synchronized (self) {
@@ -55,6 +67,11 @@ typedef CVReturn (*DeckFrame)(CFTypeRef, const CVTimeStamp *, const CVTimeStamp 
         CADisplayLink *timer = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
         timer.preferredFramesPerSecond = self.fps;
         NSRunLoop *loop = NSRunLoop.currentRunLoop;
+        CFRunLoopRef cfLoop = loop.getCFRunLoop;
+        @synchronized (self) {
+            if (_runLoop) CFRelease(_runLoop);
+            _runLoop = (CFRunLoopRef)CFRetain(cfLoop);
+        }
         [timer addToRunLoop:loop forMode:NSDefaultRunLoopMode];
         while (YES) {
             @synchronized (self) {
@@ -66,6 +83,14 @@ typedef CVReturn (*DeckFrame)(CFTypeRef, const CVTimeStamp *, const CVTimeStamp 
             }
         }
         [timer invalidate];
+        @synchronized (self) {
+            if (_runLoop == cfLoop) {
+                CFRelease(_runLoop);
+                _runLoop = NULL;
+            }
+            _link = nil;
+        }
+        atomic_store(&_pumpRunning, false);
     }
 }
 @end
@@ -76,6 +101,7 @@ CVReturn CVDisplayLinkCreateWithCGDisplay(uint32_t display, CFTypeRef *out) {
     DeckDisplayLink *d = [DeckDisplayLink new];
     d.fps = NSThread.isMainThread ? (int)UIScreen.mainScreen.maximumFramesPerSecond : 60;
     if (d.fps <= 0) return kCVReturnInvalidDisplay;
+    @synchronized (DeckDisplayLink.class) { [deckActiveLinks() addObject:d]; }
     *out = CFBridgingRetain(d);
     return kCVReturnSuccess;
 }
@@ -130,6 +156,7 @@ CVReturn CVDisplayLinkStart(CFTypeRef ref) {
         if (d.active) return kCVReturnDisplayLinkAlreadyRunning;
         if (!d.callback && !d.handler) return kCVReturnDisplayLinkCallbacksNotSet;
         d.active = YES;
+        atomic_store(&d->_pumpRunning, true);
         d.worker = [[NSThread alloc] initWithTarget:d selector:@selector(pump) object:nil];
         d.worker.name = @"GLaDiOS display";
         d.worker.qualityOfService = NSQualityOfServiceUserInteractive;
@@ -140,14 +167,39 @@ CVReturn CVDisplayLinkStart(CFTypeRef ref) {
 CVReturn CVDisplayLinkStop(CFTypeRef ref) {
     if (!ref) return kCVReturnInvalidArgument;
     DeckDisplayLink *d = (__bridge DeckDisplayLink *)ref;
+    CFRunLoopRef rl = NULL;
     @synchronized (d) {
         if (!d.active) return kCVReturnDisplayLinkNotRunning;
         d.active = NO;
         d.worker = nil;
         d.link = nil;
+        if (d.runLoop) rl = (CFRunLoopRef)CFRetain(d.runLoop);
+    }
+    if (rl) {
+        CFRunLoopStop(rl);
+        CFRelease(rl);
     }
     return kCVReturnSuccess;
 }
 void CVDisplayLinkRelease(CFTypeRef ref) {
     if (ref) { CVDisplayLinkStop(ref); CFRelease(ref); }
+}
+__attribute__((visibility("default")))
+void DeckStopAllDisplayLinks(void) {
+    NSArray<DeckDisplayLink *> *snapshot;
+    @synchronized (DeckDisplayLink.class) {
+        snapshot = deckActiveLinks().allObjects;
+        [deckActiveLinks() removeAllObjects];
+    }
+    for (DeckDisplayLink *d in snapshot) {
+        CVDisplayLinkStop((__bridge CFTypeRef)d);
+    }
+    for (int i = 0; i < 250; i++) {
+        BOOL alive = NO;
+        for (DeckDisplayLink *d in snapshot) {
+            if (atomic_load(&d->_pumpRunning)) { alive = YES; break; }
+        }
+        if (!alive) break;
+        usleep(2000);
+    }
 }

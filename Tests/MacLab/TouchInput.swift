@@ -281,6 +281,33 @@ private final class InputFinger: UITouch {
         _ = DeckMacGamepad.prepare(enabled: false)
         touch(nil)
         precondition(GamepadSample.physical(pad) == full && DeckMacGamepad.guestProfile == nil)
+        // Verify HID observer, readHIDState, markHIDRequested firstPress, and claimGameController handoff.
+        var hidEvents: [(Bool, UInt16, Int16, Int16)] = []
+        DeckMacGamepad.setHIDObserver { connected, buttons, lx, ly, _, _, _, _ in
+            hidEvents.append((connected, buttons, lx, ly))
+        }
+        defer { DeckMacGamepad.setHIDObserver(nil) }
+        let hidInput = DeckTouch()
+        hidInput.target = probe
+        probe.testWindow.receivesInput = true
+        let hidPad = DeckMacGamepad.prepare(enabled: true)!
+        hidInput.gamepad = hidPad
+        var hidFirst = 0
+        hidPad.firstPress = { hidFirst += 1 }
+        precondition(DeckMacGamepad.hidConnected)
+        DeckMacGamepad.markHIDRequested()
+        hidPad.update(GamepadSample(buttons: 0x1000, lx: 500, ly: -600), from: hidInput)
+        precondition(hidFirst == 1)
+        var readOk = false
+        DeckMacGamepad.readHIDState { connected, buttons, lx, ly, _, _, _, _ in
+            readOk = connected && buttons == 0x1000 && lx == 500 && ly == -600
+        }
+        precondition(readOk && hidEvents.contains { $0.0 && $0.1 == 0x1000 && $0.2 == 500 && $0.3 == -600 })
+        DeckMacGamepad.claimGameController()
+        precondition(!DeckMacGamepad.hidConnected)
+        precondition(hidEvents.last?.0 == false)
+        _ = DeckMacGamepad.prepare(enabled: false)
+        precondition(!DeckMacGamepad.hidConnected)
         print("PASS Mac Xbox profile, button and profile callbacks, analog input, shared holds, menu, focus and teardown")
     }
 

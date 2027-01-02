@@ -184,6 +184,31 @@ static void *(*ShimRealMmap)(void *, size_t, int, int, int, off_t) = mmap;
                   "-Wno-deprecated-declarations", "translation/AppKit/AppKit.m", "translation/AppKit/DeckViews.m"]
         subprocess.run(appkit, cwd=source, check=True)
         prepare.configure_bg3(source)
+        io_hid = source / "translation/IOKit"
+        subprocess.run(common + ["-dynamiclib", "-fobjc-arc", "-framework", "Foundation",
+                       "-framework", "CoreFoundation", "-framework", "IOKit",
+                       io_hid / "DeckHID.m", "-o", "hid.dylib"], cwd=source, check=True)
+        subprocess.run(common + ["-fobjc-arc", "-framework", "Foundation", "-framework", "CoreFoundation",
+                       "-framework", "IOKit", ROOT / "Tests/MacLab/HIDGamepad.m", "-o", "hid-gamepad"],
+                       cwd=source, check=True)
+        execute("hid-gamepad")
+        (source / "reexec-fixture.m").write_text(
+            '#import <Foundation/Foundation.h>\n'
+            '@interface ReexecFixtureObj : NSObject\n@end\n'
+            '@implementation ReexecFixtureObj\n@end\n'
+            'int reexec_data_val = 42;\n'
+            'static int reexec_bss_val = 0;\n'
+            'int reexec_common_val;\n'
+            'int *reexec_fixture_data(void) { return &reexec_data_val; }\n'
+            'int *reexec_fixture_bss(void) { return &reexec_bss_val; }\n'
+            'int *reexec_fixture_common(void) { return &reexec_common_val; }\n'
+            'const char *reexec_fixture_objc_class(void) { return NSStringFromClass(ReexecFixtureObj.class).UTF8String; }\n'
+        )
+        subprocess.run(common + ["-dynamiclib", "-fobjc-arc", "-fcommon", "-framework", "Foundation",
+                       "reexec-fixture.m", "-o", "reexec-fixture.dylib"], cwd=source, check=True)
+        subprocess.run(common + ["-fobjc-arc", "-framework", "Foundation",
+                       ROOT / "Tests/MacLab/SelfReexec.m", "-o", "self-reexec"], cwd=source, check=True)
+        execute("self-reexec", str(source / "reexec-fixture.dylib"))
         window_content(source)
         link("-fobjc-arc", "-I.", "-Itranslation/AppKit", "-DTEST_CONTENT_EVENTS=1",
              "-framework", "Foundation", "-framework", "QuartzCore", "-framework", "CoreGraphics",
@@ -417,6 +442,7 @@ int WaitingEnds(void);
                         "translation/AppKit/DeckDesktopEvents.m", "translation/AppKit/DeckDisplayLink.m",
                         "translation/AppKit/DeckDesktopGL.m", "translation/AppKit/DeckDesktopOptions.m",
                         "translation/AppKit/DeckDesktopAccessibility.m",
+                        "translation/IOKit/DeckHID.m",
                         "translation/AppKit/DeckViews.m", "translation/AppKit/Controls.m"],
                        cwd=source, check=True)
         subprocess.run(common + ["runtime/GuestMemory.c", "runtime/GuestImage.c", "runtime/GuestFixups.c",
@@ -445,6 +471,13 @@ int WaitingEnds(void);
             section("static int guest_open(const char *path, int flags, ...) {", "static int guest_stat(const char *path,") +
             section("static int guest_access(const char *path,", "// A guest imports fopen") +
             section("static FILE *traced_fopen(", "static int fopen_flags("))
+        (product_src / "ProcessArguments.inc").write_text(
+            section("static NSArray<NSString *> *(*original_arguments)(id,SEL);",
+                    "static NSBundle *(*original_main_bundle)(id,SEL);"))
+        subprocess.run(common + ["-fobjc-arc", "-O2", "-I.", "-framework", "Foundation",
+                       str(ROOT / "Tests/MacLab/ProcessArguments.m"), "-o", "process-arguments"],
+                       cwd=product_src, check=True)
+        subprocess.run(["./process-arguments"], cwd=product_src, check=True, timeout=10)
         subprocess.run(common + ["-I.", "runtime/GuestPaths.c", str(ROOT / "Tests/MacLab/CaseReads.c"),
                        "-o", "case-reads"], cwd=product_src, check=True)
         subprocess.run(["./case-reads"], cwd=product_src, check=True, timeout=10)
@@ -490,6 +523,16 @@ int WaitingEnds(void);
                         "-DTOLKARA_INTEGRATED_AUTH=0", "-DDECK_BG3=0", "-DIDECK_RELEASE=1",
                         "-Iruntime", "-I" + str(prepare.LAB), "-Itranslation/Metal",
                         "runtime/NativeGuest.m"], cwd=product_src, check=True)
+        subprocess.run(["xcrun", "--sdk", "iphoneos", "clang++", "-target", "arm64-apple-ios18.0",
+                        "-fsyntax-only", "-std=gnu++17", "-Wall", "-Wextra", "-Werror",
+                        "-Iruntime", "-I" + str(prepare.LAB),
+                        "runtime/GuestOperatorNew.cpp"], cwd=product_src, check=True)
+        subprocess.run(["xcrun", "--sdk", "macosx", "clang++", "-arch", "arm64", "-std=gnu++17",
+                        "-Wall", "-Wextra", "-Werror", "-O1", "-pthread",
+                        "-Iruntime", "-I" + str(prepare.LAB),
+                        "runtime/GuestOperatorNew.cpp", str(ROOT / "Tests/MacLab/OperatorNewReexec.cpp"),
+                        "-o", "operator-new-reexec"], cwd=product_src, check=True)
+        subprocess.run(["./operator-new-reexec"], cwd=product_src, check=True, timeout=15)
         print("PASS: product Mac runtime zero-fills unstaged data pages for all profiles")
 
 

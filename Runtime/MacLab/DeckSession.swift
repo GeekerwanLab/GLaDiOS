@@ -79,6 +79,7 @@ enum BCDTouchFeel {
     #endif
     static var usesPlayerMenu = false
     @objc static var usesUnrealReads = false
+    @objc static var usesLegacyGL = false
     static var separatesTouchHover = false
     private(set) static var openedWindow = false
     static var firstWindow: (() -> Void)?

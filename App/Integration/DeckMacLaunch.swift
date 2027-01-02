@@ -15,8 +15,12 @@ import UIKit
         deckText("正在等待第一个游戏窗口…", "Waiting for the first game window…")
     }
     static func missingInterface(_ name: String) -> String {
-        deckText("游戏需要当前运行环境尚未支持的 macOS 接口（\(name)）。无需重新下载游戏。请完全退出 GLaDiOS 后再启动其他游戏。",
-                 "This game needs an unsupported macOS interface (\(name)). No new download is needed. Close GLaDiOS in the app switcher before starting another game.")
+        if DeckMacGL.shouldSuggest(for: name) {
+            return deckText("游戏需要当前运行环境尚未支持的 macOS 接口（\(name)）。无需重新下载游戏。可在「游戏选项 › 显示」尝试开启「桌面 OpenGL 兼容模式」后再试。请完全退出 GLaDiOS 后再启动其他游戏。",
+                            "This game needs an unsupported macOS interface (\(name)). No new download is needed. Try turning on Desktop OpenGL Compatibility under Game Options › Display. Close GLaDiOS in the app switcher before starting another game.")
+        }
+        return deckText("游戏需要当前运行环境尚未支持的 macOS 接口（\(name)）。无需重新下载游戏。请完全退出 GLaDiOS 后再启动其他游戏。",
+                        "This game needs an unsupported macOS interface (\(name)). No new download is needed. Close GLaDiOS in the app switcher before starting another game.")
     }
 
     private let cover: UIWindow
