@@ -20,11 +20,13 @@ enum DeckMacGame {
         if path.hasPrefix("./") { path.removeFirst(2) }
         guard !path.contains(":"), path.utf8.count <= 1024,
               !path.unicodeScalars.contains(where: { $0.value < 32 }) else { return nil }
+        // Steam may use lowercase "contents" even when the depot has
+        // Contents. Fold just the markers and preserve the bundle key.
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
               let end = parts.firstIndex(where: { $0.lowercased().hasSuffix(".app") && $0.count > 4 }),
-              end == parts.count - 1 || (end == parts.count - 4 && parts[end+1] == "Contents"
-                                          && parts[end+2] == "MacOS") else { return nil }
+              end == parts.count - 1 || (end == parts.count - 4 &&
+                  parts[end + 1].lowercased() == "contents" && parts[end + 2].lowercased() == "macos") else { return nil }
         return parts[...end].joined(separator: "/")
     }
 

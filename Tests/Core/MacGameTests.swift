@@ -146,6 +146,16 @@ final class MacGameTests: XCTestCase {
         }
     }
 
+    func testMacLaunchBundleMarkerCase() {
+        let entry = DeckMacGame.Entry.application("Release/Original.app")
+        XCTAssertEqual(DeckMacGame.Entry(#"Release\Original.app\contents\MacOS\Game"#), entry)
+        XCTAssertEqual(DeckMacGame.Entry("./Release/Original.app/CONTENTS/macos/Game"), entry)
+        for path in ["a.app/Content/MacOS/Game", "a.app/Contents/bin/Game", "a.app/contents//macos/Game",
+                     "a.app/contents/macos/../Game", "a.app/contents/macos/sub/Game"] {
+            XCTAssertNil(DeckMacGame.Entry(path), path)
+        }
+    }
+
     func testLaunchEntryIsOnlyAComparisonKey() {
         XCTAssertEqual(DeckMacGame.Entry("./Release.app"), .application("Release.app"))
         XCTAssertEqual(DeckMacGame.Entry(".\\Release.app\\Contents\\MacOS\\Game"), .application("Release.app"))
