@@ -16,6 +16,7 @@ enum DeckPoolLayout {
     static let phantomLarge = 272
     static let phantomSmall = phantomMain - phantomLarge
     static let kingdomComeID = 1771300
+    static let deathStranding2ID = 3280350
     static let witcher3ID = 292030
     static let metroExodusID = 412020
     // Only the base game on the tested phone. Keep the Enhanced Edition,
@@ -50,7 +51,7 @@ enum DeckPoolLayout {
     static let baseConfig = "exe-window-mb = \(window)\n" + poolConfig(main)
 
     private static func requiresDockMatch(_ id: Int?, isMetroPhone: Bool) -> Bool {
-        id == phantomID || id == kingdomComeID || id == gtaEnhancedID || id == stellarBladeID || id == witcher3ID || (isMetroPhone && id == metroExodusID)
+        id == phantomID || id == kingdomComeID || id == gtaEnhancedID || id == deathStranding2ID || id == stellarBladeID || id == witcher3ID || (isMetroPhone && id == metroExodusID)
     }
 
     static func launchID(_ profile: Int?, dockGame: Int?, installing: Bool,
@@ -362,9 +363,81 @@ enum DeckPoolLayout {
         return lines
     }
 
+    // Tested with the 12 GB iPad mini and the helper extension. Keep the
+    // existing pressure guard and make no assumptions about other models.
+    static func supportsDS2(machine: String, memory: UInt64, increasedMemory: Bool, extendedVA: Bool) -> Bool {
+        machine == "iPad19,1" && memory >= 11 << 30 && increasedMemory && extendedVA
+    }
+
+    private static func deathStranding2Settings(_ text: String?, active: URL?, global: URL?,
+                                                previewAllDefaults: Bool) -> String? {
+        guard text?.utf8.contains(0) != true,
+              let profile = fileSettings(active), let general = fileSettings(global) else { return text }
+        var specified = Set<String>()
+        for layer in [assignments(text ?? ""), profile.values, general.values] {
+            for (key, value) in layer {
+                var name = key.lowercased()
+                if name.hasPrefix("env.") {
+                    name = "env." + name.dropFirst(4).trimmingCharacters(in: .whitespaces)
+                }
+                specified.insert(name)
+                if name == "env.madeira_env_locked" {
+                    for field in value.split(separator: ",") {
+                        specified.insert("env." + field.trimmingCharacters(in: .whitespaces).lowercased())
+                    }
+                }
+            }
+        }
+        var lines = [String]()
+        func option(_ key: String, _ value: Int) {
+            if !specified.contains(key.lowercased()) { lines.append("\(key) = \(value)") }
+        }
+
+        // Leave a custom executable window or JIT layout untouched.
+        if !specified.contains(where: { controlsPool($0) || $0 == "env.bcd_wk_early_mib"
+                || $0 == "env.madeira_no_exe_window" }) {
+            lines += ["pool-split = 1", "pool-above-window = 1", "pool-page-fit = 1",
+                      "pool-mid = 1", "pool-low = 1", "pool-low-margin = 32"]
+        }
+        option("env.MADEIRA_X64_IMAGE_NOCOPY", 1)
+        if !specified.contains("inproc-sync") { option("env.MADEIRA_FASTSYNC", 0) }
+        // Dispatch short Wine server requests under the existing server
+        // lock. Pending waits still wake through the normal wait pipe.
+        option("env.MADEIRA_SRV_DIRECT", 2)
+        // Background 1–5 can otherwise preempt the frame workers in bursts.
+        if !specified.contains("env.madeira_thread_qos") {
+            lines.append("env.MADEIRA_THREAD_QOS = Background*=user-initiated")
+        }
+        option("vram-mb", 4096)
+        option("async-submit", 1)
+        option("async-snap", 1)
+        option("typed-view-align", 4)
+        option("typed-view-shadow", 1)
+        option("typed-view-rgb32", 1)
+        // Preserve cross-encoder ordering when the camera turns.
+        option("fence-chain", 1)
+        option("rp-carry", 1)
+        option("rp-tbdr-opt", 0)
+        option("indirect-fast", 0)
+        option("mempool-mb", 6144)
+        // The existing auto-tune swap plan is the fallback if MemoryHost
+        // runs out of room. Never combine that plan with a manual disk policy.
+        if !specified.contains(where: { $0.hasPrefix("swap-") || $0.hasPrefix("env.madeira_swap_") }) {
+            lines += ["swap-mb = 6144", "swap-mode = 2", "swap-min-mb = 1"]
+        }
+        // The size check must accept or discard all remaining defaults together.
+        guard !lines.isEmpty else { return text }
+        return adding([lines.joined(separator: "\n")], to: text, mergedBytes: profile.mergedBytes,
+                      previewAllDefaults: previewAllDefaults)
+    }
+
     static func settings(_ text: String?, steamID: Int?, active: URL?, global: URL?,
                          dockGame: Int? = nil, previewAllDefaults: Bool = false,
-                         isMetroPhone: Bool = metroPhone) -> String? {
+                         isMetroPhone: Bool = metroPhone, ds2Mini: Bool = false) -> String? {
+        if steamID == deathStranding2ID {
+            guard ds2Mini, dockGame == steamID else { return text }
+            return deathStranding2Settings(text, active: active, global: global, previewAllDefaults: previewAllDefaults)
+        }
         if steamID == witcher3ID, dockGame == witcher3ID {
             // The 5.02 DX12 renderer repeatedly rebinds its descriptor heaps on
             // the tier 2 path before its first Present. Limit the alternative

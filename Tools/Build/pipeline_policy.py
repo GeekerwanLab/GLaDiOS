@@ -135,7 +135,129 @@ static void deck_draw_pass(struct mad_exec *e, const struct mad_cmd *c, UINT64 g
 ''' + anchor)
 
 
+def depth_bounds_pe(text):
+    """Keep stream PSO state distinct from the command list's dynamic range."""
+    anchor = '#include "winemetal.h"'
+    text = change(text, anchor, anchor + '\n#include "DeckDepthBounds.h"')
+    anchor = '    case WMTRenderCommandSetRasterizerState: return'
+    text = change(text, anchor, '    case DeckSetDepthBounds: return sizeof(struct deck_depth_command);\n' + anchor)
+    # Cache a never-pass, no-write state for inverted ranges. Its lifetime
+    # also makes it a stable per-device capability bit for stream creation.
+    anchor = '    obj_handle_t dsso;          /* depth: less-equal, writes enabled */'
+    text = change(text, anchor, anchor + '\n    obj_handle_t deck_depth_never;')
+    anchor = '        if (d->dsso) NSObject_release(d->dsso);'
+    text = change(text, anchor, anchor + '\n        if (d->deck_depth_never) NSObject_release(d->deck_depth_never);')
+    anchor = '    deck_prepare_reset();'
+    text = change(text, anchor, anchor + """
+    if (MTLDevice_supportsFamily(d->mtl_device, MAD_MTL_FAMILY_APPLE10_FV)) {
+        struct madeira_ctl_args probe = {0};
+        probe.op = DeckProbeDepthBounds;
+        MadeiraCtl(&probe);
+        if (probe.ret == 1) {
+            struct WMTDepthStencilInfo reject = {0};
+            reject.depth_compare_function = WMTCompareFunctionNever;
+            d->deck_depth_never = MTLDevice_newDepthStencilState(d->mtl_device, &reject);
+        }
+    }""")
+    anchor = '        c_dss.dsso = e->pso->dsso ? e->pso->dsso : dev->dsso;'
+    text = change(text, anchor, anchor + """
+        if (e->pso->deck_depth_enabled && deck_depth_reject(e->bounds))
+            c_dss.dsso = dev->deck_depth_never;""")
+    text = change(text, '    case D3D12_FEATURE_D3D12_OPTIONS2:', """    case D3D12_FEATURE_D3D12_OPTIONS2: {
+        D3D12_FEATURE_DATA_D3D12_OPTIONS2 *o = data;
+        if (size < sizeof *o) return E_INVALIDARG;
+        memset(o, 0, sizeof *o);
+        o->DepthBoundsTestSupported = ((struct mad_device *)This)->deck_depth_never != 0;
+        return S_OK;
+    }""")
+    anchor = '    struct wmtcmd_render_setrasterizerstate raster;'
+    text = change(text, anchor, '    unsigned char deck_depth_enabled;\n' + anchor)
+    # The legacy descriptor has no enable bit. Pass it separately all the
+    # way to PSO creation, before publication to the asynchronous compiler.
+    args = 'const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID riid, void **out)'
+    ext = args[:-1] + ', BOOL depth_bounds)'
+    text = change(text, args, ext, 3)
+    name = 'static HRESULT STDMETHODCALLTYPE device_CreateGraphicsPipelineState(ID3D12Device *This,'
+    text = change(text, name, 'static HRESULT deck_graphics_pso(ID3D12Device *This,')
+    text = change(text, 'device_CreateGraphicsPipelineState_impl(This, desc, riid, out);',
+                  'device_CreateGraphicsPipelineState_impl(This, desc, riid, out, depth_bounds);')
+    anchor = 'static HRESULT device_CreateGraphicsPipelineState_impl(ID3D12Device *This,\n        ' + ext + ' {'
+    text = change(text, anchor, name + '\n        ' + args + """ {
+    return deck_graphics_pso(This, desc, riid, out, FALSE);
+}
+""" + anchor)
+    anchor = '    p->raster.type = WMTRenderCommandSetRasterizerState;'
+    text = change(text, anchor, '    p->deck_depth_enabled = !!depth_bounds;\n' + anchor)
+    anchor = '    int have_cs = 0, have_gfx = 0;'
+    text = change(text, anchor, anchor + '\n    BOOL depth_bounds = FALSE;')
+    anchor = '            memcpy(&g.DepthStencilState, pl, sizeof g.DepthStencilState);'
+    text = change(text, anchor, '            depth_bounds = ((const D3D12_DEPTH_STENCIL_DESC1 *)pl)->DepthBoundsTestEnable;\n' + anchor)
+    text = change(text, '    if (have_gfx) return device_CreateGraphicsPipelineState((ID3D12Device *)This, &g, riid, out);',
+                  """    if (have_gfx) {
+        if (depth_bounds && !((struct mad_device *)This)->deck_depth_never) return E_INVALIDARG;
+        return deck_graphics_pso((ID3D12Device *)This, &g, riid, out, depth_bounds);
+    }""")
+
+    text = change(text, '    MC_BCD_FX,\n};', '    MC_BCD_FX, MC_DEPTH_BOUNDS,\n};')
+    text = change(text, '        UINT stencil_ref;', '        UINT stencil_ref;\n        struct deck_depth_range bounds;')
+    text = change(text, '\n    UINT stencil_ref;', '\n    UINT stencil_ref;\n    struct deck_depth_range bounds;')
+    text = change(text, 'case MC_ROOT_CONST: case MC_STENCIL_REF:',
+                  'case MC_ROOT_CONST: case MC_DEPTH_BOUNDS: case MC_STENCIL_REF:', 3)
+    anchor = '    e.croot_ver = 1; e.rroot_ver = 1;'
+    text = change(text, anchor, anchor + '\n    e.bounds.hi = 1.0f;')
+    anchor = '        case MC_STENCIL_REF: e.stencil_ref = c->u.stencil_ref; break;'
+    text = change(text, anchor, anchor + '\n        case MC_DEPTH_BOUNDS: e.bounds = c->u.bounds; break;')
+    anchor = 'static void STDMETHODCALLTYPE list_OMSetStencilRef(ID3D12GraphicsCommandList *This, UINT ref);'
+    text = change(text, anchor, """static void STDMETHODCALLTYPE deck_set_depth_bounds(ID3D12GraphicsCommandList7 *This, FLOAT lo, FLOAT hi) {
+    struct mad_cmd *c = mad_list_push((struct mad_list *)This, MC_DEPTH_BOUNDS);
+    if (c) c->u.bounds = deck_depth_range(lo, hi);
+}
+""" + anchor)
+    anchor = '    g_list_vtbl.OMSetStencilRef         = (void *)list_OMSetStencilRef;'
+    text = change(text, anchor, anchor + '\n    g_list_vtbl.OMSetDepthBounds = deck_set_depth_bounds;')
+
+    # Use the same segmented handoff as unsupported Metal 4 mesh paths.
+    # The ordinary encoder and its packet queue implement this operation.
+    anchor = 'static int mad_mtl4_pso_needs_mtl3(const struct mad_device *d, const struct mad_pso *p) {'
+    text = change(text, anchor, anchor + '\n    if (p && p->deck_depth_enabled) return 1;')
+    text = change(text, 'if (p->gs_emu || p->has_tess || p->tess || p->tess_strip) l->flags',
+                  'if (p->deck_depth_enabled || p->gs_emu || p->has_tess || p->tess || p->tess_strip) l->flags')
+    # Bracket only non-default draws, so carried render passes, internal
+    # clears, and the next PSO cannot inherit a test from this command list.
+    anchor = '    if (!dd || mad_dd_ras(dd, &c_ras)) MAD_APPEND(&c_ras);'
+    text = change(text, anchor, anchor + """
+    struct deck_depth_command set_bounds, reset_bounds;
+    int bounded = e->enc_depth && e->pso->deck_depth_enabled && deck_depth_active(e->bounds);
+    if (bounded) {
+        set_bounds = deck_depth_packet(e->bounds);
+        MAD_APPEND(&set_bounds);
+    }""")
+    anchor = '        MAD_APPEND(&c_draw);\n    }\n    if (ml1302_hold)'
+    return change(text, anchor, """        MAD_APPEND(&c_draw);
+    }
+    if (bounded) {
+        reset_bounds = deck_depth_packet(deck_depth_range(0, 1));
+        MAD_APPEND(&reset_bounds);
+    }
+    if (ml1302_hold)""")
+
+
+def depth_bounds_host(text):
+    anchor = '#include "DeckMetal4Backend.h"'
+    text = change(text, anchor, anchor + '\n#include "DeckDepthBounds.h"')
+    anchor = '    switch ((enum WMTRenderCommandType)next->type) {'
+    text = change(text, anchor, """    if (next->type == DeckSetDepthBounds) {
+      deck_encode_depth(encoder, (const struct deck_depth_command *)next);
+    } else switch ((enum WMTRenderCommandType)next->type) {""")
+    anchor = '  case DeckPSOCanPrepare:'
+    return change(text, anchor, """  case DeckProbeDepthBounds:
+    a->ret = deck_depth_api() && !wmtr_enabled();
+    break;
+""" + anchor)
+
+
 def pe(text):
+    text = depth_bounds_pe(text)
     text = deferred_compute(static_video_planes(motion_tiles(upload_copies(text))))
     text = terrain_grid(text)
     anchor = '    UINT64 presents, enq_presents;'
@@ -264,13 +386,29 @@ def archive(text):
 
 
 def host(text):
+    anchor = 'static NTSTATUS\n_MTLDevice_newRenderPipelineStateVD(void *obj) {'
+    text = change(text, anchor, '#include "DeckVertexInput.h"\n\n' + anchor)
+    anchor = '    MTLVertexDescriptor *vdesc = [[MTLVertexDescriptor alloc] init];'
+    text = change(text, anchor, anchor + '\n    uint32_t unsignedScalars = 0;')
+    anchor = '        vdesc.attributes[i].format = (MTLVertexFormat)vdi->attributes[i].format;'
+    text = change(text, anchor, anchor + """
+        if (vdi->attributes[i].format == MTLVertexFormatUInt)
+          unsignedScalars |= 1u << i;""")
+    anchor = '    descriptor.vertexDescriptor = vdesc;'
+    text = change(text, anchor, """    if (deck_vertex_input_bits((id<MTLFunction>)info->vertex_function, vdesc, unsignedScalars)) {
+      static unsigned detected;
+      if (__atomic_fetch_add(&detected, 1, __ATOMIC_RELAXED) == 0)
+        fprintf(stderr, "[wmt] R32_UINT input for float3 uses a four-byte bitwise fetch\\n");
+    }
+""" + anchor)
     anchor = 'static NTSTATUS _madeira_ctl(void *args) {'
     text = change(text, anchor, '#include "DeckPipelineHost.h"\n\n' + anchor)
     anchor = '  case 43:    /* archive runtime status & stats */'
-    return change(text, anchor, '''  case DeckPSOCanPrepare:
+    text = change(text, anchor, '''  case DeckPSOCanPrepare:
     a->ret = deck_pso_sample().prepare;
     break;
 ''' + anchor)
+    return depth_bounds_host(text)
 
 
 def stage(kind, src, out):

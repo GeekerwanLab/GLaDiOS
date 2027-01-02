@@ -324,7 +324,7 @@ enum mad_ck {
     MC_CBV_LATCH,
     MC_DISCARD,
     MC_WBI,
-    MC_BCD_FX,
+    MC_BCD_FX, MC_DEPTH_BOUNDS,
 };
 
 struct opt_compact_cmd {
@@ -1458,7 +1458,7 @@ static int mad_rp_tbdr_store_dead(const struct mad_exec *e, const struct mad_res
         if (++steps > 512) return 0;
         switch (c->kind) {
         case MC_PSO: case MC_ROOT: case MC_HEAPS: case MC_VP: case MC_SCISSOR: case MC_TOPO:
-        case MC_IB: case MC_VB: case MC_ROOTSIG: case MC_ROOT_CONST: case MC_STENCIL_REF:
+        case MC_IB: case MC_VB: case MC_ROOTSIG: case MC_ROOT_CONST: case MC_DEPTH_BOUNDS: case MC_STENCIL_REF:
         case MC_CROOTSIG: case MC_CROOT: case MC_CROOT_CONST: case MC_BLEND_FACTOR: case MC_CBV_LATCH:
             break;
         case MC_RTS:
