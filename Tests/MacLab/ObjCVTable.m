@@ -27,6 +27,40 @@ void *DeckRunnerGLImport(const char *name) {
     return !strcmp(name, "glBegin") ? &entry : NULL;
 }
 
+static int windowEntry;
+void *DeckWindowGLImport(const char *name) {
+    return !strcmp(name, "glShaderSource") ? &windowEntry : NULL;
+}
+void *DeckContextGLImport(const char *name) {
+    return !strcmp(name, "CGLGetCurrentContext") ? &windowEntry : NULL;
+}
+
+static void testWindowLoader(void) {
+    assert(DeckSystemGLPath("/System/Library/Frameworks/OpenGL.framework/OpenGL"));
+    assert(DeckSystemGLPath("/System/Library/Frameworks/OpenGL.framework/Versions/Current/OpenGL"));
+    assert(!DeckSystemGLPath(NULL) && !DeckSystemGLPath("@rpath/OpenGL"));
+    assert(!DeckSystemGLPath("/System/Library/Frameworks/OpenGL.framework/../OpenGL"));
+    assert(!DeckSystemGLPath("/System/Library/Frameworks/OpenGLES.framework/OpenGLES"));
+    assert(!DeckWindowBinding(NULL) && !DeckWindowBinding("gl") && !DeckWindowBinding("gluOrtho2D"));
+    assert(!DeckWindowBinding("malloc") && !DeckWindowBinding("_glShaderSource"));
+    assert(DeckWindowBinding("glShaderSource") == &windowEntry);
+    assert(DeckWindowBinding("CGLGetCurrentContext") == &windowEntry);
+    assert(!DeckWindowBinding("CGLCreateContext"));
+    assert(DeckWindowBinding("glMapBuffer") == (void *)DeckMapGLBuffer);
+    assert(!DeckWindowOverride("glBegin"));
+    assert(!DeckGraphicsBundle(NULL));
+    CFStringRef identifier = CFSTR("com.apple.Foundation");
+    assert(DeckGraphicsBundle(identifier) == CFBundleGetBundleWithIdentifier(identifier));
+    CFBundleRef fixture = CFBundleGetMainBundle();
+    assert(fixture && !DeckGraphicsFunction(NULL, CFSTR("glShaderSource")));
+    atomic_store(&deckGraphics, fixture);
+    assert(DeckGraphicsFunction(fixture, CFSTR("glShaderSource")) == &windowEntry);
+    assert(DeckGraphicsFunction(fixture, CFSTR("CGLGetCurrentContext")) == &windowEntry);
+    assert(DeckGraphicsFunction(fixture, CFSTR("glMapBuffer")) == (void *)DeckMapGLBuffer);
+    assert(!DeckGraphicsFunction(fixture, NULL));
+    atomic_store(&deckGraphics, NULL);
+}
+
 // Isolate the named host lookup after hooks and carried libraries declined.
 // A miss must not count as success on the strength of a null address alone.
 static bool resolve(const char *symbol, int ordinal, bool weak, bool lazy, uint64_t *value, void *context) {
@@ -49,18 +83,22 @@ static void testRunner(void *host) {
     GuestBinder binder = { &guest.image, handles };
     uint64_t value = 0;
     assert(resolve("_glBegin", 1, false, false, &value, &binder) && value == (uintptr_t)&entry);
+    assert(resolve("_glShaderSource", 1, false, false, &value, &binder) && value == (uintptr_t)&windowEntry);
     assert(!resolve("_glUnknown", 1, false, false, &value, &binder));
     handles[0] = ABSENT_LIBRARY;
     assert(!resolve("_glBegin", 1, false, false, &value, &binder));
     handles[0] = host;
     native_profile_identifier = @"other";
     assert(!resolve("_glBegin", 1, false, false, &value, &binder));
+    assert(!resolve("_glShaderSource", 1, false, false, &value, &binder));
     native_profile_identifier = @"steam-macos";
     bundle.bundleIdentifier = @"org.example.other";
+    assert(resolve("_glShaderSource", 1, false, false, &value, &binder) && value == (uintptr_t)&windowEntry);
     assert(!resolve("_glBegin", 1, false, false, &value, &binder));
     bundle.bundleIdentifier = @"com.tobyfox.deltarune";
     guest.image.dylibs[0] = "@rpath/OpenGL";
     assert(!resolve("_glBegin", 1, false, false, &value, &binder));
+    assert(!resolve("_glShaderSource", 1, false, false, &value, &binder));
     guest_bundle = nil;
 }
 
@@ -107,6 +145,7 @@ int main(int argc, char **argv) {
         assert(resolve(symbol, slot+1, true, false, &value, &binder) && !value);
         handles[slot] = dlopen("/usr/lib/libz.1.dylib", RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
         assert(handles[slot] && !resolve(symbol, slot+1, false, false, &value, &binder));
+        testWindowLoader();
         testRunner(handles[slot]);
         dlclose(handles[slot]);
         dlclose(objc);

@@ -303,4 +303,52 @@ final class MacGameTests: XCTestCase {
         XCTAssertEqual(DeckMacJIT.sparseScan(link, size: size), .invalid)
         XCTAssertFalse(DeckMacJIT.complete(link, size: size))
     }
+
+    func testEngineSelectionFollowsStagedFilesAcrossNames() {
+        for name in ["Example", "A New Game", "小岛"] {
+            let prefix = "Release/" + name + ".app/Contents/"
+            for stage in ["UE", "UE4"] {
+                let library = prefix + stage + "/Engine/Binaries/ThirdParty/Audio/Mac/libAudio.dylib"
+                let pack = prefix + stage + "/" + name + "/Content/Paks/base.pak"
+                for files in [[library, pack], [pack, library]] {
+                    var layout = DeckMacGame.EngineLayout(prefix: prefix)
+                    for file in files { layout.include(file, .file(1)) }
+                    XCTAssertEqual(layout.engine(linked: [], godot: false), .unreal)
+                    layout.include(prefix + stage + "/Engine/Content/Paks/Base.pak", .file(2))
+                    XCTAssertEqual(layout.engine(linked: [], godot: false), .unreal)
+                    XCTAssertEqual(layout.engine(linked: [prefix + "Frameworks/UnityPlayer.dylib"],
+                                                 godot: false), .unity)
+                    XCTAssertEqual(layout.engine(linked: [], godot: true), .godot)
+                }
+            }
+        }
+    }
+
+    func testEngineLayoutRejectsMixedAndIncompleteEvidence() {
+        let prefix = "Library/Demo.app/Contents/"
+        let third = prefix + "UE/Engine/Binaries/ThirdParty"
+        let library = third + "/Audio/Mac/libAudio.dylib"
+        let pack = prefix + "UE/Demo/Content/Paks/base.pak"
+        let other = prefix + "UE4/Demo/Content/Paks/base.pak"
+        func detect(_ files: [String], root: String? = nil) -> DeckMacGame.Engine {
+            var layout = DeckMacGame.EngineLayout(prefix: root ?? prefix)
+            for file in files { layout.include(file, .file(1)) }
+            return layout.engine(linked: [], godot: false)
+        }
+        XCTAssertEqual(detect([library, pack], root: ""), .generic)
+        for files in [[pack], [library], [library, pack + ".old"], [third, pack], [library, other],
+                      [library, pack, other], [library, pack, prefix + "UE4/Engine/Binaries/ThirdParty/Test"],
+                      [library, pack, prefix + "UE/Second/Content/Paks/Another.pak"],
+                      [library, "Other.app/Contents/UE/Demo/Content/Paks/base.pak"]] {
+            XCTAssertEqual(detect(files), .generic)
+        }
+        var layout = DeckMacGame.EngineLayout(prefix: prefix)
+        layout.include(third, .directory)
+        for kind in [DeckMacGame.EngineLayout.Kind.directory, .link, .file(0)] {
+            layout.include(pack, kind)
+            XCTAssertEqual(layout.engine(linked: [], godot: false), .generic)
+        }
+        layout.include(pack, .file(1))
+        XCTAssertEqual(layout.engine(linked: [], godot: false), .unreal)
+    }
 }

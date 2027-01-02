@@ -150,6 +150,19 @@ static void DeckUnlinkView(NSView *view) {
         // A child callback may have moved this whole subtree again.
         if (_window != w || [NSWindow ak_hasExited:w]) return;
     }""")
+    # Match setFrame:display: in a fixed viewport. Keep setFrameSize:
+    # dispatch without re-entering host layout and its scale callbacks.
+    change(appkit, "- (void)setContentSize:(NSSize)size { _contentRect.size=size; [_contentView setFrameSize:size]; }",
+           """- (void)setContentSize:(NSSize)size {
+    if (_processExited) return;
+    _contentRect.size = size;
+    if (!_contentView) return;
+    if (NSThread.isMainThread && _host && size.width > 0 && size.height > 0) {
+        CGRect bounds = _host.bounds;
+        if (!CGRectIsEmpty(bounds)) size = bounds.size;
+    }
+    [_contentView setFrameSize:size];
+}""")
     # Detach first. A child promoted to the root must not be disconnected
     # by the old tree after it has already moved into its new position.
     change(appkit, """    [_contentView.layer removeFromSuperlayer];
@@ -737,6 +750,17 @@ def configure_bg3(source: Path) -> None:
     for event in ("[_uiWindow makeKeyAndVisible];", "_uiWindow.hidden=NO;", "_uiWindow.hidden = YES;",
                   "window->_uiWindow.hidden=YES;"):
         change(main, event, event + " DeckPublishVisibility();")
+    # A desktop GL guest can return from main without closing its windows.
+    # Retire unassigned, single-process windows without calling back into it.
+    retire = "void AKGuestProcessDidExit(size_t slot) {"
+    change(main, retire, """void DeckFinishGLWindows(void) {
+    extern BOOL DeckUsedWindowGL(void);
+    if (NSThread.isMainThread && DeckUsedWindowGL()) [NSWindow ak_retireProcess:SIZE_MAX];
+}
+""" + retire)
+    change(main, "        window->_uiWindow.hidden=YES;", """        if (slot == SIZE_MAX && window->_uiWindow)
+            [NSNotificationCenter.defaultCenter postNotificationName:@"GLaDiOSMacWindowWillClose" object:window->_uiWindow];
+        window->_uiWindow.hidden=YES;""")
     change(main, "l.frame = _frame; l.delegate", "l.frame = DeckLayerFrame(self); l.delegate")
     change(main, "    _layer.frame = f;", """    _layer.frame = DeckLayerFrame(self);
     if (!CGSizeEqualToSize(oldSize, f.size)) {
@@ -801,7 +825,8 @@ def configure_bg3(source: Path) -> None:
     shutil.copy(LAB / "Adapters/DeckCursors.inc", kit)
     with (kit / "ldflags").open("a") as flags:
         flags.write(" -framework OpenGLES\n")
-    shutil.copy(LAB / "Adapters/DeckRunnerGL.inc", kit)
+    for name in ("DeckRunnerGL.inc", "DeckGLFormat.h", "DeckGLFunctions.inc"):
+        shutil.copy(LAB / "Adapters" / name, kit)
     for name in ("DeckCocoa.m", "DeckMacDisplay.m", "DeckMacWebView.m", "DeckPasteboardItem.inc",
                  "DeckDesktopEvents.m", "DeckDesktopGL.m", "DeckDisplayLink.m", "DeckDesktopOptions.m", "DeckDesktopAccessibility.m"):
         shutil.copy(LAB / "Adapters" / name, kit)

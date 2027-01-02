@@ -4,6 +4,20 @@
 #if !IDECK_PREVIEW
 import Foundation
 
+extension DeckPoolLayout {
+    /// Check the actual host, both for preflight and when the launch overlay is written.
+    static func supportsDS2(_ id: Int?, dockGame: Int?) -> Bool {
+        #if os(iOS)
+        guard id == deathStranding2ID, dockGame == id else { return false }
+        let status = EntitlementStatus.check()
+        return supportsDS2(machine: BCDFoldableDevice.machine, memory: ProcessInfo.processInfo.physicalMemory,
+                           increasedMemory: status.increasedMemory, extendedVA: status.extendedVA)
+        #else
+        return false
+        #endif
+    }
+}
+
 extension DeckTuneLive {
     /// The Dock install plan and selected partner launcher are known only
     /// after preflight. Recheck their extra lines before committing a run.
@@ -15,7 +29,8 @@ extension DeckTuneLive {
         guard installing || pool || partner else { return }
         if !installing, let url = AutoTune.launchURL {
             let launch = DeckPoolLayout.settings(entry.gameConfigText, steamID: entry.steamAppID, active: url,
-                                                  global: MadeiraConfig.url, dockGame: dockGame, previewAllDefaults: true)
+                                                  global: MadeiraConfig.url, dockGame: dockGame, previewAllDefaults: true,
+                                                  ds2Mini: DeckPoolLayout.supportsDS2(entry.steamAppID, dockGame: dockGame))
             var text = launchConfig(profile, at: url, launch: launch)
             if partner, let dockGame {
                 let launcher = ea ? BCDLauncherSpec.eaApp.launcherOnlyConfig : []

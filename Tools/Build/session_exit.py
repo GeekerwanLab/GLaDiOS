@@ -37,6 +37,7 @@ def integrate(replace):
     replace(lib, '    private var quitRequestedAt: Date?',
             '''    private var quitRequestedAt: Date?
     private var deckCancelledLogin = false
+    private var deckOfflineExit = false
 
     func deckCancelLogin() {
         deckCancelledLogin = true
@@ -45,10 +46,38 @@ def integrate(replace):
     replace(lib, '        quitRequested = false\n        quitRequestedAt = nil;',
             '''        quitRequested = false
         deckCancelledLogin = false
+        deckOfflineExit = false
         quitRequestedAt = nil;''')
+    # Use the very report that established the game's end. Polling again
+    # would read a changing file, and the early-exit code alone is ambiguous.
+    # Keep recorder recovery, EA process filtering and the Witcher verdict on one snapshot.
+    replace(lib, '        let verdict = DockGameEndRules.verdict(table, places: .standard, grace: grace,',
+            '''        var finalDockReport: MadeiraDock.Report?
+        let recovered = asked ? nil : DeckDockRecorder.recovered(table, places: .standard, drewFrames: drewFrames)
+        let endTable = recovered ?? DeckPartnerPlan.hotPursuitEnd(table, enabled: deckHotPursuit, rendered: rendered, closing: asked) {
+            let report = MainActor.assumeIsolated { MadeiraDock.pollReport() }
+            return report.result == 0 && report.fields["launch-game-running"] == "1"
+                && report.fields["launch-game-ended"] == "1" && report.fields["shutdown-complete"] == "1"
+        }
+        let verdict = DeckWitcherExit.verdict(endTable, steamID: activeEntry?.steamAppID,
+                                              places: .standard, grace: grace,''')
+    replace(lib, 'closeRenderedCleanExit: closeRenderedCleanExit) {',
+            '''closeRenderedCleanExit: closeRenderedCleanExit || (deckHotPursuit && drewFrames && !asked &&
+                                                   endTable != table && MadeiraConfig.flag("MADEIRA_DOCK_END_AFTER_CLEAN_EXIT", fallback: true)) ||
+                                                   recovered != nil) {''')
+    state = '            return DockHostState(gameRan: report.fields["launch-game-running"] == "1",'
+    replace(lib, state, '            finalDockReport = report\n' + state)
+    short = '                endedByDockShortExit = DockGameEndRules.shortExitWords('
+    replace(lib, short, '''                let hint = finalDockReport?.deckOfflineExitHint(
+                    appID: activeEntry?.steamAppID, file: file, status: status,
+                    presented: madeira_get_present_count() != launchPresent,
+                    crashReported: table.processes.contains { $0.crashReported })
+                deckOfflineExit = hint != nil
+                endedByDockShortExit = hint ?? DockGameEndRules.shortExitWords(''')
     replace(lib, '                                                 seconds: Date().timeIntervalSince(launchStarted)))',
             '''                                                 seconds: Date().timeIntervalSince(launchStarted),
                                                  deckCancelledLogin: deckCancelledLogin,
+                                                 deckWillReportOfflineExit: deckOfflineExit && MadeiraConfig.flag("MADEIRA_EXIT_REPORT"),
                                                  deckWillReportDockFailure: endedByDockFailure != nil &&
                                                      MadeiraConfig.flag("MADEIRA_EXIT_REPORT"),
                                                  deckWillReportCrash: crashed && sawProcess && !quitRequested &&
@@ -127,6 +156,7 @@ def integrate(replace):
     replace(core, '    var limitMB: Int?\n}',
             '''    var limitMB: Int?
     var deckCancelledLogin: Bool? = nil
+    var deckWillReportOfflineExit: Bool? = nil
     var deckWillReportDockFailure: Bool? = nil
     var deckWillReportCrash: Bool? = nil
 
@@ -165,6 +195,16 @@ def integrate(replace):
         f.dock && !f.dockGameRunning && !f.dockGameEnded && !f.gameWindowSeen && !f.frameSeen &&
         f.presentsLogged == 0 && (f.exitStatus == nil || f.exitStatus == 34) &&
         f.unhandled == 0 && f.gpuErrors == 0 && !f.runtimeErrorDialog && f.dialogs.isEmpty
+    }
+
+    // Steam started the process offline. A second prompt to tune the same
+    // settings would consume a trial without testing whether they work.
+    func deckReportedOfflineExit(_ f: AutoTuneLogFacts, report: AutoTuneReport) -> Bool {
+        deckWillReportOfflineExit == true && sawProcess && !quitRequested && !killed &&
+        userSaid == nil && crashStatus == nil && presents == 0 && f.closedBeforePicture && f.dock &&
+        f.dockGameRunning && f.dockGameEnded && !f.gameWindowSeen && !f.frameSeen &&
+        f.presentsLogged == 0 && f.crashEvidence == 0 && f.gpuErrors == 0 && f.dialogs.isEmpty &&
+        report.outcome == "exited-early" && report.matched.isEmpty
     }
 
     func deckSteamInitFailed(_ f: AutoTuneLogFacts) -> Bool {
@@ -239,6 +279,10 @@ def integrate(replace):
             LogStore.shared.log("[autotune] Steam timed out before play, already reported by the library, no score")
             return
         }
+        if end.deckReportedOfflineExit(scanner.facts, report: report) {
+            LogStore.shared.log("[autotune] early exit after Steam fell back to offline mode, no score")
+            return
+        }
         if report.outcome == "inconclusive", end.deckUnansweredClose(scanner.facts) {
             LogStore.shared.log("[autotune] game did not respond to Close, no score")
             return
@@ -265,6 +309,12 @@ def integrate(replace):
     replace(core, '    var knownLead: String { knownLeadText ?? (knownNoFix == true ? "No setting changes this"',
             '''    static func deckRuleReason(_ id: String) -> String? {
         switch id {
+        case "swap-8gb-memory-kill-sure", "swap-8gb-memory-kill":
+            return "3072 MB 交换文件可将部分数据暂存到磁盘，降低游戏的内存占用。"
+        case "swap-8gb-memory-dialog":
+            return "游戏提示内存不足。3072 MB 交换文件可将部分数据暂存到磁盘。"
+        case "swap-8gb-more":
+            return "启用交换文件后，游戏仍因内存不足退出。将交换文件增至 6144 MB 可能有帮助。"
         case "dock-steam-client-lacks-interface-adapter":
             return "游戏需要 SteamUtils011。请在「设置 › 更多 › Steam 客户端」选择 2026 年 11 月版并完成切换。此选择会影响其他 Steam 游戏，可在同一处切回。"
         case "steamworks-version-mismatch":

@@ -86,9 +86,11 @@ class LocalePreflightTests(unittest.TestCase):
         language_resources(self.app)
         self.assertEqual(plistlib.loads(self.info.read_bytes()), {
             "NSLocalNetworkUsageDescription": PURPOSES["NSLocalNetworkUsageDescription"],
+            "NSMotionUsageDescription": PURPOSES["NSMotionUsageDescription"],
             "CFBundleDevelopmentRegion": "en",
             "CFBundleLocalizations": ["en", "zh-Hans"],
         })
+        self.assertIn("方向盘", plistlib.loads(self.labels.read_bytes())["NSMotionUsageDescription"])
         for root in (self.app, self.settings):
             for lang in ("en", "zh-Hans"):
                 self.assertTrue((root / (lang + ".lproj")).is_dir())

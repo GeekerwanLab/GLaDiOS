@@ -46,6 +46,37 @@ enum DockLicence {
         }
         let notice = MadeiraDock.sessionWait(parse([wait, busy], result: nil))
         precondition(notice?.contains(deckText("其他设备", "another session")) == true && notice?.contains(deckText("3 分钟", "3 minutes")) == true)
+
+        // A successful Dock result can accompany a game that quit before
+        // showing a frame. Never diagnose this from the exit code alone.
+        let fallback = ["session-connection-result=3", "session-offline-fallback=1",
+                        "session-offline-entitled=1", "session-offline-listed=1",
+                        "launch-client-error=0", "launch-game-running=1", "launch-game-ended=1"]
+        func hint(_ rows: [String], result: Int? = 0, app: Int? = 227300,
+                  file: String = "eurotrucks2.exe", status: UInt32 = 0x36,
+                  drew: Bool = false, crashed: Bool = false) -> String? {
+            parse(rows, result: result).deckOfflineExitHint(appID: app, file: file, status: status,
+                                                          presented: drew, crashReported: crashed)
+        }
+        let advice = hint(fallback, file: "EUROTRUCKS2.EXE")
+        for word in ["0x36", "GLaDiOS", deckText("离线", "offline"), deckText("联网启动", "online")] {
+            precondition(advice?.contains(word) == true, word)
+        }
+        for i in fallback.indices {
+            var partial = fallback
+            partial.remove(at: i)
+            precondition(hint(partial) == nil)
+        }
+        for conflict in [signedIn, "session-requested-app-listed=1", "session-requested-app-entitled=1",
+                         "session-offline-requested=1",
+                         "session-offline-fallback=0", "session-connection-result=15", "launch-client-error=35"] {
+            precondition(hint(fallback + [conflict]) == nil, conflict)
+        }
+        precondition(hint(fallback, result: nil) == nil && hint(fallback, result: 34) == nil)
+        precondition(hint(fallback, app: nil) == nil && hint(fallback, app: 270880) == nil)
+        precondition(hint(fallback, file: "helper.exe") == nil && hint(fallback, drew: true) == nil)
+        precondition(hint(fallback, crashed: true) == nil)
+        precondition(hint(fallback, status: 0) == nil && hint(fallback, status: 0xc0000005) == nil)
         print("PASS Steam launcher licence notices for complete, partial and conflicting reports")
     }
 }

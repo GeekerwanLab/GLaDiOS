@@ -5,10 +5,10 @@
 import SwiftUI
 import UIKit
 
-#if !IDECK_PREVIEW || DECK_MAC_PREVIEW
 @MainActor protocol DeckPadSink: AnyObject {
     func touch(owner: UUID, control: UUID, value: GamepadSample?)
 }
+#if !IDECK_PREVIEW || DECK_MAC_PREVIEW
 #if !IDECK_MAC_LAB && !IDECK_PREVIEW
 extension GamepadInput: DeckPadSink {}
 #endif

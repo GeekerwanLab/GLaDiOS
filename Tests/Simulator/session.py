@@ -161,6 +161,21 @@ def main():
     verify("menu.row.capture" not in tools[0]["targets"] and "menu.row.log" in tools[0]["targets"]
            and "menu.row.capture" in tools[3]["targets"] and tools[-1]["id"] == "menu.row.deck.folder.diagnostics",
            "advanced diagnostics and return")
+    race = "focus=menu.touch.race a wait "
+    standard = walk("race-standard", race + "focus=menu.touch.race.standard a wait "
+                    "focus=menu.touch.race.reset a focus=menu.touch.race.lock a right a wait")
+    verify(standard[-1]["raceMode"] == "standard" and standard[-1]["raceLock"] == 50 and
+           "menu.touch.stick" not in standard[-1]["targets"] and "menu.touch.size" not in standard[-1]["targets"],
+           "standard wheel with configurable steering lock")
+    easy = walk("race-easy", race + "focus=menu.touch.race.easy a wait", portrait=True)
+    verify(easy[0]["raceMode"] == "standard" and easy[-1]["raceMode"] == "easy"
+           and easy[-1]["raceLock"] == 50 and "menu.touch.race.swap" not in easy[-1]["targets"],
+           "easy keeps tuning and has no gas pedal to swap")
+    race_off = walk("race-off", race + "focus=menu.touch.race.reset a focus=menu.touch.race.off a wait b wait")
+    verify(race_off[0]["raceMode"] == "easy" and race_off[-1]["raceMode"] == "off" and
+           "menu.touch.stick" in race_off[-1]["targets"] and
+           race_off[-1]["raceLock"] == 45 and race_off[-1]["id"] == "menu.touch.race",
+           "reset tuning, return to the original layout, collapse the wheel")
     stick = "focus=menu.touch.stick a wait "
     tuned = walk("stick", stick + "focus=menu.touch.stick.reset a focus=menu.touch.stick.swipe a "
                  "focus=menu.touch.stick.sensitivity a right right a wait")

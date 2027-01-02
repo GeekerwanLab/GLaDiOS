@@ -7,18 +7,31 @@
 #import <OpenGLES/ES3/gl.h>
 #import <OpenGLES/EAGLDrawable.h>
 #import <QuartzCore/CAEAGLLayer.h>
+#include <stdatomic.h>
 
+#include "DeckGLFormat.h"
 static BOOL runnerGL;
+static atomic_bool windowGL;
 BOOL DeckUsesRunnerGL(void) { return runnerGL; }
+BOOL DeckUsedWindowGL(void) { return atomic_load(&windowGL); }
 
-@interface NSOpenGLPixelFormat : NSObject @end
+@interface NSOpenGLPixelFormat : NSObject
+@property(nonatomic, readonly) uint32_t profile;
+@end
 @implementation NSOpenGLPixelFormat
 - (instancetype)initWithAttributes:(const uint32_t *)attrs {
-    if (!runnerGL) {
+    uint32_t profile = runnerGL ? DeckGLLegacy : DeckGLWindowProfile(attrs, 64);
+    if (!profile) {
         DeckObserveService(DeckServiceOpenGL, 1);
         return nil;
     }
-    return [super init];
+    if ((self = [super init])) _profile = profile;
+    return self;
+}
+- (GLint)numberOfVirtualScreens { return 1; }
+- (void *)CGLPixelFormatObj { return (__bridge void *)self; }
+- (void)getValues:(GLint *)values forAttribute:(uint32_t)attribute forVirtualScreen:(GLint)screen {
+    if (values) *values = screen == 0 ? (GLint)DeckGLWindowValue(_profile, attribute) : 0;
 }
 @end
 
@@ -47,22 +60,36 @@ static const DeckTransform identity = {1, 1, 0, 0};
 @property(nonatomic, weak) NSView *view;
 @property(nonatomic, strong) NSOpenGLPixelFormat *pixelFormat;
 + (instancetype)currentContext;
++ (instancetype)contextForCGLObject:(void *)object;
 - (void)makeCurrentContext;
 - (void)update;
 @end
 static NSString *const currentKey = @"DeckRunnerGL.current";
-enum { deckSwapInterval = 222, deckProjection = 0x1701, deckQuads = 7 };
+// Never send an Objective-C message to an arbitrary guest CGL pointer.
+// A window or guest retains the context, not this lookup table.
+static NSMapTable<NSValue *, NSOpenGLContext *> *windowContexts(void) {
+    static NSMapTable *contexts;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ contexts = [NSMapTable strongToWeakObjectsMapTable]; });
+    return contexts;
+}
+enum { deckSwapInterval = 222, deckBackingSize = 304, deckEnableBacking = 305,
+       deckProjection = 0x1701, deckQuads = 7 };
 @implementation NSOpenGLContext {
     EAGLContext *_es;
     CAEAGLLayer *_drawable;
     GLuint _color, _depth;
     CGSize _size;
+    GLint _pixels[2];
     GLint _swapInterval;
 }
 + (instancetype)currentContext {
-    if (!runnerGL) return nil;
     NSOpenGLContext *context = NSThread.currentThread.threadDictionary[currentKey];
     return context && [EAGLContext currentContext] == context->_es ? context : nil;
+}
++ (instancetype)contextForCGLObject:(void *)object {
+    NSMapTable *contexts = windowContexts();
+    @synchronized (contexts) { return [contexts objectForKey:[NSValue valueWithPointer:object]]; }
 }
 + (void)clearCurrentContext {
     if (![self currentContext]) return;
@@ -70,7 +97,7 @@ enum { deckSwapInterval = 222, deckProjection = 0x1701, deckQuads = 7 };
     [NSThread.currentThread.threadDictionary removeObjectForKey:currentKey];
 }
 - (instancetype)initWithFormat:(NSOpenGLPixelFormat *)fmt shareContext:(NSOpenGLContext *)share {
-    if (!runnerGL || !fmt) {
+    if (!fmt) {
         DeckObserveService(DeckServiceOpenGL, 1);
         return nil;
     }
@@ -79,10 +106,16 @@ enum { deckSwapInterval = 222, deckProjection = 0x1701, deckQuads = 7 };
                     : [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
         if (!_es) return nil;
         _pixelFormat = fmt;
+        NSMapTable *contexts = windowContexts();
+        @synchronized (contexts) {
+            [contexts setObject:self forKey:[NSValue valueWithPointer:(__bridge void *)self]];
+        }
         immediate.model.stack[0] = immediate.projection.stack[0] = identity;
     }
     return self;
 }
+- (void *)CGLContextObj { return (__bridge void *)self; }
+- (GLint)currentVirtualScreen { return 0; }
 - (void)setView:(NSView *)view {
     if (view != _view) {
         [_drawable removeFromSuperlayer];
@@ -138,6 +171,9 @@ enum { deckSwapInterval = 222, deckProjection = 0x1701, deckQuads = 7 };
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, _depth);
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
             if (initial) glViewport(0, 0, width, height);
+            if (!runnerGL) atomic_store(&windowGL, true);
+            _pixels[0] = width;
+            _pixels[1] = height;
             _size = _drawable.bounds.size;
         }
     }
@@ -145,19 +181,27 @@ enum { deckSwapInterval = 222, deckProjection = 0x1701, deckQuads = 7 };
     if (draw) glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
     if (read) glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
 }
-- (void)flushBuffer {
-    if ([EAGLContext currentContext] != _es || !_color || CGSizeEqualToSize(_size, CGSizeZero)) return;
+- (BOOL)presentDrawable {
+    if ([EAGLContext currentContext] != _es || !_color || CGSizeEqualToSize(_size, CGSizeZero)) return NO;
     GLint previous = 0;
     glGetIntegerv(GL_RENDERBUFFER_BINDING, &previous);
     glBindRenderbuffer(GL_RENDERBUFFER, _color);
-    if (![_es presentRenderbuffer:GL_RENDERBUFFER]) _size = CGSizeZero;
+    BOOL presented = [_es presentRenderbuffer:GL_RENDERBUFFER];
+    if (!presented) _size = CGSizeZero;
     glBindRenderbuffer(GL_RENDERBUFFER, previous);
+    return presented;
 }
+- (void)flushBuffer { [self presentDrawable]; }
 - (void)setValues:(const GLint *)values forParameter:(GLint)p {
     if (p == deckSwapInterval && values) _swapInterval = *values;
 }
 - (void)getValues:(GLint *)values forParameter:(GLint)p {
-    if (values) *values = p == deckSwapInterval ? _swapInterval : 0;
+    if (!values) return;
+    if (p == deckBackingSize) {
+        BOOL ready = !CGSizeEqualToSize(_size, CGSizeZero);
+        values[0] = ready ? _pixels[0] : 0;
+        values[1] = ready ? _pixels[1] : 0;
+    } else *values = p == deckSwapInterval ? _swapInterval : 0;
 }
 @end
 
@@ -165,16 +209,22 @@ static void bindFramebuffer(GLenum target, GLuint framebuffer) {
     NSOpenGLContext *context = NSOpenGLContext.currentContext;
     glBindFramebuffer(target, framebuffer || !context ? framebuffer : context->window);
 }
+static bool windowBound(GLenum target) {
+    NSOpenGLContext *context = NSOpenGLContext.currentContext;
+    if (!context || !context->window) return false;
+    GLint framebuffer;
+    glGetIntegerv(target, &framebuffer);
+    return (GLuint)framebuffer == context->window;
+}
 static void getInteger(GLenum key, GLint *value) {
     const GLenum drawBuffer = 0x0C01; // GL_DRAW_BUFFER
     glGetIntegerv(key == drawBuffer ? GL_DRAW_BUFFER0 : key, value);
-    NSOpenGLContext *context = NSOpenGLContext.currentContext;
-    if (context && (key == GL_FRAMEBUFFER_BINDING || key == GL_READ_FRAMEBUFFER_BINDING) &&
-        (GLuint)*value == context->window) *value = 0;
-    if (context && key == drawBuffer && *value == GL_COLOR_ATTACHMENT0) {
-        GLint current;
-        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &current);
-        if ((GLuint)current == context->window) *value = GL_BACK;
+    if (key == GL_FRAMEBUFFER_BINDING || key == GL_READ_FRAMEBUFFER_BINDING) {
+        NSOpenGLContext *context = NSOpenGLContext.currentContext;
+        if (context && (GLuint)*value == context->window) *value = 0;
+    } else if (key == drawBuffer || key == GL_DRAW_BUFFER0 || key == GL_READ_BUFFER) {
+        GLenum target = key == GL_READ_BUFFER ? GL_READ_FRAMEBUFFER_BINDING : GL_DRAW_FRAMEBUFFER_BINDING;
+        if (*value == GL_COLOR_ATTACHMENT0 && windowBound(target)) *value = GL_BACK;
     }
 }
 static void texImage(GLenum target, GLint level, GLint internal, GLsizei width, GLsizei height,
@@ -186,9 +236,19 @@ static void texImage(GLenum target, GLint level, GLint internal, GLsizei width, 
 }
 static void clearDepth(double value) { glClearDepthf(value); }
 static void depthRange(double near, double far) { glDepthRangef(near, far); }
+static GLenum windowBuffer(GLenum mode, GLenum target) {
+    return (mode == GL_BACK || mode == GL_FRONT) && windowBound(target) ? GL_COLOR_ATTACHMENT0 : mode;
+}
 static void drawBuffer(GLenum mode) {
-    if (mode == GL_BACK || mode == GL_FRONT) mode = GL_COLOR_ATTACHMENT0;
+    mode = windowBuffer(mode, GL_DRAW_FRAMEBUFFER_BINDING);
     glDrawBuffers(1, &mode);
+}
+static void drawBuffers(GLsizei count, const GLenum *modes) {
+    if (count == 1 && modes) drawBuffer(modes[0]);
+    else glDrawBuffers(count, modes);
+}
+static void readBuffer(GLenum mode) {
+    glReadBuffer(windowBuffer(mode, GL_READ_FRAMEBUFFER_BINDING));
 }
 
 // The runner supplies GLSL 1.20 using the attribute/varying syntax shared
@@ -325,8 +385,7 @@ static void end(void) {
     glUseProgram(program);
 }
 
-void *DeckRunnerGLImport(const char *name) {
-    runnerGL = YES;
+static void *sharedGLImport(const char *name) {
     static const struct { const char *name; void *function; } bindings[] = {
         {"glBindFramebuffer", bindFramebuffer}, {"glBindFramebufferEXT", bindFramebuffer},
         {"glBindRenderbufferEXT", glBindRenderbuffer}, {"glCheckFramebufferStatusEXT", glCheckFramebufferStatus},
@@ -335,7 +394,17 @@ void *DeckRunnerGLImport(const char *name) {
         {"glFramebufferTexture2DEXT", glFramebufferTexture2D},
         {"glGenFramebuffersEXT", glGenFramebuffers}, {"glGenRenderbuffersEXT", glGenRenderbuffers},
         {"glRenderbufferStorageEXT", glRenderbufferStorage}, {"glGetIntegerv", getInteger},
+        {"glDrawBuffers", drawBuffers}, {"glReadBuffer", readBuffer},
         {"glClearDepth", clearDepth}, {"glDepthRange", depthRange}, {"glDrawBuffer", drawBuffer},
+    };
+    for (size_t i = 0; i < sizeof(bindings) / sizeof(*bindings); i++)
+        if (!strcmp(name, bindings[i].name)) return bindings[i].function;
+    return NULL;
+}
+
+void *DeckRunnerGLImport(const char *name) {
+    runnerGL = YES;
+    static const struct { const char *name; void *function; } bindings[] = {
         {"glShaderSource", shaderSource},
         {"glTexImage2D", texImage}, {"glEnable", enable}, {"glDisable", disable},
         {"glMatrixMode", matrixMode}, {"glLoadIdentity", loadIdentity},
@@ -344,5 +413,7 @@ void *DeckRunnerGLImport(const char *name) {
     };
     for (size_t i = 0; i < sizeof(bindings) / sizeof(*bindings); i++)
         if (!strcmp(name, bindings[i].name)) return bindings[i].function;
-    return NULL;
+    return sharedGLImport(name);
 }
+
+#include "DeckGLFunctions.inc"

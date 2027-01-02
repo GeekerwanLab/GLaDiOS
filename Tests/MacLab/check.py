@@ -38,6 +38,8 @@ def window_content(source: Path) -> None:
     (source / "ResponderContent.inc").write_text(link + "\n")
     (source / "WindowRoot.inc").write_text(section("@interface NSWindow (ContentLayer)", "@end") + "@end\n")
     view = section("- (instancetype)initWithFrame:(NSRect)frame {", "- (void)setHidden:(BOOL)hidden {")
+    view += section("- (void)setFrame:(NSRect)f {", "// This view or one above")
+    view += section("- (void)resizeSubviewsWithOldSize:", "- (NSView *)superview {")
     view += section("- (void)ak_geometryChanged {", "- (BOOL)isFlipped {")
     view += section("- (NSView *)superview {", "- (NSArray<NSTrackingArea *> *)trackingAreas {")
     view += section("- (NSArray<NSTrackingArea *> *)trackingAreas {", "- (void)addTrackingArea:")
@@ -46,6 +48,8 @@ def window_content(source: Path) -> None:
     window = kit[kit.index("\n", start):kit.index("+ (BOOL)ak_hasExited:", start)]
     window += section("- (instancetype)initWithContentRect:(NSRect)r styleMask:(NSUInteger)m "
                       "backing:(NSUInteger)b defer:(BOOL)d screen:", "- (void)ak_applyWindowAppearance {")
+    window += section("- (void)setContentSize:(NSSize)size {", "- (CGFloat)backingScaleFactor {")
+    window += section("- (void)ak_notify:(NSString *)name selector:", "- (void)ak_logLayers")
     window += section("- (NSResponder *)firstResponder {", "- (UIView *)ak_hostView {")
     window += section("- (void)ak_contentLayerChanged {", "- (void)ak_hostBoundsChanged:(CGRect)b {")
     window += "- (void)attachHost:(FixtureHost *)host {\n    _host = host;\n"
@@ -79,6 +83,9 @@ def main():
         execute("zero-fill")
         subprocess.run(common + [str(ROOT / "Tests/MacLab/GLBuffer.c"), "-o", "gl-buffer"], cwd=source, check=True)
         execute("gl-buffer")
+        subprocess.run(common + ["-fobjc-arc", "-framework", "Foundation", ROOT / "Tests/MacLab/GodotMono.m",
+                       "-o", "godot-mono"], cwd=source, check=True)
+        execute("godot-mono")
         for test in ("tests/test_fixups.c", str(ROOT / "Tests/MacLab/ClassicRebases.c"),
                      str(ROOT / "Tests/MacLab/BundleImage.c"), str(ROOT / "Tests/MacLab/DebugImage.c")):
             subprocess.run(common + ["runtime/GuestMemory.c", "runtime/GuestImage.c",
@@ -341,6 +348,8 @@ int WaitingEnds(void);
                        str(ROOT / "Tests/MacLab/Workspace.m"), "-o", "workspace"], cwd=source, check=True)
         execute("workspace")
         entry = (prepare.LAB / "DeckRuntime.m").read_text()
+        issue = entry.index("void DeckMacRuntimeIssue(int32_t kind, int32_t code) {")
+        (source / "RuntimeIssue.inc").write_text(entry[issue:entry.index("\n}", issue) + 2])
         (source / "LaunchIssue.inc").write_text(entry[entry.index("static char missingImport["):
                                                       entry.index("static BOOL hades;")])
         (source / "ObservedException.inc").write_text(entry[entry.index("static bool observingStartup;"):

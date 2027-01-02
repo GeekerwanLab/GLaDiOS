@@ -58,6 +58,9 @@ class ReleaseTests(unittest.TestCase):
             'tests/host/check-pool-carve-merge.py', 'tests/host/check-pool-code-exit.py',
             'tests/host/check-pool-code-policy.py', 'tests/host/check-pool-startup-budget.py',
             'tests/host/check-rdr2-service-env.py', 'tests/host/check-sc-cef-gate.py',
+            'tests/host/HOI4Mach.c', 'tests/host/HOI4Mock.h', 'tests/host/HOI4Owner.c',
+            'tests/host/HOI4Random.c', 'tests/host/HOI4Scan.c', 'tests/host/HOI4Trial.c',
+            'tests/host/check-hoi4-recent.py', 'tests/host/check-pool-placement.py',
             'tests/host/check-sc-helper-binary.py', 'tests/host/check-sc-ipc-split.py',
             'tests/host/check-sc-render-loop.py',
             'tests/host/HighVA.c', 'tests/host/HighVAFault.c', 'tests/host/HighVAWine.c',
@@ -377,6 +380,7 @@ class ReleaseTests(unittest.TestCase):
     def test_reject_stale_host_or_either_graphics_alias(self):
         host = (b'[fex-host] mode=%c added=%u steam=%s appmanifest_3240220.acf '
                 b'GTA V Enhanced CEF uses the code budget 608 MiB upper run [pool-recycle] image reclaim expanded '
+                b'MADEIRA_HOI4_RECENT [hoi4-va] size= '
                 b'comparison superseded by game start [rdr2-fex] selected Steam translator '
                 b'adaptive-gpu-pressure rdr2-visible-frames MADEIRA_POOL_SPLIT_BUDGET')
         pe = b'd3d12-air-index d3d12-texture-heap-mb spikes v2: us'
@@ -384,7 +388,8 @@ class ReleaseTests(unittest.TestCase):
         cases = [({}, None)]
         cases.extend(({name: data[1:]}, name) for name, data in files.items())
         for missing in (b' steam=%s', b'appmanifest_3240220.acf',
-                        b'GTA V Enhanced CEF uses the code budget', b'608 MiB upper run'):
+                        b'GTA V Enhanced CEF uses the code budget', b'608 MiB upper run',
+                        b'MADEIRA_HOI4_RECENT', b'[hoi4-va] size='):
             cases.append(({'Madeira': host.replace(missing, b'')}, missing))
         for replacements, stale in cases:
             with self.subTest(stale=stale):

@@ -403,13 +403,27 @@ replace("BCDSettings","            .accessibilityHidden(model.confirm != nil)\n 
         "            .accessibilityHidden(model.confirm != nil || model.reading != nil || model.controllersShown)\n            if let question = model.confirm {\n")
 replace("BCDSettings","            .padding(.horizontal, 10).frame(height: 36)",
         "            .padding(.horizontal, 10).frame(minHeight: 44)")
-# Ignore the one verified optional import before deduplication and translation.
-# Filtering the combined note by English prefix misses Chinese and can also
-# hide a real second finding or a direct import from the game's executable.
+# Keep the joint import set for renderer detection. The static table is
+# visited first, so a library in both tables is never delay-only. A delayed
+# NVIDIA Vulkan call (e.g. Streamline in a D3D game) is not a launch
+# requirement. Assess each importer before de-duplication and localization.
+replace("BCDGraphicsScan", "        var imports: Set<String>   // lowercased DLL names, static and delay-load",
+        """        var imports: Set<String>   // lowercased DLL names, static and delay-load
+        var delayOnly = Set<String>()""")
+replace("BCDGraphicsScan", "                if !name.isEmpty { info.imports.insert(name) }",
+        """                if !name.isEmpty {
+                    let first = info.imports.insert(name).inserted
+                    if stride == 32 && first { info.delayOnly.insert(name) }
+                }""")
+replace("BCDReadinessCore", "    var imports: Set<String>\n}",
+        "    var imports: Set<String>\n    var delayOnly = Set<String>()\n}")
+replace("BCDReadinessCore", "is64: info.is64, imports: info.imports))",
+        "is64: info.is64, imports: info.imports, delayOnly: info.delayOnly))")
+# Retain the verified 64-bit Black Myth Streamline exception for older builds.
 replace("BCDReadinessCore", "mainPath: String? = nil) -> [BCDReadinessFinding] {",
         "mainPath: String? = nil, steamAppID: Int? = nil) -> [BCDReadinessFinding] {")
 replace("BCDReadinessCore", 'if complete && name == "nvlowlatencyvk.dll" && !files.contains(name) {',
-        '''if complete && name == "nvlowlatencyvk.dll" && !files.contains(name) &&
+        '''if complete && name == "nvlowlatencyvk.dll" && !m.delayOnly.contains(name) && !files.contains(name) &&
                    !(steamAppID == 2358720 && m.is64 && m.file.lowercased() == "sl.common.dll") {''')
 replace("BCDReadinessLive", "mainPath: entry.launchRelativePath))",
         "mainPath: entry.launchRelativePath, steamAppID: entry.steamAppID))")
@@ -920,13 +934,16 @@ session_exit.integrate(replace)
 # Keep the file position on the current session, away from logs and reports.
 replace('Library', '    private var launchStarted = Date()',
         '''    var deckEALogin: DeckEALoginWindow?
+    var deckHotPursuit = false
     private var launchStarted = Date()''')
 replace('Library', '        current = nil; activeEntry = nil; menu = false; sessionMessage = ""',
-        '''        deckEALogin = nil
+        '''        deckHotPursuit = false
+        deckEALogin = nil
         current = nil; activeEntry = nil; menu = false; sessionMessage = ""''')
 eaStart = '        let eaInstallerSession = DockInstallers.runsEAAppInstaller'
 replace('ContentView', eaStart, '''        let watchEA = !keepInstallScript && DeckPartnerPlan.usesInstalledEABrowser(app: dockGame ?? 0, ea: dockEA)
         LibraryModel.shared.deckEALogin = watchEA ? DeckEALoginWindow(prefix: BCDGameSetup.prefix) : nil
+        LibraryModel.shared.deckHotPursuit = watchEA && dockGame == DeckPartnerPlan.hotPursuit
 ''' + eaStart)
 replace('BCDSessionLive', '    private var logShown = false',
         '''    private var logShown = false

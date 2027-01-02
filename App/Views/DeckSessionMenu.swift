@@ -29,6 +29,7 @@ struct BCDInGameMenu: View {
     @State private var returnAnchor: String?
     @State private var touchProfileExpanded = false
     @State private var touchLayoutExpanded = false
+    @State private var raceExpanded = false
     @State private var asking: BCDMenuRow?
     @State private var share: Export?
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -129,6 +130,10 @@ struct BCDInGameMenu: View {
         .onPreferenceChange(DeckTouchLayoutExpanded.self) { expanded in
             touchLayoutExpanded = expanded
             if expanded && !focus.controllerActive { focus.focused = "menu.touch.layout" }
+        }
+        .onPreferenceChange(DeckRaceExpanded.self) { expanded in
+            raceExpanded = expanded
+            if expanded && !focus.controllerActive { focus.focused = "menu.touch.race" }
         }
         .onReceive(model.commands, perform: command)
         .onDisappear {
@@ -586,6 +591,13 @@ private extension BCDInGameMenu {
             focus.focused = question == "menu.touch.confirm." ? "menu.touch.layout" : "menu.touch.pointer.copy"
             return
         }
+        let race = "menu.touch.race"
+        if raceExpanded, focus.hasControl(race),
+           focus.focused?.hasPrefix(race) == true || (!inTouchProfile && !touchLayoutExpanded) {
+            focus.activate(race)
+            focus.focused = race
+            return
+        }
         // The layout list and the profile can both be open. Keep Back
         // local to the focused list, including after cancelling a change.
         let layout = "menu.touch.layout"
@@ -657,6 +669,7 @@ private extension BCDInGameMenu {
                 return value.map { id + "." + $0.id }
             case .multi(let options, _): return options.first.map { id + "." + $0.id }
             case .custom(let part):
+                if part == "race" { return "menu.touch.race" }
                 return part == "touch" && model.custom[part] != nil ? "menu.touch.visible" : nil
             case .note: return reading ? "menu.read." + item.id : nil
             default: return item.canPress ? id : nil
@@ -784,7 +797,7 @@ private extension BCDInGameMenu {
                 Spacer(minLength: 0)
                 hint("A", deckText("选择", "Select"))
                 let confirming = asking != nil || touchConfirmation != nil
-                let nested = !pages.isEmpty || inTouchProfile || touchLayoutExpanded
+                let nested = !pages.isEmpty || inTouchProfile || touchLayoutExpanded || raceExpanded
                 hint("B", confirming ? deckText("取消", "Cancel") : nested ? deckText("返回", "Back") : deckText("返回游戏", "Resume Game"))
             }
         }

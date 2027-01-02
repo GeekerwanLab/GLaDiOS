@@ -15,14 +15,24 @@ xcrun swiftc -parse-as-library Core/DeckPoolLayout.swift \
     Runtime/Base/LocalChinese/{EarlySpace,WukongCheck}.swift Runtime/Launch/DeckSpaceLease.swift \
     "$tests/LaunchLease.swift" -o "$tmp/lease"
 "$tmp/lease"
+# Use the same process classification and host verdict as the integrated app.
+{ echo 'import Foundation'
+  sed -n '/^\/\/ MARK: - Rules/,/^\/\/ MARK: - Model/p' "$native/app/Madeira/DockStartScreen.swift"
+} > "$tmp/LaunchRules.swift"
+xcrun swiftc -parse-as-library Core/DeckPoolLayout.swift "$tmp/LaunchRules.swift" \
+    "$native/app/Madeira/DockGameEnd.swift" App/Integration/DeckWitcherExit.swift \
+    "$tests/WitcherExit.swift" -o "$tmp/witcher-exit"
+"$tmp/witcher-exit"
+grep -Fq 'DeckWitcherExit.verdict(endTable, steamID: activeEntry?.steamAppID' "$native/app/Madeira/Library.swift"
 xcrun swiftc -swift-version 6 -parse-as-library Core/{DeckLanguage,DeckLoopbackEndpoint,DeckVPNPlan}.swift \
     App/Integration/DeckJITNetwork.swift "$tests/ThirdPartyVPN.swift" -o "$tmp/third-party-vpn"
 mkdir "$tmp/vpn-home"
 HOME="$tmp/vpn-home" CFFIXED_USER_HOME="$tmp/vpn-home" "$tmp/third-party-vpn"
 python3 -B "$native/tests/host/check-anon-store-flush.py"
-for check in alias-release anon-adjacent self-write pool-low-images lean-diag ctx-fp thread-sample-syscall; do
+for check in alias-release anon-adjacent self-write pool-low-images pool-placement lean-diag ctx-fp thread-sample-syscall; do
     python3 -B "$native/tests/host/check-$check.py"
 done
+python3 -B "$tests/stellar_pool.py" "$native"
 python3 -B "$tests/check_jit_alias_slots.py" "$native"
 python3 -B "$tests/check_fault_state.py" "$native" --require-high-va
 python3 -B "$tests/check_reclaim_exec_alias.py" "$native"
@@ -73,7 +83,7 @@ if [[ -n "$rdr2" ]]; then
     python3 -B "$tests/check_fex_service.py" "$native"
     # The standalone UI fixtures use BCD strings and an OpenStep project.
     # rdr2_session.sh exercises the bilingual app and XML target above.
-    for check in sc-layout sc-cef-gate rdr2-service-env rdr2-va-hold swap-cap swap-coverage \
+    for check in hoi4-recent sc-layout sc-cef-gate rdr2-service-env rdr2-va-hold swap-cap swap-coverage \
                  pool-code-policy pool-carve-merge pool-code-exit pool-startup-budget; do
         python3 -B "$native/tests/host/check-$check.py"
     done
@@ -306,9 +316,21 @@ xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanit
 xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     Tests/Graphics/DeckUploadCopy.c -o "$tmp/upload-copy"
 "$tmp/upload-copy"
+xcrun clang -std=c11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckDXBCPlanes.c -o "$tmp/dxbc-planes"
+"$tmp/dxbc-planes"
+xcrun clang -std=c11 -pthread -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckComputeWait.c -o "$tmp/compute-wait"
+"$tmp/compute-wait"
+xcrun clang -std=c11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckTerrainGrid.c -o "$tmp/terrain-grid"
+"$tmp/terrain-grid"
 xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     Tests/Graphics/DeckMotionTiles.c -o "$tmp/motion-tiles"
 "$tmp/motion-tiles"
+xcrun clang -std=gnu11 -O1 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    Tests/Graphics/DeckRefreshClient.c -o "$tmp/refresh-client"
+"$tmp/refresh-client"
 mkdir -p "$tmp/d3d12-opt-inc"
 python3 -B - "$native/madeira-d3d12/src/pe/madeira_d3d12.c" "$tmp/d3d12-opt-inc" <<'PY'
 from pathlib import Path
@@ -783,5 +805,12 @@ xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O2 -g \
 MTL_DEBUG_LAYER=1 "$tmp/fg-flow-test" "$native/dxmt/src/winemetal/unix/winemetal_unix.c"
 xcrun --sdk macosx clang -mmacosx-version-min=27.0 -Wall -fobjc-arc -fmodules -O2 "$tests/MetalAudit.m" -o "$tmp/metal" -framework Foundation -framework Metal -framework MetalFX
 MTL_DEBUG_LAYER=1 "$tmp/metal"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -Wall -fobjc-arc -fmodules -O2 \
+    -IRuntime/Graphics -I"$native/dxmt/src/winemetal" "$tests/DepthBounds.m" \
+    -o "$tmp/depth-bounds" -framework Foundation -framework Metal
+MTL_DEBUG_LAYER=1 "$tmp/depth-bounds"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -Wall -fobjc-arc -fmodules -O2 \
+    -IRuntime/Graphics "$tests/VertexInput.m" -o "$tmp/vertex-input" -framework Foundation -framework Metal
+MTL_DEBUG_LAYER=1 "$tmp/vertex-input"
 bash Tests/Media/check.sh "$native" "$tmp/media"
 echo 'GLaDiOS component checks passed'

@@ -78,6 +78,7 @@ enum BCDTouchFeel {
     static weak var deckLaunchScene: UIWindowScene?
     #endif
     static var usesPlayerMenu = false
+    @objc static var usesUnrealReads = false
     static var separatesTouchHover = false
     private(set) static var openedWindow = false
     static var firstWindow: (() -> Void)?
@@ -349,7 +350,8 @@ enum DeckLayoutKind: String, CaseIterable {
 @MainActor final class DeckMacLayout: ObservableObject, BCDTouchArranging {
     let touch = DeckTouch()
     let pointer: DeckPointerPreferences
-    enum Tuning { case stick, pointer }
+    let racing: DeckRacePreferences
+    enum Tuning { case stick, pointer, race }
     var bar = CGRect.zero
     #if !IDECK_MAC_LAB
     @Published var menu: BCDSessionMenuModel?
@@ -386,11 +388,22 @@ enum DeckLayoutKind: String, CaseIterable {
 
     private var hitMap = DeckPadHitMap()
 
+    var driving: Bool { racing.enabled && touch.gamepad != nil }
+    var raceLayout: DeckRaceLayout {
+        DeckRaceLayout(area: CGRect(origin: .zero, size: area), viewport: area, insets: insets, tuning: racing.tuning)
+    }
+
+    var obstacles: [CGRect] {
+        guard visible else { return [] }
+        let bounds = CGRect(origin: .zero, size: area)
+        return driving ? raceLayout.obstacles(in: bounds) : DeckPlayLayout.controls(items, scale: scale, area: bounds)
+    }
+
     // Help and the floating bar must describe the same action, including
     // when a desktop-client prompt temporarily takes its place.
     var offersTouchSwitch: Bool {
         (!DeckMacSession.clientPrompt || pointer.profile.style != .standard) &&
-            items.contains { $0.action.isPad }
+            (driving || items.contains { $0.action.isPad })
     }
 
     var touchSwitchHelp: String {
@@ -401,14 +414,17 @@ enum DeckLayoutKind: String, CaseIterable {
     }
 
     func hitsControl(_ point: CGPoint, in size: CGSize) -> Bool {
-        hitMap.contains(point, in: size, scale: scale,
-                        swipe: DeckStickPreferences.shared.value.mode == .swipe, items: items)
+        if driving && !editing { return raceLayout.hit(point) != nil }
+        return hitMap.contains(point, in: size, scale: scale,
+                               swipe: DeckStickPreferences.shared.value.mode == .swipe, items: items)
     }
 
     // Keep historical defaults as the starting point for every game.
     // Subsequent changes to one game's controls never rewrite that layout.
     init(game: UInt32?, preferences: UserDefaults = .standard) {
         self.preferences = preferences
+        racing = DeckRacePreferences(defaults: preferences)
+        racing.select(game.map { "mac." + String($0) } ?? "lab", available: DeckMacSession.xbox != nil)
         pointer = DeckPointerPreferences(defaults: preferences)
         pointer.select(game.map { "mac." + String($0) } ?? "lab")
         prefix = game.map { "GLaDiOS.mac.pad.v1." + String($0) + "." } ?? "iDeck.pad."
@@ -461,16 +477,21 @@ enum DeckLayoutKind: String, CaseIterable {
             guard pristine else { return }
         }
         items = next
-        touch.configure(visible ? items : [])
+        configureTouch()
+    }
+
+    func configureTouch() {
+        touch.configure(visible ? items : [], wheel: visible && driving ? racing.control : nil)
     }
 
     func setVisible(_ value: Bool) {
         guard value != visible else { return }
         visible = value
         preferences.set(value, forKey: prefix + "visible")
-        touch.configure(value ? items : [])
+        configureTouch()
     }
     func choose(_ layout: DeckLayoutKind) {
+        racing.turnOff()
         kind = layout
         preferences.set(prefix == "iDeck.pad." ? kind.rawValue : kind.storage, forKey: prefix + "style")
         visible = true
@@ -478,6 +499,7 @@ enum DeckLayoutKind: String, CaseIterable {
         load()
     }
     func edit() {
+        racing.turnOff()
         touch.keyboard?.resignFirstResponder()
         setVisible(true)
         touch.releaseButtons()
@@ -527,6 +549,12 @@ enum DeckLayoutKind: String, CaseIterable {
 
 private struct DeckMacControls: View {
     @ObservedObject var model: DeckMacLayout
+    @ObservedObject private var racing: DeckRacePreferences
+
+    init(model: DeckMacLayout) {
+        self.model = model
+        self.racing = model.racing
+    }
     @State private var picking = false
     @State private var adding = false
     @State private var help = ""
@@ -578,7 +606,11 @@ private struct DeckMacControls: View {
     var body: some View {
         let bounds = CGRect(origin: .zero, size: model.area)
         ZStack {
-            if model.visible && model.tuning == nil && !overlayOwnsInput {
+            if model.visible && model.driving && !model.editing && model.tuning == nil && !overlayOwnsInput {
+                if !picking && !helping && !confirmQuit {
+                    DeckRaceOverlay(sink: model.touch, preferences: racing, layout: model.raceLayout, tuning: racing.tuning)
+                }
+            } else if model.visible && model.tuning == nil && !overlayOwnsInput {
                 BCDTouchLayer(items: model.items, screen: model.area, layoutScale: model.scale,
                               opacity: model.editing ? 1 : 0.74, editing: model.editing,
                               selected: model.selected, input: model.touch, arranging: model)
@@ -587,14 +619,19 @@ private struct DeckMacControls: View {
                 Color.black.opacity(0.55).ignoresSafeArea()
                 VStack(spacing: 8) {
                     HStack {
-                        Text(tuning == .stick ? deckText("右摇杆", "Right Stick") : deckText("触控方案", "Touch Profiles")).font(.headline)
+                        Text(tuning == .race ? deckText("赛车方向盘", "Racing Wheel") :
+                             tuning == .stick ? deckText("右摇杆", "Right Stick") : deckText("触控方案", "Touch Profiles")).font(.headline)
                         Spacer()
                         Button(deckText("完成", "Done")) { model.tuning = nil }
                             .font(.headline).foregroundStyle(DeckInk.active).frame(minHeight: 44)
                             .accessibilityIdentifier("session.tuning.done")
                     }
                     .padding(.horizontal, 14)
-                    if tuning == .pointer {
+                    if tuning == .race {
+                        ScrollView {
+                            DeckRaceSettings(prefix: nil, preferences: racing) { model.setVisible(true) }
+                        }
+                    } else if tuning == .pointer {
                         ScrollViewReader { proxy in
                             ScrollView {
                                 DeckPointerSettings(preferences: model.pointer, controller: model.touch.hasController,
@@ -671,6 +708,12 @@ private struct DeckMacControls: View {
             }
         }
         .frame(width: bounds.width, height: bounds.height)
+        .onChange(of: racing.enabled) { _, _ in
+            model.configureTouch()
+            #if !IDECK_MAC_LAB
+            model.menu?.changed()
+            #endif
+        }
         .onChange(of: model.editing || model.tuning != nil || picking || helping || confirmQuit) { _, paused in
             #if IDECK_MAC_LAB
             model.touch.mappingPaused = paused
@@ -710,7 +753,7 @@ private struct DeckMacControls: View {
         let menu: () -> Void = { model.overlay.open() }
         let layouts: () -> Void = { model.overlay.open(tab: .controls, page: "layout") }
         #endif
-        let obstacles = model.visible ? DeckPlayLayout.controls(model.items, scale: model.scale, area: bounds) : []
+        let obstacles = model.obstacles
         let bar = DeckPlayBar(viewport: model.area, insets: barInsets, visible: model.visible,
                               showsLayouts: true, menuSendsEscape: escape == nil,
                               // A press starting in the center can drift to the
@@ -747,6 +790,12 @@ private struct DeckMacControls: View {
                     "Unsaved progress may be lost. The game can cancel the request. GLaDiOS may close when the game quits. Reopen it to return to your library."))
         }
         .confirmationDialog(deckText("选择布局", "Choose Layout"), isPresented: $picking) {
+            if racing.available {
+                Button(deckText("赛车方向盘", "Racing Wheel")) {
+                    model.touch.releaseButtons()
+                    model.tuning = .race
+                }
+            }
             Button(deckText("触控方案", "Touch Profiles")) {
                 model.touch.releaseButtons()
                 model.tuning = .pointer

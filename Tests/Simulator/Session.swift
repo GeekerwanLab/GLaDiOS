@@ -21,6 +21,14 @@ extension DeckFramePicker {
     }
 }
 
+@MainActor private final class RacePreviewSink: DeckPadSink {
+    static let shared = RacePreviewSink()
+    private(set) var sample = GamepadSample()
+    func touch(owner: UUID, control: UUID, value: GamepadSample?) {
+        sample = value ?? GamepadSample()
+    }
+}
+
 /// Simulator-only driver. State is confined to the sample, which has no Wine,
 /// real keyboard bridge, Steam or layout store.
 struct DeckPlayLive: View {
@@ -31,14 +39,20 @@ struct DeckPlayLive: View {
     let menu: () -> Void
     @State private var bar = CGRect.zero
     @StateObject private var pad = BCDTouchPreviewModel()
+    @ObservedObject private var race = DeckRacePreferences.windows
     @State private var picker = false
     @State private var keyboard = false
 
     var body: some View {
-        let obstacles = pad.visible ? DeckPlayLayout.controls(pad.items, scale: pad.layoutScale,
-            area: CGRect(origin: .zero, size: viewport)) : []
+        let area = CGRect(origin: .zero, size: viewport)
+        let layout = DeckRaceLayout(area: area, viewport: viewport, insets: insets, tuning: race.tuning)
+        let driving = race.enabled && !pad.deckEditing && !picker && !keyboard
+        let obstacles = !pad.visible ? [] : driving ? layout.obstacles(in: area)
+            : DeckPlayLayout.controls(pad.items, scale: pad.layoutScale, area: area)
         ZStack(alignment: .top) {
-            if pad.visible {
+            if pad.visible && driving {
+                DeckRaceOverlay(sink: RacePreviewSink.shared, preferences: race, layout: layout, tuning: race.tuning)
+            } else if pad.visible {
                 BCDTouchLayer(items: pad.items, screen: viewport, layoutScale: pad.layoutScale,
                               opacity: pad.deckEditing ? 1 : pad.opacity, editing: pad.deckEditing,
                               selected: pad.selected, selectedIDs: pad.selectedIDs, input: pad, arranging: pad,
@@ -70,8 +84,11 @@ struct DeckPlayLive: View {
         }
         .onAppear {
             let args = UserDefaults.standard
+            if let mode = args.string(forKey: "DeckSessionRace").flatMap(DeckRaceTuning.Mode.init) {
+                race.update(DeckRaceTuning(mode: mode))
+            }
             pad.deckEditing = args.bool(forKey: "DeckSessionEdit")
-            pad.visible = pad.deckEditing || args.bool(forKey: "DeckSessionTouch")
+            pad.visible = race.enabled || pad.deckEditing || args.bool(forKey: "DeckSessionTouch")
         }
         .onChange(of: viewport, initial: true) { _, size in
             pad.configure(keys: false, screen: size, insets: insets)
@@ -115,6 +132,8 @@ struct DeckPlayLive: View {
                     "pointerHelp": pointer.gestureHelp,
                     "stickMode": DeckStickPreferences.shared.value.mode.rawValue,
                     "stickSpeed": DeckStickPreferences.shared.value.sensitivity,
+                    "raceMode": DeckRacePreferences.windows.tuning.mode.rawValue,
+                    "raceLock": DeckRacePreferences.windows.tuning.lock,
                     "playBar": playBar.map { $0 ? 1 : 0 } ?? -1,
                     "key": key, "id": id, "active": focus.controllerActive,
                     "editing": focus.deckAdjusting ?? "", "speed": speed, "revision": model.revision,

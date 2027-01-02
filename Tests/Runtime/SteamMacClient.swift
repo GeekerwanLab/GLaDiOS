@@ -105,7 +105,7 @@ extension SteamMacCheck {
             var hashes = [exe: "1", engine: "2", runtime: "3", sdk: profile.digest]
             func image(_ plugins: [String], managed: [String: String] = [:]) -> String? {
                 try? profile.image(.init(executable: exe, hashes: hashes, imageBytes: 1, supplemental: plugins,
-                                         usesPlayerMenu: false, managed: managed))
+                                         usesPlayerMenu: false, managed: managed, engine: .unity))
             }
             precondition(image([sdk]) == sdk && image([]) == nil && image([sdk], managed: [exe: "1"]) == nil)
             for path in [exe, engine, runtime, sdk] {

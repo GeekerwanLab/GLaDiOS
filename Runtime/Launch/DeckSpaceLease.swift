@@ -20,6 +20,76 @@ final class DeckSpaceLease: @unchecked Sendable {
     private var recoveredHead, recoveredRun: EarlySpace?
     private var macChecked = false
     private var macSpace: EarlySpace?
+    private var pursuitChecked = false
+    private var pursuitPending = false
+    private var pursuitUpper: EarlySpace?
+
+    static let pursuitPath = "wine/drive_c/Program Files (x86)/Steam/steamapps/common/Need For Speed Hot Pursuit Remastered/NFS11Remastered.exe"
+    static let pursuitProfile = "GameConfigs/b3a7bd580817303e.cfg"
+
+    // With a 448 MiB image the main thread can split the remaining 576 MiB.
+    // While the library loads, keep room below it for FEX and preserve the
+    // unclaimed run above the stack. The debugger measures both again at Play.
+    func includeHotPursuit(documents: URL, support: URL, base: Int = WukongCheck.base,
+                           probe: () -> WukongCheck.Result = { WukongCheck.probe(imageMiB: 448) }) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !returned, !pursuitChecked || pursuitPending, pending == nil else { return }
+        let retry = pursuitPending
+        pursuitPending = false
+        pursuitChecked = true
+        let image = documents.appendingPathComponent(Self.pursuitPath)
+        guard amount == 0, fallback == nil, macSpace == nil, recoveredRun == nil, recoveredHead == nil,
+              let info = try? FileManager.default.attributesOfItem(atPath: image.path),
+              info[.type] as? FileAttributeType == .typeRegular,
+              let file = try? FileHandle(forReadingFrom: image) else { return }
+        defer { try? file.close() }
+        guard let header = try? file.read(upToCount: 4096),
+              WukongCheck.sameImageLayout(header, imageMiB: 448, step: 16),
+              DeckPoolLayout.permitsDefaults(documents.appendingPathComponent("bcd.cfg")),
+              DeckPoolLayout.permitsHotPursuit(support.appendingPathComponent(Self.pursuitProfile)) else { return }
+        var state = probe()
+        let m = WukongCheck.m
+        // A temporary mapping can prevent the constructor from claiming its
+        // first 128 MiB while the second part is still in place. Recheck once
+        // on the main queue, before layout, without disturbing any owner.
+        if !retry, state.status == .blocked, !state.stackOverlap, state.held == 0 {
+            pursuitPending = true
+            summary += "hprInitialFit=blocked\nhprInitialReserves=\(state.shapes)\n"
+            return
+        }
+        var head: EarlySpace?
+        if retry {
+            summary += "hprRecheckFit=\(state.status.rawValue)\nhprRecheckReserves=\(state.shapes)\n"
+            if state.status == .unknown, !state.stackOverlap, state.held == 0,
+               (624*m...(Int.max - 1024*m)).contains(base),
+               let area = EarlySpace.phantomExtension(from: 0, through: 128, base: base) {
+                head = area
+                state = probe()
+            }
+        }
+        summary += "hprFit=\(state.status.rawValue)\nhprHeldMiB=\(state.held)\nhprLowerMiB=\(state.lower)\n"
+        summary += "hprLeadMiB=\(state.leadingUpper)\nhprFollowingMiB=\(state.followingUpper)\n"
+        guard state.status == .room || state.status == .tight, state.held == 448, !state.stackOverlap,
+              (624*m...(Int.max - 1024*m)).contains(base), (224...624).contains(state.lower),
+              (0...((624 - state.lower)*m)).contains(state.lowerSkip) else { return }
+        let lead = state.leadingUpper, next = state.followingUpper
+        let low = EarlySpace.below(416, available: state.lower, top: base - state.lowerSkip)
+        guard low.amount > 0 else { return }
+        if let head {
+            recoveredHead = head
+            summary += "hprRecoveredMiB=\(head.amount)\n"
+        }
+        fallback = low
+        if (128...400).contains(lead), (128...lead).contains(state.prefix),
+           (176...(576 - lead)).contains(next),
+           (0...((576 - lead - next)*m)).contains(state.followingSkip) {
+            let top = base + 1024*m - state.followingSkip
+            pursuitUpper = next >= 224 ? EarlySpace.below(416, available: next, top: top)
+                                      : EarlySpace.exact(176, top: top)
+        }
+        summary += "hprStagedMiB=\(low.amount)\nhprUpperMiB=\(pursuitUpper?.amount ?? 0)\n"
+    }
 
     // This is only a startup hint for DAVE build 27054572 in the default
     // library. Launch still verifies every image, the depot and the license.
@@ -45,7 +115,7 @@ final class DeckSpaceLease: @unchecked Sendable {
     }) {
         lock.lock()
         defer { lock.unlock() }
-        guard !returned, !macChecked, pending == nil else { return }
+        guard !returned, !macChecked, pending == nil, !pursuitPending else { return }
         macChecked = true
         guard max(amount, fallback?.amount ?? 0) < 414, Self.daveInstalled(documents) else { return }
         let state = probe()
@@ -74,6 +144,27 @@ final class DeckSpaceLease: @unchecked Sendable {
         }
         summary += "macUnityEarlyMiB=\(state.prefix)\nmacUnityLowerMiB=\(state.lower)\n"
             + "macUnityNextMiB=\(state.followingUpper)\nmacUnityStagedMiB=\(macSpace?.amount ?? 0)\n"
+    }
+
+    // Check the fixed child, not the small Steam launcher. Read the map
+    // before any title claims extra space. No allocation or pool estimate.
+    static let stellarBladePath = "wine/drive_c/Program Files (x86)/Steam/steamapps/common/StellarBlade/SB/Binaries/Win64/SB-Win64-Shipping.exe"
+
+    static func stellarBladeSummary(documents: URL,
+                                    probe: (Int) -> WukongCheck.Result = { WukongCheck.probe(imageMiB: $0) }) -> String {
+        let size = DeckPoolLayout.stellarBladeWindow
+        let url = documents.appendingPathComponent(stellarBladePath)
+        guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              let file = try? FileHandle(forReadingFrom: url) else { return "" }
+        defer { try? file.close() }
+        guard let header = try? file.read(upToCount: 4096),
+              WukongCheck.sameImageLayout(header, imageMiB: size) else { return "" }
+        let state = probe(size)
+        switch state.status {
+        case .blocked: return "sbWindowMiB=\(size)\nsbFit=blocked\nsbStack=\(state.stackOverlap)\n"
+        case .room, .tight: return "sbWindowMiB=\(size)\nsbFit=clear\n"
+        case .skipped, .unknown: return ""
+        }
     }
 
     // Steam's default PBZ entry is a folder. Its launcher can relocate, but
@@ -232,7 +323,7 @@ final class DeckSpaceLease: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !returned, observer == nil, automatic || amount > 0 || tail.amount > 0 || pending != nil || macSpace != nil
-            || recoveredHead != nil || recoveredRun != nil || (fallback?.amount ?? 0) > 0 else { return }
+            || pursuitPending || recoveredHead != nil || recoveredRun != nil || (fallback?.amount ?? 0) > 0 else { return }
         observer = NotificationCenter.default.addObserver(forName: DeckPoolLayout.handoff,
                                                            object: nil, queue: nil) { [self] note in
             guard let reply = note.object as? NSMutableDictionary else { return }
@@ -261,6 +352,7 @@ final class DeckSpaceLease: @unchecked Sendable {
         let run = recoveredRun?.release() ?? true
         let head = recoveredHead?.release() ?? true
         let mac = macSpace?.release() ?? true
-        return lo && hi && last && extra && pbz && run && head && mac
+        let pursuit = pursuitUpper?.release() ?? true
+        return lo && hi && last && extra && pbz && run && head && mac && pursuit
     }
 }

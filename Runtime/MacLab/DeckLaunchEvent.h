@@ -12,7 +12,8 @@
 
 enum {
     DeckServiceSteam = 1, DeckServiceOpenGL = 2, DeckServiceExit = 3,
-    DeckServiceFirstPress = 4, DeckServiceSteamClient = 5, DeckServiceMenuTest = 6
+    DeckServiceFirstPress = 4, DeckServiceSteamClient = 5, DeckServiceMenuTest = 6,
+    DeckServiceCoreCLR = 7
 };
 
 static void DeckObserveService(int32_t service, int32_t result) {

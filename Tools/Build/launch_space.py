@@ -20,7 +20,9 @@ def integrate(read, replace):
         guard !scHoldStaged, !scHoldTaken,
               let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
         let steam = docs.appendingPathComponent("wine/drive_c/Program Files (x86)/Steam/steamapps")
-        let manifests = ["appmanifest_1174180.acf", "appmanifest_3240220.acf"]
+        // EA Desktop also uses layout 2. Even the first page of this range
+        // being occupied can make its browser allocator abort on launch.
+        let manifests = ["appmanifest_1174180.acf", "appmanifest_3240220.acf", "appmanifest_1328660.acf"]
         guard manifests.contains(where: { FileManager.default.fileExists(atPath: steam.appendingPathComponent($0).path) })
         else { return }
         var address = scLayout2Hold
@@ -49,12 +51,25 @@ def integrate(read, replace):
     # dependencies-only session, standalone installs and the Windows desktop.
     replace('ContentView', '                profile.applyEnvironment()',
             '                profile.applyEnvironment(dockGame: keepInstallScript ? nil : dockGame)')
+    # Engine.ini belongs to the game. Only an explicit Display action may
+    # change it, never a launch, a profile reset or an automatic tuning trial.
+    display = '        DeckUpscaling.install(fx, in: &settings, inherited: MadeiraConfig.get(DeckUpscaling.spatial))'
+    replace('BCDGamePageLive', display, display + '''
+        if let lighting = DeckStellarBladeDisplay.setting(entry) { settings.append(lighting) }''')
+    setter = '    func set(_ setting: String, to value: String, for game: BCDGame) {'
+    replace('BCDGamePageLive', setter, setter + '''
+        if setting == DeckStellarBladeDisplay.key {
+            guard appID(game) == DeckPoolLayout.stellarBladeID, let entry = entry(for: game, readSize: false) else { return }
+            DeckStellarBladeDisplay.apply(value, for: entry)
+            return
+        }''')
     replace('Library', '    func applyEnvironment() {', '    func applyEnvironment(dockGame: Int? = nil) {')
     replace('Library','            let pairs = try MadeiraConfig.applyGame(gameConfigText)', '''            let applied: String?
             if DeckPoolLayout.usesLaunchDefaults(steamAppID, dockGame: dockGame) {
                 let active = getenv("MADEIRA_CFG_GAME").map { URL(fileURLWithPath: String(cString: $0)) }
                 applied = DeckPoolLayout.settings(gameConfigText, steamID: steamAppID,
-                                                  active: active, global: MadeiraConfig.url, dockGame: dockGame)
+                                                  active: active, global: MadeiraConfig.url, dockGame: dockGame,
+                                                  ds2Mini: DeckPoolLayout.supportsDS2(steamAppID, dockGame: dockGame))
             } else { applied = gameConfigText }
             let pairs = try MadeiraConfig.applyGame(applied, fexKeys: DeckFEXOptions.configurationKeys,
                                                      onFailure: { gameConfigReady = false }) {

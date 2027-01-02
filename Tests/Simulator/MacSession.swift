@@ -129,6 +129,7 @@ import GameController
             let id: UInt32 = scenario == "xbox" ? 1091500 : 42
             let key = "GLaDiOS.mac.pad.v1.\(id)."
             defaults.removeObject(forKey: "GLaDiOS.pointer.v1.mac.\(id)")
+            defaults.removeObject(forKey: "GLaDiOS.racing.v1.mac.\(id)")
             defaults.set(!defaults.bool(forKey: "DeckNoPad"), forKey: key + "visible")
             defaults.set(scenario == "recoveryKeys" ? "keyboard" : "controller", forKey: key + "style")
             defaults.removeObject(forKey: "GLaDiOS.mac.hud.v1.\(id)")
@@ -151,6 +152,9 @@ import GameController
             target.update()
             precondition(DeckMacSession.openedWindow && scene.keyWindow === window)
             if scenario == "xbox" {
+                if defaults.bool(forKey: "DeckRecordRace"), let pad = DeckMacGamepad.guestProfile {
+                    target.watchPedals(pad)
+                }
                 target.returnFromGame = { [weak window] in
                     // No window-close notification precedes the main loop's return.
                     DeckMacSession.gameReturned(in: scene)
@@ -198,6 +202,21 @@ private final class DeckMacSampleView: UIView, DeckInputTarget {
     var canQuit = true
     var declineQuit = false
     var returnFromGame: (() -> Void)?
+    private var brakeSeen = false
+    private var overlap = false
+
+    func watchPedals(_ pad: GCExtendedGamepad) {
+        pad.valueChangedHandler = { [weak self] pad, _ in
+            let brake = Int(pad.leftTrigger.value * 255)
+            let gas = Int(pad.rightTrigger.value * 255)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.brakeSeen = self.brakeSeen || brake > 0
+                self.overlap = self.overlap || (gas > 0 && brake > 0)
+                self.trace.accessibilityValue = "RT \(gas) LT \(brake) brake \(self.brakeSeen) overlap \(self.overlap)"
+            }
+        }
+    }
 
     func update() {
         if trace.superview == nil {

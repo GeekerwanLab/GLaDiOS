@@ -19,7 +19,9 @@
 
 检测结果只用于给出下载建议。手选的版本不会被检测结果覆盖。程序包含 ARM64 仍可能在启动时遇到系统接口、引擎或第三方启动器的兼容性问题。Steam 的 macOS 平台标记和 64 位标记本身无法区分 Intel 和 Apple 芯片。仅 Intel 的 Mac 程序无法通过修复文件变为 ARM64。
 
-**已经下载或安装**，暂停、继续、更新和修复都沿用当前平台。首次下载尚未完成时，点「停止下载」并确认清除进度后才可重新选择。已安装的双平台游戏在详情页提供「如何切换版本」。请先备份存档，再从「游戏选项 → 管理」底部卸载这款游戏，回到详情选择版本。跨平台存档可能不通用。
+**已经下载或安装**，暂停、继续、更新和修复都沿用当前平台。首次下载尚未完成时，点「停止下载」并确认清除进度后才可重新选择。已安装的双平台游戏在详情页提供「如何切换版本」。请先备份存档，点游戏详情页右上角的「卸载」，确认卸载后再回到详情页选择版本。跨平台存档可能不通用。
+
+To switch between installed Windows and Mac versions, back up your saves first. Tap **Uninstall** at the top right of the game page, confirm, then reopen the page to choose a version. Saves may be incompatible across platforms.
 
 **装好 Steam 的 Mac 版后，可以直接从游戏详情尝试运行。** 《赛博朋克 2077》《博德之门 3》和《Hades II》的指定公开构建有专用适配，其他完整安装可用通用流程。两种方式都使用应用内的 Mac 运行环境和本机 JIT。已有游戏不会被自动卸载或跨平台覆盖。
 
@@ -72,9 +74,23 @@ On supported devices, GLaDiOS scales the final Metal image, including the game�
 
 启动不按游戏编号分组放行。专用适配只决定已验证的构建使用哪些优化。通用流程会根据安装包结构查找 Unity、Godot 等引擎动态加载的运行库，并核对实际打开的每个程序文件。安装时的清单校验和启动时的检查都在设备上完成。
 
+首次尝试新游戏时，GLaDiOS 会根据已验证的安装内容选择兼容设置，无需手动指定引擎。读取资源时先按原文件名查找。只有找不到文件、且忽略大小写后仅有一个匹配项时，才重试读取。写入操作不会使用这条规则，文件名和存档位置保持不变。
+
+在同一应用包内识别到 Unreal 引擎目录和项目资源包时，游戏查询当前工作目录会得到与读取操作一致的大小写规则。设备磁盘格式保持不变。应用会按当前 Metal 设备的注册标识匹配显卡驱动信息。首次启动可能需要等待游戏编译着色器。《Stray》的纹理缓冲区处理和《杀戮尖塔 2》的单人启动参数仍仅用于各自的游戏。
+
 游戏使用 Unity Mono 或 Godot 的 .NET 脚本时，应用还会检查对应的程序集及启动配置。识别到受支持的目录结构后，应用可在设备上解释执行脚本。iOS 版运行库随 GLaDiOS 一起安装，游戏仍从当前账号的 Steam 游戏库下载。游戏自己的脚本、原生插件和数据不会打入通用安装包。新版本的引擎、桌面端专有接口和第三方插件仍可能需要额外适配。
 
+使用 Cocoa 双缓冲 OpenGL 窗口的 Mac 游戏可以复用[窗口和图形接口适配](../Runtime/MacLab/Adapters/DeckDesktopGL.m)。系统 OpenGL 的直接导入、`dlopen` / `dlsym` 和通过系统框架查询的函数使用同一套窗口缓冲映射。支持一部分 3.2 Core 和旧版窗口调用，可转换常见的 GLSL 1.10、1.20、1.50 和 3.30 着色器前导。是否能运行还取决于着色器正文、纹理格式和其他引擎接口。需要 OpenGL 4.1、立体显示、多重采样窗口或独立 CGL 上下文的游戏仍有限制。
+
 若游戏在首个窗口出现前中断，重新打开详情页可查看上次启动提示。系统拒绝游戏引擎额外申请的可执行内存时，请从应用切换器关闭 GLaDiOS。重新打开游戏详情后，可点「如何切换版本」了解 Windows 版的安装步骤。
+
+**若引擎仍在重试，请先查看等待页的实时日志。** 上述关闭应用的步骤适用于启动已经中断的情况。游戏自行重试成功后，对应的 .NET 初始化提示会消失。等待首个窗口满 30 秒时，支持退出请求的游戏会显示「请求退出游戏」。
+
+若游戏开窗后很快报错退出，也可在同一版本的游戏详情中查看上次启动提示。仅出现悬浮栏或帧率读数无法证明已经进入游戏。《控制》构建 `21225456` 需要在开窗后收到键盘、鼠标或手柄的按下事件，才会记入「最近玩过」。
+
+GLaDiOS selects engine settings from the verified installation. Read-only lookups try the original name first and retry only for a unique case-insensitive match. Recognized Unreal layouts use the same case rules for the current game directory and driver information for the active Metal device. The first launch may take time while shaders compile. Texture buffer adaptations and single-player arguments stay specific to their original titles.
+
+While the engine retries .NET startup, keep the launch screen open to follow the live log. Games that support **Request Quit** offer it after 30 seconds without a window. If a game exits with an error shortly after opening a window, check the last launch message on its details page. Control build `21225456` appears in **Recently Played** only after a key, mouse button or controller button is pressed while the game window is open.
 
 <a id="steam-on-device"></a>
 
@@ -284,6 +300,12 @@ On iPad Pro (M4), Steam assigned an available family copy to the current adult a
 On iPhone 18 Pro Max, the Steam Mac build of Cyberpunk 2077 (`27201887`) reached the main menu with Full Controller on two cold starts. Both sessions exited normally to the library. We checked D-pad navigation, A and B, LB and RB for switching settings tabs, X for the Xbox layout, both sticks for cursor movement and scrolling, the triggers for changing control schemes, and switching between keyboard and Xbox prompts.
 
 A separate test app on the same phone used Apple’s virtual controller to check connection, disconnection and reconnection through the external controller input path. We did not test a physical Bluetooth controller, load a save or test movement, combat or driving in the game world.
+
+### 《土豆兄弟》Mac 版在 iPad Pro 上的复测
+
+在 13 英寸 iPad Pro（M5）上，使用基于 0.7.1 的本地适配构建测试 Steam Mac 构建 `27597900`（游戏 1.2.0.8，Godot 3 Mono，ARM64）。公开版 `gladios09` 在创建 OpenGL 像素格式时停止。适配后可进入主菜单、选择角色和武器、用虚拟摇杆移动、自动射击、拾取材料、暂停、升级、购买武器和进入后续波次。退出并重开应用后，能从商店恢复两把武器和剩余材料。
+
+在「游戏库」选择 Mac 版并点「尝试运行」。需要用触控指针时可从悬浮栏收起手柄。此构建仍需要通过原有启动检查。游戏无法初始化桌面 Steam 客户端时会自行进入本地模式，存档与原 Windows 版分开。没有验证跨平台同步、成就、创意工坊或联机。退出游戏后按提示关闭并重开 GLaDiOS，再启动下一次游戏。
 
 ### iPad 上此前的启动结果
 

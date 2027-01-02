@@ -42,6 +42,24 @@ import Foundation
         let both = WukongCheck.assess([first,tail,stack], imageMiB: 480)
         precondition(both.held == 480 && both.leadingUpper == 276 && both.secondUpper == 259)
         precondition(WukongCheck.assess([first,tail,stack], imageMiB: Int.max).status == .unknown)
+        // A valid 128 MiB prefix can still leave the end of the image blocked.
+        for offsetMiB in [189, 253] {
+            let address = v + offsetMiB * m
+            let heap = Region(lo: address, hi: address + 16384, noAccess: false, tag: 1)
+            let conflict = WukongCheck.assess([first, heap], imageMiB: 352)
+            precondition(conflict.status == .blocked && conflict.held == 128 && !conflict.stackOverlap)
+        }
+        // Two other launches only obtained the upper placeholder. One live
+        // heap page in the first 128 MiB prevents this fixed image.
+        for offsetMiB in [61, 93] {
+            let address = v + offsetMiB * m
+            let earlyHeap = Region(lo: address, hi: address + 16384, noAccess: false, tag: 1)
+            let earlyConflict = WukongCheck.assess([earlyHeap, tail, stack], imageMiB: 352)
+            precondition(earlyConflict.status == .blocked && earlyConflict.held == 0 && !earlyConflict.stackOverlap)
+        }
+        let edge = Region(lo: v + 352*m, hi: v + 352*m + 16384, noAccess: false, tag: 1)
+        precondition(WukongCheck.assess([first, edge], imageMiB: 352).status != .blocked)
+        precondition(WukongCheck.assess([first,narrow,guardPage], imageMiB: 352).held == 352)
     }
 
     static func defaults() throws {
@@ -70,6 +88,26 @@ import Foundation
         precondition(DeckSpaceLease.phantomState(documents:dir, support:dir) != nil)
         pbz.replaceSubrange(208..<212, with: [0, 0, 0, 0x1d])
         precondition(!WukongCheck.sameImageLayout(pbz,imageMiB:480,step:16))
+        let sb = dir.appendingPathComponent(DeckSpaceLease.stellarBladePath)
+        func checkSB(_ status: WukongCheck.Status) -> String {
+            DeckSpaceLease.stellarBladeSummary(documents: dir) { size in
+                precondition(size == 352)
+                return WukongCheck.Result(status: status)
+            }
+        }
+        precondition(checkSB(.blocked).isEmpty)
+        try FileManager.default.createDirectory(at: sb.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: sb)
+        precondition(checkSB(.blocked).isEmpty)
+        var retail = data
+        retail.replaceSubrange(208..<212, with: [0, 0x30, 0xfa, 0x15])
+        try retail.write(to: sb)
+        precondition(checkSB(.blocked) == "sbWindowMiB=352\nsbFit=blocked\nsbStack=false\n")
+        precondition(checkSB(.tight) == "sbWindowMiB=352\nsbFit=clear\n")
+        precondition(checkSB(.unknown).isEmpty)
+        retail[150] = 0x22
+        try retail.write(to: sb)
+        precondition(checkSB(.blocked).isEmpty)
         let config = dir.appendingPathComponent("bcd.cfg")
         try Data("pool = 896".utf8).write(to: config)
         precondition(DeckSpaceLease.phantomState(documents:dir,support:dir) == nil)
@@ -197,6 +235,118 @@ import Foundation
         print("Mac Unity launch staging, identity, PBZ sharing, handoff and fallback passed")
     }
 
+    static func hotPursuit(base: Int, high: Int, headFree: Bool = false) throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: dir) }
+        let image = dir.appendingPathComponent(DeckSpaceLease.pursuitPath)
+        let profile = dir.appendingPathComponent(DeckSpaceLease.pursuitProfile)
+        let global = dir.appendingPathComponent("bcd.cfg")
+        let make = { DeckSpaceLease(state: .init(status: .skipped), size: 0, base: base, high: high) }
+        func ignore(_ lease: DeckSpaceLease) {
+            lease.includeHotPursuit(documents: dir, support: dir, base: base) { fatalError("unexpected probe") }
+        }
+        ignore(make())
+        try fm.createDirectory(at: image.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: profile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var pe = Data(repeating: 0, count: 4096)
+        func put(_ offset: Int, _ bytes: [UInt8]) {
+            pe.replaceSubrange(offset..<offset+bytes.count, with: bytes)
+        }
+        put(0, [0x4d,0x5a]); put(60, [128]); put(128, [0x50,0x45,0,0,0x64,0x86])
+        put(148, [240,0,0x23,0]); put(152, [0x0b,2]); put(176, [0,0,0,0x40,1])
+        put(208, [0,0,0,0x1d]) // 464 MiB belongs to another layout.
+        try pe.write(to: image)
+        ignore(make())
+        put(208, [0,0,0xb4,0x1b])
+        try pe.write(to: image)
+        for file in [global, profile] {
+            try Data("pool = 512".utf8).write(to: file)
+            ignore(make())
+            try fm.removeItem(at: file)
+        }
+        let low = base - 152*m
+        var state = WukongCheck.Result(status: .room, lower: 472, lowerSkip: 152*m,
+            upper: 280, leadingUpper: 272, followingUpper: 280, held: 448, prefix: 272)
+        func check(_ value: WukongCheck.Result, lower: Int, upper: Int) {
+            let lease = make()
+            lease.includeHotPursuit(documents: dir, support: dir, base: base) { value }
+            ignore(lease)
+            lease.arm()
+            if lower > 0 {
+                precondition(lease.summary.contains("hprStagedMiB=\(lower)\nhprUpperMiB=\(upper)\n"))
+                precondition(EarlySpace(416, top: low).amount == 0)
+                if upper > 0 { precondition(EarlySpace.exact(176, top: high).amount == 0) }
+                let flags = DeckPoolLayout.handBack()
+                precondition(!flags.split && !flags.phantomLargeTail && !lease.giveBack())
+            } else {
+                precondition(!lease.summary.contains("hprStagedMiB=") && lease.giveBack())
+            }
+            ignore(lease)
+            precondition(EarlySpace(416, top: low).amount == 448)
+            precondition(EarlySpace.exact(176, top: high).amount == 176)
+        }
+        // Test the same early and main-queue calls as the device. The first
+        // 128 MiB are occupied during the first test pass and free on the next.
+        func retry(_ later: WukongCheck.Result, _ result: WukongCheck.Result? = nil) {
+            let hold = make()
+            hold.includeHotPursuit(documents: dir, support: dir, base: base) { .init(status: .blocked) }
+            hold.arm()
+            var probes = [later] + (result.map { [$0] } ?? [])
+            hold.includeHotPursuit(documents: dir, support: dir, base: base) { probes.removeFirst() }
+            ignore(hold)
+            let success = result?.held == 448 && result?.status == .room
+            precondition(probes.isEmpty && hold.summary.contains("hprInitialFit=blocked"))
+            precondition(hold.summary.contains("hprRecoveredMiB=128") == success)
+            precondition(hold.summary.contains("hprStagedMiB=448") == success)
+            precondition(EarlySpace.exact(4, top: base + 128*m).amount == (headFree && !success ? 4 : 0))
+            precondition(!DeckPoolLayout.handBack().phantomLargeTail && !hold.giveBack())
+            precondition(EarlySpace.exact(4, top: base + 128*m).amount == (headFree ? 4 : 0))
+            precondition(EarlySpace(416, top: low).amount == 448)
+        }
+        retry(.init(status: .blocked))
+        if headFree {
+            retry(.init(status: .unknown), .init(status: .room, held: 128))
+            retry(.init(status: .unknown), state)
+            return
+        }
+        retry(.init(status: .unknown))
+        let late = make()
+        late.includeHotPursuit(documents: dir, support: dir, base: base) { .init(status: .blocked) }
+        late.arm()
+        precondition(!DeckPoolLayout.handBack().split && !late.giveBack())
+        ignore(late)
+        check(.init(status: .blocked, stackOverlap: true), lower: 0, upper: 0)
+        check(state, lower: 448, upper: 280)
+        let saved = "pool-split=1\npool-above-window = 1\npool-page-fit=1\npool-low=1\npool-low-margin = 32\n"
+        for bad in ["pool-low=1", saved + "pool-low-margin=16", saved + "exe-window-mb=448",
+                    saved + "env.MADEIRA_NO_EXE_WINDOW=1", saved + String(repeating: " ", count: 65536)] {
+            try Data(bad.utf8).write(to: profile)
+            ignore(make())
+        }
+        try Data((saved + "pool-split-retry=1").utf8).write(to: profile)
+        try Data(saved.utf8).write(to: global)
+        ignore(make())
+        try fm.removeItem(at: global)
+        check(state, lower: 448, upper: 280)
+        try fm.removeItem(at: profile)
+        state.followingUpper = 200
+        check(state, lower: 448, upper: 176)
+        state.followingSkip = Int.max
+        check(state, lower: 448, upper: 0)
+        state.held = 432
+        check(state, lower: 0, upper: 0)
+        state.held = 448
+        check(.init(status: .blocked, lower: 472, lowerSkip: 152*m, held: 448), lower: 0, upper: 0)
+        state.lowerSkip = Int.max
+        check(state, lower: 0, upper: 0)
+        let shared = make()
+        shared.includePhantom(.init(status: .room, lower: 472, lowerSkip: 152*m, upper: 448, held: 480), base: base)
+        ignore(shared)
+        precondition(shared.giveBack())
+        print("Hot Pursuit image, settings, reservation and handoff passed")
+    }
+
     static func main() {
         geometry()
         try! defaults()
@@ -214,6 +364,7 @@ import Foundation
         hole(base-624*m, 472)
         hole(base+704*m,4)
         hole(high-280*m,280)
+        try! hotPursuit(base: base, high: high)
         let layout = WukongCheck.Result(status: .room, lower: 472, lowerSkip: 152*m,
                                          upper: 259, held: 708, prefix: 44)
         let lease = DeckSpaceLease(state: layout, size: 592, base: base, high: high)
@@ -393,6 +544,7 @@ import Foundation
         precondition(!DeckPoolLayout.handBack().phantomLargeTail)
         late.recheckPhantom(base:base) { fatalError("must not probe after handoff") }
         precondition(late.summary.contains("pbzFit=blocked"))
+        try! hotPursuit(base: base, high: high, headFree: true)
         // Only the pieces originally retained by this test.
         hole(start,16)
         hole(base-152*m,152)

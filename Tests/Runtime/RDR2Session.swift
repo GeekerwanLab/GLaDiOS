@@ -14,9 +14,11 @@ enum Trial {
                                helper: false, running: false, endedAgo: 11, lived: 600)
         let clean = DockHostState(gameRan: true, gameOver: true, finished: true, finishedCleanly: true)
         func finish(_ table: DockProcessTable, close: Bool = enabled, host: DockHostState = clean,
-                    rendered: Bool = true) -> DockGameEndRules.Verdict {
-            DockGameEndRules.verdict(table, places: .init(clientRoot: root), grace: 10, rendered: rendered,
-                                     closeRenderedCleanExit: close) { host }
+                    rendered: Bool = true, observed: Bool = false) -> DockGameEndRules.Verdict {
+            let places = SteamLaunchScene.Places(clientRoot: root)
+            let recovered = DeckDockRecorder.recovered(table, places: places, drewFrames: observed)
+            return DockGameEndRules.verdict(recovered ?? table, places: places, grace: 10, rendered: rendered,
+                                            closeRenderedCleanExit: close || recovered != nil) { host }
         }
         let ended = DockProcessTable(processes: [game])
         precondition(finish(ended) == .renderedCleanExit(file: "rdr2.exe", lived: 600))
@@ -32,6 +34,53 @@ enum Trial {
         crash.status = 0xc0000005
         guard case .end(let code, _, _) = finish(.init(processes: [crash])), code == crash.status
         else { fatalError("crash status") }
+
+        // The video reporter failed during startup. A sibling game ran on,
+        // rendered and exited cleanly. Never use the reporter as its status.
+        let dir = root + #"\steamapps\common\Example\"#
+        let main = DockProcess(path: dir + "Example.exe", helper: false, running: false,
+                               endedAgo: 11, lived: 322)
+        let recorder = DockProcess(path: dir.lowercased() + "CRS-VIDEO.EXE", helper: false,
+                                   running: false, status: 0xc0000409, endedAgo: 330, lived: 0.5)
+        let pair = DockProcessTable(processes: [recorder, main])
+        let recovered = DockGameEndRules.Verdict.renderedCleanExit(file: "example.exe", lived: 322)
+        precondition(finish(pair, close: false, observed: true) == recovered)
+        precondition(finish(pair, host: failed, observed: true) == .none)
+        guard case .wait = finish(.init(processes: [main, recorder, other]), observed: true)
+        else { fatalError("another game process is live") }
+        guard case .wait = finish(.init(processes: [main, recorder], complete: false), observed: true)
+        else { fatalError("truncated process table") }
+        guard case .wait = finish(.init(processes: [main, recorder], untracked: 1), observed: true)
+        else { fatalError("untracked process") }
+        var waiting = clean
+        waiting.finished = false
+        guard case .wait = finish(pair, host: waiting, observed: true) else { fatalError("host still live") }
+        var recent = main
+        recent.endedAgo = 9
+        guard case .wait = finish(.init(processes: [recorder, recent]), observed: true)
+        else { fatalError("grace period") }
+        var missing = recorder
+        missing.status = 0xc0000135
+        precondition(finish(.init(processes: [main, missing]), observed: true) == recovered)
+        let bad = DockGameEndRules.Verdict.end(status: recorder.status, file: "crs-video.exe", lived: 0.5)
+        precondition(finish(pair, close: false) == bad)
+        precondition(finish(pair, rendered: false) == bad)
+        var unrelated = recorder
+        unrelated.path = dir + #"tools\crs-video.exe"#
+        precondition(finish(.init(processes: [main, unrelated]), observed: true) == bad)
+        var late = recorder
+        late.endedAgo = 12
+        precondition(finish(.init(processes: [late, main]), observed: true) == bad)
+        var faulty = main
+        faulty.status = 0xc0000005
+        precondition(finish(.init(processes: [recorder, faulty]), observed: true) ==
+                     .end(status: faulty.status, file: "example.exe", lived: 322))
+        var child = recorder
+        child.path = dir + "child.exe"
+        child.endedAgo = 331
+        precondition(finish(.init(processes: [main, recorder, child]), observed: true) == bad)
+        precondition(finish(.init(processes: [main, child]), observed: true) ==
+                     .end(status: child.status, file: "child.exe", lived: 0.5))
     }
 
     static func main() throws {

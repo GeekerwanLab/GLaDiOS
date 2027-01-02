@@ -33,6 +33,7 @@ def invoke(*cmd):
 
 sources = sorted(f for f in app.glob("BCD*.swift") if f.name not in preview["ENGINE_BOUND"])
 sources += sorted(sample.glob("*.swift"))
+sources.append(app / "TouchGamepad.swift")
 # Use the actual 1023 engine catalog. The upstream preview models older
 # options, including one no longer shipped. Keep its in-memory backend.
 sources += [app/'ConfigCatalog.swift',app/'ConfigCatalog.generated.swift',app/'GuestDisplay.swift']
@@ -40,6 +41,8 @@ previewSettings=sample/'BCDSettingsPreviewData.swift'
 for source_name,old,new in (
     ('BCDPreviewData', '    func play(_ game: BCDGame) {',
      '    func play(_ game: BCDGame) {\n        DeckCloudPreview.shared.game = game'),
+    ('BCDPreviewData', '    func uninstall(_ game: BCDGame) {}',
+     '    func uninstall(_ game: BCDGame) { DeckFocusWalk.gameWrites.append("uninstall=" + game.id) }'),
     ('BCDPreviewData', '"From DESKTOP-PC on this network · 790 MB so far"',
      'deckText("来自局域网内的 DESKTOP-PC · 已传输 790 MB", "From DESKTOP-PC on this network · 790 MB so far")'),
     ('BCDPreviewSession', '''"Steam couldn't start the game (error 8). Look in the diagnostic log for why."''',

@@ -35,7 +35,7 @@ REUSE_FILES = {
 # changes from the specified parents. No branch tips are used at build time.
 BASE = {BCD: '4441268cf4202ee3c38382567f2b51f1ef32bb21', DXMT: 'e7ec22603d0c480759bddfa77fa123d86fd319a5'}
 REVIEWED = {
-    BCD: 'a144fa644696398284de175d4c9289107d56a92443c5f0be1361a0754c5fbb69',
+    BCD: '813eac0ffac52b6ffe055586a180b909ca16a64bb815b266ea3462b5e2764f73',
     DXMT: '7ac587e93fb717dda979ea52dca6035d90f90b7d7a9bcc6703c81c5bb550bd85',
 }
 FILES = {
@@ -51,6 +51,9 @@ FILES = {
         'tests/host/HighVA.c', 'tests/host/HighVAFault.c', 'tests/host/HighVAWine.c',
         'tests/host/check-anon-store-flush.py', 'tests/host/check-dock-game-end.py',
         'tests/host/check-helper-memory.py', 'tests/host/check-high-va.py',
+        'tests/host/HOI4Mach.c', 'tests/host/HOI4Mock.h', 'tests/host/HOI4Owner.c',
+        'tests/host/HOI4Random.c', 'tests/host/HOI4Scan.c', 'tests/host/HOI4Trial.c',
+        'tests/host/check-hoi4-recent.py', 'tests/host/check-pool-placement.py',
         'tests/host/check-pool-carve-merge.py', 'tests/host/check-pool-code-exit.py',
         'tests/host/check-pool-code-policy.py', 'tests/host/check-pool-startup-budget.py',
         'tests/host/check-rdr2-service-env.py', 'tests/host/check-sc-cef-gate.py',
@@ -65,10 +68,10 @@ FILES = {
 # the repository blobs in the manifest. Cover both command recorder layouts.
 RESTORED = {
     BCD: {
-        '337b890e47e5d3f98939ea06eae4ef9eb69d95aa861dc7a5621d7dd5a4f48ad1':
-            '8bfffa2dfe2ac04ddf9c18c51edcbdd5d7422e2930d9775c967303bf1d34df60',
-        'ae2d5796ceed55ef12b8ec976d3c21bd56880afa3258762dd74c6bac8ac522fd':
-            'a89a9eefcb7ddba6b8ec33f05f6cff52f7e02ea2cb3054b7a86e5fab1eb98026',
+        '79ce6d53a15128bbad98c281d275cb5d15561072a6593d685f28bc576846ed33':
+            '2f2619ffdf8f63fb2c593685103860edcd6528b7b3316cc354f38000bf614b0d',
+        'e75ccbf9e354996bf36b741202f150e734dd5f8f0ad09735ec3a86e24a24e943':
+            '0a5be12e24c24091f70657f2a01f508930ff5df4b50f6de49726b783850c1cbf',
     },
     DXMT: {
         'a927d0aad2382e991668359dbacd8d180f71f386728c6659f7eb0e0224b3a27d':
@@ -256,6 +259,7 @@ def check_package(ipa):
     host = ipa.read('Payload/Madeira.app/Madeira')
     for marker in (b'[fex-host] mode=%c added=%u steam=%s', b'appmanifest_3240220.acf',
                    b'GTA V Enhanced CEF uses the code budget', b'608 MiB upper run',
+                   b'MADEIRA_HOI4_RECENT', b'[hoi4-va] size=',
                    b'[pool-recycle] image reclaim expanded',
                    b'comparison superseded by game start', b'[rdr2-fex] selected Steam translator',
                    b'adaptive-gpu-pressure', b'rdr2-visible-frames', b'MADEIRA_POOL_SPLIT_BUDGET'):

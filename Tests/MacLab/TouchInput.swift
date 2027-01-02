@@ -216,6 +216,20 @@ private final class InputFinger: UITouch {
         pad.valueChangedHandler = nil
         pad.buttonA.valueChangedHandler = nil
 
+        input.configure([], wheel: item.id)
+        precondition(input.hasController)
+        let automatic = DeckRaceFrame(steering: -0.5, throttle: 1)
+        touch(automatic.gamepad(stickPedals: false))
+        precondition(GamepadSample.physical(pad) == GamepadSample(rt: 255, lx: -16384))
+        touch(DeckRaceFrame(steering: 1, brake: 0.5).gamepad(stickPedals: false))
+        precondition(GamepadSample.physical(pad) == GamepadSample(lt: 128, lx: 32767))
+        touch(automatic.gamepad(stickPedals: true))
+        precondition(GamepadSample.physical(pad) == GamepadSample(lx: -16384, ry: 32767))
+        input.configure([])
+        precondition(!input.hasController && GamepadSample.physical(pad) == GamepadSample())
+        input.configure([item])
+        print("PASS Mac racing wheel, analog pedals, right stick mapping and hide")
+
         let device = GCController.withExtendedGamepad()
         let external = device.extendedGamepad!
         external.buttonA.setValue(1)
@@ -345,6 +359,28 @@ private final class InputFinger: UITouch {
         restored.select("win.100")
         precondition(restored.value == DeckStickTuning())
         print("PASS per-game stick settings, separate Mac and Windows profiles, default reset")
+
+        let race = DeckRacePreferences(defaults: defaults)
+        race.select("win.100")
+        race.update(.init(mode: .easy, lock: 55, size: 125, inverted: true))
+        race.select("mac.100")
+        precondition(!race.enabled)
+        race.update(.init(mode: .standard, stickPedals: true))
+        race.select("win.200")
+        precondition(race.tuning == DeckRaceTuning())
+        let fresh = DeckRacePreferences(defaults: defaults)
+        fresh.select("win.100", available: false)
+        precondition(!fresh.enabled && fresh.tuning.mode == .easy)
+        fresh.select("win.100")
+        precondition(fresh.enabled && fresh.tuning.lock == 55 && fresh.tuning.size == 125)
+        fresh.turnOff()
+        race.select("win.100")
+        precondition(!race.enabled && race.tuning.inverted)
+        race.select("mac.100")
+        precondition(race.tuning.mode == .standard && race.tuning.stickPedals)
+        race.select(nil)
+        precondition(!race.enabled)
+        print("PASS per-game steering, platform isolation, preserved bindings and disabled routes")
 
         let touch = DeckPointerPreferences(defaults: defaults)
         touch.select("win.100")
@@ -539,6 +575,11 @@ private final class InputFinger: UITouch {
     }
 
     @MainActor static func main() {
+        let bridge: DeckSessionBridge.Type = DeckMacSession.self
+        precondition(bridge.usesUnrealReads == false)
+        DeckMacSession.usesUnrealReads = true
+        precondition(bridge.usesUnrealReads == true)
+        DeckMacSession.usesUnrealReads = false
         if let requested = CommandLine.arguments.last, requested == "en" || requested == "zh-Hans" {
             precondition(DeckLanguage.current.rawValue == requested)
             precondition(DeckLabLanguage.usesChinese == (requested == "zh-Hans"))

@@ -60,7 +60,8 @@ static NSApplication *NSApp;
 - (BOOL)ak_inWindow;
 - (BOOL)ak_effectivelyHidden;
 @property(nonatomic, strong) CALayer *layer;
-@property(nonatomic) BOOL wantsLayer;
+@property(nonatomic) BOOL wantsLayer, needsLayout;
+@property(nonatomic) NSUInteger autoresizingMask;
 @property(nonatomic) NSRect frame, bounds;
 @property(readonly) NSView *superview;
 @property(readonly) NSArray<NSView *> *subviews;
@@ -74,9 +75,11 @@ static NSApplication *NSApp;
 
 @interface FixtureHost : NSObject
 @property(strong) CALayer *layer;
-@property CGRect bounds;
+@property(nonatomic) CGRect bounds;
 @end
-@implementation FixtureHost @end
+@implementation FixtureHost
+- (CGRect)bounds { assert(NSThread.isMainThread); return _bounds; }
+@end
 
 @interface NSWindow : NSResponder {
     FixtureHost *_host;
@@ -91,6 +94,8 @@ static NSApplication *NSApp;
 @property(nonatomic, strong) NSView *contentView;
 @property(readonly) NSResponder *firstResponder;
 @property NSUInteger attachments;
+@property(weak) id delegate;
+@property(readonly) NSRect frame;
 @property BOOL acceptsMouseMovedEvents;
 - (void)sendEvent:(NSEvent *)event;
 - (void)ak_hostBoundsChanged:(CGRect)bounds;
@@ -214,6 +219,70 @@ static void expect(const char *order) {
 
 static GuestWindow *makeWindow(void) {
     return [[GuestWindow alloc] initWithContentRect:NSMakeRect(12, 18, 410, 310) styleMask:0 backing:2 defer:YES];
+}
+
+@interface SizeView : NSView
+@property CGSize workerSize;
+@property NSView *replacement;
+@end
+@implementation SizeView
+- (void)setFrameSize:(NSSize)size {
+    if (!NSThread.isMainThread) { self.workerSize = size; return; }
+    [super setFrameSize:size];
+    if (_replacement) self.window.contentView = _replacement;
+}
+@end
+
+static void checkContentSize(void) {
+    GuestWindow *w = makeWindow();
+    CGRect area = CGRectMake(0, 0, 1024, 768), large = CGRectMake(0, 0, 2048, 1536);
+    SizeView *root = [[SizeView alloc] initWithFrame:CGRectZero];
+    w.contentView = root;
+    [w setContentSize:large.size];
+    assert(CGSizeEqualToSize(w.frame.size, large.size) && CGRectEqualToRect(root.frame, large));
+
+    FixtureHost *host = [FixtureHost new];
+    host.layer = [CALayer layer];
+    [w attachHost:host];
+    [w setContentSize:area.size];
+    assert(CGRectEqualToRect(root.frame, area));
+    host.bounds = host.layer.frame = area;
+    [w setFrame:large display:NO];
+    assert(CGRectEqualToRect(w.frame, area) && CGRectEqualToRect(root.frame, area));
+
+    NSView *game = [[NSView alloc] initWithFrame:area];
+    game.layer = [CAMetalLayer layer];
+    [root addSubview:game];
+    NSUInteger layouts = w.attachments;
+    [w setContentSize:large.size];
+    assert(CGRectEqualToRect(root.frame, w.frame));
+    assert(game.layer.superlayer == root.layer && root.layer.superlayer == host.layer);
+    assert(CGRectEqualToRect([game.layer convertRect:game.layer.bounds toLayer:host.layer], area));
+    // A content request must not re-enter the host's resize and scale callbacks.
+    [w setContentSize:CGSizeMake(640, 360)];
+    assert(w.attachments == layouts && CGRectEqualToRect(root.frame, area));
+    [w setContentSize:CGSizeZero];
+    assert(CGSizeEqualToSize(root.frame.size, CGSizeZero));
+
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        [w setContentSize:large.size];
+        dispatch_semaphore_signal(done);
+    });
+    assert(!dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+    assert(CGSizeEqualToSize(root.workerSize, large.size));
+
+    // A subclass may change the root before the setter returns.
+    root.replacement = [[NSView alloc] initWithFrame:CGRectZero];
+    [w setContentSize:large.size];
+    assert(w.contentView == root.replacement && !root.window && CGRectEqualToRect(w.contentView.frame, area));
+    w.contentView = nil;
+    [w setContentSize:large.size];
+    assert(!w.contentView && !host.layer.sublayers.count);
+    w.contentView = root.replacement;
+    [w retire];
+    [w setContentSize:CGSizeZero];
+    assert(CGRectEqualToRect(w.contentView.frame, area));
 }
 
 static void checkMoves(void) {
@@ -447,7 +516,7 @@ static void checkPointers(void) {
 
 int main(void) {
     for (unsigned flags = 0; flags < 8; ++flags) check(flags & 1, !!(flags & 2), flags >> 2);
-    @autoreleasepool { checkMoves(); checkNestedMove(); }
+    @autoreleasepool { checkMoves(); checkNestedMove(); checkContentSize(); }
 #ifdef TEST_CONTENT_EVENTS
     @autoreleasepool { checkPointers(); }
 #endif

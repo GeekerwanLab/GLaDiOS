@@ -13,17 +13,21 @@ struct DeckPlayLive: View {
     @ObservedObject private var model = TouchControlsModel.shared
     @ObservedObject private var feel = BCDTouchFeelModel.shared
     @ObservedObject private var pointer = DeckPointerPreferences.shared
+    @ObservedObject private var race = DeckRacePreferences.windows
     @ObservedObject private var fold = FoldTabletop.shared
 
     var body: some View {
         let live = BCDTouchLive.shared
         let area = fold.bottom ?? CGRect(origin: .zero, size: viewport)
-        let visible = model.visible && !feel.hidden
+        let visible = model.visible && (race.enabled || !feel.hidden)
+        let obstacles = !visible ? [] : race.enabled
+            ? DeckRaceLayout(area: area, viewport: viewport, insets: insets, tuning: race.tuning).obstacles(in: area)
+            : DeckPlayLayout.controls(live.items, scale: model.sizeScale, area: area)
         DeckPlayBar(viewport: viewport, insets: insets, visible: visible,
                     showsLayouts: TouchControlsOverlay.showsLayoutMenu(model),
-                    quickSwitch: (pointer.profile.style != .standard || pointer.profile.keepPad) && model.deckHasPad &&
+                    quickSwitch: race.enabled || (pointer.profile.style != .standard || pointer.profile.keepPad) && model.deckHasPad &&
                         (TouchMouseGate.override ?? TouchMouseGate.mode) != .off,
-                    obstacles: visible ? DeckPlayLayout.controls(live.items, scale: model.sizeScale, area: area) : [],
+                    obstacles: obstacles,
                     report: report, keyboard: {
             if LibraryModel.shared.current == nil { MetalBackedView.toggleKeyboard() }
             else if LibraryKeyboard.window != nil { LibraryKeyboard.hide() }
@@ -31,7 +35,7 @@ struct DeckPlayLive: View {
         }, toggleVisible: {
             // Auto-hide removes the controls but keeps the pad connected.
             // A tap on the bar never reaches the game's wake-up handler.
-            if feel.hidden {
+            if feel.hidden && !race.enabled {
                 feel.gameTouched()
                 if model.visible { return }
             }

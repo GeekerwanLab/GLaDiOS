@@ -94,7 +94,8 @@ extension SteamMacCheck {
                 sdk: "380eb50c2d0fabc5c7e448e89c34c029263769fd04f61136da30e4eae7c9f8d1"
             ]
             func native(_ files: [String: String]) -> DeckMacTrial.Verified {
-                .init(executable: exe, hashes: files, imageBytes: 1, supplemental: [], usesPlayerMenu: false, managed: [:])
+                .init(executable: exe, hashes: files, imageBytes: 1, supplemental: [],
+                      usesPlayerMenu: false, managed: [:], engine: .generic)
             }
             verified = native(hashes)
             precondition(DeckMacClientProfile.match(app, build: profile.build + 1) == nil)
@@ -116,7 +117,7 @@ extension SteamMacCheck {
             verified = .init(executable: executable,
                 hashes: [executable: "1", files + "Frameworks/UnityPlayer.dylib": "2",
                          files + "Frameworks/GameAssembly.dylib": "3", sdk: profile.digest],
-                imageBytes: 1, supplemental: [sdk], usesPlayerMenu: false, managed: [:])
+                imageBytes: 1, supplemental: [sdk], usesPlayerMenu: false, managed: [:], engine: .unity)
         }
         let content = DeckMacDLC(info, mounted: record.depots, language: "english")
         func prepare() async throws -> DeckMacGameClient {

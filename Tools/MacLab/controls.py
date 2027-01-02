@@ -19,6 +19,8 @@ SHARED = ("Core/DeckLanguage.swift", "Core/DeckPalette.swift", "App/Views/DeckKi
           "Core/DeckDisplayPolicy.swift", "Core/DeckMacInput.swift", "Core/DeckStick.swift",
           "Core/DeckPointer.swift", "App/Integration/DeckPointerInput.swift", "App/Views/DeckPointerSettings.swift",
           "Core/DeckPadRoster.swift", "App/Integration/DeckPhysicalPad.swift",
+          "Core/DeckRacing.swift", "Core/DeckRaceLayout.swift", "App/Integration/DeckRaceInput.swift",
+          "App/Views/DeckRaceSettings.swift", "App/Views/DeckRaceOverlay.swift",
           "App/Integration/DeckPadSurface.swift", "App/Views/DeckStickSettings.swift")
 
 # Preserve each source's notices. Exact boundary checks are intentional:

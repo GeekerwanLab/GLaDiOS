@@ -7,13 +7,14 @@ import XCTest
     private let app = XCUIApplication(bundleIdentifier: "local.ideck.preview")
 
     private func start(_ scenario: String, portrait: Bool = false, system: String = "zh-Hans",
-                       rotate: Bool = false, nearStick: Bool = false) {
+                       rotate: Bool = false, nearStick: Bool = false, recordRace: Bool = false) {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(\(system))", "-AppleLocale", system == "en" ? "en_US" : "zh_CN",
                                "-BCDOrientation", portrait ? "portrait" : "landscape",
                                "-DeckMacSample", scenario, "-DeckNoPad", ["hud", "profiles", "recovery", "recoveryKeys", "direct", "xbox"].contains(scenario) ? "NO" : "YES"]
         // A guest does not inherit the presentation of the library window.
         app.launchArguments += ["-bcd.interface.arcade.dark", "NO"]
+        if recordRace { app.launchArguments += ["-DeckRecordRace", "YES"] }
         if scenario == "edgeBar" {
             app.launchArguments += ["-bcdMenuButtonX", "0.5", "-bcdMenuButtonY", "0"]
         }
@@ -195,6 +196,51 @@ import XCTest
         snapshot("failureLogEN")
         back.tap()
         returned()
+    }
+
+    func testRacingWheelReleasesOnHide() {
+        start("xbox", recordRace: true)
+        guest()
+        func settings() {
+            tap("session.bar.menu")
+            tap("menu.tab.controls")
+            let list = app.scrollViews.containing(.any, identifier: "menu.row.layout").firstMatch
+            let button = app.buttons["session.race.settings"]
+            XCTAssertTrue(button.waitForExistence(timeout: 4))
+            for _ in 0..<4 {
+                if button.isHittable && list.frame.intersection(app.frame).contains(button.frame) { break }
+                let edge = list.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.8))
+                edge.press(forDuration: 0.08, thenDragTo: edge.withOffset(CGVector(dx: 0, dy: -list.frame.height * 0.52)),
+                           withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
+            button.tap()
+        }
+        settings()
+        tap("session.race.easy")
+        snapshot("racingSettings")
+        tap("menu.close")
+        let trace = app.staticTexts["mac.trace"]
+        func expect(_ value: String) {
+            let event = expectation(for: NSPredicate(format: "value == %@", value), evaluatedWith: trace)
+            wait(for: [event], timeout: 4)
+        }
+        expect("RT 255 LT 0 brake false overlap false")
+        snapshot("racingEasy")
+        let brake = app.descendants(matching: .any)["race.brake"].firstMatch
+        XCTAssertTrue(brake.waitForExistence(timeout: 3))
+        let center = brake.frame
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: center.midX, dy: center.midY)).press(forDuration: 0.3)
+        expect("RT 255 LT 0 brake true overlap false")
+        tap("session.bar.pad")
+        expect("RT 0 LT 0 brake true overlap false")
+        tap("session.bar.pad")
+        expect("RT 255 LT 0 brake true overlap false")
+        settings()
+        tap("session.race.standard")
+        tap("menu.close")
+        expect("RT 0 LT 0 brake true overlap false")
+        guest()
     }
 
     func testXboxControlsAndHelp() {

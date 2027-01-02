@@ -44,13 +44,18 @@ static void check_container(void) {
     const char *path = "/private/var/mobile/Games/Demo/data.bin";
     char output[PATH_MAX];
     assert(!search(path, output, sizeof output));
-    DeckSetReadRoot("/private/var/mobile/Games/Demo", DeckReadRunner);
+    // The default profile of an unknown title also knows the installation
+    // root. It must not need permission to enumerate the container parents.
+    DeckSetReadRoot("/private/var/mobile/Games/Demo", DeckReadDefault);
     assert(search(path, output, sizeof output));
     assert(!strcmp(output, "/private/var/mobile/Games/Demo/Data.Bin"));
     assert(search(path + 8, output, sizeof output));
     assert(!strcmp(output, "/var/mobile/Games/Demo/Data.Bin"));
     assert(!search("/private/var/mobile/Games/Demo2/data.bin", output, sizeof output));
     assert(!search("/private/var/mobile/Games/Demo/../Other/data.bin", output, sizeof output));
+    assert(!search("/private/var/mobile/Games/Demo/data.bin/..", output, sizeof output));
+    assert(!search("/private/var/mobile/Games/Demo/data.bin/../Other", output, sizeof output));
+    assert(!search("/var/mobile/Games/Demo2/data.bin", output, sizeof output));
     assert(!search("/private/var/mobile/Games/Demo/Restricted/data.bin", output, sizeof output));
     assert(!search(path, output, 8));
     ambiguous = true;
@@ -77,6 +82,27 @@ static void check_bundle_alias(void) {
     assert(!DeckUseRunnerBundleAlias(bundle));
     assert(!rmdir(temp));
     free(root);
+}
+
+// Also exercise the real resolver when this fixture runs on a
+// case-sensitive volume. Virtual listings above cover other hosts.
+static void check_real_links(void) {
+    char root[PATH_MAX], path[PATH_MAX], found[PATH_MAX];
+    assert(!mkdir("Install", 0700) && !mkdir("Neighbor", 0700));
+    assert(!mkdir("Install/Data", 0700));
+    assert(!symlink("Data", "Install/Inside"));
+    assert(!symlink("../Neighbor", "Install/Outside"));
+    assert(!symlink("../../Neighbor/Asset", "Install/Data/Link"));
+    assert(!close(open("Install/Data/Asset", O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    assert(!close(open("Neighbor/Asset", O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    if (!access("Install/Data/asset", F_OK)) return;
+    assert(errno == ENOENT && realpath("Install", root));
+    DeckSetReadRoot(root, DeckReadDefault);
+    const char *names[] = {"inside/asset", "outside/asset", "data/link", "Data/Asset"};
+    for (size_t i = 0; i < sizeof names / sizeof *names; ++i) {
+        assert((size_t)snprintf(path, sizeof path, "%s/%s", root, names[i]) < sizeof path);
+        assert(gp_case_insensitive(NULL, path, found, sizeof found) == (i == 0));
+    }
 }
 static const char *request(const char *path) {
     ++calls;
@@ -204,5 +230,6 @@ int main(void) {
     close(dir);
     check_container();
     check_bundle_alias();
+    check_real_links();
     puts("PASS: exact calls, read-only case retries, ambiguity, no-follow, container roots and bundle aliases");
 }
