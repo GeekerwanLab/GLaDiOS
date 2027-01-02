@@ -153,6 +153,7 @@ struct DeckMacInput {
         case 43: return 48   // Tab
         case 44: return 49   // Space
         case 58...69: return functions[hid - 58]
+        case 74: return 115  // Home
         case 75: return 116  // Page Up
         case 78: return 121  // Page Down
         case 79: return 124  // Right
@@ -191,6 +192,7 @@ enum DeckMacButton: Hashable {
         case 0x20: (hid, text) = (44, " ")
         case 0x21: (hid, text) = (75, "\u{f72c}")
         case 0x22: (hid, text) = (78, "\u{f72d}")
+        case 0x24: (hid, text) = (74, "\u{f729}")
         case 0x25: (hid, text) = (80, "\u{f702}")
         case 0x26: (hid, text) = (82, "\u{f700}")
         case 0x27: (hid, text) = (79, "\u{f703}")

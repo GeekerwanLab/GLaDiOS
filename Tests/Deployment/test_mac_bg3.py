@@ -257,6 +257,7 @@ class BG3Tests(unittest.TestCase):
             "DeckStick.swift", "DeckPadSurface.swift", "DeckPadLayout.swift", "DeckStickSettings.swift",
             "DeckRaceLayout.swift", "DeckRaceOverlay.swift", "DeckRacing.swift", "DeckRaceSettings.swift", "DeckRaceInput.swift",
             "DeckPointer.swift", "DeckPointerInput.swift", "DeckPointerSettings.swift",
+            "DeckCRPG.swift", "DeckCRPGControls.swift",
             "BCDFloatingStick.swift", "BCDTouchCore.swift", "BCDTouchLook.swift", "BCDTouchLookViews.swift",
             "BCDTouchControls.swift", "BCDTouchLayouts.swift", "TouchControlPresets.swift",
             "BCDTouchLive.swift", "ContentView.swift",

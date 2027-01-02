@@ -69,6 +69,17 @@ extension DeckPlayLayout {
     }
 }
 
+extension DeckPlayBar {
+    /// Both hosts supply the visible controller's regions. The sidebar can
+    /// still report its old frame for one update while it disappears.
+    func avoidingTouchControls(_ pointer: DeckPointerPreferences) -> Self {
+        var bar = self
+        if !visible { bar.obstacles = pointer.sidebarObstacles }
+        bar.turnOrder = pointer.turnOrder(in: viewport)
+        return bar
+    }
+}
+
 struct DeckPlayBar: View {
     let viewport: CGSize
     let insets: EdgeInsets
@@ -80,6 +91,7 @@ struct DeckPlayBar: View {
     var quickSwitch = false
     var escape: (() -> Void)?
     var obstacles: [CGRect] = []
+    var turnOrder: CGRect?
     let report: (CGRect) -> Void
     let keyboard: () -> Void
     let toggleVisible: () -> Void
@@ -118,7 +130,7 @@ struct DeckPlayBar: View {
         return DeckPlayLayout(viewport: viewport, safe: safe, anchor: anchor,
                               shift: shift, collapsed: folded, layouts: showsLayouts, help: help != nil,
                               highlightHelp: highlightHelp, quickSwitch: quickSwitch, escape: escape != nil,
-                              noticeOnly: noticeOnly, avoiding: obstacles)
+                              noticeOnly: noticeOnly, avoiding: obstacles, turnOrder: turnOrder)
     }
 
     var body: some View {

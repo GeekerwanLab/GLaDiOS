@@ -574,6 +574,18 @@ def integrate(read, files, replace, section):
         GamepadInput.shared.configureTouch(controls: Set(ids), acceptingInput: accepting, keepConnected: keep)""")
     replace(content, "    @State private var pinchBase: Double?",
             "    @ObservedObject private var deckPointerProfile = DeckPointerPreferences.shared\n    @State private var pinchBase: Double?")
+    anchor = "                    if session && !m.editing { BCDSessionLiveLayer() }"
+    replace(content, anchor, """                    if session, !m.visible, !m.editing, !library.blocksGameplayTouch, !m.sessionPanel,
+                       fold.bottom == nil, BCDTVOutputLive.window == nil,
+                       (TouchMouseGate.override ?? TouchMouseGate.mode) != .off,
+                       deckPointerProfile.profile.map.sidebar != nil {
+                        DeckCRPGControls(preferences: deckPointerProfile, bounds: bounds, insets: edges,
+                                         nudge: DeckPointerWindows.nudge, send: DeckPointerWindows.assist)
+                    }
+""" + anchor)
+    anchor = "        guard visible, !BCDTouchFeel.controlsHidden"
+    replace(content, anchor, """        if !visible, DeckPointerPreferences.shared.hitsSidebar(p) { return true }
+""" + anchor)
     replace(content, "            .onChange(of: m.visible) { _, _ in configureGamepad(landscape: landscape) }",
             """            .onChange(of: m.visible) { _, _ in configureGamepad(landscape: landscape) }
             .onChange(of: deckPointerProfile.profile.keepPad) { _, _ in configureGamepad(landscape: landscape) }

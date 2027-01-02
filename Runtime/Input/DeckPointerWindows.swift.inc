@@ -10,6 +10,21 @@
     // or a keyboard latch which is still holding the same key.
     private static var controls = DeckPointerHolds()
 
+    static func nudge(_ delta: CGPoint) {
+        guard let dx = Int32(exactly: delta.x), let dy = Int32(exactly: delta.y) else { return }
+        post(dx, dy, 1, 0)
+    }
+
+    // These direct clicks must stay at the previewed cursor. Do not send
+    // them through a layout's turbo or its controller bindings.
+    static func assist(_ event: BCDTouchEvent) {
+        switch event {
+        case .key(let code, let down): key(code, down)
+        case .mouse(let flags): button(flags)
+        default: break
+        }
+    }
+
     static func key(_ code: Int32, _ down: Bool, layout: Bool = false) {
         if layout && !controls.edge(code, down: down) { return }
         if held.edge(code, down: down) { winios_post_key(code, down ? 1 : 0) }

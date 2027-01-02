@@ -287,6 +287,11 @@ __attribute__((constructor)) static void deckMonitor(void) {
         return;
     }
     _last =""")
+    # BG3's macOS item labels use left Command. Use the keyboard's HID
+    # translation for the key code and the same flags on subsequent clicks.
+    change(main, "if (usage < 0xE0 || usage > 0xE2) return;",
+           "if (usage < 0xE0 || usage > 0xE3) return;")
+    change(main, "(unsigned short[]){59, 56, 58}[usage - 0xE0]", "AKKeyCode(usage)")
     # Unity may close the window from the key-down callback itself. UIKit
     # then resigns key status synchronously, after Unity has dropped its
     # input state. Do not re-enter that window with a synthetic key-up.

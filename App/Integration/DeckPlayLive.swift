@@ -49,6 +49,7 @@ struct DeckPlayLive: View {
             if !model.visible { live.setVisible(true) }
             live.editControls()
         }, menu: menu)
+        .avoidingTouchControls(pointer)
     }
 }
 

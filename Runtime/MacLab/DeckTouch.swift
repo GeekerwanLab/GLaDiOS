@@ -197,6 +197,20 @@ import GameController
                                 floatDiameter: diameter, floatFollow: follow, landed: landed))
     }
 
+    func nudge(_ delta: CGPoint) {
+        guard !mappingPaused, !hasController, !prompt,
+              let target, target.window?.isKeyWindow == true, target.canPoint() else { return }
+        target.move(delta)
+    }
+
+    /// Only the CRPG strip translates Reveal. Option in a player's
+    /// keyboard layout or custom gesture must remain Option.
+    func sendShortcut(_ event: BCDTouchEvent, commandForLabels: Bool) {
+        if commandForLabels, case .key(0x12, let down) = event {
+            if !mappingPaused { press(.modifier(0xE3), down) }
+        } else { send(event) }
+    }
+
     func send(_ event: BCDTouchEvent) {
         guard !mappingPaused else { return }
         switch event {

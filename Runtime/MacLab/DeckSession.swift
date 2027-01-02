@@ -109,7 +109,7 @@ enum BCDTouchFeel {
         surface.keyboard.target = input
         model.touch.keyboard = surface.keyboard
         surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        let host = UIHostingController(rootView: DeckMacControls(model: model))
+        let host = UIHostingController(rootView: DeckMacControls(model: model).environmentObject(model.pointer))
         host.safeAreaRegions = []
         host.view.backgroundColor = .clear
         host.view.frame = surface.bounds
@@ -289,7 +289,7 @@ private final class DeckMacSurface: UIView {
     }
 
     fileprivate func hitsControl(_ point: CGPoint) -> Bool {
-        model.visible && model.hitsControl(point, in: bounds.size)
+        model.visible ? model.hitsControl(point, in: bounds.size) : model.pointer.hitsSidebar(point)
     }
 
     private func receive(_ touches: Set<UITouch>, _ phase: UITouch.Phase) {
@@ -349,6 +349,7 @@ enum DeckLayoutKind: String, CaseIterable {
 
 @MainActor final class DeckMacLayout: ObservableObject, BCDTouchArranging {
     let touch = DeckTouch()
+    let commandForLabels: Bool
     let pointer: DeckPointerPreferences
     let racing: DeckRacePreferences
     enum Tuning { case stick, pointer, race }
@@ -427,13 +428,15 @@ enum DeckLayoutKind: String, CaseIterable {
         racing.select(game.map { "mac." + String($0) } ?? "lab", available: DeckMacSession.xbox != nil)
         pointer = DeckPointerPreferences(defaults: preferences)
         pointer.select(game.map { "mac." + String($0) } ?? "lab")
+        commandForLabels = game == 1086940
         prefix = game.map { "GLaDiOS.mac.pad.v1." + String($0) + "." } ?? "iDeck.pad."
         // Slay the Spire 2 uses pointer taps for menus and cards. A full
         // virtual controller would consume them, even between the buttons.
-        visible = preferences.object(forKey: prefix + "visible") as? Bool ??
-            preferences.object(forKey: "iDeck.pad.visible") as? Bool ?? (game != 2868840)
         let saved = preferences.string(forKey: prefix + "style")
         let legacy = preferences.string(forKey: "iDeck.pad.style")
+        let touchFirst = game == 2868840 || (game == 1086940 && saved == nil && legacy == nil)
+        visible = preferences.object(forKey: prefix + "visible") as? Bool ??
+            preferences.object(forKey: "iDeck.pad.visible") as? Bool ?? !touchFirst
         // DELTARUNE and its demo expect arrow keys and Z/X/C. An explicit
         // per-game or legacy layout still wins over this first-run preset.
         let initial: DeckLayoutKind = (game == 1671210 || game == 1690940) ? .arrows : .xbox
@@ -548,6 +551,7 @@ enum DeckLayoutKind: String, CaseIterable {
 }
 
 private struct DeckMacControls: View {
+    @EnvironmentObject private var pointer: DeckPointerPreferences
     @ObservedObject var model: DeckMacLayout
     @ObservedObject private var racing: DeckRacePreferences
 
@@ -614,6 +618,12 @@ private struct DeckMacControls: View {
                 BCDTouchLayer(items: model.items, screen: model.area, layoutScale: model.scale,
                               opacity: model.editing ? 1 : 0.74, editing: model.editing,
                               selected: model.selected, input: model.touch, arranging: model)
+            } else if !model.visible, model.tuning == nil, !overlayOwnsInput, !DeckMacSession.clientPrompt,
+                      !picking, !helping, !confirmQuit, pointer.profile.map.sidebar != nil {
+                DeckCRPGControls(preferences: pointer, bounds: bounds, insets: model.insets,
+                                 generation: { model.touch.deckInputGeneration }, nudge: model.touch.nudge) { event in
+                    model.touch.sendShortcut(event, commandForLabels: model.commandForLabels)
+                }
             }
             if let tuning = model.tuning {
                 Color.black.opacity(0.55).ignoresSafeArea()
@@ -771,6 +781,7 @@ private struct DeckMacControls: View {
                               },
                               edit: model.edit, menu: menu, help: showHelp,
                               highlightHelp: needsHelp, noticeOnly: noticeOnly)
+            .avoidingTouchControls(pointer)
         #if IDECK_MAC_LAB
         return bar
         .alert(deckText("Mac 游戏运行帮助", "Mac Game Help"), isPresented: $helping) {

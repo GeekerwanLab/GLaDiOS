@@ -12,7 +12,7 @@ struct DeckPlayLayout {
     init(viewport: CGSize, safe: CGRect, anchor: CGPoint, shift: CGSize = .zero,
          collapsed: Bool, layouts: Bool, help: Bool = false,
          highlightHelp: Bool = false, quickSwitch: Bool = false, escape: Bool = false,
-         noticeOnly: Bool = false, avoiding: [CGRect] = []) {
+         noticeOnly: Bool = false, avoiding: [CGRect] = [], turnOrder: CGRect? = nil) {
         var keys: [Tool] = [.fold]
         if collapsed && quickSwitch { keys.append(.pad) }
         if !collapsed {
@@ -43,10 +43,19 @@ struct DeckPlayLayout {
             let gap = min(2, max(0, (upper - lower - size) / 2))
             return min(max(lower + gap, middle + delta - size / 2), max(lower + gap, upper - gap - size))
         }
-        let requested = CGRect(x: start(anchor.x, viewport.width, shift.width, width, safe.minX, safe.maxX),
+        var requested = CGRect(x: start(anchor.x, viewport.width, shift.width, width, safe.minX, safe.maxX),
                                y: start(anchor.y, viewport.height, shift.height, height, safe.minY, safe.maxY),
                                width: width, height: height)
-        frame = shift == .zero ? Self.park(requested, in: safe, avoiding: avoiding) : requested
+        guard shift == .zero else { frame = requested; return }
+        var blocks = avoiding
+        if let turnOrder {
+            // Reserve the initiative portraits even when the bar is dim.
+            // Prefer the left corner, away from the minimap. A wide bar
+            // on a phone can park just below the portraits instead.
+            blocks.append(turnOrder)
+            if requested.intersects(turnOrder) { requested.origin.x = safe.minX + 2 }
+        }
+        frame = Self.park(requested, in: safe, avoiding: blocks)
     }
 
     /// All six automatic HUD slots can be occupied, even on a large tablet.

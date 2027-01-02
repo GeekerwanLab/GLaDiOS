@@ -18,6 +18,7 @@ SHARED = ("Core/DeckLanguage.swift", "Core/DeckPalette.swift", "App/Views/DeckKi
           "App/Views/DeckPlayBar.swift", "Core/DeckSessionLayout.swift", "Core/DeckPadLayout.swift",
           "Core/DeckDisplayPolicy.swift", "Core/DeckMacInput.swift", "Core/DeckStick.swift",
           "Core/DeckPointer.swift", "App/Integration/DeckPointerInput.swift", "App/Views/DeckPointerSettings.swift",
+          "Core/DeckCRPG.swift", "App/Views/DeckCRPGControls.swift",
           "Core/DeckPadRoster.swift", "App/Integration/DeckPhysicalPad.swift",
           "Core/DeckRacing.swift", "Core/DeckRaceLayout.swift", "App/Integration/DeckRaceInput.swift",
           "App/Views/DeckRaceSettings.swift", "App/Views/DeckRaceOverlay.swift",
