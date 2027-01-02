@@ -45,9 +45,10 @@ enum DeckPartnerPlan {
     /// may already have selected other libraries, e.g. dbgcore after a crash.
     static func optionalLibraries(app: Int, ea: Bool = false, existing: String? = nil) -> String? {
         var required: [String]
-        if app == 4115450 {
-            // PBZ imports tbs before its first window. Its Electra menu
-            // needs the optional Media Foundation H.264 and AAC decoders.
+        if app == 4115450 || app == 4150720 {
+            // PBZ and PUKEY GODDESS SHOT TRICK import tbs before their first
+            // window, and their UE5 Electra players use the optional Media
+            // Foundation H.264 and AAC decoders.
             required = ["tbs", "msmpeg2vdec", "msauddecmft"]
         } else if ea && app > 0 {
             // EASteamLauncher imports RstrtMgr. Its service also requires msi.
