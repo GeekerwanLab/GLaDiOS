@@ -36,7 +36,13 @@ About, the in-game performance overlay and the Windows assistant show the releas
 
 [Mac 游戏运行环境](Mac游戏.md)随真机包一起构建。`device.py` 调用 [product.py](../Tools/MacLab/product.py) 编译 iPhoneOS 运行库和接口适配层。[源码和摘要](../Tools/MacLab/prepare.py)锁定 Tolkara、macos-on-ios-public、curl 和微软的 iOS .NET 运行包。默认下载缓存为 `~/Library/Caches/GeekerwanLab/iDeck/MacLab/archives`。自定义 `--cache` 时使用所选目录中的 `MacRuntime`。`--fetch-only` 和 `--offline` 同样适用。
 
-Godot 的部分 .NET 导出使用随应用签名的 iOS .NET 运行时。Unity Mono 的解释器和基础类库由[移动端构建脚本](../Tools/MacLab/mono_build.py)使用[固定输入](../Tools/MacLab/mono_sources.json)编译。构建机需为 Apple 芯片 Mac。脚本下载所需的编译工具，只在临时目录使用，无需预装 Mono、.NET SDK 或游戏。首次构建还需下载约 403 MB 的公开运行库、源码与工具，压缩包进入上述缓存。临时编译目录在构建结束后删除。玩家拿到的通用 IPA 已包含运行组件。
+Godot 的部分 .NET 导出使用随应用签名的 iOS .NET 运行时。Unity Mono 的解释器和基础类库由[移动端构建脚本](../Tools/MacLab/mono_build.py)使用[固定输入](../Tools/MacLab/mono_sources.json)编译。构建机需为 Apple 芯片 Mac。脚本下载所需的编译工具，只在临时目录使用，无需预装 Mono、.NET SDK 或游戏。首次构建的 Mac 运行环境需要下载约 452 MB 的公开运行库、源码、许可文件和工具，下载结果进入上述缓存。临时编译目录在构建结束后删除。玩家拿到的通用 IPA 已包含运行组件。
+
+对于把 Mono 静态链接到 ARM64 主程序的 Godot 3 导出，真机构建使用[固定版本的公开 SDK](https://github.com/godotengine/godot-mono-builds/releases/tag/release-ae49eba)。[构建脚本](../Tools/MacLab/godot_mono.py)校验编译器、基础类库和许可文件，将同一版本的 `mscorlib` 静态 AOT 表与 IL 一起链接到 Mac 运行库，并将许可追加到 `MacRuntime/ThirdParty.txt`。模拟器构建不包含这套真机表。
+
+[启动适配](../Runtime/MacLab/DeckGodotExports.inc)检查 Godot 的窗口类和主程序直接导出的代码地址。[解释器初始化](../Runtime/MacLab/DeckGodotMono.inc)仅对 Mono 6.12.0 的 `explicit/0cbf0e29` 构建启用，要求所需的嵌入接口齐全。域创建回调只为 `mscorlib` 注册一次预加载处理。游戏程序集仍由游戏加载，Unity Mono 和现有 .NET 流程各自独立。新增的映射处理只适用于该解释器的匿名私有数据预留，保留原始权限，不改动可执行映射。
+
+用 `python3 -B Tests/MacLab/check.py` 检查桌面像素格式、直接链接与动态查询的作用范围、Mono 版本和导出符号。用 `bash Tests/MacLab/controls.sh <已启动的模拟器 UDID>` 运行 ES 绘制、着色器、共享上下文和像素读回测试。模拟器用合成图形测试窗口接口，游戏脚本与触控仍需真机验证。
 
 Unity 的 iOS 运行库和模拟器运行库均用 Boehm 完整回收。移动端解释器在开启增量回收的对照测试中出现了间歇性文件访问和字符查找崩溃。测试会要求引擎切换为增量模式，确认仍使用完整回收，随后实际触发一次回收并核对计数。完整回收可能带来较长的单次停顿，尚未测量游戏中的长帧。Mac 上的构建工具不受此设置影响。
 

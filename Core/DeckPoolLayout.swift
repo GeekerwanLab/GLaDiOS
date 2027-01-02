@@ -16,6 +16,23 @@ enum DeckPoolLayout {
     static let phantomLarge = 272
     static let phantomSmall = phantomMain - phantomLarge
     static let kingdomComeID = 1771300
+    static let witcher3ID = 292030
+    static let metroExodusID = 412020
+    // Only the base game on the tested phone. Keep the Enhanced Edition,
+    // external launchers, and other hardware on their own settings.
+    static let metroPhone: Bool = {
+        #if os(iOS) && !targetEnvironment(simulator)
+        var info = utsname()
+        guard uname(&info) == 0 else { return false }
+        return withUnsafeBytes(of: &info.machine) {
+            String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) == "iPhone16,2"
+        }
+        #else
+        return false
+        #endif
+    }()
+    static let stellarBladeID = 3489700
+    static let stellarBladeWindow = 352
     static let handoff = Notification.Name("iDeck.releaseLaunchSpace.v1")
 
     // Inject only into the temporary launch settings, never a profile file.
@@ -32,17 +49,22 @@ enum DeckPoolLayout {
     }
     static let baseConfig = "exe-window-mb = \(window)\n" + poolConfig(main)
 
-    private static func requiresDockMatch(_ id: Int?) -> Bool {
-        id == phantomID || id == kingdomComeID || id == gtaEnhancedID
+    private static func requiresDockMatch(_ id: Int?, isMetroPhone: Bool) -> Bool {
+        id == phantomID || id == kingdomComeID || id == gtaEnhancedID || id == stellarBladeID || id == witcher3ID || (isMetroPhone && id == metroExodusID)
     }
 
-    static func launchID(_ profile: Int?, dockGame: Int?, installing: Bool) -> Int? {
-        if requiresDockMatch(profile) && (installing || dockGame != profile) { return nil }
+    static func launchID(_ profile: Int?, dockGame: Int?, installing: Bool,
+                         isMetroPhone: Bool = metroPhone) -> Int? {
+        if (installing || dockGame != profile) && requiresDockMatch(profile, isMetroPhone: isMetroPhone) { return nil }
         return profile
     }
 
-    static func usesLaunchDefaults(_ id: Int?, dockGame: Int?) -> Bool {
-        id == 2358720 || (id == dockGame && requiresDockMatch(id))
+    static func usesLaunchDefaults(_ id: Int?, dockGame: Int?, isMetroPhone: Bool = metroPhone) -> Bool {
+        id == 2358720 || (id == dockGame && requiresDockMatch(id, isMetroPhone: isMetroPhone))
+    }
+
+    static func needsFirstPlayProfile(_ id: Int, isMetroPhone: Bool = metroPhone) -> Bool {
+        id == kingdomComeID || (id == metroExodusID && isMetroPhone)
     }
 
     // The Windows ARM game module fails during Scaleform startup on the bridge.
@@ -198,6 +220,19 @@ enum DeckPoolLayout {
         fileSettings(url)?.values.keys.contains(where: controlsPool) == false
     }
 
+    // A saved per-game copy of the launch defaults is also safe. Keep
+    // partial layouts, overrides and global settings under user control.
+    static func permitsHotPursuit(_ url: URL) -> Bool {
+        guard let profile = fileSettings(url) else { return false }
+        let overrides = profile.values.filter { controlsPool($0.key) }
+        guard !overrides.isEmpty else { return true }
+        let expected = ["pool-split": "1", "pool-above-window": "1", "pool-page-fit": "1",
+                        "pool-low": "1", "pool-low-margin": "32"]
+        return overrides.count == expected.count && overrides.allSatisfy {
+            expected[$0.key] == $0.value.trimmingCharacters(in: .whitespaces)
+        }
+    }
+
     private static func adding(_ optional: [String], to text: String?, defaults: [String] = [],
                                mergedBytes: Int, previewAllDefaults: Bool) -> String? {
         // The native reader reserves one byte for NUL. Include each LF and
@@ -215,12 +250,97 @@ enum DeckPoolLayout {
         return (text.map { $0 + "\n" } ?? "") + lines.joined(separator: "\n")
     }
 
-    static func settings(_ text: String?, steamID: Int?, active: URL?, global: URL?,
-                         dockGame: Int? = nil, previewAllDefaults: Bool = false) -> String? {
-        if steamID == kingdomComeID, dockGame == kingdomComeID {
-            guard let profile = fileSettings(active), let general = fileSettings(global) else { return text }
-            let specified = Set(assignments(text ?? "").keys).union(profile.values.keys).union(general.values.keys)
-            var lines: [String] = []
+    private static func metroDefaults(excluding specified: Set<String>) -> [String] {
+        // MipLevels=0 means the full chain. Defer reloadable libraries
+        // during the tens of thousands of PSOs created before the menu.
+        let keys = ["mip0-full", "pso-lazy-libs", "env.MADEIRA_DOCK_END_AFTER_CLEAN_EXIT"]
+        var lines = keys.filter { !specified.contains($0) }.map { $0 + " = 1" }
+        // Four 0x44 heaps otherwise charge the full 1674 MiB before
+        // the first draw. Preserve aliasing in buffer and RT/DS heaps.
+        if !specified.contains("heap-backing") { lines.append("heap-backing = 2") }
+        // Keep recorded command lists alive until the worker has replayed them.
+        if specified.isDisjoint(with: ["async-submit", "async-snap"]) {
+            lines += ["async-submit = 1", "async-snap = 1"]
+        }
+        // Back individual commits (including the 464 MiB geometry buffer).
+        // Backing the whole 2236 MiB reservation stalls the valley flyover.
+        // Respect user storage choices and any existing auto-tune layer.
+        if !specified.contains(where: { key in
+            key.hasPrefix("swap-") || key.hasPrefix("env.MADEIRA_SWAP_") ||
+            key.hasPrefix("default-buffer-swap")
+        }) {
+            lines += ["swap-mb = 1280", "swap-mode = 1", "swap-min-mb = 2",
+                      "env.MADEIRA_SWAP_COVERAGE = blocks", "default-buffer-swap = 1",
+                      "default-buffer-swap-max-mb = 512"]
+        }
+        // The train menu flashes between neutral and blue tiles with
+        // barrier-only ordering. Serialize dependent Metal encoders.
+        if !specified.contains("fence-chain") { lines.append("fence-chain = 1") }
+        if specified.isDisjoint(with: ["d3d12-refresh-client", "env.MADEIRA_D3D12_REFRESH_CLIENT"]) {
+            lines.append("d3d12-refresh-client = 1")
+        }
+        // This title can select PQ for SDR play even with r_hdr=0.
+        // Never replace DXMT settings supplied in another layer.
+        if specified.isDisjoint(with: ["dxmt", "env.DXMT_CONFIG", "env.DXMT_CONFIG_FILE"]) {
+            lines.append("dxmt = dxgi.forceSDR=True")
+        }
+        // The optional low region can add 496 MiB on top of the pool.
+        // Reuse the main pool for code so the valley can unload within 6 GiB.
+        if !specified.contains(where: controlsPool) {
+            lines += ["pool = 544", "pool-above-window = 1", "pool-split = 1",
+                      "pool-page-fit = 1", "pool-low = 0"]
+            if !specified.contains("pool-split-retry") { lines.append("pool-split-retry = 1") }
+        }
+        return lines
+    }
+
+    private static func dockDefaults(_ id: Int, specified: Set<String>) -> [String] {
+        var lines: [String] = []
+        switch id {
+        case stellarBladeID:
+            // The 336 MiB single run ran out loading Steam. Keep the PE
+            // window intact, combine the upper runs and prefer C for FEX.
+            // With the stock headroom a second 128 MiB code allocation
+            // crowded out later image loads even with 664 MiB above.
+            if !specified.contains(where: controlsPool) {
+                lines = ["pool-split = 1", "pool-above-window = 1", "pool-page-fit = 1"]
+                if !specified.contains("pool-split-retry") { lines.append("pool-split-retry = 1") }
+                lines += ["pool-low = 1", "pool-low-margin = \(margin)"]
+                if !specified.contains("env.MADEIRA_POOL_HEAD_RESERVE_MB") {
+                    lines.append("env.MADEIRA_POOL_HEAD_RESERVE_MB = 144")
+                }
+            }
+            if specified.isDisjoint(with: ["env.MADEIRA_X64_IMAGE_NOCOPY", "env.MADEIRA_X64_IMAGE_NOCOPY_AUTO"]) {
+                lines.append("env.MADEIRA_X64_IMAGE_NOCOPY = 1")
+            }
+            // The split alone gets past SteamAPI but leaves a startup
+            // fail-fast. Preserve guest registers and refresh translated code.
+            for key in ["env.MADEIRA_KUSER_KEEP_REGS", "env.MADEIRA_ANON_STORE_FLUSH"]
+                where !specified.contains(key) { lines.append(key + " = 1") }
+            // Both game processes exit with status 0, but Wine keeps an
+            // empty desktop open. Wait for the Dock host to finish as well.
+            if !specified.contains("env.MADEIRA_DOCK_END_AFTER_CLEAN_EXIT") {
+                lines.append("env.MADEIRA_DOCK_END_AFTER_CLEAN_EXIT = 1")
+            }
+            // Compile the object stage separately for the DXIL point-light
+            // and voxelization pipelines. Otherwise their draws are dropped.
+            if !specified.contains("dxil-gs-object-library") {
+                lines.append("dxil-gs-object-library = 1")
+            }
+            // The bundled PlayStation PC SDK imports both libraries. A
+            // pre-existing opt-in list (including an empty one) is the
+            // player's choice, even if it does not include these modules.
+            if !specified.contains("env.MADEIRA_OPTIN_DLLS") {
+                lines.append("env.MADEIRA_OPTIN_DLLS = tbs,ntdsapi")
+            }
+            // The opening beach changes opacity from frame to frame with
+            // 64-byte starts. Ask for 16 and let Metal enforce its minimum
+            // for each format. Preserve explicit view policies.
+            if specified.isDisjoint(with: ["typed-view-align", "typed-view-exact",
+                                            "typed-view-shadow", "typed-view-unlocked"]) {
+                lines.append("typed-view-align = 16")
+            }
+        case kingdomComeID:
             // Keep the split layout together. A 608 MiB pool ran out of code
             // space after entering the open world on the iPad mini.
             if !specified.contains(where: controlsPool) {
@@ -237,6 +357,44 @@ enum DeckPoolLayout {
             if specified.isDisjoint(with: ["d3d12-motion-tiles", "env.MADEIRA_D3D12_MOTION_TILES"]) {
                 lines.append("d3d12-motion-tiles = 1")
             }
+        default: break
+        }
+        return lines
+    }
+
+    static func settings(_ text: String?, steamID: Int?, active: URL?, global: URL?,
+                         dockGame: Int? = nil, previewAllDefaults: Bool = false,
+                         isMetroPhone: Bool = metroPhone) -> String? {
+        if steamID == witcher3ID, dockGame == witcher3ID {
+            // The 5.02 DX12 renderer repeatedly rebinds its descriptor heaps on
+            // the tier 2 path before its first Present. Limit the alternative
+            // binding path to this Steam game and respect all explicit choices.
+            guard let profile = fileSettings(active), let general = fileSettings(global) else { return text }
+            let specified = Set(assignments(text ?? "").keys).union(profile.values.keys).union(general.values.keys)
+            // Movie shaders use static plane ranges. In the world, the same
+            // thread submits a compute Wait and the future direct Signal.
+            let defaults = [("d3d12-binding-tier", 3), ("dxbc-static-planes", 1),
+                            ("d3d12-defer-compute-wait", 1), ("env.MADEIRA_DOCK_END_AFTER_CLEAN_EXIT", 1)]
+            let lines = defaults.filter { !specified.contains($0.0) }.map { "\($0.0) = \($0.1)" }
+            guard !lines.isEmpty else { return text }
+            let proposed = (text.map { $0 + "\n" } ?? "") + lines.joined(separator: "\n")
+            guard previewAllDefaults || proposed.utf8.count + 1 + profile.mergedBytes <= 65_535 else { return text }
+            return proposed
+        }
+        if steamID == metroExodusID, dockGame == metroExodusID, isMetroPhone {
+            guard let profile = fileSettings(active), let general = fileSettings(global) else { return text }
+            let specified = Set(assignments(text ?? "").keys).union(profile.values.keys).union(general.values.keys)
+            let lines = metroDefaults(excluding: specified)
+            // Keep the split layout intact. Use the launch writer's byte count.
+            guard !lines.isEmpty else { return text }
+            let proposed = (text.map { $0 + "\n" } ?? "") + lines.joined(separator: "\n")
+            guard previewAllDefaults || proposed.utf8.count + 1 + profile.mergedBytes <= 65_535 else { return text }
+            return proposed
+        }
+        if let steamID, steamID == dockGame, steamID == kingdomComeID || steamID == stellarBladeID {
+            guard let profile = fileSettings(active), let general = fileSettings(global) else { return text }
+            let specified = Set(assignments(text ?? "").keys).union(profile.values.keys).union(general.values.keys)
+            let lines = dockDefaults(steamID, specified: specified)
             guard !lines.isEmpty else { return text }
             let prefix = text.map { $0 + "\n" } ?? ""
             let proposed = prefix + lines.joined(separator: "\n")

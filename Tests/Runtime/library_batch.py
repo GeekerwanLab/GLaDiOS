@@ -34,6 +34,9 @@ recommendations = """
 }
 enum DisplayMode: String { case fit, fill, stretch }
 enum ResolutionChoices { static let screen720Value: String? = nil }
+enum BCDStartPlan {
+""" + span("BCDGameStart", "    static let swapKey =", "    static let maxRules") + """
+}
 @MainActor struct GameProfile {
     static var reject = false
     static var rejectPath: String?
@@ -57,16 +60,20 @@ recommendations += """
     static var lookups = 0
     nonisolated static let standardID = "standard"
     nonisolated static let smallRAMDevice = false
-    static func recommendation(windowsPath: String, steamAppID: Int?) -> GameRecommendation? {
+    static let standard: GameRecommendation? = nil
+    static func driveFileExists(_ path: String) -> Bool {
+        let file = path.split(separator: "\\\\").last!
+        return FileManager.default.fileExists(atPath: CommandLine.arguments[1] + "." + file)
+    }
+    static func drivePrograms(_ path: String) -> [String] { [] }
+    static func match(windowsPath: String, steamAppID: Int?, fileExists: (String) -> Bool,
+                      programsIn: ((String) -> [String])?) -> GameRecommendation? {
         lookups += 1
-        return active.match(windowsPath: windowsPath, steamAppID: steamAppID, fileExists: { path in
-            let file = path.split(separator: "\\\\").last!
-            return FileManager.default.fileExists(atPath: CommandLine.arguments[1] + "." + file)
-        }) ?? rule
+        return active.match(windowsPath: windowsPath, steamAppID: steamAppID,
+                            fileExists: fileExists, programsIn: programsIn) ?? rule
     }
     nonisolated """ + matcher[matcher.index("static func steamCommonFolder("):]
-recommendations += span(policy, "extension GameRecommendations {", "    /// The recommendation for a game in drive_c:")
-recommendations += span(policy, "    static func recommendation(for entry:", "    /// A madeira-bcd home screen game")
+recommendations += span(policy, "extension GameRecommendations {", "    /// A madeira-bcd home screen game")
 recommendations += span(policy, "    static func followsList(", "    /// The question before a reset.")
 recommendations += span(policy, "    private static func due(", "    private static func clear(")
 recommendations += span(policy, "    private static func clear(", "    /// The switches a library entry")
@@ -1052,6 +1059,43 @@ struct LogStore {
         check("Steam folder before App ID", steamMatch() == plain)
         steam.rules[0].match?.steamFolders = []
         check("Steam rule edit", steamMatch() == rule)
+
+        // Use the production preset selection and file stamps, including a
+        // previously applied v1 preset and one edited by the player.
+        let hoi = GameRecommendation(id: "hearts-of-iron-iv", title: "Hearts of Iron IV", version: 1,
+                                     config: "env.MADEIRA_EC_HOOK_TRACE = 0")
+        let launch = "env.MADEIRA_SPAWN_SWAP = dowser.exe=hoi4.exe\\n"
+        var row = LibraryEntry(title: hoi.title, relativePath: "hoi", steamAppID: 394360)
+        let profileHOI = GameProfile(windowsPath: row.windowsPath)
+        GameRecommendations.rule = nil
+        GameRecommendations.active.rules = [
+            .init(recommendation: hoi, match: .init(steamAppIDs: [394360], programs: [.init(name: "dowser.exe")]))
+        ]
+        GameRecommendations.prepare(&row, new: true)
+        check("Steam HOI4 first install", profileHOI.text == hoi.fileText + launch)
+        check("old HOI4 preset", GameRecommendations.reset(&row, to: hoi) && profileHOI.text == hoi.fileText)
+        GameRecommendations.prepare(&row)
+        GameRecommendations.prepare(&row)
+        check("Steam HOI4 upgrades once", profileHOI.text == hoi.fileText + launch
+              && GameRecommendations.followsList(windowsPath: row.windowsPath) == true
+              && GameRecommendations.active.rules.first?.recommendation == hoi)
+        for choice in ["env.MADEIRA_SPAWN_SWAP = dowser.exe=custom.exe\\n", ""] {
+            profileHOI.text = choice
+            GameRecommendations.prepare(&row)
+            check("HOI4 keeps manual choice", profileHOI.text == choice)
+            _ = GameRecommendations.reset(&row)
+            check("HOI4 reset", profileHOI.text == hoi.fileText + launch)
+        }
+        for id: Int? in [nil, 281990] {
+            check("other dowser programs stay unchanged",
+                  GameRecommendations.recommendation(windowsPath: "dowser.exe", steamAppID: id) == hoi)
+        }
+        for otherRule in [GameRecommendation(id: hoi.id, title: hoi.title, version: 2, config: hoi.config),
+                          GameRecommendation(id: hoi.id, title: hoi.title, version: 1, config: profileHOI.text),
+                          GameRecommendation(id: "other", title: hoi.title, version: 1, config: hoi.config)] {
+            GameRecommendations.active.rules[0].recommendation = otherRule
+            check("independent catalog choice", GameRecommendations.recommendation(for: row) == otherRule)
+        }
         if !passed { exit(1) }
     }
 }

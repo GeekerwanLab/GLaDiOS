@@ -39,6 +39,20 @@ def install_native(app):
 
 
 def _integrate_library_batch(replace):
+    # Keep this compatibility rule local to the Steam game's applied preset.
+    # The signed catalog, its version and manually edited files stay intact.
+    replace('GameRecommendations', '    let config: String\n', '    var config: String\n')
+    replace('GameRecommendationsApply', '''        if let rec = match(windowsPath: windowsPath, steamAppID: steamAppID, fileExists: driveFileExists,
+                           programsIn: drivePrograms) { return rec }''', r'''        if var rec = match(windowsPath: windowsPath, steamAppID: steamAppID, fileExists: driveFileExists,
+                           programsIn: drivePrograms) {
+            // The Paradox installer exits before opening a window on iPad.
+            // Keep Steam's launch and use the game's executable in the same folder.
+            if steamAppID == 394360, rec.id == "hearts-of-iron-iv", rec.version == 1,
+               GameProfile.parse(rec.fileText)[BCDStartPlan.swapKey] == nil {
+                rec.config += "\n\(BCDStartPlan.swapKey) = dowser.exe=hoi4.exe"
+            }
+            return rec
+        }''')
     # Reuse the selected rule, but keep profile and mark checks after the first write.
     replace('GameRecommendationsApply', 'new: Bool = false) -> Bool {',
             'new: Bool = false, scanRule: GameRecommendation? = nil) -> Bool {')

@@ -31,21 +31,6 @@ static OSStatus DeckUnavailableAnchors(CFArrayRef *out) {
 }
 static const CFStringRef deckIssuer = CFSTR("kSecOIDX509V1IssuerName");
 static const CFStringRef deckSubject = CFSTR("kSecOIDX509V1SubjectName");
-#include "DeckGLBuffer.h"
-static void *DeckMapGLBuffer(uint32_t target, uint32_t access) {
-    static DeckGLQuery query;
-    static DeckGLMapRange map;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        void *es = dlopen("/System/Library/Frameworks/OpenGLES.framework/OpenGLES", RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
-        if (es) {
-            query = (DeckGLQuery)dlsym(es, "glGetBufferParameteriv");
-            map = (DeckGLMapRange)dlsym(es, "glMapBufferRange");
-        }
-    });
-    return DeckMapBufferRange(query, map, target, access);
-}
-
 #include "DeckDisplayProfile.inc"
 #include "DeckRunnerBinding.h"
 static void *DeckLegacyAPI(const char *name) {

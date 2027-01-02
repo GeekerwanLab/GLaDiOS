@@ -9,6 +9,17 @@ headers, `BCD Material` notices, and upstream licenses are preserved intact.
 
 > Includes work from BCD by thebcd69 (`https://github.com/thebcd69/bcd-games`) and Madeira by Will Faust.
 
+## 2027-01-01 · The Witcher 3 on Steam
+
+- Supply temporary launch defaults for Steam app 292030. Treat a short
+  REDprelauncher handoff as a clean exit only when the DX12 game rendered
+  and exited successfully and Steam confirmed a clean shutdown.
+- Split statically indexed SM5.1 video planes in a private converter input.
+  Defer unscheduled compute waits until the queue consumes them.
+- Add an opt-in terrain correction for the tested 5.02 DX12 pipelines.
+  It draws a near-field grid and adjusts two hull-stage values in a private
+  copy. See the [tested profile and limitations](Docs/Witcher3.md).
+
 ## 2026-12-28 · Steam RDR2 integration (#127)
 
 - The application writes eight temporary settings for the tested 8 GB profile,

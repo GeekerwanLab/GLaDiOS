@@ -10,7 +10,157 @@
 @property BOOL wantsLayer;
 @end
 @implementation NSView @end
-#include "DeckRunnerGL.inc"
+#include "DeckDesktopGL.m"
+#include "DeckRunnerBinding.h"
+
+static GLuint compileDesktop(GLenum type, const char *version, const char *flag, const char *body) {
+    const char *parts[] = {version, flag, body};
+    GLint lengths[] = {(GLint)strlen(version), -1, (GLint)strlen(body) - 1};
+    GLuint shader = glCreateShader(type);
+    desktopShader(shader, 3, parts, lengths);
+    glCompileShader(shader);
+    GLint ok = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char message[512] = {0};
+        glGetShaderInfoLog(shader, sizeof(message), NULL, message);
+        fprintf(stderr, "%s\n", message);
+    }
+    assert(ok && parts[2] == body && lengths[1] == -1);
+    return shader;
+}
+
+// Exercise desktop shader dispatch on a real ES implementation, without
+// either Godot or the runner's fixed-function initialization.
+static void testWindow(void) {
+    assert(!DeckUsesRunnerGL() && !DeckWindowGLImport("glBegin") && !DeckWindowGLImport("glEnable"));
+    const char *systemGL = "/System/Library/Frameworks/OpenGL.framework/OpenGL";
+    assert(DeckSystemGLPath(systemGL) && !DeckRunnerGLBinding(systemGL, "glBegin", NSBundle.mainBundle));
+    CFBundleRef framework = DeckGraphicsBundle(CFSTR("com.apple.opengl"));
+    assert(framework && DeckGraphicsFunction(framework, CFSTR("glShaderSource")) == desktopShader);
+    assert(DeckGraphicsFunction(framework, CFSTR("CGLGetCurrentContext")) == CGLGetCurrentContext);
+    assert(DeckWindowBinding("glBindFramebuffer") == bindFramebuffer && DeckWindowBinding("glCreateShader"));
+    assert(!DeckWindowBinding("CGLCreateContext") && !DeckWindowBinding("malloc"));
+    assert(DeckWindowGLImport("glBindFramebufferEXT") == bindFramebuffer);
+    assert(DeckWindowGLImport("glReadBuffer") == readBuffer && DeckWindowGLImport("glDrawBuffers") == drawBuffers);
+    assert(DeckWindowGLImport("glShaderSource") == desktopShader);
+    const uint32_t attributes[] = {5, 74, 99, 0x3200, 8, 24, 11, 8, 12, 24, 13, 8, 0};
+    NSOpenGLPixelFormat *fmt = [[NSOpenGLPixelFormat alloc] initWithAttributes:attributes];
+    NSOpenGLView *view = [[NSOpenGLView alloc] initWithFrame:CGRectZero pixelFormat:fmt];
+    NSOpenGLContext *attached = view.openGLContext;
+    assert(attached && attached.view == view && view.pixelFormat == fmt);
+    [view clearGLContext];
+    assert(!view.openGLContext && !attached.view);
+    NSOpenGLContext *context = [[NSOpenGLContext alloc] initWithFormat:fmt shareContext:nil];
+    [context makeCurrentContext];
+    assert(context && !strncmp((const char *)desktopString(GL_VERSION), "3.3", 3));
+    GLint value = -1;
+    [fmt getValues:&value forAttribute:12 forVirtualScreen:0];
+    assert(value == 24 && fmt.numberOfVirtualScreens == 1);
+    assert(DeckContextGLImport("CGLGetParameter") == CGLGetParameter && !DeckContextGLImport("CGLUnknown"));
+    void *cgl = CGLGetCurrentContext();
+    assert(cgl == context.CGLContextObj && CGLGetPixelFormat(cgl) == fmt.CGLPixelFormatObj);
+    GLint size[] = {1, 1}, interval = 1;
+    assert(!CGLGetParameter(cgl, 304, size) && !size[0] && !size[1]);
+    assert(CGLFlushDrawable(cgl) == deckBadDrawable);
+    assert(CGLSetParameter(cgl, 304, size) == deckBadValue);
+    assert(!CGLSetParameter(cgl, 222, &interval));
+    assert(!CGLGetParameter(cgl, 222, &value) && value == 1);
+    assert(CGLSetCurrentContext(&interval) == deckBadContext && CGLGetCurrentContext() == cgl);
+    assert(!CGLSetCurrentContext(NULL) && !CGLGetCurrentContext());
+    assert(!CGLSetCurrentContext(cgl) && CGLGetCurrentContext() == cgl);
+    desktopInteger(GL_NUM_EXTENSIONS, &value);
+    assert(value == 1 && desktopStringi(GL_EXTENSIONS, 0) && !desktopStringi(GL_EXTENSIONS, 1));
+    desktopInteger(0x9126, &value);
+    assert(value == 1);
+    GLuint color, target, texture;
+    GLuint buffer;
+    glGenBuffers(1, &buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, buffer);
+    glBufferData(GL_ARRAY_BUFFER, 64, NULL, GL_DYNAMIC_DRAW);
+    void *(*map)(GLenum, GLenum) = DeckGraphicsFunction(framework, CFSTR("glMapBuffer"));
+    assert(map && map(GL_ARRAY_BUFFER, 0x88B9));
+    assert(glUnmapBuffer(GL_ARRAY_BUFFER));
+    glDeleteBuffers(1, &buffer);
+    glGenFramebuffers(1, &context->window);
+    glGenRenderbuffers(1, &color);
+    glBindRenderbuffer(GL_RENDERBUFFER, color);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, 8, 8);
+    bindFramebuffer(GL_FRAMEBUFFER, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color);
+    assert(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+    const GLenum back = GL_BACK;
+    drawBuffers(1, &back);
+    readBuffer(GL_BACK);
+    desktopInteger(GL_DRAW_BUFFER0, &value);
+    assert(value == GL_BACK);
+    desktopInteger(GL_READ_BUFFER, &value);
+    assert(value == GL_BACK);
+    const char *flag = "#define GLES_OVER_GL\n";
+    GLuint vertexShader = compileDesktop(GL_VERTEX_SHADER, "#version 150\n", flag,
+        "void main() { vec2 p=vec2(gl_VertexID==1?3.:-1., gl_VertexID==2?3.:-1.); gl_Position=vec4(p,0.,1.); }!");
+    GLuint fragment = compileDesktop(GL_FRAGMENT_SHADER, "#version 330 core\r\n", flag,
+        "#ifdef GLES_OVER_GL\n#error should select ES\n#endif\nout vec4 c; void main(){ c=vec4(0.,1.,0.,1.); }!");
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vertexShader);
+    glAttachShader(program, fragment);
+    glLinkProgram(program);
+    glGetProgramiv(program, GL_LINK_STATUS, &value);
+    assert(value);
+    glUseProgram(program);
+    glViewport(0, 0, 8, 8);
+    glClearColor(1, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    GLubyte pixel[4];
+    glReadPixels(4, 4, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    assert(pixel[0] == 0 && pixel[1] == 255 && pixel[2] == 0 && pixel[3] == 255);
+
+    glGenFramebuffers(1, &target);
+    bindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    desktopTexImage(GL_TEXTURE_2D, 0, GL_R32F, 8, 8, 0, GL_RED, GL_FLOAT, NULL);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    const char *list = (const char *)glGetString(GL_EXTENSIONS);
+    assert(!hasGLExtension("XGL_EXT_color_buffer_float GL_EXT_color_buffer_float2", "GL_EXT_color_buffer_float"));
+    if (hasGLExtension(list, "GL_EXT_color_buffer_float") || hasGLExtension(list, "GL_EXT_color_buffer_half_float"))
+        assert(glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+    desktopInteger(GL_DRAW_BUFFER0, &value);
+    assert(value == GL_COLOR_ATTACHMENT0);
+    desktopInteger(GL_DRAW_FRAMEBUFFER_BINDING, &value);
+    assert((GLuint)value == target);
+    desktopInteger(GL_READ_FRAMEBUFFER_BINDING, &value);
+    assert(!value && glGetError() == GL_NO_ERROR);
+    desktopDeleteFramebuffers(1, &target);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &value);
+    assert((GLuint)value == context->window);
+    glReadPixels(4, 4, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    assert(pixel[1] == 255 && glGetError() == GL_NO_ERROR);
+    GLuint joined = compileDesktop(GL_FRAGMENT_SHADER, "#version 330\n#define GLES_OVER_GL\n", "\n",
+        "#ifdef GLES_OVER_GL\n#error wrong branch\n#endif\nout vec4 c; void main(){c=vec4(1.);}!");
+    glDeleteShader(joined);
+    glFlush();
+    NSOpenGLContext *shared = [[NSOpenGLContext alloc] initWithFormat:fmt shareContext:context];
+    [shared makeCurrentContext];
+    assert([NSOpenGLContext currentContext] == shared && glIsTexture(texture));
+    assert(CGLGetParameter(cgl, 222, &value) == deckBadContext);
+    [NSOpenGLContext clearCurrentContext];
+    const uint32_t attrs[] = {5, 0};
+    fmt = [[NSOpenGLPixelFormat alloc] initWithAttributes:attrs];
+    context = [[NSOpenGLContext alloc] initWithFormat:fmt shareContext:nil];
+    [context makeCurrentContext];
+    assert(!strncmp((const char *)desktopString(GL_VERSION), "2.1", 3));
+    GLuint legacy = compileDesktop(GL_FRAGMENT_SHADER, "#version 120\n", "#define USE_GLES_OVER_GL\n",
+        "#ifndef USE_HIGHP_PRECISION\n#error wrong branch\n#endif\nvoid main(){gl_FragColor=vec4(1.);}!");
+    glDeleteShader(legacy);
+    [NSOpenGLContext clearCurrentContext];
+    EAGLContext *native = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
+    assert([EAGLContext setCurrentContext:native]);
+    assert(!strcmp((const char *)desktopString(GL_VERSION), (const char *)glGetString(GL_VERSION)));
+    [EAGLContext setCurrentContext:nil];
+    puts("PASS: Cocoa core/legacy shaders, pixel readback, separate read/draw targets, sharing and native ES");
+}
 
 static void testShader(void) {
     const char *parts[] = {
@@ -91,6 +241,7 @@ static void testDraw(NSOpenGLContext *ctx) {
 
 int main(void) {
     @autoreleasepool {
+        testWindow();
         const uint32_t attrs[] = {0};
         assert(![[NSOpenGLPixelFormat alloc] initWithAttributes:attrs]);
         assert(DeckRunnerGLImport("glBegin") && DeckRunnerGLImport("glBindFramebufferEXT"));

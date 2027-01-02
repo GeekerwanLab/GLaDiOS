@@ -18,6 +18,10 @@ void DeckSetReadRoot(const char *directory, DeckReadPolicy policy) {
     strlcpy(deckReadRoot, directory, sizeof deckReadRoot);
 }
 
+bool DeckUsesUnrealReads(void) {
+    return deckReadPolicy == DeckReadUnreal || deckReadPolicy == DeckReadStray;
+}
+
 bool DeckUsesStrayProfile(void) {
     return deckReadPolicy == DeckReadStray;
 }
@@ -32,8 +36,19 @@ static size_t deckReadStart(const char *path) {
     // Foundation and realpath can spell the same container differently.
     if (deckHasContainerAlias(root) && !strncmp(path, root + 8, 5)) root += 8;
     size_t length = strlen(root);
-    if (strncmp(path, root, length) || path[length] != '/' || strstr(path + length, "/../")) return 0;
+    if (strncmp(path, root, length) || path[length] != '/') return 0;
+    const char *tail = path + length;
+    size_t count = strlen(tail);
+    if (strstr(tail, "/../") || (count >= 3 && !strcmp(tail + count - 3, "/.."))) return 0;
     return length;
+}
+
+// An exact spelling was already tried by the guest. When skipping the
+// inaccessible container parents, keep directory searches and the final
+// read inside the installation, including after resolving framework links.
+static bool deckReadTarget(const char *path) {
+    char resolved[PATH_MAX];
+    return realpath(path, resolved) && (!strcmp(resolved, deckReadRoot) || deckReadStart(resolved));
 }
 
 // GameMaker converts a /private/var resource path to an empty filename.
@@ -49,17 +64,17 @@ bool DeckUseRunnerBundleAlias(const char *path) {
 // The engine may chdir into the bundle before probing its volume.
 bool DeckCaseWorkingDirectory(const char *path) {
     char physical[PATH_MAX], current[PATH_MAX];
-    return DeckUsesStrayProfile() && path && *path == '/' &&
+    return DeckUsesUnrealReads() && path && *path == '/' &&
            realpath(path, physical) && (!strcmp(physical, deckReadRoot) || deckReadStart(physical)) &&
            getcwd(current, sizeof current) && !strcmp(physical, current);
 }
 
-// A relative dlopen from Stray spells the PhysX library differently from
-// its actual name. Resolve the directory exactly (including "..") before
+// A relative dlopen can spell an engine library differently from its
+// actual name. Resolve the directory exactly (including "..") before
 // listing anything. Only the leaf can vary, and the caller must still find
 // the resulting full path in the set of already placed images.
 bool DeckCaseLibrary(const GPFiles *files, const char *path, char *found, size_t size) {
-    if (!DeckUsesStrayProfile() || !path || *path == '/' || *path == '@') return false;
+    if (!DeckUsesUnrealReads() || !path || *path == '/' || *path == '@') return false;
     const char *leaf = strrchr(path, '/');
     if (!leaf || strlen(leaf) <= 7 || strcmp(leaf + strlen(leaf) - 6, ".dylib")) return false;
     char directory[PATH_MAX], physical[PATH_MAX];

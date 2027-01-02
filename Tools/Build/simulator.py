@@ -40,6 +40,8 @@ previewSettings=sample/'BCDSettingsPreviewData.swift'
 for source_name,old,new in (
     ('BCDPreviewData', '    func play(_ game: BCDGame) {',
      '    func play(_ game: BCDGame) {\n        DeckCloudPreview.shared.game = game'),
+    ('BCDPreviewData', '    func uninstall(_ game: BCDGame) {}',
+     '    func uninstall(_ game: BCDGame) { DeckFocusWalk.gameWrites.append("uninstall=" + game.id) }'),
     ('BCDPreviewData', '"From DESKTOP-PC on this network · 790 MB so far"',
      'deckText("来自局域网内的 DESKTOP-PC · 已传输 790 MB", "From DESKTOP-PC on this network · 790 MB so far")'),
     ('BCDPreviewSession', '''"Steam couldn't start the game (error 8). Look in the diagnostic log for why."''',

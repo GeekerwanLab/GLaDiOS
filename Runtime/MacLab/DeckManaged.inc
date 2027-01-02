@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Use the mobile host for complete supported managed exports. Otherwise
-// forward to the original runtime and observe only the numeric failure.
+// forward to the original runtime. A retry can succeed after a failure.
 extern void DeckMacRuntimeIssue(int32_t kind, int32_t code);
 #if IDECK_RELEASE
 static void *DeckServiceSymbol(const GuestLinkSet *, const char *, void *);
@@ -14,11 +14,10 @@ static DeckCoreInit deckCoreInit;
 static int32_t DeckStartCore(const char *exe, const char *domain, int32_t count,
                              const char **keys, const char **values, void **handle, uint32_t *identifier) {
     int32_t result = deckCoreInit(exe, domain, count, keys, values, handle, identifier);
-    if (result < 0) {
-        int saved = errno;
-        DeckMacRuntimeIssue(1, result);
-        errno = saved;
-    }
+    int saved = errno;
+    if (result < 0) DeckMacRuntimeIssue(1, result);
+    else if (handle && *handle) DeckMacRuntimeIssue(9, 3);
+    errno = saved;
     return result;
 }
 

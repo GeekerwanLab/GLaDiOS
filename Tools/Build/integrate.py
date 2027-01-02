@@ -920,13 +920,16 @@ session_exit.integrate(replace)
 # Keep the file position on the current session, away from logs and reports.
 replace('Library', '    private var launchStarted = Date()',
         '''    var deckEALogin: DeckEALoginWindow?
+    var deckHotPursuit = false
     private var launchStarted = Date()''')
 replace('Library', '        current = nil; activeEntry = nil; menu = false; sessionMessage = ""',
-        '''        deckEALogin = nil
+        '''        deckHotPursuit = false
+        deckEALogin = nil
         current = nil; activeEntry = nil; menu = false; sessionMessage = ""''')
 eaStart = '        let eaInstallerSession = DockInstallers.runsEAAppInstaller'
 replace('ContentView', eaStart, '''        let watchEA = !keepInstallScript && DeckPartnerPlan.usesInstalledEABrowser(app: dockGame ?? 0, ea: dockEA)
         LibraryModel.shared.deckEALogin = watchEA ? DeckEALoginWindow(prefix: BCDGameSetup.prefix) : nil
+        LibraryModel.shared.deckHotPursuit = watchEA && dockGame == DeckPartnerPlan.hotPursuit
 ''' + eaStart)
 replace('BCDSessionLive', '    private var logShown = false',
         '''    private var logShown = false

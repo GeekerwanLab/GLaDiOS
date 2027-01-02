@@ -68,6 +68,7 @@ NS_SWIFT_UI_ACTOR
     NS_SWIFT_NAME(attach(to:input:));
 @optional
 @property(class, nonatomic, readonly, nullable) UIWindowScene *deckLaunchScene;
+@property(class, nonatomic, readonly) BOOL usesUnrealReads;
 @end
 
 // Naming MetalFX here hides that framework from the guest. Keep Tolkara's

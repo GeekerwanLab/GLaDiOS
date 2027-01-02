@@ -411,7 +411,7 @@ import os
                 } else if status == 0 {
                     library.restartNotice = LibraryModel.restartMessage
                 } else {
-                    if status == 8 || status == 11, let name = engine.missingInterface {
+                    if let name = engine.missingInterface(for: status) {
                         LogStore.shared.log("[mac] missing system interface \(name)")
                         failed(DeckMacLaunch.missingInterface(name), on: progress)
                     } else {
@@ -436,7 +436,7 @@ import os
         case 6: deckText("Mac 游戏在启动时返回了错误。", "The Mac game returned an error during startup.")
         case 7: deckText("启动前文件已变化。请校验 Mac 版安装。", "Files changed before launch. Verify the Mac installation.")
         case 8, 9: deckText("游戏需要的 macOS 接口或动态库暂不兼容。无需重新下载游戏。", "A required macOS interface or library isn’t supported yet. There’s no need to download the game again.")
-        case 11: deckText("Mac 游戏在启动时调用了不兼容的系统接口。无需重新下载游戏。", "The Mac game called an unsupported system interface at startup. There’s no need to download it again.")
+        case 11: deckText("Mac 游戏因启动异常而中断。当前版本可能不兼容。", "The Mac game stopped because of a startup exception. This version may be incompatible.")
         case 13: deckText("本机的 Steam 连接已中断。请检查网络并重新登录游戏所属的账号后再试。", "The Steam connection on this device was interrupted. Check your network and sign in to the account that owns the game, then try again.")
         case 12: deckText("本次 USB 测试未能连接到配对的 Mac。请核对测试版本和游戏，并在电脑上重新开始本次连接。", "Couldn’t connect to the paired Mac for this USB test. Check the build and game, then restart the connection on the Mac.")
         case 10: deckText("无法为这款游戏准备连续的 JIT 内存，或所需的动态库未能全部载入。", "Couldn’t reserve contiguous JIT memory or load all required libraries.")
@@ -471,13 +471,11 @@ private extension DeckMacLaunch {
     func report(_ issue: DeckMacTrial.Startup.Issue) {
         let reason: String
         switch issue {
-        case .codeSpace: reason = deckText("系统拒绝了游戏引擎额外申请的可执行内存。", "The system denied the game engine’s request for more executable memory.")
-        case .coreCodeSpace: reason = deckText("系统拒绝了额外的 JIT 内存请求，游戏的 .NET 运行时初始化失败。", "The system denied a request for more JIT memory, so the game’s .NET runtime couldn’t start.")
-        case .coreCLR: reason = deckText("游戏的 .NET 运行时初始化失败。", "The game’s .NET runtime couldn’t start.")
         case .steamClient, .steamInit, .desktopGL: return
         case .managedEntry: reason = issue.returnNote
+        case .codeSpace, .coreCodeSpace, .coreCLR: return // The waiting page tracks a possible retry.
         case .interface: reason = deckText("游戏需要的 macOS 接口或动态库暂不兼容。", "A required macOS interface or library isn’t supported yet.")
-        case .interrupted, .unity, .monoLoading, .applicationMenu: return
+        case .interrupted, .unity, .monoLoading, .applicationMenu, .earlyExit: return
         }
         stopped(DeckLanguage.sentences(reason,
             deckText("如果启动停在这里，请从应用切换器关闭 GLaDiOS，再打开游戏详情查看说明。",

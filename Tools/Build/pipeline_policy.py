@@ -40,8 +40,118 @@ static UINT64 deck_motion_table(struct mad_exec *, const struct mad_rootsig *,
     return change(text, anchor, '#include "DeckMotionTiles.h"\n' + anchor)
 
 
+def static_video_planes(text):
+    anchor = '#include "DeckUploadCopy.h"'
+    text = change(text, anchor, anchor + '\n#include "DeckDXBCPlanes.h"')
+    anchor = '''            p->ps_fn = mad_convert_stage_opts(d, rs, desc->PS.pShaderBytecode, desc->PS.BytecodeLength, NULL, &p->ps_lib, "PS",
+                                              NULL, 0, NULL, NULL, locs, &nl, &op);'''
+    return change(text, anchor, '''            static LONG deck_planes_enabled = -1;
+            LONG enabled = InterlockedCompareExchange(&deck_planes_enabled, -1, -1);
+            if (enabled < 0) {
+                enabled = mad_cfg_int_pe("dxbc-static-planes", 0) == 1;
+                InterlockedCompareExchange(&deck_planes_enabled, enabled, -1);
+            }
+            size_t ps_size = desc->PS.BytecodeLength;
+            uint32_t *planes = enabled ? deck_dxbc_planes(desc->PS.pShaderBytecode, ps_size, &ps_size) : NULL;
+            p->ps_fn = mad_convert_stage_opts(d, rs, planes ? (const void *)planes : desc->PS.pShaderBytecode,
+                                              ps_size, NULL, &p->ps_lib, "PS", NULL, 0, NULL, NULL, locs, &nl, &op);
+            if (planes) {
+                static LONG deck_plane_reports;
+                if (InterlockedIncrement(&deck_plane_reports) <= 8)
+                    d3d12_log("[madeira-d3d12] static SM5.1 planes: %s (%u bytes)\\n",
+                              p->ps_fn ? "converted" : "failed", (unsigned)desc->PS.BytecodeLength);
+                free(planes);
+            }''')
+
+
+def deferred_compute(text):
+    # The caller thread must be free to submit the corresponding direct
+    # signal. Limit deferral to synchronous compute queues explicitly opted in.
+    anchor = 'struct mad_queue {'
+    text = change(text, anchor, '#include "DeckComputeWait.h"\n' + anchor)
+    # Preserve the layout of the leading COM fields.
+    anchor = '    int wbi_flush;   /* madeira-bcd: a replayed list wrote a WriteBufferImmediate value; mad_ecl_run commits the batch */'
+    text = change(text, anchor, anchor + '\n    struct deck_compute_waits deck_waits;')
+    anchor = '    {   /* ml1021: a pure locking change has no other runtime signature, so it'
+    text = change(text, anchor, r'''    else if (q->type == D3D12_COMMAND_LIST_TYPE_COMPUTE &&
+             mad_cfg_int_pe("d3d12-defer-compute-wait", 0) == 1) {
+        /* mad_wait_committed also works without a worker. Publish the
+         * condition variable only after both objects have been initialized. */
+        if (InterlockedCompareExchange(&g_commit_ready, 2, 0) == 0) {
+            InitializeCriticalSection(&g_commit_lock);
+            InitializeConditionVariable(&g_commit_cv);
+            InterlockedExchange(&g_commit_ready, 1);
+        }
+        while (InterlockedCompareExchange(&g_commit_ready, 1, 1) != 1) Sleep(1);
+        deck_wait_init(&q->deck_waits);
+        d3d12_log("[madeira-d3d12] deferred compute waits enabled\n");
+    }
+''' + anchor)
+    anchor = '        DeleteCriticalSection(&q->submit_lock);   /* ml1021 */'
+    text = change(text, anchor, '        deck_wait_destroy(&q->deck_waits);\n' + anchor)
+    anchor = '    while (waited < 5000) {\n        UINT64 v;'
+    text = change(text, anchor, '''    if (deck_wait_defer(&((struct mad_queue *)This)->deck_waits, f, value)) return S_OK;
+''' + anchor)
+    anchor = '    InterlockedIncrement(&g_perf_ecl);   /* ml1109 */'
+    text = change(text, anchor, anchor + '\n    if (q) deck_wait_consume(&q->deck_waits, q);')
+    anchor = '    if (g_sd_state > 0 && g_qtrace) mad_qtrace("Signal", q, (const struct mad_fence *)fence, value, 0);'
+    return change(text, anchor, '    deck_wait_consume(&q->deck_waits, q);\n' + anchor)
+
+
+def terrain_grid(text):
+    # A single draw-local slot override. The normal pass never observes the
+    # extra vertex data and the instance buffer stays in GPU memory.
+    anchor = '    unsigned nbuf_sub_ret, buf_sub_ret_cap;'
+    text = change(text, anchor, anchor + '''
+    int deck_grid;
+    SRWLOCK deck_grid_lock;
+    unsigned deck_grid_serial;
+    float deck_grid_data[12];''')
+    anchor = '    g_last_device = d;'
+    text = change(text, anchor, '''    d->deck_grid = mad_cfg_int_pe("dxil-terrain-grid", 0) == 1;
+    d->deck_grid_lock = (SRWLOCK)SRWLOCK_INIT;
+''' + anchor)
+    anchor = 'struct mad_exec {'
+    text = change(text, anchor, anchor + '\n    UINT64 deck_grid_table;')
+    anchor = '        if (c->u.bb.upload) deck_stage_upload(e, c, &k);'
+    text = change(text, anchor, anchor + '\n        deck_terrain_record(e->q->device, c);')
+    anchor = '                    if (motion_tiles) v = deck_motion_table(e, rs, &rs->params[i], v);'
+    text = change(text, anchor, anchor + '''
+                    if (i == 27 && e->deck_grid_table && rs == e->rs && pso == e->pso)
+                        v = e->deck_grid_table;''')
+    anchor = '    int gs_emu;                                     /* ml927:'
+    text = change(text, anchor, '    int deck_terrain;\n' + anchor)
+    anchor = 'static void exec_draw(struct mad_exec *e, const struct mad_cmd *c) {'
+    text = change(text, anchor, '''#include "DeckTerrainGrid.h"
+static void deck_draw_pass(struct mad_exec *e, const struct mad_cmd *c, UINT64 grid_va, UINT grid_bytes) {''')
+    anchor = '        p->gs_emu = 2;'
+    text = change(text, anchor, anchor + '\n        p->deck_terrain = d->deck_grid ? deck_terrain_pipeline(desc, L) : 0;')
+    anchor = '            memcpy(cpu + MAD_ARG_VBTABLE_OFF, vbt, sizeof vbt);'
+    return change(text, anchor, '''            if (grid_va) {
+                vbt[0].addr = grid_va;
+                vbt[0].length = grid_bytes;
+                vbt[0].stride = 2 * sizeof(float);
+            }
+''' + anchor)
+
+
 def pe(text):
-    text = motion_tiles(upload_copies(text))
+    text = deferred_compute(static_video_planes(motion_tiles(upload_copies(text))))
+    text = terrain_grid(text)
+    anchor = '    UINT64 presents, enq_presents;'
+    text = change(text, anchor, anchor + '''
+    UINT deck_window_width, deck_window_height;
+    LONG deck_client_checked;''')
+    anchor = '''    s->hwnd = hwnd;
+    s->desc = *desc;'''
+    text = change(text, anchor, anchor + '''
+    s->deck_window_width = desc->Width;
+    s->deck_window_height = desc->Height;''')
+    anchor = 'static HRESULT swap_Present_inner(IDXGISwapChain4 *T, UINT sync, UINT flags) {'
+    text = change(text, anchor, '#include "DeckRefreshClient.h"\n' + anchor)
+    anchor = '''    if (flags & DXGI_PRESENT_TEST) return S_OK;
+    if (!s->nbuf) return DXGI_ERROR_INVALID_CALL;'''
+    text = change(text, anchor, anchor + '\n    deck_refresh_client(s);')
     # The 32-bit ticket fits the alignment gap before rlock. Do not enqueue
     # until the lazy library drop and QueryInterface have both completed.
     text = change(text, '    SRWLOCK rlock;                 /* madeira-bcd:',

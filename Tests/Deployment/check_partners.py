@@ -82,6 +82,19 @@ for source, button in ((view, 'Button("Close GLaDiOS") {'), (store, "store.close
 assert "let watchEA = !keepInstallScript && DeckPartnerPlan.usesInstalledEABrowser(app: dockGame ?? 0, ea: dockEA)" in view
 assert view.index("deckEALogin = watchEA ? DeckEALoginWindow(") < prepare
 assert "deckEALogin = nil" in (app / "Library.swift").read_text()
+assert "deckHotPursuit = watchEA && dockGame == DeckPartnerPlan.hotPursuit" in view
+library = (app / "Library.swift").read_text()
+assert "deckHotPursuit = false" in library
+watch = library.split("private func watchDockGameEnd()", 1)[1].split("switch verdict", 1)[0]
+assert "hotPursuitEnd(table, enabled: deckHotPursuit, rendered: rendered, closing: asked)" in watch
+assert 'report.fields["launch-game-ended"] == "1" && report.fields["shutdown-complete"] == "1"' in watch
+verdict = "DeckWitcherExit.verdict(endTable, steamID: activeEntry?.steamAppID,"
+assert watch.count(verdict) == 1
+assert watch.index("var finalDockReport:") < watch.index("let endTable =") < watch.index(verdict)
+assert "places: .standard, grace: grace," in watch.split(verdict, 1)[1]
+assert watch.index(verdict) < watch.index("finalDockReport = report")
+assert "closeRenderedCleanExit || (deckHotPursuit && drewFrames && !asked &&" in watch
+assert 'endTable != table && MadeiraConfig.flag("MADEIRA_DOCK_END_AFTER_CLEAN_EXIT", fallback: true)' in watch
 assert session.count(".missedCallback()") == 1
 assert session.index("final class BCDLibraryMenuSource") < session.index(".missedCallback()")
 assert 'id: "ea.login.notice"' in session and "请勿连续请求验证码" in session
@@ -110,7 +123,13 @@ with tempfile.TemporaryDirectory(prefix="ideck-partners-") as temp:
 import Foundation
 enum ExternalDrives { static let openedRoots: [(name: String, path: String)] = [] }
 enum BCDFormat { static func compactStamp(_ date: Date) -> String { fatalError("Unexpected reset") } }
-""" + part(entry, "struct SteamLaunchOption:", "    /// Entries in Steam's order") + "}\n"
+struct LogStore {
+    static let shared = Self()
+    func log(_ message: String) { print(message) }
+}
+""" + part((app / "DockGameEnd.swift").read_text(), "struct DockProcess:", "struct DockHostState:")
+        + "enum SteamLaunchScene {\n" + part((app / "DockStartScreen.swift").read_text(), "    static func path(_ image:", "    static func owner(") + "}\n"
+        + part(entry, "struct SteamLaunchOption:", "    /// Entries in Steam's order") + "}\n"
         + part(game, "struct DockGame:", "\n}") + "\n}\n"
         + part(install, "struct SteamInstallRun:", "@MainActor\nenum DockInstallers")
         + part(install, "struct SteamInstallRegistryValue:", "/// madeira-bcd (round 591): `env.MADEIRA_DOCK_SCRIPT_REGISTRY")
@@ -130,7 +149,7 @@ enum BCDFormat { static func compactStamp(_ date: Date) -> String { fatalError("
     core = Path(__file__).resolve().parents[2] / "Core"
     subprocess.run(["xcrun", "swiftc", "-parse-as-library", root/"Core/DeckLanguage.swift", types,
                     core / "DeckMacGame.swift", core / "DeckMacBundle.swift",
-                    app / "WineRuntime/BCDWineUpgrade.swift", app / "MadeiraConfig.swift",
+                    app / "WineRuntime/BCDWineUpgrade.swift", app / "MadeiraConfig.swift", app / "SteamKeyValues.swift",
                     root / "App/Integration/DeckPartnerPlan.swift",
                     app / "DockReset.swift", app / "BCDGameSetupRules.swift", app / "BCDGameSetup/BCDRegistryEdit.swift",
                     root / "App/Integration/DeckEAInstallProgress.swift",
@@ -158,6 +177,7 @@ enum MadeiraDock {
 }
 """)
     subprocess.run(["xcrun", "swiftc", "-parse-as-library", root/"Core/DeckLanguage.swift", report,
+                    root / "App/Integration/DeckDockExit.swift",
                     root / "Tests/Runtime/DockLicence.swift", "-o", out], check=True)
     for language in ("en", "zh-Hans"):
         subprocess.run([out, "-GLaDiOS.interfaceLanguage", language], check=True)

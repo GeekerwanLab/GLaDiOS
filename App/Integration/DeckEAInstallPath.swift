@@ -4,8 +4,10 @@ import Foundation
 
 /// Valve's Windows installer writes the game directory in specific registry
 /// views. A Steam-to-EA start can reach EA with the files present but without
-/// these entries. Use only the two games' own path declarations, before Wine.
+/// these entries. Use only the selected game's own path declarations, before Wine.
 enum DeckEAInstallPath {
+    private static let hotPursuitFolder = "Need For Speed Hot Pursuit Remastered"
+
     private struct Product {
         let path: String
         let executable: String
@@ -20,6 +22,10 @@ enum DeckEAInstallPath {
             case 1282690:
                 path = #"Crytek\Crysis 3"#
                 executable = #"Bin32\Crysis3.exe"#
+                bothViews = true
+            case DeckPartnerPlan.hotPursuit:
+                path = #"EA Games\"# + hotPursuitFolder
+                executable = "NFS11Remastered.exe"
                 bothViews = true
             default: return nil
             }
@@ -64,7 +70,8 @@ enum DeckEAInstallPath {
         // Keep the literal token until after parsing. An arbitrary path,
         // another value under the same key, or any other registry key is ignored.
         let token = "%INSTALLDIR%"
-        let parsed = SteamInstallRegistry.parse(script: try Data(contentsOf: script), installDir: token,
+        let data = try Data(contentsOf: script)
+        let parsed = SteamInstallRegistry.parse(script: data, installDir: token,
                                                 language: "english", resolveHive: product.key)
         let paths = parsed.values.compactMap { value -> SteamInstallRegistryValue? in
             guard value.name.lowercased() == "install dir", case .string(let text) = value.payload,
@@ -81,13 +88,61 @@ enum DeckEAInstallPath {
         let changes = SteamInstallRegistry.addMissing(paths, in: sourceText, now: Int(Date().timeIntervalSince1970),
                                                      exactViews: true)
         // Font setup reads the same hive. Check both views together before creating a backup.
-        guard !changes.written.isEmpty, changes.text.utf8.count <= limit else { return 0 }
-        let backup = registry.appendingPathExtension("bcd-bak")
-        if !FileManager.default.fileExists(atPath: backup.path) {
-            try FileManager.default.copyItem(at: registry, to: backup)
+        guard changes.text.utf8.count <= limit else { return 0 }
+        if !changes.written.isEmpty {
+            let backup = registry.appendingPathExtension("bcd-bak")
+            if !FileManager.default.fileExists(atPath: backup.path) {
+                try FileManager.default.copyItem(at: registry, to: backup)
+            }
+            try Data(changes.text.utf8).write(to: registry, options: .atomic)
         }
-        try Data(changes.text.utf8).write(to: registry, options: .atomic)
+        if game.id == DeckPartnerPlan.hotPursuit, Set(paths.map(\.key)).count == 2 {
+            do {
+                try copyHotPursuitLocale(data, folder: script.deletingLastPathComponent(), drive: drive)
+            } catch {
+                LogStore.shared.log("[game-libraries] failed to copy EA locale from Steam installer")
+            }
+        }
         return changes.written.count
+    }
+
+    // The game's Copy Files step installs one locale file alongside the EA
+    // registration. Never interpret arbitrary paths or replace existing data.
+    private static func copyHotPursuitLocale(_ data: Data, folder: URL, drive: URL) throws {
+        let name = "Origin.OFR.50.0004030.dat"
+        var reader = try SteamKeyValues(data)
+        guard let files = try reader.read()["installscript"]?["copy files"]?["locfiles"],
+              files["srcfile1"]?.string == #"%INSTALLDIR%\__Installer\LOC\"# + name,
+              files["dstfile1"]?.string == #"%PROGRAMDATA%\Origin\LocalContent\"# + hotPursuitFolder + "\\" + name
+        else { return }
+        let fm = FileManager.default
+        let source = folder.appendingPathComponent("__Installer/LOC/" + name)
+        let root = drive.standardizedFileURL.path
+        var parent = source.deletingLastPathComponent().standardizedFileURL
+        while parent.path != root {
+            guard parent.path.hasPrefix(root + "/"),
+                  try fm.attributesOfItem(atPath: parent.path)[.type] as? FileAttributeType == .typeDirectory
+            else { return }
+            parent.deleteLastPathComponent()
+        }
+        guard regular(source, limit: 64 * 1024) else { return }
+        var destination = drive
+        for part in ["ProgramData", "Origin", "LocalContent", hotPursuitFolder, name] {
+            let matches = try fm.contentsOfDirectory(atPath: destination.path)
+                .filter { $0.caseInsensitiveCompare(part) == .orderedSame }
+            guard matches.count <= 1 else { return }
+            destination.appendPathComponent(matches.first ?? part)
+            if part == name {
+                guard matches.isEmpty else { return }
+                try Data(contentsOf: source).write(to: destination, options: .withoutOverwriting)
+                return
+            }
+            if matches.isEmpty {
+                try fm.createDirectory(at: destination, withIntermediateDirectories: false)
+            }
+            guard try fm.attributesOfItem(atPath: destination.path)[.type] as? FileAttributeType == .typeDirectory
+            else { return }
+        }
     }
 
     private static func regular(_ url: URL, limit: Int = .max) -> Bool {
