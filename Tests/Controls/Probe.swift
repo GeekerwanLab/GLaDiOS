@@ -311,17 +311,17 @@ final class ProbeController: UIViewController {
         view.addSubview(game)
         view.addSubview(overlay)
         let root: UIViewController
-        if profile == .crpg && !pad.visible && !params.bool(forKey: "never") {
+        if params.string(forKey: "testLayout") != nil {
+            let host = UIHostingController(rootView: BCDTouchLayer(items: [], screen: .zero, input: input))
+            host.safeAreaRegions = []
+            fullPad = host
+            root = host
+        } else if profile == .crpg && !pad.visible && !params.bool(forKey: "never") {
             let host = UIHostingController(rootView: GeometryReader { g in
                 DeckCRPGControls(preferences: .shared, bounds: CGRect(origin: .zero, size: g.size),
                                  insets: g.safeAreaInsets, nudge: DeckPointerWindows.nudge, send: DeckPointerWindows.assist)
             })
             host.safeAreaRegions = []
-            root = host
-        } else if params.string(forKey: "testLayout") != nil {
-            let host = UIHostingController(rootView: BCDTouchLayer(items: [], screen: .zero, input: input))
-            host.safeAreaRegions = []
-            fullPad = host
             root = host
         } else {
             for (name, x, y, size) in [("RS", 0.76, 0.70, 1.5), ("LS", 0.19, 0.70, 1.5), ("RT", 0.85, 0.38, 1.0)] {

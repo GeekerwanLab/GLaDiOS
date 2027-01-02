@@ -425,11 +425,24 @@ private final class InputFinger: UITouch {
         precondition(reload.profile == DeckPointerProfile())
         let size = CGSize(width: 1210, height: 834)
         precondition(reload.turnOrder(in: size) == nil)
+        let controller = [CGRect(x: 40, y: 580, width: 140, height: 140)]
+        let sidebar = [CGRect(x: 1150, y: 260, width: 48, height: 200)]
+        func bar(visible: Bool) -> DeckPlayBar {
+            DeckPlayBar(viewport: size, insets: .init(), visible: visible, showsLayouts: true,
+                        obstacles: visible ? controller : [], report: { _ in },
+                        keyboard: {}, toggleVisible: {}, layouts: {}, edit: {}, menu: {})
+                .avoidingTouchControls(reload)
+        }
         for platform in ["mac.", "win."] {
             let key = platform + "1086940"
             reload.select(key)
             precondition(reload.profile.style == .crpg && reload.profile.map.sidebar == .right)
             precondition(reload.turnOrder(in: size) == DeckCRPGLayout.turnOrder(in: size))
+            // A controller can appear before the old sidebar disappears.
+            reload.sidebarObstacles = sidebar
+            precondition(bar(visible: false).obstacles == sidebar)
+            precondition(bar(visible: true).obstacles == controller)
+            precondition(bar(visible: true).turnOrder == DeckCRPGLayout.turnOrder(in: size))
             precondition(defaults.data(forKey: "GLaDiOS.pointer.v1." + key) == nil)
             reload.update { $0.style = .standard }
             let next = DeckPointerPreferences(defaults: defaults)
@@ -445,6 +458,7 @@ private final class InputFinger: UITouch {
             }
             reload.select(key)
             precondition(reload.profile.map.sidebar == .left && reload.profile.map.twist == nil)
+            precondition(bar(visible: false).obstacles.isEmpty)
             precondition(reload.profile.map.sidebarPosition == 780 && reload.profile.map.stopPanAtRest == nil)
         }
         precondition(DeckMacButton.layout(0x24) == .key(115, "\u{f729}"))

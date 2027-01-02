@@ -109,7 +109,7 @@ enum BCDTouchFeel {
         surface.keyboard.target = input
         model.touch.keyboard = surface.keyboard
         surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        let host = UIHostingController(rootView: DeckMacControls(model: model, pointer: model.pointer))
+        let host = UIHostingController(rootView: DeckMacControls(model: model).environmentObject(model.pointer))
         host.safeAreaRegions = []
         host.view.backgroundColor = .clear
         host.view.frame = surface.bounds
@@ -349,8 +349,8 @@ enum DeckLayoutKind: String, CaseIterable {
 
 @MainActor final class DeckMacLayout: ObservableObject, BCDTouchArranging {
     let touch = DeckTouch()
-    let pointer: DeckPointerPreferences
     let commandForLabels: Bool
+    let pointer: DeckPointerPreferences
     enum Tuning { case stick, pointer }
     var bar = CGRect.zero
     #if !IDECK_MAC_LAB
@@ -411,9 +411,9 @@ enum DeckLayoutKind: String, CaseIterable {
     // Subsequent changes to one game's controls never rewrite that layout.
     init(game: UInt32?, preferences: UserDefaults = .standard) {
         self.preferences = preferences
-        commandForLabels = game == 1086940
         pointer = DeckPointerPreferences(defaults: preferences)
         pointer.select(game.map { "mac." + String($0) } ?? "lab")
+        commandForLabels = game == 1086940
         prefix = game.map { "GLaDiOS.mac.pad.v1." + String($0) + "." } ?? "iDeck.pad."
         // Slay the Spire 2 uses pointer taps for menus and cards. A full
         // virtual controller would consume them, even between the buttons.
@@ -530,8 +530,8 @@ enum DeckLayoutKind: String, CaseIterable {
 }
 
 private struct DeckMacControls: View {
+    @EnvironmentObject private var pointer: DeckPointerPreferences
     @ObservedObject var model: DeckMacLayout
-    @ObservedObject var pointer: DeckPointerPreferences
     @State private var picking = false
     @State private var adding = false
     @State private var help = ""
@@ -721,8 +721,7 @@ private struct DeckMacControls: View {
         let menu: () -> Void = { model.overlay.open() }
         let layouts: () -> Void = { model.overlay.open(tab: .controls, page: "layout") }
         #endif
-        let obstacles = model.visible ? DeckPlayLayout.controls(model.items, scale: model.scale, area: bounds)
-            : pointer.sidebarObstacles
+        let obstacles = model.visible ? DeckPlayLayout.controls(model.items, scale: model.scale, area: bounds) : []
         let bar = DeckPlayBar(viewport: model.area, insets: barInsets, visible: model.visible,
                               showsLayouts: true, menuSendsEscape: escape == nil,
                               // A press starting in the center can drift to the
@@ -730,7 +729,6 @@ private struct DeckMacControls: View {
                               minimumDragDistance: DeckPlayLayout.button / 2, keepPadTarget: true,
                               quickSwitch: model.offersTouchSwitch,
                               escape: escape, obstacles: obstacles,
-                              turnOrder: pointer.turnOrder(in: model.area),
                               report: { model.bar = $0 }, keyboard: {
                                   model.touch.pointer.cancel()
                                   model.touch.keyboard?.toggle()
@@ -741,6 +739,7 @@ private struct DeckMacControls: View {
                               },
                               edit: model.edit, menu: menu, help: showHelp,
                               highlightHelp: needsHelp, noticeOnly: noticeOnly)
+            .avoidingTouchControls(pointer)
         #if IDECK_MAC_LAB
         return bar
         .alert(deckText("Mac 游戏运行帮助", "Mac Game Help"), isPresented: $helping) {

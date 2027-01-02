@@ -69,6 +69,17 @@ extension DeckPlayLayout {
     }
 }
 
+extension DeckPlayBar {
+    /// Both hosts supply the visible controller's regions. The sidebar can
+    /// still report its old frame for one update while it disappears.
+    func avoidingTouchControls(_ pointer: DeckPointerPreferences) -> Self {
+        var bar = self
+        if !visible { bar.obstacles = pointer.sidebarObstacles }
+        bar.turnOrder = pointer.turnOrder(in: viewport)
+        return bar
+    }
+}
+
 struct DeckPlayBar: View {
     let viewport: CGSize
     let insets: EdgeInsets
