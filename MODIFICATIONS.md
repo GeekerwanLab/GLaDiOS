@@ -9,6 +9,15 @@ headers, `BCD Material` notices, and upstream licenses are preserved intact.
 
 > Includes work from BCD by thebcd69 (`https://github.com/thebcd69/bcd-games`) and Madeira by Will Faust.
 
+## 2027-01-02 · Horizon Zero Dawn Remastered on Steam
+
+- Supply temporary launch defaults for Steam app 2561580 on iPhone 15 Pro Max
+  (`iPhone16,2`) covering AVX/F16C reporting, PlayStation PC SDK opt-in DLLs,
+  the 544 MiB above-window split pool without a low region, lazy PSO libraries,
+  file-backed DEFAULT buffers, DXGI budget trimming, and asynchronous D3D12
+  queue submission (`async-submit`/`async-snap`) to resolve the opening
+  cross-queue `Queue::Wait` deadlock. See the [tested profile and limitations](Docs/HorizonZeroDawnRemastered.md).
+
 ## 2027-01-01 · The Witcher 3 on Steam
 
 - Supply temporary launch defaults for Steam app 292030. Treat a short

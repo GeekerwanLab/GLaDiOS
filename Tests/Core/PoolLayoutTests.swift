@@ -29,17 +29,19 @@ final class PoolLayoutTests: XCTestCase {
         let markers = [(Plan.stellarBladeID, "env.MADEIRA_POOL_HEAD_RESERVE_MB = 144"),
                        (Plan.witcher3ID, "dxbc-static-planes = 1"),
                        (Plan.metroExodusID, "dxmt = dxgi.forceSDR=True"),
+                       (Plan.horizonZeroDawnRemasteredID, "env.MADEIRA_FEX_AVX = 1"),
                        (Plan.kingdomComeID, "d3d12-motion-tiles = 1"),
                        (Plan.phantomID, "d3d12-pfv-1a = 0"),
                        (Plan.gtaEnhancedID, "env.MADEIRA_THREAD_STACK_SPILL = 1")]
-        let ids: [Int?] = markers.map { $0.0 } + [nil, 394360, 1328660, 227300]
+        let phoneOnly: Set<Int> = [Plan.metroExodusID, Plan.horizonZeroDawnRemasteredID]
+        let ids: [Int?] = markers.map { $0.0 } + [nil, 394360, 1328660, 227300, 1151640]
         let input = "env.MADEIRA_SC_PA_POOLS = 2"
         for phone in [false, true] {
             for (id, _) in markers {
                 for dock in ids {
                     let values = try XCTUnwrap(Plan.settings(input, steamID: id, active: nil, global: nil,
                                                             dockGame: dock, isMetroPhone: phone))
-                    let matches = id == dock && (id != Plan.metroExodusID || phone)
+                    let matches = id == dock && (!phoneOnly.contains(id) || phone)
                     if !matches { XCTAssertEqual(values, input) }
                     for (owner, marker) in markers {
                         XCTAssertEqual(values.contains(marker), matches && id == owner, "\(id) / \(marker)")

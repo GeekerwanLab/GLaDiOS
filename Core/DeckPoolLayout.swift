@@ -19,8 +19,9 @@ enum DeckPoolLayout {
     static let deathStranding2ID = 3280350
     static let witcher3ID = 292030
     static let metroExodusID = 412020
-    // Only the base game on the tested phone. Keep the Enhanced Edition,
-    // external launchers, and other hardware on their own settings.
+    static let horizonZeroDawnRemasteredID = 2561580
+    // Only the tested titles on iPhone 15 Pro Max (`iPhone16,2`). Keep other
+    // editions, external launchers, and other hardware on their own settings.
     static let metroPhone: Bool = {
         #if os(iOS) && !targetEnvironment(simulator)
         var info = utsname()
@@ -51,7 +52,7 @@ enum DeckPoolLayout {
     static let baseConfig = "exe-window-mb = \(window)\n" + poolConfig(main)
 
     private static func requiresDockMatch(_ id: Int?, isMetroPhone: Bool) -> Bool {
-        id == phantomID || id == kingdomComeID || id == gtaEnhancedID || id == deathStranding2ID || id == stellarBladeID || id == witcher3ID || (isMetroPhone && id == metroExodusID)
+        id == phantomID || id == kingdomComeID || id == gtaEnhancedID || id == deathStranding2ID || id == stellarBladeID || id == witcher3ID || (isMetroPhone && (id == metroExodusID || id == horizonZeroDawnRemasteredID))
     }
 
     static func launchID(_ profile: Int?, dockGame: Int?, installing: Bool,
@@ -65,7 +66,7 @@ enum DeckPoolLayout {
     }
 
     static func needsFirstPlayProfile(_ id: Int, isMetroPhone: Bool = metroPhone) -> Bool {
-        id == kingdomComeID || (id == metroExodusID && isMetroPhone)
+        id == kingdomComeID || (isMetroPhone && (id == metroExodusID || id == horizonZeroDawnRemasteredID))
     }
 
     // The Windows ARM game module fails during Scaleform startup on the bridge.
@@ -431,12 +432,110 @@ enum DeckPoolLayout {
                       previewAllDefaults: previewAllDefaults)
     }
 
+    private static func horizonZeroDawnRemasteredSettings(_ text: String?, active: URL?, global: URL?,
+                                                          previewAllDefaults: Bool) -> String? {
+        guard text?.utf8.contains(0) != true,
+              let profile = fileSettings(active), let general = fileSettings(global) else { return text }
+        var specified = Set<String>()
+        var values: [String: String] = [:]
+        // General < launch < active matches MadeiraConfig.applyGame precedence.
+        for layer in [general.values, assignments(text ?? ""), profile.values] {
+            for (key, value) in layer {
+                var name = key.lowercased()
+                if name.hasPrefix("env.") {
+                    name = "env." + name.dropFirst(4).trimmingCharacters(in: .whitespaces)
+                }
+                specified.insert(name)
+                values[name] = value.trimmingCharacters(in: .whitespaces)
+                if name == "env.madeira_env_locked" {
+                    for field in value.split(separator: ",") {
+                        specified.insert("env." + field.trimmingCharacters(in: .whitespaces).lowercased())
+                    }
+                }
+            }
+        }
+        var lines = [String]()
+        func option(_ key: String, _ value: Int) {
+            if !specified.contains(key.lowercased()) { lines.append("\(key) = \(value)") }
+        }
+
+        // The executable checks AVX/F16C support at startup.
+        option("env.MADEIRA_FEX_AVX", 1)
+        // The bundled PlayStation PC SDK imports both libraries. Preserve any
+        // explicit opt-in selection (including an empty value).
+        if !specified.contains("env.madeira_optin_dlls") {
+            lines.append("env.MADEIRA_OPTIN_DLLS = tbs,ntdsapi")
+        }
+        // Keep the 544 MiB split layout above the window without the optional
+        // low region so 8 GB hardware retains headroom inside the 6 GiB limit.
+        if !specified.contains(where: { controlsPool($0) || $0 == "env.bcd_wk_early_mib"
+                || $0 == "env.madeira_no_exe_window" }) {
+            lines += ["pool = 544", "pool-above-window = 1", "pool-split = 1",
+                      "pool-page-fit = 1", "pool-low = 0"]
+            if !specified.contains("pool-split-retry") { lines.append("pool-split-retry = 1") }
+        }
+        if specified.isDisjoint(with: ["env.madeira_x64_image_nocopy", "env.madeira_x64_image_nocopy_auto"]) {
+            lines.append("env.MADEIRA_X64_IMAGE_NOCOPY = 1")
+        }
+        option("env.MADEIRA_FREE_DELAY_MS", 0)
+        // Defer reloadable Metal libraries across 30k+ PSOs, avoid full upfront
+        // heap charging, and signal DXGI VRAM budget trims near the 6 GiB limit.
+        option("mip0-full", 1)
+        option("pso-lazy-libs", 1)
+        option("heap-backing", 2)
+        option("vram-mb", 2048)
+        option("vram-trim-mb", 2048)
+        option("env.MADEIRA_DXGI_SRC", 1)
+        if !specified.contains("env.madeira_dxgi_budget_events"),
+           values["env.madeira_dxgi_src"] != "0" {
+            lines.append("env.MADEIRA_DXGI_BUDGET_EVENTS = 1")
+        }
+        // Offload large reservations and DEFAULT buffers onto disk-backed
+        // storage without a low cap. Respect any explicit swap policy.
+        if !specified.contains(where: { key in
+            key.hasPrefix("swap-") || key.hasPrefix("env.madeira_swap_") ||
+            key.hasPrefix("default-buffer-swap")
+        }) {
+            lines += ["swap-mb = 8192", "swap-mode = 2", "swap-min-mb = 1",
+                      "swap-images = 1", "default-buffer-swap = 1",
+                      "default-buffer-swap-mb = 16", "default-buffer-swap-max-mb = 0",
+                      "env.MADEIRA_SWAP_MIN_KB = 64", "env.MADEIRA_SWAP_RESERVE_MAX_MB = 9216"]
+        }
+        // The engine queues cross-queue Wait ahead of Signal; synchronous
+        // submission hits the 5 s Queue::Wait timeout and freezes mid-intro.
+        if specified.isDisjoint(with: ["async-submit", "async-snap"]) {
+            lines += ["async-submit = 1", "async-snap = 1"]
+        }
+        if !specified.contains("inproc-sync") { option("env.MADEIRA_FASTSYNC", 0) }
+        option("env.MADEIRA_SRV_DIRECT", 2)
+        if !specified.contains("env.madeira_thread_qos") {
+            lines.append("env.MADEIRA_THREAD_QOS = Background*=user-initiated")
+        }
+        if specified.isDisjoint(with: ["typed-view-align", "typed-view-exact",
+                                       "typed-view-shadow", "typed-view-unlocked",
+                                       "typed-view-rgb32"]) {
+            lines += ["typed-view-align = 16", "typed-view-shadow = 1", "typed-view-rgb32 = 1"]
+        }
+        option("rp-carry", 1)
+        option("low-graphics-tip", 1)
+        option("env.MADEIRA_DOCK_END_AFTER_CLEAN_EXIT", 1)
+        // Accept or discard all remaining defaults atomically within the native
+        // 65,535-byte config buffer limit.
+        guard !lines.isEmpty else { return text }
+        return adding([lines.joined(separator: "\n")], to: text, mergedBytes: profile.mergedBytes,
+                      previewAllDefaults: previewAllDefaults)
+    }
+
     static func settings(_ text: String?, steamID: Int?, active: URL?, global: URL?,
                          dockGame: Int? = nil, previewAllDefaults: Bool = false,
                          isMetroPhone: Bool = metroPhone, ds2Mini: Bool = false) -> String? {
         if steamID == deathStranding2ID {
             guard ds2Mini, dockGame == steamID else { return text }
             return deathStranding2Settings(text, active: active, global: global, previewAllDefaults: previewAllDefaults)
+        }
+        if steamID == horizonZeroDawnRemasteredID, dockGame == horizonZeroDawnRemasteredID, isMetroPhone {
+            return horizonZeroDawnRemasteredSettings(text, active: active, global: global,
+                                                     previewAllDefaults: previewAllDefaults)
         }
         if steamID == witcher3ID, dockGame == witcher3ID {
             // The 5.02 DX12 renderer repeatedly rebinds its descriptor heaps on
