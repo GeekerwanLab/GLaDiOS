@@ -59,6 +59,10 @@ enum DeckPartnerPlan {
         } else {
             return nil
         }
+        return mergingLibraries(required, existing: existing)
+    }
+
+    static func mergingLibraries(_ required: [String], existing: String?) -> String? {
         guard let existing else { return required.joined(separator: ",") }
         // WineProcessBridge accepts plain names, with or without .dll.
         // Preserve an explicit disable, an unknown format or a user override.

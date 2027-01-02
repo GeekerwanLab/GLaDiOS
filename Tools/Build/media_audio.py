@@ -1,4 +1,4 @@
-"""Build Wine's MMDevAPI for the current audio driver in a private work tree."""
+"""Build Wine audio modules and stage the verified, optional D3DX11 sibling."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 import fetch_inputs
-from media_bridge import digest
+from media_bridge import digest, names
 
 ARCHES = ('arm64ec', 'aarch64', 'i386')
 MODULES = ('mmdevapi.dll', 'mmdevapi-spatial.dll')
@@ -98,3 +98,28 @@ def stage(native, tools, folder, app):
     for key in manifest:
         shutil.copy2(folder / key, app / key)
     return manifest
+
+
+def stage_d3dx11(tools, module, app):
+    """Only add a switchable sibling with the same API as the bundled Wine DLL."""
+    key = 'arm64ec-windows/d3dx11_43-optin.dll'
+    src, dst = module.path, app / key
+    stock = dst.with_name('d3dx11_43.dll')
+    tool = tools / 'llvm-readobj'
+
+    def signature(path):
+        header = subprocess.check_output([tool, '--file-headers', path], text=True)
+        exports = names(tool, path)
+        if ('IMAGE_FILE_MACHINE_ARM64EC ' not in header
+                or not {'D3DX11CreateShaderResourceViewFromFileW', 'D3DX11CreateShaderResourceViewFromMemory'} <= exports):
+            raise ValueError('Invalid ARM64EC D3DX11 module')
+        return exports, imports(tool, path)
+
+    if (dst.exists() or dst.is_symlink() or not dst.resolve().is_relative_to(app.resolve())
+            or any(not p.is_file() or p.is_symlink() for p in (src, stock))
+            or src.read_bytes()[64:81] != b'Wine builtin DLL\0'
+            or digest(src) != module.sha256 or src.read_bytes() == stock.read_bytes()
+            or signature(src) != signature(stock)):
+        raise ValueError('Unexpected Wine D3DX11 interface: ' + key)
+    shutil.copyfile(src, dst)
+    return {key: module.sha256, str(stock.relative_to(app)): digest(stock)}
