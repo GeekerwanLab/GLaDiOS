@@ -69,6 +69,7 @@ NS_SWIFT_UI_ACTOR
 @optional
 @property(class, nonatomic, readonly, nullable) UIWindowScene *deckLaunchScene;
 @property(class, nonatomic, readonly) BOOL usesUnrealReads;
+@property(class, nonatomic, readonly) BOOL usesLegacyGL;
 @end
 
 // Naming MetalFX here hides that framework from the guest. Keep Tolkara's

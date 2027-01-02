@@ -10,11 +10,45 @@ import GameController
     private static let lock = NSLock()
     private static var published: GCExtendedGamepad?
     private static var requested = false
+    private static var gcClaimed = false
+    private static var hidRequested = false
+    private static var hidState = GamepadSample()
+    private static var hidObserver: ((Bool, UInt16, Int16, Int16, Int16, Int16, UInt8, UInt8) -> Void)?
+
     @objc static var guestProfile: GCExtendedGamepad? {
         lock.withLock {
             requested = published != nil
             return published
         }
+    }
+
+    @objc static var hidConnected: Bool {
+        lock.withLock { published != nil && !gcClaimed }
+    }
+
+    @objc static func claimGameController() {
+        let observer: ((Bool, UInt16, Int16, Int16, Int16, Int16, UInt8, UInt8) -> Void)? = lock.withLock {
+            guard !gcClaimed else { return nil }
+            gcClaimed = true
+            return published != nil ? hidObserver : nil
+        }
+        observer?(false, 0, 0, 0, 0, 0, 0, 0)
+    }
+
+    @objc static func markHIDRequested() {
+        lock.withLock {
+            if published != nil && !gcClaimed { hidRequested = true }
+        }
+    }
+
+    @objc static func setHIDObserver(_ observer: ((Bool, UInt16, Int16, Int16, Int16, Int16, UInt8, UInt8) -> Void)?) {
+        lock.withLock { hidObserver = observer }
+    }
+
+    @objc static func readHIDState(_ handler: (Bool, UInt16, Int16, Int16, Int16, Int16, UInt8, UInt8) -> Void) {
+        let snapshot = lock.withLock { (published != nil && !gcClaimed, hidState) }
+        let s = snapshot.1
+        handler(snapshot.0, s.buttons, s.lx, s.ly, s.rx, s.ry, s.lt, s.rt)
     }
 
     // Like DeckServiceFirstPress for keyboard and mouse, report only a
@@ -32,10 +66,15 @@ import GameController
     @MainActor static func prepare(enabled: Bool) -> DeckMacGamepad? {
         let pad = enabled ? DeckMacGamepad() : nil
         let profile = pad?.device.extendedGamepad
-        lock.withLock {
+        let observer: ((Bool, UInt16, Int16, Int16, Int16, Int16, UInt8, UInt8) -> Void)? = lock.withLock {
             published = profile
             requested = false
+            gcClaimed = false
+            hidRequested = false
+            hidState = GamepadSample()
+            return hidObserver
         }
+        observer?(profile != nil, 0, 0, 0, 0, 0, 0, 0)
         return pad
     }
 
@@ -45,8 +84,13 @@ import GameController
         // Do not publish those late releases to a retired guest.
         guard owner === input, state != last, let pad = staging.extendedGamepad,
               let output = device.extendedGamepad else { return }
-        let (current, requested) = Self.lock.withLock { (Self.published, Self.requested) }
-        guard current === output else { return }
+        let snapshot: (gcReq: Bool, hidReq: Bool, claimed: Bool,
+                       observer: ((Bool, UInt16, Int16, Int16, Int16, Int16, UInt8, UInt8) -> Void)?)? = Self.lock.withLock {
+            guard Self.published === output else { return nil }
+            Self.hidState = state
+            return (Self.requested, Self.hidRequested, Self.gcClaimed, Self.hidObserver)
+        }
+        guard let snapshot else { return }
         let old = last
         last = state
         let changed = state.buttons ^ old.buttons
@@ -78,7 +122,10 @@ import GameController
             pad.rightThumbstick.setValueForXAxis(axis(state.rx), yAxis: axis(state.ry))
         }
         output.setStateFrom(pad)
-        if requested, changed & state.buttons != 0, input.target?.window?.isKeyWindow == true,
+        if !snapshot.claimed {
+            snapshot.observer?(true, state.buttons, state.lx, state.ly, state.rx, state.ry, state.lt, state.rt)
+        }
+        if (snapshot.gcReq || snapshot.hidReq), changed & state.buttons != 0, input.target?.window?.isKeyWindow == true,
            let notify = firstPress {
             firstPress = nil
             notify()

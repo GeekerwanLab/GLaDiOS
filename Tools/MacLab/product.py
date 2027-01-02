@@ -90,9 +90,94 @@ static FILE *guest_popen(const char *command, const char *mode) {
 """)
     change(guest, "int result=posix_spawn(pid,path,actions,attributes,argv,envp);",
            "int result=ENOSYS;")
+    change(guest, "static void guest_quick_exit(int code) {",
+           "static void guest_quick_exit(int code) {\n    if (deckInVirtualFork) deckReexecAbortVirtualFork();")
+    change(guest, "static void guest_exit(int code) {",
+           "static void guest_exit(int code) {\n    if (deckInVirtualFork) deckReexecAbortVirtualFork();")
+    change(guest, "static void guest_abort(void) {",
+           "static void guest_abort(void) {\n    if (deckInVirtualFork) deckReexecAbortVirtualFork();")
+    change(guest, "        size_t order[GL_MAX_LIBRARIES], ordered=gl_initialization_order(&carried,order);",
+           """        bool reexec_enabled = full_startup && !gp_active() && !signed_image.active &&
+            [native_profile_identifier isEqualToString:@"steam-macos"];
+        if (reexec_enabled) deckReexecPrepare(&guest.image, guest.slide, &carried);
+        size_t order[GL_MAX_LIBRARIES], ordered=gl_initialization_order(&carried,order);""")
+    change(guest,
+           "            int result=((int (*)(int,const char **,const char **,const char **))(guest.image.entry+guest.slide))(argc,argv,env,apple);",
+           """            int result = 0;
+            char **reexec_owned_argv = NULL;
+            for (;;) {
+                result=((int (*)(int,const char **,const char **,const char **))(guest.image.entry+guest.slide))(argc,argv,env,apple);
+                int next_argc = 0;
+                char **next_argv = NULL;
+                char **next_envp = NULL;
+                if (!reexec_enabled || !deckReexecTakePending(&next_argc, &next_argv, &next_envp)) break;
+                uint32_t retiring_gen = atomic_load(&deckReexecGen);
+                deckReexecSetPendingFlag(false);
+                deckReexecInvalidateTimers();
+                void (*stop_links)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "DeckStopAllDisplayLinks");
+                void (*stop_audio)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "DeckStopAllAudioUnits");
+                void (*reset_hid)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "DeckResetHID");
+                void (*prep_appkit)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "DeckPrepareAppKitForReexec");
+                if (stop_links) stop_links();
+                if (stop_audio) stop_audio();
+                if (reset_hid) reset_hid();
+                if (prep_appkit) prep_appkit();
+                if (!deckReexecDrainThreads(retiring_gen, 2000)) {
+                    LOG("[reexec] aborting re-exec: guest threads did not exit in time\\n");
+                    deckFreeStringArray(next_argv);
+                    deckFreeStringArray(next_envp);
+                    break;
+                }
+                ng_operator_new_begin_reexec();
+                deckReexecClearAtexit(retiring_gen);
+                deckReexecRestoreSections();
+                if (next_envp) {
+                    deckApplyEnvironList(next_envp, true);
+                    deckFreeStringArray(next_envp);
+                }
+                unsetenv("GAMEMAKER_EXEC_NOTIFY_PIPE");
+                uint32_t next_gen = deckReexecAdvanceGen();
+                extern void DeckMacRuntimeIssue(int32_t, int32_t);
+                DeckMacRuntimeIssue(13, (int32_t)next_gen);
+                deckFreeStringArray(reexec_owned_argv);
+                reexec_owned_argv = next_argv;
+                argc = next_argc;
+                argv = (const char **)next_argv;
+                NSMutableArray *next_args = [NSMutableArray arrayWithCapacity:(NSUInteger)argc];
+                for (int i = 0; i < argc; i++) {
+                    NSString *arg = [NSString stringWithUTF8String:argv[i]]
+                        ?: [NSString stringWithCString:argv[i] encoding:NSISOLatin1StringEncoding]
+                        ?: @"";
+                    [next_args addObject:arg];
+                }
+                guest_arguments = [next_args copy];
+                ng_operator_new_end_reexec();
+                LOG("[reexec] entering generation=%u argc=%d\\n", next_gen, argc);
+                bool init_ok = true;
+                for (size_t n = 0; n < ordered; n++) {
+                    GuestLibrary *library = &carried.libraries[order[n]];
+                    if (!run_initializers(&library->image, library->slide, library->install_name, argc, argv, env, apple)) {
+                        init_ok = false;
+                        break;
+                    }
+                }
+                if (init_ok) {
+                    for (uint64_t i = 0; i < guest.image.initializer_count; i++) {
+                        uintptr_t function = (uintptr_t)gi_placed_initializer(&guest.image, guest.slide, i);
+                        if (!inside((void *)function, 4) || (function & 3)) { init_ok = false; break; }
+                        ((void (*)(int,const char **,const char **,const char **))function)(argc, argv, env, apple);
+                    }
+                }
+                if (!init_ok) { result = 1; break; }
+            }""")
     change(guest, "static void *hook(const char *name) {", """#include "DeckImageList.inc"
 #include "DeckComputerName.h"
+#include "DeckReexec.inc"
 static void *hook(const char *name) {
+    if (!gp_active() && [native_profile_identifier isEqualToString:@"steam-macos"]) {
+        void *reexec = DeckReexecHook(name);
+        if (reexec) return reexec;
+    }
     if ([native_profile_identifier isEqualToString:@"steam-macos"]) {
         if (!strcmp(name,"SCDynamicStoreCopyComputerName")) return (void *)DeckCopyComputerName;
         if (!strcmp(name,"CFBundleGetBundleWithIdentifier")) return (void *)DeckGraphicsBundle;
@@ -218,8 +303,158 @@ static void *hook(const char *name) {
         *value=own_value; return true;''')
     adopt = '        ng_operator_new_adopt(own[0],own[1],own[2],own[3],own[4]);'
     change(guest, adopt,
+           '        if (full_startup && !gp_active() && !signed_image.active && [native_profile_identifier isEqualToString:@"steam-macos"])\n'
+           '            ng_operator_new_enable_reexec_tracking();\n'
            '        if (![native_profile_identifier isEqualToString:@"steam-macos"] || DeckSharesMainOperators(&guest.image))\n'
            '    ' + adopt)
+    op_header = runtime / "GuestOperatorNew.h"
+    change(op_header,
+           "void ng_operator_new_adopt(void *new_function, void *new_array, void *new_nothrow,\n"
+           "                           void *delete_function, void *delete_array);",
+           "void ng_operator_new_adopt(void *new_function, void *new_array, void *new_nothrow,\n"
+           "                           void *delete_function, void *delete_array);\n"
+           "void ng_operator_new_enable_reexec_tracking(void);\n"
+           "void ng_operator_new_begin_reexec(void);\n"
+           "void ng_operator_new_end_reexec(void);")
+    op_cpp = runtime / "GuestOperatorNew.cpp"
+    change(op_cpp, "#include <unistd.h>", '#include <unistd.h>\n#include "DeckOperatorNewReexec.inc"')
+    change(op_cpp, "static int function_count;", "static int function_count;\nstatic bool function_is_new[MAX_FUNCTIONS];")
+    change(op_cpp, """EXPORT void *operator new(size_t size) {
+    NewFunction function = guest_new.load(std::memory_order_acquire);
+    return function ? function(forwarded(size)) : host_new(size, 0);
+}
+
+EXPORT void *operator new[](size_t size) {
+    NewFunction function = guest_new_array.load(std::memory_order_acquire);
+    return function ? function(forwarded(size)) : host_new(size, 0);
+}
+
+EXPORT void *operator new(size_t size, const std::nothrow_t &tag) noexcept {
+    NothrowFunction nothrow = guest_new_nothrow.load(std::memory_order_acquire);
+    if (nothrow) return nothrow(forwarded(size), &tag);
+    NewFunction function = guest_new.load(std::memory_order_acquire);
+    return function ? function(forwarded(size)) : host_new(size, 1);
+}
+
+EXPORT void operator delete(void *pointer) noexcept {
+    if (!pointer) return;
+    DeleteFunction function = guest_delete.load(std::memory_order_acquire);
+    if (!function) { free(pointer); return; }
+    if (!host_delete(pointer)) function(pointer);
+}
+
+EXPORT void operator delete[](void *pointer) noexcept {
+    if (!pointer) return;
+    DeleteFunction function = guest_delete_array.load(std::memory_order_acquire);
+    if (!function) { free(pointer); return; }
+    if (!host_delete(pointer)) function(pointer);
+}
+
+// The nothrow forms as libc++abi's behave when the plain ones are replaced:
+// the application's own nothrow form where it has one, else its plain form.
+static void *forward_new_nothrow(size_t size) { return operator new(size, std::nothrow); }
+static void *forward_new_array_nothrow(size_t size) {
+    NewFunction function = guest_new_array.load(std::memory_order_acquire);
+    return function ? function(forwarded(size)) : host_new(size, 1);
+}""", """EXPORT void *operator new(size_t size) {
+    NewFunction function = guest_new.load(std::memory_order_acquire);
+    if (!function) return host_new(size, 0);
+    uint32_t gen = 0;
+    if (!deck_op_try_enter(&gen)) return host_new(size, 0);
+    void *ptr = function(forwarded(size));
+    if (ptr && deck_op_track_generations.load(std::memory_order_relaxed) && !malloc_zone_from_ptr(ptr))
+        deck_op_record_alloc(ptr, gen);
+    deck_op_leave();
+    return ptr;
+}
+
+EXPORT void *operator new[](size_t size) {
+    NewFunction function = guest_new_array.load(std::memory_order_acquire);
+    if (!function) return host_new(size, 0);
+    uint32_t gen = 0;
+    if (!deck_op_try_enter(&gen)) return host_new(size, 0);
+    void *ptr = function(forwarded(size));
+    if (ptr && deck_op_track_generations.load(std::memory_order_relaxed) && !malloc_zone_from_ptr(ptr))
+        deck_op_record_alloc(ptr, gen);
+    deck_op_leave();
+    return ptr;
+}
+
+EXPORT void *operator new(size_t size, const std::nothrow_t &tag) noexcept {
+    NothrowFunction nothrow = guest_new_nothrow.load(std::memory_order_acquire);
+    NewFunction function = nothrow ? nullptr : guest_new.load(std::memory_order_acquire);
+    if (!nothrow && !function) return host_new(size, 1);
+    uint32_t gen = 0;
+    if (!deck_op_try_enter(&gen)) return host_new(size, 1);
+    void *ptr = nothrow ? nothrow(forwarded(size), &tag) : function(forwarded(size));
+    if (ptr && deck_op_track_generations.load(std::memory_order_relaxed) && !malloc_zone_from_ptr(ptr))
+        deck_op_record_alloc(ptr, gen);
+    deck_op_leave();
+    return ptr;
+}
+
+EXPORT void operator delete(void *pointer) noexcept {
+    if (!pointer) return;
+    DeleteFunction function = guest_delete.load(std::memory_order_acquire);
+    if (!function) { free(pointer); return; }
+    if (host_delete(pointer)) return;
+    uint32_t current_gen = 0;
+    if (!deck_op_try_enter(&current_gen)) return;
+    bool retired = deck_op_track_generations.load(std::memory_order_relaxed) &&
+                   deck_op_consume_is_retired(pointer, current_gen);
+    if (!retired) function(pointer);
+    deck_op_leave();
+}
+
+EXPORT void operator delete[](void *pointer) noexcept {
+    if (!pointer) return;
+    DeleteFunction function = guest_delete_array.load(std::memory_order_acquire);
+    if (!function) { free(pointer); return; }
+    if (host_delete(pointer)) return;
+    uint32_t current_gen = 0;
+    if (!deck_op_try_enter(&current_gen)) return;
+    bool retired = deck_op_track_generations.load(std::memory_order_relaxed) &&
+                   deck_op_consume_is_retired(pointer, current_gen);
+    if (!retired) function(pointer);
+    deck_op_leave();
+}
+
+// The nothrow forms as libc++abi's behave when the plain ones are replaced:
+// the application's own nothrow form where it has one, else its plain form.
+static void *forward_new_nothrow(size_t size) { return operator new(size, std::nothrow); }
+static void *forward_new_array_nothrow(size_t size) {
+    NewFunction function = guest_new_array.load(std::memory_order_acquire);
+    if (!function) return host_new(size, 1);
+    uint32_t gen = 0;
+    if (!deck_op_try_enter(&gen)) return host_new(size, 1);
+    void *ptr = function(forwarded(size));
+    if (ptr && deck_op_track_generations.load(std::memory_order_relaxed) && !malloc_zone_from_ptr(ptr))
+        deck_op_record_alloc(ptr, gen);
+    deck_op_leave();
+    return ptr;
+}""")
+    change(op_cpp, """static bool rebind_slot(uintptr_t *slot) {
+    uintptr_t value = *slot & 0x00007fffffffffffULL;
+    for (int i = 0; i < function_count; i++) {
+        if (value != system_function[i]) continue;""",
+           """static bool rebind_slot(uintptr_t *slot, bool include_new) {
+    uintptr_t value = *slot & 0x00007fffffffffffULL;
+    for (int i = 0; i < function_count; i++) {
+        if (!include_new && function_is_new[i]) continue;
+        if (value != system_function[i]) continue;""")
+    change(op_cpp, """    unsigned long count = 0;
+    for (uint32_t i = 0; i < header->ncmds; i++""",
+           """    bool include_new = !deck_op_track_generations.load(std::memory_order_acquire) ||
+                       deck_is_cxx_runtime_image(header);
+    unsigned long count = 0;
+    for (uint32_t i = 0; i < header->ncmds; i++""")
+    change(op_cpp, "if (rebind_slot(slot + k)) count++;", "if (rebind_slot(slot + k, include_new)) count++;")
+    change(op_cpp, "        system_function[function_count] = address; forwarder[function_count++] = table[i].to;",
+           "        function_is_new[function_count] = (table[i].name[2] == 'n');\n"
+           "        system_function[function_count] = address; forwarder[function_count++] = table[i].to;")
+    change(op_cpp, "    // Every image loaded now, then each one loaded later, before its code runs.",
+           "    deck_resolve_cxx_headers();\n"
+           "    // Every image loaded now, then each one loaded later, before its code runs.")
     # Unity texture decoders may link both Metal and desktop GL. Resolve
     # the common graphics functions from Apple's mobile graphics framework.
     choice = '        if (!target.length) {'

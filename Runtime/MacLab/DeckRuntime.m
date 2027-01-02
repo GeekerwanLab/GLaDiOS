@@ -257,6 +257,10 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
     setenv("TOLKARA_BACKING_SCALE", "1", 1);
     setenv("TOLKARA_ADAPTERS", DeckMacAdapters(bridge, appID), 1);
     setenv("TOLKARA_LOCAL_SHADERS_ONLY", "1", 1);
+    BOOL legacyGL = program && [bridge respondsToSelector:@selector(usesLegacyGL)] && [bridge usesLegacyGL];
+    setenv("GLADIOS_MAC_LEGACY_GL", legacyGL ? "1" : "0", 1);
+    void (*setLegacyGL)(BOOL) = (void (*)(BOOL))dlsym(RTLD_DEFAULT, "DeckSetLegacyGL");
+    if (setLegacyGL) setLegacyGL(legacyGL);
     // CoreAudio and the translated AudioUnit must agree on the device
     // selected by AVAudioSession. The mobile process has no desktop HAL.
     if (program) setenv("TOLKARA_SESSION_AUDIO_ONLY", "1", 1);

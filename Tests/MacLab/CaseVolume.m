@@ -152,6 +152,10 @@ int main(void) {
         assert(DeckReadPolicyForLayout(9, @"/Game/New.APP/Contents/MacOS/Client", YES) == DeckReadUnreal);
         assert(DeckReadPolicyForLayout(9, @"/Game/New/Contents/MacOS/Client", YES) == DeckReadDefault);
         assert(DeckReadPolicyForLayout(9, @"/Game/Standalone", YES) == DeckReadDefault);
+        assert(DeckReadPolicyForRunner(42, @"/Game/AnyGM.app/Contents/MacOS/Runner", NO, YES) == DeckReadRunner);
+        assert(DeckReadPolicyForRunner(42, @"/Game/AnyGM.app/Contents/MacOS/Runner", YES, YES) == DeckReadRunner);
+        assert(DeckReadPolicyForRunner(42, @"/Game/AnyGM.app/Contents/MacOS/Runner", NO, NO) == DeckReadDefault);
+        assert(DeckReadPolicyForRunner(42, @"/Game/AnyGM/Contents/MacOS/Runner", NO, YES) == DeckReadDefault);
         NSString *directory = NSFileManager.defaultManager.currentDirectoryPath;
         NSString *root = [directory stringByAppendingPathComponent:@"Game"];
         NSString *bundle = [root stringByAppendingPathComponent:@"Stray.app"];

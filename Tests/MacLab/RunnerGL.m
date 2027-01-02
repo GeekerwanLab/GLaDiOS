@@ -239,9 +239,124 @@ static void testDraw(NSOpenGLContext *ctx) {
     assert(!value && glGetError() == GL_NO_ERROR);
 }
 
+static void testGetDoubleAndAliases(NSOpenGLContext *ctx) {
+    (void)ctx;
+    while (glGetError() != GL_NO_ERROR) {}
+    glClearColor(0.25f, 0.5f, 0.75f, 1.0f);
+    double color[6] = { -1, -1, -1, -1, 12345.0, 67890.0 };
+    getDouble(GL_COLOR_CLEAR_VALUE, color);
+    assert(fabs(color[0] - 0.25) < 1e-6 && fabs(color[1] - 0.5) < 1e-6 &&
+           fabs(color[2] - 0.75) < 1e-6 && fabs(color[3] - 1.0) < 1e-6);
+    assert(color[4] == 12345.0 && color[5] == 67890.0);
+
+    glDepthRangef(0.1f, 0.9f);
+    double range[3] = { -1, -1, 999.0 };
+    getDouble(GL_DEPTH_RANGE, range);
+    assert(fabs(range[0] - 0.1) < 1e-5 && fabs(range[1] - 0.9) < 1e-5 && range[2] == 999.0);
+
+    glClearDepthf(0.5f);
+    double depth[2] = { -1, 555.0 };
+    getDouble(GL_DEPTH_CLEAR_VALUE, depth);
+    assert(fabs(depth[0] - 0.5) < 1e-6 && depth[1] == 555.0);
+
+    glViewport(1, 2, 7, 6);
+    double vp[5] = { -1, -1, -1, -1, 777.0 };
+    getDouble(GL_VIEWPORT, vp);
+    assert(vp[0] == 1 && vp[1] == 2 && vp[2] == 7 && vp[3] == 6 && vp[4] == 777.0);
+
+    double translated = -1;
+    getDouble(0x0C01, &translated);
+    assert(translated == GL_BACK);
+    getDouble(GL_FRAMEBUFFER_BINDING, &translated);
+    assert(translated == 0);
+    getDouble(GL_MAJOR_VERSION, &translated);
+    assert(translated == 2 || translated == 3);
+
+    matrixMode(0x1701);
+    loadIdentity();
+    ortho6(0, 8, 8, 0, -1, 1);
+    double proj[16] = {0};
+    getDouble(0x0BA7, proj);
+    assert(fabs(proj[0] - 0.25) < 1e-6 && fabs(proj[5] + 0.25) < 1e-6 &&
+           fabs(proj[12] + 1.0) < 1e-6 && fabs(proj[13] - 1.0) < 1e-6 && proj[15] == 1.0);
+
+    matrixMode(0x1700);
+    loadIdentity();
+    translatef(2.0f, 3.0f, 0.0f);
+    scalef(2.0f, 1.0f, 1.0f);
+    double mv[16] = {0};
+    getDouble(0x0BA6, mv);
+    assert(mv[0] == 2.0 && mv[5] == 1.0 && mv[12] == 2.0 && mv[13] == 3.0 && mv[15] == 1.0);
+
+    double invalid[2] = { 42.0, 43.0 };
+    getDouble(0xDEAD, invalid);
+    assert(invalid[0] == 42.0 && invalid[1] == 43.0 && glGetError() == GL_INVALID_ENUM);
+
+    // Verify EXT/ARB/APPLE aliases resolve through sharedGLImport.
+    assert(sharedGLImport("glGetDoublev") == getDouble);
+    assert(sharedGLImport("glGenerateMipmapEXT") == glGenerateMipmap);
+    assert(sharedGLImport("glBlitFramebufferEXT") == glBlitFramebuffer);
+    assert(sharedGLImport("glBindFramebufferARB") == bindFramebuffer);
+    assert(sharedGLImport("glDeleteFramebuffersARB") == desktopDeleteFramebuffers);
+    assert(sharedGLImport("glBindVertexArrayAPPLE") == glBindVertexArray);
+    assert(sharedGLImport("glActiveTextureARB") == glActiveTexture);
+    assert(sharedGLImport("glBindBufferARB") == glBindBuffer);
+    assert(sharedGLImport("glDrawBuffersARB") == drawBuffers);
+    assert(sharedGLImport("glBlendEquationEXT") == glBlendEquation);
+    assert(sharedGLImport("glDrawArraysInstancedARB") == glDrawArraysInstanced);
+
+    // Verify vertex-colored immediate-mode geometry renders accurately.
+    glViewport(0, 0, 8, 8);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    loadIdentity();
+    disable(GL_TEXTURE_2D);
+    begin(7);
+    color4ub(0, 255, 128, 255);
+    vertex2i(0, 0);
+    vertex2i(8, 0);
+    vertex2i(8, 8);
+    vertex2i(0, 8);
+    end();
+    color4f(1, 1, 1, 1);
+    GLubyte tinted[4] = {0};
+    glReadPixels(4, 4, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, tinted);
+    assert(tinted[0] == 0 && tinted[1] == 255 && tinted[2] == 128 && tinted[3] == 255);
+    assert(glGetError() == GL_NO_ERROR);
+    puts("PASS: glGetDoublev canary bounds, matrices, aliases, and tinted immediate mode");
+}
+
+static void testLegacyCompatOptIn(void) {
+    runnerGL = NO;
+    DeckSetLegacyGL(NO);
+    const uint32_t empty[] = {0};
+    const uint32_t msaa[] = {5, 55, 1, 56, 4, 0};
+    const uint32_t gl41[] = {5, 99, 0x4100, 0};
+    assert(![[NSOpenGLPixelFormat alloc] initWithAttributes:empty]);
+    assert(![[NSOpenGLPixelFormat alloc] initWithAttributes:msaa]);
+    assert(![[NSOpenGLPixelFormat alloc] initWithAttributes:gl41]);
+    assert(!DeckWindowGLImport("glBegin"));
+
+    DeckSetLegacyGL(YES);
+    assert(DeckLegacyGLEnabled());
+    NSOpenGLPixelFormat *fEmpty = [[NSOpenGLPixelFormat alloc] initWithAttributes:empty];
+    NSOpenGLPixelFormat *fMSAA = [[NSOpenGLPixelFormat alloc] initWithAttributes:msaa];
+    NSOpenGLPixelFormat *f41 = [[NSOpenGLPixelFormat alloc] initWithAttributes:gl41];
+    assert(fEmpty && fEmpty.profile == DeckGLLegacy);
+    assert(fMSAA && fMSAA.profile == DeckGLLegacy);
+    assert(f41 && f41.profile == DeckGLCore);
+    assert(DeckWindowGLImport("glBegin") == begin);
+    assert(DeckWindowGLImport("glOrtho") == ortho6);
+    assert(DeckWindowGLImport("glGetDoublev") == getDouble);
+    assert(!DeckUsesRunnerGL());
+    DeckSetLegacyGL(NO);
+    puts("PASS: opt-in desktop OpenGL compat pixel formats and immediate mode without runnerGL");
+}
+
 int main(void) {
     @autoreleasepool {
         testWindow();
+        testLegacyCompatOptIn();
         const uint32_t attrs[] = {0};
         assert(![[NSOpenGLPixelFormat alloc] initWithAttributes:attrs]);
         assert(DeckRunnerGLImport("glBegin") && DeckRunnerGLImport("glBindFramebufferEXT"));
@@ -252,6 +367,7 @@ int main(void) {
         assert(ctx && [NSOpenGLContext currentContext] == ctx);
         testShader();
         testDraw(ctx);
+        testGetDoubleAndAliases(ctx);
         [NSOpenGLContext clearCurrentContext];
         assert(![NSOpenGLContext currentContext] && ![EAGLContext currentContext]);
         puts("PASS: desktop GL context, shader spans, framebuffer, textured quad and restored bindings");

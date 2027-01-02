@@ -7,6 +7,8 @@
 // connect events or the real controller on which the host is polling.
 @protocol DeckMacGamepadSource
 + (id)guestProfile;
+@optional
++ (void)claimGameController;
 @end
 
 extern NSString *const GCProductCategoryXboxOne;
@@ -26,7 +28,9 @@ extern NSString *const GCProductCategoryXboxOne;
 @property(atomic) NSInteger playerIndex;
 @end
 
-@implementation DeckGuestController
+@implementation DeckGuestController {
+    id<DeckSnapshotProfile> _extendedGamepad;
+}
 + (instancetype)current {
     Class<DeckMacGamepadSource> source = (Class)NSClassFromString(@"DeckMacGamepad");
     id profile = [source guestProfile];
@@ -34,9 +38,9 @@ extern NSString *const GCProductCategoryXboxOne;
     // A desktop game may enumerate from a worker before opening its window.
     static DeckGuestController *controller;
     @synchronized (self) {
-        if (controller.extendedGamepad != profile) {
+        if (!controller || controller->_extendedGamepad != profile) {
             controller = [self new];
-            controller.extendedGamepad = profile;
+            controller->_extendedGamepad = profile;
             controller.playerIndex = -1;
         }
         return controller;
@@ -46,15 +50,30 @@ extern NSString *const GCProductCategoryXboxOne;
     id controller = self.current;
     return controller ? @[controller] : @[];
 }
+- (id<DeckSnapshotProfile>)extendedGamepad {
+    @synchronized (self) {
+        if (_extendedGamepad) {
+            Class<DeckMacGamepadSource> source = (Class)NSClassFromString(@"DeckMacGamepad");
+            if ([(id)source respondsToSelector:@selector(claimGameController)])
+                [source claimGameController];
+        }
+        return _extendedGamepad;
+    }
+}
+- (void)setExtendedGamepad:(id<DeckSnapshotProfile>)extendedGamepad {
+    @synchronized (self) {
+        _extendedGamepad = extendedGamepad;
+    }
+}
 - (NSInteger)playerIndex {
     @synchronized (self) {
-        id<DeckSnapshotController> snapshot = self.extendedGamepad.controller;
+        id<DeckSnapshotController> snapshot = _extendedGamepad.controller;
         return snapshot ? snapshot.playerIndex : -1;
     }
 }
 - (void)setPlayerIndex:(NSInteger)index {
     @synchronized (self) {
-        self.extendedGamepad.controller.playerIndex = index;
+        _extendedGamepad.controller.playerIndex = index;
     }
 }
 - (id)physicalInputProfile { return self.extendedGamepad; }

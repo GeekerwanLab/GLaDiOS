@@ -204,6 +204,7 @@ enum DeckGameAliases {
         "touch": "触控 触屏 虚拟按键 touch controls",
         "deckBar": DeckBarSearch.keywords,
         "deckMacSpatial": DeckSpatialSearch.keywords + " Mac 放大 分辨率 画质 resolution",
+        "deckMacGLCompat": "桌面 OpenGL 兼容模式 OpenGL GL 兼容 旧版 图形 报错 立即模式 desktop opengl legacy compatibility",
         "deckMacBar": DeckBarSearch.keywords,
         "deckMacPadKeys": "外接手柄直连 外接手柄映射为键鼠 键盘 鼠标 虚拟手柄 完整手柄 Xbox native controller map controller to keyboard and mouse gamepad full controller",
         "deckMacXbox": "手柄映射为键鼠 键盘 鼠标 虚拟手柄 完整手柄 Xbox map gamepads to keyboard and mouse full controller",

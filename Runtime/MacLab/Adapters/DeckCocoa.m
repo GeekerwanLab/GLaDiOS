@@ -5,6 +5,7 @@
 #import "Drawing.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
+#include <dlfcn.h>
 #import "DeckInput.h"
 #include "DeckCursors.inc"
 
@@ -287,6 +288,29 @@ int DeckApplicationMain(void) {
     return EXIT_SUCCESS;
 }
 
+// Keep the retired delegate and window retained so guest -dealloc never
+// executes against reset __DATA during an in-process self-re-exec.
+static NSMutableArray *deckRetiredCocoaObjects;
+__attribute__((visibility("default")))
+void DeckRetireCocoaMenusForReexec(NSApplication *app) {
+    if (!app) return;
+    if (!deckRetiredCocoaObjects) deckRetiredCocoaObjects = [NSMutableArray new];
+    for (NSValue *key in @[[NSValue valueWithPointer:&runnerMenu], [NSValue valueWithPointer:&playerMenu]]) {
+        const void *ptr = key.pointerValue;
+        id obj = objc_getAssociatedObject(app, ptr);
+        if (obj) {
+            [deckRetiredCocoaObjects addObject:obj];
+            objc_setAssociatedObject(app, ptr, nil, OBJC_ASSOCIATION_ASSIGN);
+        }
+    }
+    id delegate = app.delegate;
+    if (delegate) {
+        [deckRetiredCocoaObjects addObject:delegate];
+        [NSNotificationCenter.defaultCenter removeObserver:delegate];
+        app.delegate = nil;
+    }
+}
+
 // macOS Launch Services cannot register applications or change URL handlers
 // from an iOS sandbox. Report unimpErr to the optional desktop integration.
 OSStatus LSRegisterURL(CFURLRef url, Boolean update) { return -4; }
@@ -408,6 +432,21 @@ static DeckModal *modal;
 - (NSURL *)URLForApplicationWithBundleIdentifier:(NSString *)name { return nil; }
 - (void)openApplicationAtURL:(NSURL *)url configuration:(NSWorkspaceOpenConfiguration *)config
            completionHandler:(void (^)(id, NSError *))handler {
+#if !defined(NSWorkspace)
+    const char *bundlePath = AKGuestBundlePath();
+    if (bundlePath && url.fileURL) {
+        NSString *target = url.path.stringByResolvingSymlinksInPath;
+        NSString *own = @(bundlePath).stringByResolvingSymlinksInPath;
+        if (target.length && own.length && [target isEqualToString:own]) {
+            BOOL (*schedule)(NSArray *, NSDictionary *) =
+                (BOOL (*)(NSArray *, NSDictionary *))dlsym(RTLD_DEFAULT, "AKScheduleBundleReexec");
+            if (schedule && schedule(config.arguments, config.environment)) {
+                if (handler) dispatch_async(dispatch_get_main_queue(), ^{ handler(NSApp, nil); });
+                return;
+            }
+        }
+    }
+#endif
     if (handler) dispatch_async(dispatch_get_main_queue(), ^{
         handler(nil, [NSError errorWithDomain:NSOSStatusErrorDomain code:-4 userInfo:nil]);
     });

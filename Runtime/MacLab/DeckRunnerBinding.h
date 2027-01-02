@@ -5,6 +5,7 @@
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 #include <string.h>
+#include <stdlib.h>
 #include <stdatomic.h>
 
 static void *DeckOpenGLES(void) {
@@ -37,13 +38,22 @@ static bool DeckSystemGLPath(const char *path) {
                     !strcmp(path, "/System/Library/Frameworks/OpenGL.framework/Versions/Current/OpenGL"));
 }
 
+static bool DeckIsGameMakerBundle(NSBundle *bundle) {
+    return [bundle.infoDictionary[@"NSPrincipalClass"] isEqual:@"YYApplication"];
+}
+
+static bool DeckLegacyGLActive(void) {
+    BOOL (*enabled)(void) = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "DeckLegacyGLEnabled");
+    if (enabled) return enabled();
+    const char *env = getenv("GLADIOS_MAC_LEGACY_GL");
+    return env && !strcmp(env, "1");
+}
+
 // The runner also needs the immediate-mode splash and its own matrix API.
-// Never enable that path for ordinary Cocoa windows or carried libraries.
+// Match any GameMaker Mac bundle (NSPrincipalClass == YYApplication), never
+// ordinary Cocoa windows or carried libraries.
 static void *DeckRunnerGLBinding(const char *library, const char *name, NSBundle *bundle) {
-    if (!DeckSystemGLPath(library)) return NULL;
-    if (![bundle.bundleIdentifier isEqual:@"com.tobyfox.deltarune"] ||
-        ![bundle.infoDictionary[@"CFBundleExecutable"] isEqual:@"Mac_Runner"] ||
-        ![bundle.infoDictionary[@"NSPrincipalClass"] isEqual:@"YYApplication"]) return NULL;
+    if (!DeckSystemGLPath(library) || !DeckIsGameMakerBundle(bundle)) return NULL;
     void *(*resolveGL)(const char *) = dlsym(RTLD_DEFAULT, "DeckRunnerGLImport");
     return resolveGL ? resolveGL(name) : NULL;
 }
@@ -52,12 +62,15 @@ static void *DeckRunnerGLBinding(const char *library, const char *name, NSBundle
 // Keep its desktop overrides out of direct OpenGLES and global lookups.
 static char deckWindowGLHandle;
 static bool DeckWindowFunction(const char *name) {
-    return name && (!strncmp(name, "CGL", 3) ||
-                    (name[0] == 'g' && name[1] == 'l' && name[2] >= 'A' && name[2] <= 'Z'));
+    if (!name) return false;
+    if (!strncmp(name, "CGL", 3)) return true;
+    if (name[0] == 'g' && name[1] == 'l' && name[2] >= 'A' && name[2] <= 'Z') return true;
+    return DeckLegacyGLActive() && name[0] == 'g' && name[1] == 'l' && name[2] == 'u' &&
+           name[3] >= 'A' && name[3] <= 'Z';
 }
 static void *DeckWindowOverride(const char *name) {
     if (!DeckWindowFunction(name)) return NULL;
-    if (!strcmp(name, "glMapBuffer")) return (void *)DeckMapGLBuffer;
+    if (!strcmp(name, "glMapBuffer") || !strcmp(name, "glMapBufferARB")) return (void *)DeckMapGLBuffer;
     void *(*resolve)(const char *) = dlsym(RTLD_DEFAULT, name[0] == 'C' ? "DeckContextGLImport" : "DeckWindowGLImport");
     return resolve ? resolve(name) : NULL;
 }

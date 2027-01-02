@@ -686,8 +686,64 @@ def configure_bg3(source: Path) -> None:
         change(audio, signature, signature + f"""
     if (AKSessionAudioOnly() && property=='fsiz' && scope==kAudioUnitScope_Global &&
         element==0 && remoteOutput(unit)) return {args}(data, size);""")
+    with audio.open("a") as stream:
+        stream.write("""
+__attribute__((visibility("default")))
+void DeckStopAllAudioUnits(void) {
+    if (!renderProbes) return;
+    NSArray<NSValue *> *units;
+    @synchronized(renderProbes) {
+        units = renderProbes.allKeys;
+        [renderProbes removeAllObjects];
+    }
+    for (NSValue *key in units) {
+        AudioUnit unit = key.pointerValue;
+        if (!unit) continue;
+        AudioOutputUnitStop(unit);
+        AudioUnitUninitialize(unit);
+        AudioComponentInstanceDispose(unit);
+    }
+}
+""")
+    support = kit.parent / "AKSupport/AKSupport.m"
+    change(support, "#include <math.h>", "#include <math.h>\n#include <stdatomic.h>")
+    change(support, "void AKEndProcess(int code) { if (processEnd) processEnd(code); exit(code); }",
+           """static atomic_bool akReexecPending;
+static bool (*akBundleReexec)(NSArray *, NSDictionary *);
+__attribute__((visibility("default"))) void AKSetReexecPending(bool pending) {
+    atomic_store(&akReexecPending, pending);
+}
+__attribute__((visibility("default"))) bool AKReexecPending(void) {
+    return atomic_load(&akReexecPending);
+}
+__attribute__((visibility("default"))) void AKSetBundleReexecHandler(bool (*handler)(NSArray *, NSDictionary *)) {
+    akBundleReexec = handler;
+}
+__attribute__((visibility("default"))) BOOL AKScheduleBundleReexec(NSArray *args, NSDictionary *env) {
+    return akBundleReexec && akBundleReexec(args, env);
+}
+void AKEndProcess(int code) {
+    if (AKReexecPending()) {
+        void (*stop)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "DeckStopAppKitForReexec");
+        if (stop) stop();
+        return;
+    }
+    if (processEnd) processEnd(code);
+    exit(code);
+}""")
+    change(kit / "EventMonitors.h",
+           "id AKEventMonitorRun(id event, NSUInteger type);",
+           "id AKEventMonitorRun(id event, NSUInteger type);\nvoid AKEventMonitorRemoveAll(void);")
+    with (kit / "EventMonitors.m").open("a") as stream:
+        stream.write("""
+void AKEventMonitorRemoveAll(void) {
+    NSMutableArray *list = monitors();
+    @synchronized(list) { [list removeAllObjects]; }
+}
+""")
     io = kit.parent / "IOKit"
     shutil.copy(LAB / "Adapters/DeckPower.inc", io)
+    shutil.copy(LAB / "Adapters/DeckHID.m", io)
     change(io / "Registry.m", "static BOOL tracing, macIdentity;",
            '#include "DeckPower.inc"\nstatic BOOL tracing, macIdentity;')
     shutil.copy(LAB / "Adapters/DeckMetalRegistry.inc", io)
@@ -723,6 +779,59 @@ def configure_bg3(source: Path) -> None:
     change(source / "runtime/NativeGuest.m", anchor, """    if (!strcmp(name, "OBJC_CLASS_$_WKWebView")) name = "OBJC_CLASS_$_DeckMacWebView";
     if (!strcmp(name, "OBJC_METACLASS_$_WKWebView")) name = "OBJC_METACLASS_$_DeckMacWebView";
 """ + anchor)
+    # Swift Foundation returns a private _NSSwiftProcessInfo subclass whose
+    # -arguments overrides NSProcessInfo's base method. Hook both methods.
+    change(source / "runtime/NativeGuest.m", """static NSArray<NSString *> *(*original_arguments)(id,SEL);
+static NSArray<NSString *> *guest_process_arguments(id receiver,SEL selector) {
+    if(guest_arguments && inside(__builtin_return_address(0),1)) {
+        static BOOL reported;
+        if(!reported){reported=YES;LOG("[native] guest NSProcessInfo arguments count=%lu\\n",(unsigned long)guest_arguments.count);}
+        return guest_arguments;
+    }
+    return original_arguments(receiver,selector);
+}""", """static NSArray<NSString *> *(*original_arguments)(id,SEL);
+static NSArray<NSString *> *(*original_runtime_arguments)(id,SEL);
+static NSArray<NSString *> *guest_process_arguments(id receiver,SEL selector) {
+    if(inside(__builtin_return_address(0),1)) {
+        NSArray<NSString *> *args=guest_arguments;
+        if(args) {
+            static BOOL reported;
+            if(!reported){reported=YES;LOG("[native] guest NSProcessInfo arguments count=%lu\\n",(unsigned long)args.count);}
+            return args;
+        }
+    }
+    return original_arguments(receiver,selector);
+}
+static NSArray<NSString *> *guest_runtime_process_arguments(id receiver,SEL selector) {
+    if(inside(__builtin_return_address(0),1)) {
+        NSArray<NSString *> *args=guest_arguments;
+        if(args) {
+            static BOOL reported;
+            if(!reported){reported=YES;LOG("[native] guest NSProcessInfo arguments count=%lu\\n",(unsigned long)args.count);}
+            return args;
+        }
+    }
+    return original_runtime_arguments(receiver,selector);
+}
+static void install_process_arguments_hook(void) {
+    static BOOL installed;
+    if (installed) return;
+    installed=YES;
+    SEL selector=@selector(arguments);
+    Method base_method=class_getInstanceMethod(NSProcessInfo.class,selector);
+    if (base_method) original_arguments=(void *)method_setImplementation(base_method,(IMP)guest_process_arguments);
+    Class runtime_class=object_getClass(NSProcessInfo.processInfo);
+    Method runtime_method=(runtime_class && runtime_class!=NSProcessInfo.class)
+        ? class_getInstanceMethod(runtime_class,selector) : NULL;
+    if (runtime_method && runtime_method!=base_method) {
+        original_runtime_arguments=(void *)method_setImplementation(runtime_method,(IMP)guest_runtime_process_arguments);
+    }
+}""")
+    change(source / "runtime/NativeGuest.m", """    guest_arguments=process_arguments;
+    Method arguments_method=class_getInstanceMethod(NSProcessInfo.class,@selector(arguments));
+    original_arguments=(void *)method_setImplementation(arguments_method,(IMP)guest_process_arguments);""",
+           """    guest_arguments=[process_arguments copy];
+    install_process_arguments_hook();""")
     shutil.copy(LAB / "Adapters/DeckBitmap.inc", kit)
     change(kit / "ldflags", "-framework UIKit", "-framework UIKit -framework WebKit -framework ImageIO")
     change(kit / "Storyboards.m", "    [self viewWillAppear];\n    [self viewDidAppear];",
@@ -811,6 +920,91 @@ def configure_bg3(source: Path) -> None:
     [[NSApplication sharedApplication] run];
     return 0;""", """    extern int DeckApplicationMain(void);
     return DeckApplicationMain();""")
+    change(main, """    for (NSWindow *window in windows.reverseObjectEnumerator)
+        if (window->_uiWindow && !window->_uiWindow.hidden) {
+            [window->_uiWindow makeKeyWindow];
+            break;
+        }
+    uncoverLauncher();
+}""", """    for (NSWindow *window in windows.reverseObjectEnumerator)
+        if (window->_uiWindow && !window->_uiWindow.hidden) {
+            [window->_uiWindow makeKeyWindow];
+            break;
+        }
+    uncoverLauncher();
+}
+// Retire every window before an in-process self-re-exec. Keep objects in a
+// retaining array so guest -dealloc never executes after __DATA is reset.
++ (void)deckRetireAllForReexec {
+    static NSMutableArray<NSWindow *> *deckRetiredWindows;
+    if (!deckRetiredWindows) deckRetiredWindows = [NSMutableArray new];
+    NSMutableArray *windows = (NSMutableArray *)NSApp.windows;
+    NSArray *snapshot = windows.copy;
+    for (NSWindow *window in snapshot) window->_processExited = YES;
+    for (NSWindow *window in snapshot) {
+        if (!CGRectIsEmpty(window->_mouseConfinementRect)) {
+            window->_mouseConfinementRect = CGRectZero;
+            AKMouseSetConfined(NO);
+        }
+        UIWindow *ui = window->_uiWindow;
+        if (ui) {
+            [NSNotificationCenter.defaultCenter postNotificationName:@"GLaDiOSMacWindowWillClose" object:ui];
+            ui.hidden = YES;
+            ui.rootViewController = nil;
+            ui.windowScene = nil;
+            window->_uiWindow = nil;
+        }
+        [deckRetiredWindows addObject:window];
+        [NSNotificationCenter.defaultCenter removeObserver:window];
+        [NSView ak_retireObservers:window->_contentView];
+        [windows removeObjectIdenticalTo:window];
+    }
+    uncoverLauncher();
+    DeckPublishVisibility();
+}""")
+    change(main, "        if(left<=0) CFRunLoopRunInMode(kCFRunLoopDefaultMode,.001,false);\n"
+                 "        else CFRunLoopRunInMode(kCFRunLoopDefaultMode,MIN(left,.25),true);\n    }\n}\n@end",
+           """        if(left<=0) CFRunLoopRunInMode(kCFRunLoopDefaultMode,.001,false);
+        else CFRunLoopRunInMode(kCFRunLoopDefaultMode,MIN(left,.25),true);
+    }
+}
+- (void)deckPrepareForReexec {
+    extern void DeckRetireCocoaMenusForReexec(NSApplication *);
+    _terminating = YES;
+    [NSWindow deckRetireAllForReexec];
+    DeckRetireCocoaMenusForReexec(self);
+    _launched = NO;
+    _running = NO;
+    _inRun = NO;
+    _terminating = NO;
+    _terminationPending = NO;
+    _terminationApproved = NO;
+    _active = NO;
+    _currentEvent = nil;
+    [_queue removeAllObjects];
+}
+@end
+
+__attribute__((visibility("default")))
+void DeckStopAppKitForReexec(void) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ DeckStopAppKitForReexec(); });
+        return;
+    }
+    if (NSApp) [NSApp stop:nil];
+    CFRunLoopStop(CFRunLoopGetMain());
+}
+
+__attribute__((visibility("default")))
+void DeckPrepareAppKitForReexec(void) {
+    extern void DeckResetRunnerGL(void);
+    extern void DeckStopAllDisplayLinks(void);
+    if (!NSThread.isMainThread) return;
+    DeckResetRunnerGL();
+    DeckStopAllDisplayLinks();
+    AKEventMonitorRemoveAll();
+    if (NSApp) [NSApp deckPrepareForReexec];
+}""")
     shutil.copy(LAB / "Adapters/DeckICNS.inc", kit)
     flags = kit / "ldflags"
     extra = " -lz" + ("" if "-framework ImageIO" in flags.read_text() else " -framework ImageIO")

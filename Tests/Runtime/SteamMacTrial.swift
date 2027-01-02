@@ -904,6 +904,12 @@ extension SteamMacCheck {
             Set(DeckMacTrial.Source.runtimeFiles(in: candidates, prefix: prefix))
         }
         precondition(runtime([mono]).isEmpty)
+        let yoyo = prefix + "Frameworks/libYoYoGamepad.dylib"
+        precondition(runtime([yoyo, "Other.app/Contents/Frameworks/libYoYoGamepad.dylib"]) == [yoyo])
+        precondition(runtime([unity, mono, mono, yoyo, prefix + "Frameworks/unlisted.dylib",
+                              "Other.app/Contents/Frameworks/GameAssembly.dylib"]) == [mono, yoyo])
+        precondition(DeckMacTrial.Source.optionalModule("Frameworks/libYoYoGamepad.dylib"))
+        precondition(!DeckMacTrial.Source.optionalModule("Frameworks/other.dylib"))
         precondition(runtime([unity, mono, mono, prefix + "Frameworks/unlisted.dylib",
                               "Other.app/Contents/Frameworks/GameAssembly.dylib"]) == [mono])
         let plugins = ["PlugIns/Sample.bundle/Contents/MacOS/Sample", "PlugIns/Physics.bundle",
@@ -1001,6 +1007,19 @@ extension SteamMacCheck {
         precondition(Set(result.hashes.keys) == Set(names.map(physical)))
         precondition(result.executable == physical(names[1]))
         precondition(result.supplemental.isEmpty && !result.usesPlayerMenu && result.engine == .generic)
+
+        // An Intel-only libYoYoGamepad.dylib must be skipped gracefully rather than breaking verify.
+        let intelYoyo = directory.appendingPathComponent(yoyo)
+        try FileManager.default.createDirectory(at: intelYoyo.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let intelBytes = try Data(contentsOf: directory.appendingPathComponent("intel"))
+        try intelBytes.write(to: intelYoyo, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: intelYoyo) }
+        var intelManifest = manifest
+        let intelChunk = DepotManifest.ChunkEntry(sha: Data(Insecure.SHA1.hash(data: intelBytes)), crc: 0,
+            offset: 0, compressedSize: 0, uncompressedSize: UInt32(intelBytes.count))
+        intelManifest.files.append(.init(filename: yoyo, size: UInt64(intelBytes.count), flags: 0, chunks: [intelChunk]))
+        let skipped = try check(intelManifest, [library])
+        precondition(skipped.supplemental.isEmpty && skipped.hashes[physical(yoyo)] == nil)
 
         // Only bytes read while verifying the Steam chunk may select
         // this layout. A menu never becomes a loadable library.

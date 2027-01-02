@@ -183,6 +183,10 @@ def integrate(replace, read):
             if let id = appID(game), let gameID = UInt32(exactly: id), value == "0" || value == "1" {
                 DeckMacFX.setEnabled(on, for: gameID)
             }
+        case "deckMacGLCompat":
+            if let id = appID(game), let gameID = UInt32(exactly: id), value == "0" || value == "1" {
+                DeckMacGL.setEnabled(on, for: gameID)
+            }
         case "deckMacBar":
             if let id = appID(game), let gameID = UInt32(exactly: id) {
                 DeckMacPad.setBar(value.isEmpty ? nil : on, for: gameID)

@@ -46,8 +46,15 @@ static void testWindowLoader(void) {
     assert(DeckWindowBinding("glShaderSource") == &windowEntry);
     assert(DeckWindowBinding("CGLGetCurrentContext") == &windowEntry);
     assert(!DeckWindowBinding("CGLCreateContext"));
+    assert(!DeckWindowBinding("glBegin") && !DeckWindowBinding("gluOrtho2D"));
     assert(DeckWindowBinding("glMapBuffer") == (void *)DeckMapGLBuffer);
+    assert(DeckWindowBinding("glMapBufferARB") == (void *)DeckMapGLBuffer);
     assert(!DeckWindowOverride("glBegin"));
+    unsetenv("GLADIOS_MAC_LEGACY_GL");
+    assert(!DeckWindowFunction("gluOrtho2D"));
+    setenv("GLADIOS_MAC_LEGACY_GL", "1", 1);
+    assert(DeckWindowFunction("gluOrtho2D"));
+    unsetenv("GLADIOS_MAC_LEGACY_GL");
     assert(!DeckGraphicsBundle(NULL));
     CFStringRef identifier = CFSTR("com.apple.Foundation");
     assert(DeckGraphicsBundle(identifier) == CFBundleGetBundleWithIdentifier(identifier));
@@ -94,8 +101,12 @@ static void testRunner(void *host) {
     native_profile_identifier = @"steam-macos";
     bundle.bundleIdentifier = @"org.example.other";
     assert(resolve("_glShaderSource", 1, false, false, &value, &binder) && value == (uintptr_t)&windowEntry);
+    assert(resolve("_glBegin", 1, false, false, &value, &binder) && value == (uintptr_t)&entry);
+    bundle.infoDictionary = @{@"CFBundleExecutable":@"OtherApp", @"NSPrincipalClass":@"NSApplication"};
     assert(!resolve("_glBegin", 1, false, false, &value, &binder));
+    assert(resolve("_glShaderSource", 1, false, false, &value, &binder) && value == (uintptr_t)&windowEntry);
     bundle.bundleIdentifier = @"com.tobyfox.deltarune";
+    bundle.infoDictionary = @{@"CFBundleExecutable":@"Mac_Runner", @"NSPrincipalClass":@"YYApplication"};
     guest.image.dylibs[0] = "@rpath/OpenGL";
     assert(!resolve("_glBegin", 1, false, false, &value, &binder));
     assert(!resolve("_glShaderSource", 1, false, false, &value, &binder));
