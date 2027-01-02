@@ -109,7 +109,7 @@ enum BCDTouchFeel {
         surface.keyboard.target = input
         model.touch.keyboard = surface.keyboard
         surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        let host = UIHostingController(rootView: DeckMacControls(model: model))
+        let host = UIHostingController(rootView: DeckMacControls(model: model, pointer: model.pointer))
         host.safeAreaRegions = []
         host.view.backgroundColor = .clear
         host.view.frame = surface.bounds
@@ -289,7 +289,7 @@ private final class DeckMacSurface: UIView {
     }
 
     fileprivate func hitsControl(_ point: CGPoint) -> Bool {
-        model.visible && model.hitsControl(point, in: bounds.size)
+        model.visible ? model.hitsControl(point, in: bounds.size) : model.pointer.hitsSidebar(point)
     }
 
     private func receive(_ touches: Set<UITouch>, _ phase: UITouch.Phase) {
@@ -350,6 +350,7 @@ enum DeckLayoutKind: String, CaseIterable {
 @MainActor final class DeckMacLayout: ObservableObject, BCDTouchArranging {
     let touch = DeckTouch()
     let pointer: DeckPointerPreferences
+    let commandForLabels: Bool
     enum Tuning { case stick, pointer }
     var bar = CGRect.zero
     #if !IDECK_MAC_LAB
@@ -410,15 +411,17 @@ enum DeckLayoutKind: String, CaseIterable {
     // Subsequent changes to one game's controls never rewrite that layout.
     init(game: UInt32?, preferences: UserDefaults = .standard) {
         self.preferences = preferences
+        commandForLabels = game == 1086940
         pointer = DeckPointerPreferences(defaults: preferences)
         pointer.select(game.map { "mac." + String($0) } ?? "lab")
         prefix = game.map { "GLaDiOS.mac.pad.v1." + String($0) + "." } ?? "iDeck.pad."
         // Slay the Spire 2 uses pointer taps for menus and cards. A full
         // virtual controller would consume them, even between the buttons.
-        visible = preferences.object(forKey: prefix + "visible") as? Bool ??
-            preferences.object(forKey: "iDeck.pad.visible") as? Bool ?? (game != 2868840)
         let saved = preferences.string(forKey: prefix + "style")
         let legacy = preferences.string(forKey: "iDeck.pad.style")
+        let touchFirst = game == 2868840 || (game == 1086940 && saved == nil && legacy == nil)
+        visible = preferences.object(forKey: prefix + "visible") as? Bool ??
+            preferences.object(forKey: "iDeck.pad.visible") as? Bool ?? !touchFirst
         // DELTARUNE and its demo expect arrow keys and Z/X/C. An explicit
         // per-game or legacy layout still wins over this first-run preset.
         let initial: DeckLayoutKind = (game == 1671210 || game == 1690940) ? .arrows : .xbox
@@ -528,6 +531,7 @@ enum DeckLayoutKind: String, CaseIterable {
 
 private struct DeckMacControls: View {
     @ObservedObject var model: DeckMacLayout
+    @ObservedObject var pointer: DeckPointerPreferences
     @State private var picking = false
     @State private var adding = false
     @State private var help = ""
@@ -583,6 +587,12 @@ private struct DeckMacControls: View {
                 BCDTouchLayer(items: model.items, screen: model.area, layoutScale: model.scale,
                               opacity: model.editing ? 1 : 0.74, editing: model.editing,
                               selected: model.selected, input: model.touch, arranging: model)
+            } else if !model.visible, model.tuning == nil, !overlayOwnsInput, !DeckMacSession.clientPrompt,
+                      !picking, !helping, !confirmQuit, pointer.profile.map.sidebar != nil {
+                DeckCRPGControls(preferences: pointer, bounds: bounds, insets: model.insets,
+                                 generation: { model.touch.deckInputGeneration }, nudge: model.touch.nudge) { event in
+                    model.touch.sendShortcut(event, commandForLabels: model.commandForLabels)
+                }
             }
             if let tuning = model.tuning {
                 Color.black.opacity(0.55).ignoresSafeArea()
@@ -711,7 +721,8 @@ private struct DeckMacControls: View {
         let menu: () -> Void = { model.overlay.open() }
         let layouts: () -> Void = { model.overlay.open(tab: .controls, page: "layout") }
         #endif
-        let obstacles = model.visible ? DeckPlayLayout.controls(model.items, scale: model.scale, area: bounds) : []
+        let obstacles = model.visible ? DeckPlayLayout.controls(model.items, scale: model.scale, area: bounds)
+            : pointer.sidebarObstacles
         let bar = DeckPlayBar(viewport: model.area, insets: barInsets, visible: model.visible,
                               showsLayouts: true, menuSendsEscape: escape == nil,
                               // A press starting in the center can drift to the
@@ -719,6 +730,7 @@ private struct DeckMacControls: View {
                               minimumDragDistance: DeckPlayLayout.button / 2, keepPadTarget: true,
                               quickSwitch: model.offersTouchSwitch,
                               escape: escape, obstacles: obstacles,
+                              turnOrder: pointer.turnOrder(in: model.area),
                               report: { model.bar = $0 }, keyboard: {
                                   model.touch.pointer.cancel()
                                   model.touch.keyboard?.toggle()

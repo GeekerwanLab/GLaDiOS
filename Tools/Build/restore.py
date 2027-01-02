@@ -342,7 +342,7 @@ need('PadOutput.h' in refs.values(), 'PadOutput.h file reference missing')"""))
 def restore_touch_input_test(native):
     # Like PadOutput, these files lose their OpenStep project comments.
     # Keep the original licence and behaviour checks and verify the real
-    # target, including all three shared touch profile files.
+    # target, including the shared touch profile files.
     test = native / 'tests/host/check-bcd-turbo.py'
     text = test.read_text()
     old = """for name in PLAIN + VIEWS + LIVE:
@@ -355,7 +355,8 @@ target, = [v for v in objects.values() if v['isa'] == 'PBXNativeTarget' and v['n
 phase, = [objects[k] for k in target['buildPhases'] if objects[k]['isa'] == 'PBXSourcesBuildPhase']
 refs = {k: v.get('path') for k, v in objects.items() if v['isa'] == 'PBXFileReference'}
 sources = [refs[objects[k]['fileRef']] for k in phase['files']]
-shared = ['Core/DeckPointer.swift', 'App/Integration/DeckPointerInput.swift', 'App/Views/DeckPointerSettings.swift']
+shared = ['Core/DeckPointer.swift', 'App/Integration/DeckPointerInput.swift', 'App/Views/DeckPointerSettings.swift',
+          'Core/DeckCRPG.swift', 'App/Views/DeckCRPGControls.swift']
 for name in PLAIN + VIEWS + LIVE + ['BCDInputActions.swift'] + shared:
     check(list(refs.values()).count(name) == 1 and sources.count(name) == 1, f'{name} is compiled once in the app target')"""))
 

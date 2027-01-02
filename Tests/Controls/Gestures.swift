@@ -237,6 +237,161 @@ import XCTest
         XCTAssertNil(state["extras"], context)
     }
 
+    func testCRPGShortcuts() {
+        for mac in [false, true] {
+            launch(hidden: true, mac: mac, profile: "crpg", language: mac ? "en" : "zh-Hans")
+            defer { app.terminate() }
+            func key(_ name: String) -> XCUIElement { app.buttons["session.crpg." + name] }
+            let aim = key("confirm")
+            XCTAssertTrue(aim.waitForExistence(timeout: 5))
+            XCTAssertEqual(aim.label, mac ? "Confirm" : "确认")
+            XCTAssertGreaterThanOrEqual(aim.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(aim.frame.width, 44)
+            let a = point(0.35, 0.46), b = point(0.55, 0.57)
+            let moves = mac ? "macPoint" : "move"
+            let clicks = mac ? "macButton0" : "down"
+            a.press(forDuration: 0.05, thenDragTo: b)
+            let before = trace()
+            XCTAssertGreaterThan(before[moves] ?? 0, 0)
+            XCTAssertNil(before[clicks])
+            aim.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: b)
+            XCTAssertGreaterThan(trace()[mac ? "macLook" : "relative"] ?? 0, 0)
+            XCTAssertNil(trace()[clicks])
+            aim.tap()
+            key("cancel").tap()
+            XCTAssertEqual(trace()["lastKey"], mac ? 53 : 27)
+            XCTAssertNil(trace()[mac ? "macButton1" : "rightDown"])
+            key("cancel").press(forDuration: 0.6)
+            XCTAssertEqual(trace()[clicks], 1)
+            XCTAssertEqual(trace()[mac ? "macButton1" : "rightDown"], 1)
+            XCTAssertEqual(trace()[moves], before[moves])
+            a.press(forDuration: 0.65, thenDragTo: b)
+            XCTAssertEqual(trace()[clicks], 2)
+            XCTAssertEqual(trace()[mac ? "macButton1" : "rightDown"], 1)
+            key("highlight").press(forDuration: 0.3)
+            if mac {
+                XCTAssertEqual(trace()["modifierDown"], 227)
+                XCTAssertEqual(trace()["modifierUp"], 227)
+            } else {
+                XCTAssertEqual(trace()["lastKey"], 18)
+                XCTAssertEqual(trace()["keyUp"], 2)
+            }
+            let target = aim.frame
+            key("more").tap()
+            XCTAssertTrue(key("turn").waitForExistence(timeout: 3))
+            XCTAssertEqual(aim.frame, target)
+            let down = mac ? "macKeyDown" : "keyDown"
+            let party = key("party")
+            let tablet = app.frame.width >= 1000 && app.frame.height >= 650
+            if tablet {
+                // A target under the timer must reach the game, even though
+                // the point is inside the bounding box of the expanded strip.
+                XCTAssertGreaterThan(party.frame.minY, aim.frame.maxY)
+                XCTAssertGreaterThan(key("tactical").frame.minY, aim.frame.maxY)
+                let opening = app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: party.frame.midX, dy: aim.frame.midY))
+                opening.tap()
+                XCTAssertEqual(trace()[clicks], 3)
+                XCTAssertTrue(party.isHittable)
+            }
+            let start = trace()[down] ?? 0
+            party.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.6, thenDragTo: b)
+            XCTAssertEqual(trace()[down], start)
+            XCTAssertTrue(party.isHittable)
+            for (name, hold, vk, code) in [("party", true, 73, 34), ("party", false, 9, 48),
+                                          ("map", false, 77, 46)] {
+                if hold { key(name).press(forDuration: 0.6) } else { key(name).tap() }
+                XCTAssertTrue(party.waitForNonExistence(timeout: 3))
+                let opened = trace()
+                XCTAssertEqual(opened["lastKey"], mac ? code : vk)
+                XCTAssertEqual(opened[down], opened[mac ? "macKeyUp" : "keyUp"])
+                XCTAssertEqual(aim.frame, target)
+                XCTAssertTrue(key("cancel").isHittable)
+                key("more").tap()
+                XCTAssertTrue(party.waitForExistence(timeout: 3))
+            }
+            for (name, vk, code) in [("jump", 90, 6),
+                                     ("tactical", 79, 31), ("center", 36, 115)] {
+                key(name).tap()
+                XCTAssertEqual(trace()["lastKey"], mac ? code : vk)
+            }
+            let count = trace()[down] ?? 0
+            key("turn").tap()
+            XCTAssertEqual(trace()[down], count)
+            key("turn").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.6, thenDragTo: b)
+            XCTAssertEqual(trace()[down], count)
+            key("turn").press(forDuration: 0.6)
+            XCTAssertEqual(trace()["lastKey"], mac ? 49 : 32)
+            XCTAssertEqual(trace()[down], count + 1)
+            XCTAssertEqual(trace()[mac ? "macKeyUp" : "keyUp"], count + 1)
+            let handle = key("more").frame
+            key("fold").tap()
+            XCTAssertFalse(aim.exists)
+            XCTAssertEqual(key("unfold").frame, handle)
+            key("unfold").tap()
+            XCTAssertTrue(aim.isHittable)
+            key("more").press(forDuration: 0.62)
+            XCTAssertTrue(key("unfold").waitForExistence(timeout: 2))
+            key("unfold").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.08, thenDragTo: point(0.19, 0.31))
+            XCTAssertTrue(key("unfold").isHittable)
+            XCTAssertLessThan(key("unfold").frame.midX, app.frame.midX)
+            XCTAssertLessThan(key("unfold").frame.midY, handle.midY)
+            key("unfold").tap()
+            XCTAssertLessThan(aim.frame.midX, app.frame.midX)
+            XCTAssertTrue(aim.isHittable)
+            if mac {
+                // Check both states. Moving the bar onto the portraits
+                // when the pad appears can also swallow the next tap.
+                let pad = app.buttons["session.bar.pad"]
+                let bar = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "session.bar."))
+                let row = CGRect(x: app.frame.width * 0.32, y: 0,
+                                 width: app.frame.width * 0.36, height: app.frame.height * 0.12)
+                for enabled in [true, false] {
+                    XCTAssertTrue(pad.isHittable)
+                    XCTAssertFalse(bar.allElementsBoundByIndex.contains { $0.frame.intersects(row) })
+                    pad.tap()
+                    if enabled {
+                        XCTAssertTrue(aim.waitForNonExistence(timeout: 3))
+                    } else {
+                        XCTAssertTrue(aim.waitForExistence(timeout: 3))
+                    }
+                }
+                XCTAssertTrue(aim.isHittable)
+            }
+            XCTAssertEqual(trace()[clicks], tablet ? 3 : 2)
+        }
+    }
+
+    func testCRPGCamera() {
+        for mac in [false, true] {
+            launch(hidden: true, mac: mac, profile: "crpg", language: mac ? "zh-Hans" : "en")
+            defer { app.terminate() }
+            let game = app.otherElements["game"]
+            let down = mac ? "macKeyDown" : "keyDown"
+            let up = mac ? "macKeyUp" : "keyUp"
+            let wheel = mac ? "macScroll" : "wheel"
+            let key = app.buttons["session.crpg.highlight"]
+            XCTAssertTrue(key.waitForExistence(timeout: 5))
+            XCTAssertEqual(key.label, mac ? "高亮" : "Reveal")
+            game.rotate(.pi / 3, withVelocity: 2)
+            let turned = trace()
+            XCTAssertGreaterThan(turned[down] ?? 0, 0)
+            XCTAssertEqual(turned[down], turned[up])
+            XCTAssertTrue((mac ? [12, 14] : [81, 69]).contains(turned["lastKey"] ?? -1), "\(turned)")
+            XCTAssertNil(turned[wheel])
+            game.pinch(withScale: 0.55, velocity: -1.1)
+            let zoomed = trace()
+            XCTAssertLessThan(zoomed[wheel] ?? 0, 0)
+            XCTAssertEqual(zoomed[down], turned[down])
+            XCTAssertNil(zoomed[mac ? "macButton0" : "down"])
+            XCTAssertNil(zoomed[mac ? "macButton1" : "rightDown"])
+        }
+    }
+
     func testWindowsSelectionAndReading() {
         for style in ["rts", "crpg", "novel", "cards", "builder", "adventure"] { play(style, mac: false) }
     }

@@ -58,8 +58,8 @@ extension DeckPointerStyle {
             deckText("轻点选择，单指拖动框选。长按或双指轻点下令，双指拖动用方向键移地图，捏合缩放。",
                      "Tap to select or drag a selection box. Hold or tap with two fingers to give orders. Drag two fingers to pan with arrow keys. Pinch to zoom.")
         case .crpg:
-            deckText("轻点移动或互动，滑动查看提示。长按或双指轻点发送右键。双指拖动用 WASD 移镜头，捏合缩放。",
-                     "Tap to move or interact. Slide to inspect. Hold or tap with two fingers to right-click. Drag two fingers to pan with WASD. Pinch to zoom.")
+            deckText("点地移动，点目标互动。滑动只预览，松手不会行动。长按至圆环填满，松手点右键或拖动物品。双指轻点也可点右键，拖动、旋转或捏合控制镜头。",
+                     "Tap to move or interact. Slide to preview without clicking. Hold until the ring fills, then lift to right-click or drag an item. Tap with two fingers to right-click, or pan, twist and pinch to control the camera.")
         case .novel:
             deckText("轻点推进或选择分支，长按发送右键。上划回看，下划向前翻，每次只滚一格。双指轻点发送空格。",
                      "Tap to advance or choose a reply. Hold to right-click. Swipe up for history or down to go forward, one wheel step at a time. Tap with two fingers for Space.")
@@ -133,6 +133,7 @@ extension DeckPointerAction {
         case .shiftLeft: deckText("Shift + 左键", "Shift + Left")
         case .shiftRight: deckText("Shift + 右键", "Shift + Right")
         case .hover: deckText("只移动光标", "Hover")
+        case .contextDrag: deckText("松手右键，拖动左键", "Release to Right-Click, Drag with Left")
         case .wheelUp: deckText("滚轮向上", "Wheel Up")
         case .wheelDown: deckText("滚轮向下", "Wheel Down")
         case .space: deckText("空格", "Space")
@@ -216,6 +217,11 @@ extension DeckPointerProfile {
             lines.append(current.reverse ? deckText("捏合缩放 · 反向", "Pinch to Zoom · Reversed")
                                         : deckText("捏合缩放", "Pinch to Zoom"))
         }
+        if let twist = current.twist {
+            lines.append(twist == .qe ? deckText("双指旋转 · 左 Q，右 E", "Twist · Left Q, Right E")
+                                       : deckText("双指旋转 · 左 E，右 Q", "Twist · Left E, Right Q"))
+        }
+        if current.sidebar != nil { lines.append(Self.sidebarHelp) }
         if current.usesScroll {
             lines.append(current.scrollsWithFinger ? deckText("列表跟手滚动", "Scroll Content with Finger")
                                                    : deckText("上划列表发送滚轮向上", "Swipe Up to Scroll the Wheel Up"))
@@ -223,7 +229,15 @@ extension DeckPointerProfile {
         if current.usesCameraKeys && current.reversePan {
             lines.append(deckText("镜头跟随手指方向移动。", "The camera moves in the direction of your drag."))
         }
+        if current.usesCameraKeys && current.stopPanAtRest == true {
+            lines.append(deckText("手指停住时，镜头停止平移。", "Panning stops when your fingers stop moving."))
+        }
         return lines
+    }
+
+    static var sidebarHelp: String {
+        deckText("隐藏手柄后，按住「高亮」找物品。滑动瞄准，从「确认」键滑动可微调，松手不会点击。点「确认」执行。轻点「取消」发 Esc，长按发右键。展开「更多」，轻点「队伍」对照装备，长按打开个人背包。打开队伍、背包或地图后，辅助键会收回一列，点「取消」返回。长按空格再松手可跳过对白或结束回合。长按「更多」可收起，拖动它或加号可换边。",
+                 "Hide the controller and hold Reveal to find items. Slide to aim. Drag from Confirm to fine-tune, then lift without clicking. Tap Confirm to act. Tap Cancel for Esc or hold it to right-click. In More, tap Party to compare gear or hold for personal inventory. Opening the party, inventory or map folds shortcuts back to one column. Tap Cancel to go back. Hold and release Space to skip dialogue or end a turn. Hold More to hide. Drag More or + to switch sides.")
     }
 }
 
@@ -338,6 +352,25 @@ struct DeckPointerSettings: View {
                     .id(Target.practice)
                 bindings
                 setting(deckText("捏合缩放", "Pinch to Zoom"), "pinch", map.pinch) { $0.map.pinch.toggle() }
+                if style == .crpg || style == .custom {
+                    setting(deckText("双指旋转镜头 · Q/E", "Twist to Rotate · Q/E"), "twist", map.twist != nil) {
+                        $0.map.twist = $0.map.twist == nil ? .qe : nil
+                    }
+                    if map.twist != nil {
+                        setting(deckText("反转旋转方向", "Reverse Rotation"), "reverseTwist", map.twist == .eq) {
+                            $0.map.twist = $0.map.twist == .eq ? .qe : .eq
+                        }
+                    }
+                    setting(deckText("CRPG 辅助键", "CRPG Shortcuts"), "sidebar", map.sidebar != nil) {
+                        $0.map.sidebar = $0.map.sidebar == nil ? .right : nil
+                    }
+                    if map.sidebar != nil {
+                        setting(deckText("辅助键放在左侧", "Shortcuts on the Left"), "sidebarLeft", map.sidebar == .left) {
+                            $0.map.sidebar = $0.map.sidebar == .left ? .right : .left
+                        }
+                        note(DeckPointerProfile.sidebarHelp)
+                    }
+                }
                 button("adjust", { advanced.toggle() }) {
                     HStack {
                         Label(deckText("手势灵敏度", "Gesture Sensitivity"), systemImage: "slider.horizontal.3")
@@ -355,6 +388,11 @@ struct DeckPointerSettings: View {
                         setting(deckText("反转镜头平移", "Reverse Camera Pan"), "reversePan", map.reversePan) { $0.map.reversePan.toggle() }
                         note(deckText("默认拖动地图。反转后，手指向右拖，镜头向右移。",
                                       "Drag the map by default. Turn this on to move the camera in the direction of your drag."))
+                        setting(deckText("手指停住时停止平移", "Stop Panning at Rest"), "stopPan", map.stopPanAtRest == true) {
+                            $0.map.stopPanAtRest = $0.map.stopPanAtRest == true ? nil : true
+                        }
+                        note(deckText("关闭后，拖动并按住可持续平移镜头。",
+                                      "Turn off to keep panning while you hold after a drag."))
                     }
                     if map.pinch {
                         setting(deckText("反转捏合缩放", "Reverse Pinch to Zoom"), "reverse", map.reverse) { $0.map.reverseZoom() }

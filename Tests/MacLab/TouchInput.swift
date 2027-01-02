@@ -316,6 +316,62 @@ private final class InputFinger: UITouch {
         input.configure([])
         probe.expect(["mod 224 true", "key 18 true", "key 18 false", "mod 224 false"])
 
+        // A contact can highlight a target before it becomes either a
+        // click or a drag. A second finger or a takeover retires the cue.
+        map = .preset(.crpg)
+        func rings() -> Int { probe.layer.sublayers?.filter { $0 is CAShapeLayer }.count ?? 0 }
+        finger.time = ProcessInfo.processInfo.systemUptime
+        send(.began)
+        probe.expect(["point 60 60"])
+        precondition(rings() == 1)
+        let second = InputFinger()
+        input.direct([second], phase: .began, in: probe, map: map)
+        precondition(rings() == 0)
+        input.interrupt()
+        probe.expect([])
+        send(.began)
+        precondition(rings() == 1)
+        input.interrupt()
+        precondition(rings() == 0)
+        probe.expect(["point 60 60"])
+
+        // The drag can already be over the far slot when the game samples
+        // the pickup. With no more moves the timer must still catch up.
+        for pause in [false, true] {
+            finger.point.x = 60
+            finger.time = ProcessInfo.processInfo.systemUptime - 0.5
+            send(.began)
+            finger.point.x = 395
+            finger.time = ProcessInfo.processInfo.systemUptime
+            send(.moved)
+            probe.expect(["point 60 60", "point 60 60", "point 60 60", "mouse 0 true"])
+            if pause { probe.onPoint = { probe.allowsPointer = false } }
+            let limit = Date().addingTimeInterval(1)
+            while probe.events.count < 2, Date() < limit {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            probe.onPoint = nil
+            if pause {
+                precondition(!input.pointer.active)
+                probe.allowsPointer = true
+                probe.expect(["point 65 60", "mouse 0 false"])
+            } else {
+                probe.expect(["point 65 60", "point 395 60"])
+                send(.ended)
+                probe.expect(["mouse 0 false"])
+            }
+        }
+
+        // Relative aiming cannot escape into a modal or an inactive window.
+        input.nudge(CGPoint(x: -3, y: 6))
+        probe.allowsPointer = false
+        input.nudge(CGPoint(x: 5, y: 0))
+        probe.allowsPointer = true
+        probe.testWindow.receivesInput = false
+        input.nudge(CGPoint(x: 4, y: 4))
+        probe.testWindow.receivesInput = true
+        probe.expect(["move"])
+
         // Teardown during the initial hover cancels the rest of the event.
         probe.onPoint = { input.discardButtons() }
         input.sendPointer(.button(0, down: true, at: .zero), from: probe)
@@ -367,6 +423,31 @@ private final class InputFinger: UITouch {
         precondition(!reload.profile.keepPad && reload.profile.map[.twoTap] == .shiftRight)
         reload.select(nil)
         precondition(reload.profile == DeckPointerProfile())
+        let size = CGSize(width: 1210, height: 834)
+        precondition(reload.turnOrder(in: size) == nil)
+        for platform in ["mac.", "win."] {
+            let key = platform + "1086940"
+            reload.select(key)
+            precondition(reload.profile.style == .crpg && reload.profile.map.sidebar == .right)
+            precondition(reload.turnOrder(in: size) == DeckCRPGLayout.turnOrder(in: size))
+            precondition(defaults.data(forKey: "GLaDiOS.pointer.v1." + key) == nil)
+            reload.update { $0.style = .standard }
+            let next = DeckPointerPreferences(defaults: defaults)
+            next.select(key)
+            precondition(next.profile.style == .standard)
+            precondition(next.turnOrder(in: size) == nil)
+            next.update {
+                $0.style = .crpg
+                $0.map.sidebar = .left
+                $0.map.sidebarPosition = 780
+                $0.map.twist = nil
+                $0.map.stopPanAtRest = nil
+            }
+            reload.select(key)
+            precondition(reload.profile.map.sidebar == .left && reload.profile.map.twist == nil)
+            precondition(reload.profile.map.sidebarPosition == 780 && reload.profile.map.stopPanAtRest == nil)
+        }
+        precondition(DeckMacButton.layout(0x24) == .key(115, "\u{f729}"))
         print("PASS isolated touch profiles, restart, per-profile reset and manual connection policy")
     }
 
@@ -405,6 +486,21 @@ private final class InputFinger: UITouch {
         defer { defaults.removePersistentDomain(forName: name) }
         let size = CGSize(width: 874, height: 402)
         let screen = ControlPresetScreen(width: size.width, height: size.height, left: 0, right: 0, top: 0, bottom: 0)
+        let bg3 = DeckMacLayout(game: 1086940, preferences: defaults)
+        bg3.resize(size, .zero)
+        precondition(!bg3.visible && bg3.offersTouchSwitch && !bg3.touch.hasController)
+        precondition(bg3.pointer.profile.style == .crpg)
+        let labels = InputProbe()
+        bg3.touch.target = labels
+        for down in [true, false] {
+            bg3.touch.sendShortcut(.key(0x12, down: down), commandForLabels: bg3.commandForLabels)
+        }
+        for down in [true, false] { bg3.touch.send(.key(0x12, down: down)) }
+        precondition(labels.events == ["mod 227 true", "mod 227 false", "mod 226 true", "mod 226 false"])
+        bg3.setVisible(true)
+        precondition(DeckMacLayout(game: 1086940, preferences: defaults).visible)
+        bg3.setVisible(false)
+        precondition(!DeckMacLayout(game: 1086940, preferences: defaults).visible)
         // A fresh local card game must receive the first tap without a trip
         // through the controller menu. Do not write over a player's choice.
         let cards = DeckMacLayout(game: 2868840, preferences: defaults)

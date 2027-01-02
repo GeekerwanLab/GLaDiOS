@@ -23,7 +23,8 @@ struct DeckPlayLive: View {
                     showsLayouts: TouchControlsOverlay.showsLayoutMenu(model),
                     quickSwitch: (pointer.profile.style != .standard || pointer.profile.keepPad) && model.deckHasPad &&
                         (TouchMouseGate.override ?? TouchMouseGate.mode) != .off,
-                    obstacles: visible ? DeckPlayLayout.controls(live.items, scale: model.sizeScale, area: area) : [],
+                    obstacles: visible ? DeckPlayLayout.controls(live.items, scale: model.sizeScale, area: area) : pointer.sidebarObstacles,
+                    turnOrder: pointer.turnOrder(in: viewport),
                     report: report, keyboard: {
             if LibraryModel.shared.current == nil { MetalBackedView.toggleKeyboard() }
             else if LibraryKeyboard.window != nil { LibraryKeyboard.hide() }

@@ -121,6 +121,7 @@ enum RelativeMode { case off }
 }
 @MainActor func winios_pointer(_ x: Int32, _ y: Int32, _ flags: UInt32, _ data: UInt32) {
     Trace.hit("pointer")
+    if flags == 1, x != 0 || y != 0 { Trace.hit("relative") }
     if flags & 2 != 0 {
         if Trace.buttonAt != nil { Trace.hit("overlap") }
         Trace.buttonAt = ProcessInfo.processInfo.systemUptime
@@ -153,7 +154,9 @@ final class MetalBackedView: UIView, DeckInputTarget {
         if pressed { Trace.hit("lastKey", value: Int(code)) }
         Trace.hit(pressed ? "macKeyDown" : "macKeyUp")
     }
-    func touchModifier(_ usage: UInt32, pressed: Bool) {}
+    func touchModifier(_ usage: UInt32, pressed: Bool) {
+        Trace.hit(pressed ? "modifierDown" : "modifierUp", value: Int(usage))
+    }
     func touchButton(_ button: UInt32, pressed: Bool) {
         Trace.hit(pressed ? "macDown" : "macUp")
         Trace.hit("macButton", value: Int(button))
@@ -308,7 +311,14 @@ final class ProbeController: UIViewController {
         view.addSubview(game)
         view.addSubview(overlay)
         let root: UIViewController
-        if params.string(forKey: "testLayout") != nil {
+        if profile == .crpg && !pad.visible && !params.bool(forKey: "never") {
+            let host = UIHostingController(rootView: GeometryReader { g in
+                DeckCRPGControls(preferences: .shared, bounds: CGRect(origin: .zero, size: g.size),
+                                 insets: g.safeAreaInsets, nudge: DeckPointerWindows.nudge, send: DeckPointerWindows.assist)
+            })
+            host.safeAreaRegions = []
+            root = host
+        } else if params.string(forKey: "testLayout") != nil {
             let host = UIHostingController(rootView: BCDTouchLayer(items: [], screen: .zero, input: input))
             host.safeAreaRegions = []
             fullPad = host
@@ -346,6 +356,15 @@ final class ProbeController: UIViewController {
         Trace.label = status
         Trace.hit("ready")
         if params.bool(forKey: "mac") {
+            if profile == .crpg {
+                _ = DeckMacSession.prepareGamepad(for: 1086940)
+                params.removeObject(forKey: "GLaDiOS.mac.pad.v1.1086940.visible")
+                // Repeated runs on the same simulator must not inherit
+                // the previous run's drag to the left edge.
+                if !params.bool(forKey: "resumeProfile") {
+                    params.removeObject(forKey: "GLaDiOS.pointer.v1.mac.1086940")
+                }
+            }
             // The argument domain would override writes made by the toolbar.
             if !params.bool(forKey: "resumeProfile") {
                 params.removeObject(forKey: "GLaDiOS.pointer.v1.lab")

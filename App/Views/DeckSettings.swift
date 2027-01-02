@@ -170,6 +170,7 @@ private enum DeckSettingsLinks {
 
 private enum DeckPointerSearch {
     static let keywords = "虚拟键鼠 触控方案 手势 自定义 组合键 框选 即时战略 角色扮演 视觉小说 翻页 热切换 卡牌与桌游 卡组 出牌 建造经营 模拟经营 城市建造 点击冒险 点击解谜 格子解谜 推箱子 方向键 回合制战棋 点击移动 点地移动 动作角色扮演 幸存者类 走位 菜单与背包 背包整理 复制到自定义 列表跟手滚动 反转捏合缩放 touch profiles virtual keyboard gestures box select RTS CRPG visual novel swipe hot swap cards & board games deckbuilder building sims city builder management point & click adventure point and click grid puzzles sokoban arrow keys turn-based tactics click to move ARPG survivors WASD movement menus & inventory copy to custom scroll content with finger reverse pinch to zoom"
+        + " 博德之门3 博德之门 3 CRPG 辅助键 双指旋转镜头 高亮物品 瞄准 微调 取消瞄准 右键 个人背包 结束回合 BG3 Baldur's Gate 3 CRPG shortcuts twist to rotate highlight loot fine aim cancel right-click personal inventory end turn"
 }
 
 private enum DeckBarSearch {

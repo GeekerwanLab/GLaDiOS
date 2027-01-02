@@ -24,14 +24,14 @@ enum DeckPointerGesture: String, CaseIterable, Sendable {
             var options: [DeckPointerAction] = [.left, .right, .middle, .shiftLeft, .shiftRight,
                                                .wheelUp, .wheelDown, .space, .enter, .escape, .tab,
                                                .pageUp, .pageDown]
-            if self == .hold { options += [.hover, .alt, .control] }
+            if self == .hold { options += [.hover, .contextDrag, .alt, .control] }
             return options + [.shortcut, .off]
         }
     }
 }
 
 enum DeckPointerAction: String, Codable, Sendable {
-    case left, right, middle, shiftLeft, shiftRight, hover
+    case left, right, middle, shiftLeft, shiftRight, hover, contextDrag
     case wheelUp, wheelDown, space, enter, escape, tab, pageUp, pageDown, alt, control
     case arrows, wasd, moveArrows, moveWASD, scroll, swipes, shortcut, off
 
@@ -80,6 +80,8 @@ struct DeckPointerShortcut: Codable, Equatable, Sendable {
 }
 
 struct DeckPointerMap: Codable, Equatable, Sendable {
+    enum Twist: String, Codable, Sendable { case qe, eq }
+    enum Sidebar: String, Codable, Sendable { case left, right }
     private var bindings: [String: DeckPointerAction] = [:]
     private var shortcuts: [String: DeckPointerShortcut] = [:]
     var holdMS = 400
@@ -88,6 +90,12 @@ struct DeckPointerMap: Codable, Equatable, Sendable {
     var pinch = true
     var reverse = false
     var reversePan = false
+    // Absent on previously saved maps. No feature is inferred from
+    // the current game once the player has saved their own bindings.
+    var twist: Twist?
+    var sidebar: Sidebar?
+    var sidebarPosition: Int?
+    var stopPanAtRest: Bool?
 
     // Older profiles used a single reverse flag for both motions. Inherit
     // that direction until the user chooses different scroll and zoom axes.
@@ -108,7 +116,7 @@ struct DeckPointerMap: Codable, Equatable, Sendable {
     }
 
     func sameActions(as other: Self) -> Bool {
-        bindings == other.bindings && shortcuts == other.shortcuts && pinch == other.pinch
+        bindings == other.bindings && shortcuts == other.shortcuts && pinch == other.pinch && twist == other.twist
     }
 
     subscript(_ gesture: DeckPointerGesture) -> DeckPointerAction {
@@ -154,8 +162,12 @@ struct DeckPointerMap: Codable, Equatable, Sendable {
             map.threshold = 7
             map.holdMS = 350
         case .crpg:
+            map[.hold] = .contextDrag
             map[.drag] = .hover
             map[.twoDrag] = .wasd
+            map.stopPanAtRest = true
+            map.twist = .qe
+            map.sidebar = .right
         case .novel:
             map[.drag] = .swipes
             map[.twoTap] = .space
@@ -237,6 +249,7 @@ struct DeckPointerMap: Codable, Equatable, Sendable {
         map.holdMS = min(850, max(200, holdMS))
         map.threshold = min(24, max(4, threshold))
         map.wheelStep = min(50, max(8, wheelStep))
+        if let sidebarPosition { map.sidebarPosition = min(1000, max(0, sidebarPosition)) }
         map.shortcuts = shortcuts.filter { name, key in
             bindings[name] == .shortcut && DeckPointerShortcut.supported.contains(key.key) &&
                 DeckPointerGesture(rawValue: name)?.choices.contains(.shortcut) == true
@@ -311,7 +324,7 @@ struct DeckPointerRecognizer<ID: Hashable> {
         var point: CGPoint
     }
     private enum State: Equatable {
-        case idle, pending, motion(DeckPointerAction), zoom, consumed
+        case idle, pending, motion(DeckPointerAction), zoom, rotating, cameraRest, consumed
     }
 
     let map: DeckPointerMap
@@ -321,9 +334,14 @@ struct DeckPointerRecognizer<ID: Hashable> {
     private var anchor = CGPoint.zero
     private var last = CGPoint.zero
     private var initialSpan: CGFloat = 0
+    private var initialAngle: CGFloat = 0
+    private var rotationAngle: CGFloat = 0
+    private var panSample = CGPoint.zero
+    private var pickupStep: CGPoint?
     private var lastSpan: CGFloat = 0
-    private var deferredSpread: CGFloat?
-    private var twoTapUntil: TimeInterval = 0
+    private enum Deferred { case zoom(CGFloat), rotation }
+    private var deferred: Deferred?
+    private var joinedAt: TimeInterval = 0
     private var tapEligible = false
     private var carry: CGFloat = 0
     private var keys: [Int32] = []
@@ -332,6 +350,13 @@ struct DeckPointerRecognizer<ID: Hashable> {
 
     init(_ map: DeckPointerMap) { self.map = map.sanitized }
     var active: Bool { !fingers.isEmpty }
+    private var canReframe: Bool {
+        map[.drag] == .hover && (map[.twoDrag] == .wasd || map[.twoDrag] == .arrows)
+    }
+    var awaitingContextDrag: Bool {
+        fingers.count == 1 && map[.hold] == .contextDrag &&
+            (state == .pending || (state == .motion(.contextDrag) && button == nil))
+    }
     private var center: CGPoint {
         guard fingers.count == 2 else { return fingers[0].point }
         let a = fingers[0].point, b = fingers[1].point
@@ -341,6 +366,19 @@ struct DeckPointerRecognizer<ID: Hashable> {
         guard fingers.count == 2 else { return 0 }
         let a = fingers[0].point, b = fingers[1].point
         return hypot(a.x - b.x, a.y - b.y)
+    }
+
+    private var angle: CGFloat {
+        let a = fingers[0].point, b = fingers[1].point
+        return atan2(b.y - a.y, b.x - a.x)
+    }
+
+    /// A twist can cross the -π/π seam, including with the right finger down first.
+    private func turn(from start: CGFloat) -> CGFloat {
+        let change = angle - start
+        if change > .pi { return change - 2 * .pi }
+        if change < -.pi { return change + 2 * .pi }
+        return change
     }
 
     mutating func begin(_ id: ID, at point: CGPoint, time: TimeInterval) -> [DeckPointerEvent] {
@@ -357,24 +395,51 @@ struct DeckPointerRecognizer<ID: Hashable> {
             deadline = time + Double(map.holdMS) / 1000
         } else {
             deadline = nil
+            // A player scanning the scene can add a finger to frame the
+            // target. Start at the current pair, without arming a right click.
+            let inspecting = state == .motion(.contextDrag) && button == nil
+            if fingers.count == 2, canReframe, state == .motion(.hover) || inspecting || state == .cameraRest {
+                state = .pending
+                tapEligible = false
+            }
             guard fingers.count == 2, state == .pending else {
                 state = .consumed
                 return release()
             }
-            twoTapUntil = time + 0.45
+            joinedAt = time
         }
         start = center
         last = start
         initialSpan = span
+        if fingers.count == 2, map.twist != nil { initialAngle = angle }
         lastSpan = initialSpan
-        deferredSpread = nil
+        deferred = nil
         carry = 0
         return []
     }
 
     mutating func hold(at time: TimeInterval) -> [DeckPointerEvent] {
-        guard let deadline, time >= deadline, state == .pending, fingers.count == 1 else { return [] }
+        guard let deadline, time >= deadline else { return [] }
         self.deadline = nil
+        if state == .motion(.contextDrag), button == 0 {
+            if let pickupStep {
+                self.pickupStep = nil
+                last = pickupStep
+                self.deadline = time + 0.065
+                return [.point(last)]
+            }
+            guard center != last else { return [] }
+            last = center
+            return [.point(last)]
+        }
+        if state == .rotating { return setKeys([]) }
+        if state == .motion(.wasd) || state == .motion(.arrows) {
+            // A paused map drag can continue in either direction without
+            // first crossing the point where the fingers originally landed.
+            start = center
+            return setKeys([])
+        }
+        guard state == .pending, fingers.count == 1 else { return [] }
         let action = map[.hold]
         // With no hold binding, a resting finger can still start a swipe
         // or a drag. Lifting it in place must never send the tap action.
@@ -383,16 +448,29 @@ struct DeckPointerRecognizer<ID: Hashable> {
             return []
         }
         state = .motion(action)
+        // Show the tooltip immediately. A stationary lift opens the context
+        // menu. Lifting a dragged item must never right-click the destination.
+        if action == .contextDrag { return [.point(anchor)] }
         return press(action, at: anchor, gesture: .hold)
     }
 
     /// Update both fingers before choosing pan or pinch. Processing a single
     /// UIKit batch as two successive moves can turn a parallel pan into zoom.
-    mutating func move(_ points: [ID: CGPoint]) -> [DeckPointerEvent] {
-        move { points[$0] }
+    mutating func move(_ points: [ID: CGPoint], time: TimeInterval = 0) -> [DeckPointerEvent] {
+        move(time: time) { points[$0] }
     }
 
-    mutating func move(location: (ID) -> CGPoint?) -> [DeckPointerEvent] {
+    private func isTwist(distance: CGFloat, spread: CGFloat) -> Bool {
+        guard fingers.count == 2, map.twist != nil, initialSpan >= 44, span >= 32 else { return false }
+        // Compare tangential travel with both radial travel (zoom) and
+        // centroid travel (pan). Keep widely spaced parallel fingers stable.
+        let delta = abs(turn(from: initialAngle))
+        let arc = delta * min(span, initialSpan)
+        return delta >= 0.08 && arc >= max(16, CGFloat(map.threshold) * 1.4) &&
+            arc > distance * 1.45 && arc > abs(spread) * 1.25
+    }
+
+    mutating func move(time: TimeInterval = 0, location: (ID) -> CGPoint?) -> [DeckPointerEvent] {
         guard active, state != .consumed else { return [] }
         var changed = 0
         for i in fingers.indices {
@@ -411,18 +489,25 @@ struct DeckPointerRecognizer<ID: Hashable> {
         let distance = hypot(dx, dy)
         let spread = span - initialSpan
         guard distance.isFinite, spread.isFinite else { return cancel() }
-        var events = [DeckPointerEvent]()
+        // The game can keep the main thread busy past the hold deadline.
+        // Honor the first post-hold movement even if its timer is still queued.
+        var events = state == .pending && map[.hold] == .contextDrag ? hold(at: time) : []
         if state == .pending {
             let threshold = CGFloat(map.threshold)
-            let mayDefer = deferredSpread == nil
-            deferredSpread = nil
-            if fingers.count == 2, abs(spread) >= max(12, threshold), abs(spread) > distance * 1.4 {
+            let mayDefer = changed == 1 && deferred == nil
+            deferred = nil
+            if isTwist(distance: distance, spread: spread) {
+                tapEligible = false
+                if mayDefer { deferred = .rotation; return [] }
+                state = .rotating
+                rotationAngle = initialAngle
+            } else if fingers.count == 2, abs(spread) >= max(12, threshold), abs(spread) > distance * 1.4 {
                 // UIKit can deliver the two sides of a parallel pan in
                 // separate callbacks. Give its trailing finger one update
                 // to catch up before committing to zoom, without a timer.
-                if changed == 1 && mayDefer {
+                if mayDefer {
                     tapEligible = false
-                    deferredSpread = spread
+                    deferred = .zoom(spread)
                     return []
                 }
                 state = map.pinch ? .zoom : .consumed
@@ -438,10 +523,34 @@ struct DeckPointerRecognizer<ID: Hashable> {
             } else { return [] }
         }
         switch state {
+        case .rotating:
+            guard span >= 32 else { state = .consumed; deadline = nil; return release() }
+            let turn = turn(from: rotationAngle)
+            guard abs(turn) >= 0.025 else { return [] }
+            rotationAngle = angle
+            // Stop when the fingers stop moving, even before the first lift.
+            deadline = time + 0.085
+            let clockwise = turn > 0
+            events += setKeys([(clockwise == (map.twist == .qe)) ? 0x45 : 0x51])
         case .zoom:
             events += wheel(span - lastSpan)
             lastSpan = span
         case let .motion(action):
+            if action == .contextDrag {
+                if button == nil {
+                    guard distance >= CGFloat(map.threshold) else { return [] }
+                    // BG3 samples the drag source on the first motion after
+                    // mouse down. Give it a short step inside the original
+                    // slot before catching up with a fast cross-party drag.
+                    events += press(.left, at: anchor)
+                    let scale = min(1, 5 / distance)
+                    pickupStep = CGPoint(x: anchor.x + dx * scale, y: anchor.y + dy * scale)
+                    deadline = time + 0.05
+                    return events
+                }
+                // Keep just the newest destination, including a paused drag.
+                if deadline != nil { return hold(at: time) }
+            }
             if button != nil || action == .hover {
                 let target = fingers.count == 2 && (button == 0 || button == 1) ? fingers[0].point : p
                 if last != target { events.append(.point(target)) }
@@ -464,6 +573,24 @@ struct DeckPointerRecognizer<ID: Hashable> {
                     if abs(dx) > distance * (keys.contains(horizontal) ? 0.32 : 0.42) { desired.append(horizontal) }
                     if abs(dy) > distance * (keys.contains(vertical) ? 0.32 : 0.42) { desired.append(vertical) }
                 }
+                if !action.movesPlayer, map.stopPanAtRest == true {
+                    // WASD is full speed even on a slow drag. Limit each
+                    // pulse to one step of travel to keep small nudges local.
+                    let step: CGFloat = 24
+                    if desired.isEmpty {
+                        deadline = nil
+                    } else if keys != desired || hypot(p.x - panSample.x, p.y - panSample.y) >= step {
+                        panSample = p
+                        deadline = time + 0.042
+                    }
+                    // Keep the origin for small diagonal corrections.
+                    // Advance it on longer drags so a reversal still works
+                    // near the screen edge.
+                    if max(abs(dx), abs(dy)) > step * 2 {
+                        let scale = step / distance
+                        start = CGPoint(x: p.x - dx * scale, y: p.y - dy * scale)
+                    }
+                }
                 events += setKeys(desired)
             }
         default: break
@@ -474,15 +601,29 @@ struct DeckPointerRecognizer<ID: Hashable> {
 
     mutating func end(_ id: ID, time: TimeInterval) -> [DeckPointerEvent] {
         guard let index = fingers.firstIndex(where: { $0.id == id }) else { return [] }
-        var events = hold(at: time)
-        if state == .pending, let deferredSpread, map.pinch {
+        // A short flick can finish inside the pickup interval. Deliver
+        // its final position before releasing the item.
+        let pickingUp = state == .motion(.contextDrag) && button == 0
+        pickupStep = nil
+        var events = hold(at: pickingUp ? deadline ?? time : time)
+        // A transient contact can begin and end in the very same sample.
+        // A right click would dismiss the spell being aimed.
+        if fingers.count == 2, canReframe, time <= joinedAt { tapEligible = false }
+        // Slide a finger back into reach for the next pan, pinch or twist.
+        // The remaining finger can move but cannot aim, click or drag an item.
+        let reframe = fingers.count == 2 && canReframe &&
+            (state == .zoom || state == .rotating || state == .motion(.wasd) || state == .motion(.arrows) ||
+             (state == .pending && !tapEligible))
+        if state == .pending, case .zoom(let spread) = deferred, map.pinch {
             // A quick one-sided pinch may have just one position update.
-            events += wheel(deferredSpread)
-        } else if state == .pending, tapEligible, fingers.count == 1 || time <= twoTapUntil {
+            events += wheel(spread)
+        } else if state == .pending, tapEligible, fingers.count == 1 || time <= joinedAt + 0.45 {
             // Aim a two-finger command at the first contact, not halfway to
             // the assisting finger. The other lift is always inert.
             let gesture: DeckPointerGesture = fingers.count == 1 ? .tap : .twoTap
             events += press(map[gesture], at: anchor, gesture: gesture)
+        } else if state == .motion(.contextDrag), button == nil {
+            events += press(.right, at: anchor)
         } else if state == .motion(.swipes) {
             let x = last.x - start.x, y = last.y - start.y
             // A diagonal lift is ambiguous. In particular, a slight drift
@@ -496,13 +637,13 @@ struct DeckPointerRecognizer<ID: Hashable> {
         events += release()
         deadline = nil
         fingers.remove(at: index)
-        state = active ? .consumed : .idle
+        state = reframe ? .cameraRest : active ? .consumed : .idle
         return events
     }
 
     mutating func cancel() -> [DeckPointerEvent] {
         deadline = nil
-        deferredSpread = nil
+        deferred = nil
         state = .idle
         fingers.removeAll(keepingCapacity: true)
         return release()
@@ -546,6 +687,7 @@ struct DeckPointerRecognizer<ID: Hashable> {
     }
 
     private mutating func release() -> [DeckPointerEvent] {
+        pickupStep = nil
         var events = [DeckPointerEvent]()
         if let button {
             events.append(.button(button, down: false, at: last))

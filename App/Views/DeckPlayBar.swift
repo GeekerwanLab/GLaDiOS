@@ -80,6 +80,7 @@ struct DeckPlayBar: View {
     var quickSwitch = false
     var escape: (() -> Void)?
     var obstacles: [CGRect] = []
+    var turnOrder: CGRect?
     let report: (CGRect) -> Void
     let keyboard: () -> Void
     let toggleVisible: () -> Void
@@ -118,7 +119,7 @@ struct DeckPlayBar: View {
         return DeckPlayLayout(viewport: viewport, safe: safe, anchor: anchor,
                               shift: shift, collapsed: folded, layouts: showsLayouts, help: help != nil,
                               highlightHelp: highlightHelp, quickSwitch: quickSwitch, escape: escape != nil,
-                              noticeOnly: noticeOnly, avoiding: obstacles)
+                              noticeOnly: noticeOnly, avoiding: obstacles, turnOrder: turnOrder)
     }
 
     var body: some View {

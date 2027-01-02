@@ -822,6 +822,46 @@ import XCTest
     func testTouchProfilesFromControls() { checkTouchProfiles(system: "zh-Hans", fromGrid: false) }
     func testTouchProfilesFromGrid() { checkTouchProfiles(system: "en", fromGrid: true) }
 
+    private func checkCRPG(system: String) {
+        let english = system == "en"
+        start("profiles", portrait: !english, system: system)
+        guest()
+        tap("session.bar.menu")
+        tap("menu.tab.controls")
+        tap("session.pointer.settings")
+        tap("session.pointer.crpg")
+        let confirm = app.buttons["session.crpg.confirm"]
+        XCTAssertFalse(confirm.exists)
+        tap("menu.close")
+        guest()
+        button("session.crpg.highlight", english ? "Reveal" : "高亮")
+        button("session.crpg.more", english ? "More" : "更多").tap()
+        let party = button("session.crpg.party", english ? "Party" : "队伍")
+        button("session.crpg.turn", english ? "Hold Space" : "长按空格")
+        snapshot("crpg-" + system)
+        party.tap()
+        XCTAssertTrue(party.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(confirm.isHittable)
+        button("session.crpg.more", english ? "More" : "更多")
+        tap("session.bar.menu")
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
+        tap("menu.tab.tools")
+        tap("menu.row.help")
+        let hint = english ? "Drag from Confirm" : "从「确认」键滑动"
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", hint))
+            .firstMatch.waitForExistence(timeout: 5))
+        tap("menu.close")
+        guest()
+        button("session.crpg.confirm", english ? "Confirm" : "确认").tap()
+        guest("Esc 0 · Tap 1 · Quit 0")
+        tap("session.bar.pad")
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
+        guest("Esc 0 · Tap 1 · Quit 0")
+    }
+
+    func testCRPGEnglish() { checkCRPG(system: "en") }
+    func testCRPGChinese() { checkCRPG(system: "zh-Hans") }
+
     func testNoQuitSupport() {
         start("noquit")
         guest()

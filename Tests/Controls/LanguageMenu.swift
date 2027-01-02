@@ -389,13 +389,14 @@ import XCTest
     func testTouchProfileSearch() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
-        for (language, term) in [("zh-Hans", "格子解谜"), ("en", "survivors")] {
+        for (language, term) in [("zh-Hans", "格子解谜"), ("en", "survivors"),
+                                 ("zh-Hans", "博德之门"), ("en", "BG3")] {
             launch(language, settings: true, portrait: true)
             search("settings.directory.search", term)
             button("settings.list.controls").tap()
             let group = button("settings.controls.expand.pointer")
             XCTAssertEqual(group.value as? String, language == "en" ? "Expanded" : "已展开")
-            captureScreen("Touch profile search \(language)")
+            captureScreen("Touch profile search \(language) \(term)")
             app.terminate()
         }
     }
