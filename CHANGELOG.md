@@ -2,6 +2,88 @@
 
 > SemVer tracking starts at [`VERSION`](VERSION) (starting at `0.2.0`). Historical pre-SemVer entries (`1023-*`) are preserved below in Chinese.
 
+## [v0.7.2] - 2027-01-02
+
+### 主要变化
+
+- 已安装且支持卸载的游戏，详情页星标旁会显示「卸载」。点按或用手柄选择后仍需确认。下载中、更新中、由外部库管理或只能从列表移除的游戏不会显示这个按钮。（[#333](https://github.com/GeekerwanLab/GLaDiOS/pull/333)）
+- iPad 游戏库顶栏用「≈」标出系统提供的电量估值。从后台返回或插拔充电线后，读数和无障碍提示会一起刷新。（[#335](https://github.com/GeekerwanLab/GLaDiOS/pull/335)）
+- 游戏因内存不足退出后，即使缓存的交换文件建议来自另一种语言，恢复提示也会跟随当前界面语言。（[#336](https://github.com/GeekerwanLab/GLaDiOS/pull/336)）
+- 修复 Steam 版《GTA V 增强版》进入故事模式时 Rockstar 服务反复重启和 Social Club 启动受阻的问题。游戏强制转为横屏后，菜单和虚拟手柄会跟随游戏窗口。未验证线上模式。（[#324](https://github.com/GeekerwanLab/GLaDiOS/pull/324)）
+- Steam 版《钢铁雄心 IV》的推荐启动规则可直接打开游戏，跳过提前退出的 Paradox 启动器。这样启动时无法在启动器中选择模组组合。现有自定义设置会保留。（[#334](https://github.com/GeekerwanLab/GLaDiOS/pull/334)）
+- 改善 Steam 正式版《剑星》的启动和光照。运行一次并退出后，可在游戏选项中开启「修复远景闪烁和黑块」。开启会备份 Engine.ini，并改变接触阴影和烟雾受光。若未另行编辑，关闭即可还原。iPad Pro 开场测试仍有少量着色器错误，后续关卡未验证。（[#337](https://github.com/GeekerwanLab/GLaDiOS/pull/337)）
+- 改善 Steam 版《巫师 3》DX12 启动黑屏、过场动画和威伦地形绘制卡顿。验证范围为 5.02 版的部分场景，DX11 和其他商店版本未测试。（[#339](https://github.com/GeekerwanLab/GLaDiOS/pull/339)）
+- 在 iPhone 15 Pro Max 上，为 Steam 版《地铁：离去》标准版调整默认渲染和内存设置，改善雪地过曝、菜单蓝闪和标题栏残留。山谷场景仍接近设备内存上限。增强版不使用这组默认值。（[#340](https://github.com/GeekerwanLab/GLaDiOS/pull/340)）
+- 《欧洲卡车模拟 2》因 Steam 连接失败切到离线模式，且在首帧前以 0x36 退出时，会提示检查网络并重开应用。自动调优识别到这种情况后不计分，也不会反复建议重试。（[#338](https://github.com/GeekerwanLab/GLaDiOS/pull/338)）
+- 改进《极品飞车：热力追踪 重制版》的 Steam 和 EA 启动衔接及退出后返回游戏库的流程。默认关闭这款游戏的 EA 64 位浮窗。作者的测试已进入自由驾驶，但 EA 仍可能超时，连接 Autolog 或退出时仍可能报错。（[#341](https://github.com/GeekerwanLab/GLaDiOS/pull/341)）
+- Mac 游戏默认提供 Xbox 手柄。修复 Steam Mac 版《控制》终极合辑启动时的闪退。作者在 iPad Pro 上验证到许可协议页，该页可能显示异常文字，主菜单和关卡未验证。（[#330](https://github.com/GeekerwanLab/GLaDiOS/pull/330)）
+- 改进 Steam Mac 游戏的启动识别、窗口缩放和出错提示。只读资源名称大小写不符时，仅在已验证的安装目录内尝试唯一匹配，写入路径保持原样。（[#316](https://github.com/GeekerwanLab/GLaDiOS/pull/316)）
+- 改进 Mac 版《土豆兄弟》使用的 OpenGL 窗口和 Godot 3 Mono 支持，可处理标题画面输入和本地续玩。Mac 版使用独立本地存档，退出时仍可能提示有资源未释放。跨平台同步、成就、创意工坊和联机未验证。（[#332](https://github.com/GeekerwanLab/GLaDiOS/pull/332)）
+- [#342](https://github.com/GeekerwanLab/GLaDiOS/pull/342) 整合了本次启动规则、退出提示和界面改动，并将运行时更新到 [bcd-1023-gladios06](https://github.com/GeekerwanLab/bcd-games/releases/tag/bcd-1023-gladios06)，其中包含 [bcd-games #54](https://github.com/GeekerwanLab/bcd-games/pull/54) 的《钢铁雄心 IV》内存优化。
+
+### Highlights
+
+- Eligible installed games now have an Uninstall button next to the star. Touch and controller actions both open the confirmation dialog. The button stays hidden during downloads and updates, for externally managed games and for entries that can only be removed from the list. ([#333](https://github.com/GeekerwanLab/GLaDiOS/pull/333))
+- The iPad library header marks the system’s battery estimate with ≈. The reading and its accessibility label refresh together when charging changes or the app returns to the foreground. ([#335](https://github.com/GeekerwanLab/GLaDiOS/pull/335))
+- After a low-memory exit, swap file advice now follows the current interface language even if an earlier message was cached in the other language. ([#336](https://github.com/GeekerwanLab/GLaDiOS/pull/336))
+- Fixed Rockstar service restart loops and Social Club startup issues in GTA V Enhanced Story Mode on Steam. The menu and virtual gamepad follow the game window when it switches to landscape. Online play was not tested. ([#324](https://github.com/GeekerwanLab/GLaDiOS/pull/324))
+- The recommended Steam launch rule for Hearts of Iron IV opens the game directly when the Paradox Launcher quits early. This skips the launcher’s mod playset selector. Existing custom settings are preserved. ([#334](https://github.com/GeekerwanLab/GLaDiOS/pull/334))
+- Improved startup and lighting for the full Steam version of Stellar Blade. After running the game once and quitting, you can enable “Fix distant flicker and black patches” in game options. This backs up Engine.ini and changes contact shadows and smoke lighting. Turning it off restores the original if you have not edited the file separately. Some shader errors remain in the opening area on iPad Pro. Later levels were not tested. ([#337](https://github.com/GeekerwanLab/GLaDiOS/pull/337))
+- Improved DX12 startup, cutscenes and terrain stutter in Velen for The Witcher 3 on Steam. Testing covered selected scenes in version 5.02. DX11 and other storefronts remain untested. ([#339](https://github.com/GeekerwanLab/GLaDiOS/pull/339))
+- On iPhone 15 Pro Max, the standard Steam edition of Metro Exodus gets new defaults for rendering and memory use. These address overexposed snow, blue menu flashes and a lingering title bar. Memory use in the valley still approaches the device limit. The Enhanced Edition keeps its previous settings. ([#340](https://github.com/GeekerwanLab/GLaDiOS/pull/340))
+- If Steam falls back to offline mode after a connection failure and Euro Truck Simulator 2 exits with 0x36 before the first frame, the app suggests checking the network and reopening GLaDiOS. When auto-tuning detects this case, it skips scoring the run and stops suggesting retries. ([#338](https://github.com/GeekerwanLab/GLaDiOS/pull/338))
+- Improved the handoff between Steam and EA and the return to the library in Need for Speed Hot Pursuit Remastered. The 64-bit EA overlay is disabled by default for this game. The author reached free drive, but EA timeouts and errors when connecting to Autolog or quitting can still occur. ([#341](https://github.com/GeekerwanLab/GLaDiOS/pull/341))
+- Mac games now get an Xbox controller by default. Fixed a startup crash in Control Ultimate Edition for Mac on Steam. The author reached the license screen on iPad Pro. That screen can show unexpected text, and the main menu and levels remain untested. ([#330](https://github.com/GeekerwanLab/GLaDiOS/pull/330))
+- Improved engine detection, window resizing and error reporting for Steam Mac games. Read-only lookups can retry a case mismatch when a single entry matches inside the verified installation. Write paths are unchanged. ([#316](https://github.com/GeekerwanLab/GLaDiOS/pull/316))
+- Improved OpenGL window and Godot 3 Mono support for Brotato on Mac, including title-screen input and resuming local games. The Mac version uses a separate local save. A resource warning may still appear on exit. Cross-platform sync, achievements, Workshop and multiplayer remain untested. ([#332](https://github.com/GeekerwanLab/GLaDiOS/pull/332))
+- [#342](https://github.com/GeekerwanLab/GLaDiOS/pull/342) integrates the launch rules, exit messages and interface changes. It updates the runtime to [bcd-1023-gladios06](https://github.com/GeekerwanLab/bcd-games/releases/tag/bcd-1023-gladios06), which includes the Hearts of Iron IV memory optimization from [bcd-games #54](https://github.com/GeekerwanLab/bcd-games/pull/54).
+
+### 新功能 · Features
+- feat(display): offer a reversible Stellar Blade lighting fix (`fa4f63d`)
+- feat(mac): offer the shared Xbox controller in every Mac game (`ea7f67c`)
+- feat(mac): select Unreal guest reads by verified package layout (`f4c0dda`)
+
+### 修复 · Bug Fixes
+- fix(integration): preserve game-specific exit checks and preview builds (`0342654`)
+- fix(steam): explain ETS2 early exits after offline fallback (`ec08837`)
+- fix(launch): start Stellar Blade from Steam and stabilize Metal rendering (`79447f2`)
+- fix(launch): improve Steam and EA startup for Hot Pursuit Remastered (`5f9fe00`)
+- fix(d3d12): stabilize Metro Exodus on iPhone 15 Pro Max (`ce80b51`)
+- fix(d3d12): restore The Witcher 3 DX12 startup and gameplay (`4944268`)
+- fix(mac): support Cocoa OpenGL windows and Godot 3 Mono on iOS (`35aa038`)
+- fix(i18n): localize cached low-memory recovery advice (`efcfbfb`)
+- fix(header): show the precision of the iPad battery reading (`c7a72f5`)
+- fix(steam): launch Hearts of Iron IV through the game executable (`dbc36c3`)
+- fix(game): show Uninstall beside the star on the game page (`d984f76`)
+- fix(mac): start Control with a verified Steam single-player session (`13b5825`)
+- fix(mac): keep the Xbox player index consistent across input APIs (`5d70566`)
+- fix(mac): start Control with the bundled Coherent GT interpreters (`1df05cc`)
+- fix(launch): avoid image overlap and thread stack exhaustion in GTA V Enhanced (`bd5b44a`)
+- fix(controls): follow the game window after a forced rotation (`061c499`)
+- fix(launch): restore Rockstar service and Social Club startup for GTA V Enhanced (`9e621c1`)
+- fix(mac): match Unreal driver queries to the active Metal device (`bcc3a38`)
+- fix(mac): reject late windows and client events after a failed exit (`30fc168`)
+- fix(mac): clear recovered runtime hints across launch threads (`d527ade`)
+- fix(mac): report confirmed errors after the first game window (`235bc7e`)
+- fix(mac): keep resized game content inside the host viewport (`f0f0c24`)
+- fix(mac): resolve read-only case variants from the verified install (`a23a08c`)
+
+### 构建与依赖 · Build, Dependencies & CI
+- chore(deps): pin bcd-1023-gladios06 and regenerate notices (`6cfee79`)
+- build(wine): verify the published HOI4 allocator and host checks (`7ffbafb`)
+- chore(deps): pin bcd-1023-gladios05 and refresh notices (`6667138`)
+- build(wine): restore GTA V Enhanced from the released runtime (`e4886b2`)
+- refactor(mac): keep engine defaults separate from title rules (`de80f53`)
+- refactor(mac): exercise package selection in the core CI suite (`369eb49`)
+
+### 文档与许可 · Documentation and licensing
+- test(integration): isolate launch defaults and reject stale Wine hosts (`71263d0`)
+- test(build): check the game page uninstall control in the IPA (`6b64d0e`)
+- test(mac): verify both Control interpreter settings on exit (`387a483`)
+- test(mac): verify controller selection on reopening the options picker (`b8d4208`)
+- docs(mac): describe tested Control startup and controller mappings (`a0f93a9`)
+- docs(mac): explain automatic reads and recoverable startup hints (`410417b`)
+
 ## [v0.7.1] - 2027-01-01
 
 ### 主要变化
