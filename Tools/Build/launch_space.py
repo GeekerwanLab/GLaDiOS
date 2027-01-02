@@ -68,7 +68,8 @@ def integrate(read, replace):
             if DeckPoolLayout.usesLaunchDefaults(steamAppID, dockGame: dockGame) {
                 let active = getenv("MADEIRA_CFG_GAME").map { URL(fileURLWithPath: String(cString: $0)) }
                 applied = DeckPoolLayout.settings(gameConfigText, steamID: steamAppID,
-                                                  active: active, global: MadeiraConfig.url, dockGame: dockGame)
+                                                  active: active, global: MadeiraConfig.url, dockGame: dockGame,
+                                                  ds2Mini: DeckPoolLayout.supportsDS2(steamAppID, dockGame: dockGame))
             } else { applied = gameConfigText }
             let pairs = try MadeiraConfig.applyGame(applied, fexKeys: DeckFEXOptions.configurationKeys,
                                                      onFailure: { gameConfigReady = false }) {

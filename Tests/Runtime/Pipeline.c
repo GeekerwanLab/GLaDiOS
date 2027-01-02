@@ -103,6 +103,7 @@ struct mad_pso {
     volatile LONG deck_ticket;
     LONG64 born_present;
     DWORD born_tick;
+    unsigned char deck_depth_enabled;
     int has_tess, gs_lib;
 #endif
     LONG refs;
@@ -168,6 +169,18 @@ static void verify(struct mad_pso *p) {
 int main(int argc, char **argv) {
     assert(argc==3);
     option=atoi(argv[1]); no_threads=atoi(argv[2]);
+#ifdef DECK_PSO_POLICY
+    /* A depth-bounds draw uses the ordinary encoder, including when the
+     * Metal 4 backend is active for the rest of the command list. */
+    {
+        struct mad_list l = {0};
+        struct mad_pso normal = {.refs=1}, bounded = {.refs=1, .deck_depth_enabled=1};
+        list_SetPipelineState(&l, &normal);
+        assert(!(l.flags & MAD_LIST_HAS_M3_EDGE));
+        list_SetPipelineState(&l, &bounded);
+        assert(l.flags & MAD_LIST_HAS_M3_EDGE);
+    }
+#endif
     struct mad_pso *p=calloc(128,sizeof *p);
     for (int i=0;i<128;i++) ready(p+i,i&1);
     dispatch_apply(16,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^(size_t thread){

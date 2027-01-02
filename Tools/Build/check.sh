@@ -805,5 +805,12 @@ xcrun --sdk macosx clang -mmacosx-version-min=27.0 -fobjc-arc -O2 -g \
 MTL_DEBUG_LAYER=1 "$tmp/fg-flow-test" "$native/dxmt/src/winemetal/unix/winemetal_unix.c"
 xcrun --sdk macosx clang -mmacosx-version-min=27.0 -Wall -fobjc-arc -fmodules -O2 "$tests/MetalAudit.m" -o "$tmp/metal" -framework Foundation -framework Metal -framework MetalFX
 MTL_DEBUG_LAYER=1 "$tmp/metal"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -Wall -fobjc-arc -fmodules -O2 \
+    -IRuntime/Graphics -I"$native/dxmt/src/winemetal" "$tests/DepthBounds.m" \
+    -o "$tmp/depth-bounds" -framework Foundation -framework Metal
+MTL_DEBUG_LAYER=1 "$tmp/depth-bounds"
+xcrun --sdk macosx clang -mmacosx-version-min=27.0 -Wall -fobjc-arc -fmodules -O2 \
+    -IRuntime/Graphics "$tests/VertexInput.m" -o "$tmp/vertex-input" -framework Foundation -framework Metal
+MTL_DEBUG_LAYER=1 "$tmp/vertex-input"
 bash Tests/Media/check.sh "$native" "$tmp/media"
 echo 'GLaDiOS component checks passed'

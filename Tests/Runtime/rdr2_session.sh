@@ -26,7 +26,7 @@ objects = plistlib.loads((app.parent / 'Madeira.xcodeproj/project.pbxproj').read
 target, = [o for o in objects.values() if o['isa'] == 'PBXNativeTarget' and o['name'] == 'Madeira']
 phase, = [objects[k] for k in target['buildPhases'] if objects[k]['isa'] == 'PBXSourcesBuildPhase']
 sources = [Path(objects[objects[k]['fileRef']]['path']).name for k in phase['files']]
-for name in ('DockGameEnd.swift', 'WineProcessBridge.m', 'DeckPartnerPlan.swift', 'DeckTuneSteam.swift'):
+for name in ('DockGameEnd.swift', 'WineProcessBridge.m', 'DeckPartnerPlan.swift', 'DeckTuneSteam.swift', 'DeckDockRecorder.swift'):
     assert sources.count(name) == 1, name
 library = (app / 'Library.swift').read_text()
 poll = library.split('private func poll() {', 1)[1].split('\n    }', 1)[0]
@@ -44,6 +44,15 @@ order = [report.index(step) for step in (
     'switch status {', 'case 0xC0000005: kind =')]
 assert order == sorted(order)
 assert 'drewFrames && MadeiraConfig.flag("MADEIRA_DOCK_END_AFTER_CLEAN_EXIT", fallback: false)' in library
+assert 'DeckDockRecorder.recovered(table, places: .standard, drewFrames: drewFrames)' in library
+chain = ['let recovered = asked ? nil : DeckDockRecorder.recovered(table, places: .standard, drewFrames: drewFrames)',
+         'let endTable = recovered ?? DeckPartnerPlan.hotPursuitEnd(table, enabled: deckHotPursuit, rendered: rendered, closing: asked)',
+         'DeckWitcherExit.verdict(endTable, steamID: activeEntry?.steamAppID,',
+         'closeRenderedCleanExit: closeRenderedCleanExit || (deckHotPursuit && drewFrames && !asked &&',
+         'recovered != nil) {']
+assert all(library.count(call) == 1 for call in chain)
+positions = [library.index(call) for call in chain]
+assert positions == sorted(positions)
 assert 'wine_session_dock_game_quit(0)' in library.split('case .renderedCleanExit(', 1)[1].split('\n    }', 1)[0]
 settings = (app / 'BCDSettingsSections.swift').read_text()
 row = settings.split('row(.memoryPool, "Helper memory"', 1)[1].split(')\n', 1)[0]
@@ -73,7 +82,7 @@ HOME="$tmp/social-home" CFFIXED_USER_HOME="$tmp/social-home" "$tmp/social-club" 
 xcrun swiftc -parse-as-library -import-objc-header "$native/build/madeira_cfg.h" \
   Core/DeckLanguage.swift "$tmp"/{DeckPartnerPlan,DeckFEXOptions,Screen,Profile}.swift \
   "$native/app/Madeira"/{MadeiraConfig,DockGameEnd,GameRecommendationsList}.swift \
-  Tests/Runtime/RDR2Session.swift -o "$tmp/session"
+  App/Integration/DeckDockRecorder.swift Tests/Runtime/RDR2Session.swift -o "$tmp/session"
 for language in en zh-Hans; do
     dir="$tmp/$language"
     mkdir -p "$dir/Documents"

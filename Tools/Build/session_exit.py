@@ -50,10 +50,11 @@ def integrate(replace):
         quitRequestedAt = nil;''')
     # Use the very report that established the game's end. Polling again
     # would read a changing file, and the early-exit code alone is ambiguous.
-    # Keep one insertion point for the EA process table and the Witcher verdict.
+    # Keep recorder recovery, EA process filtering and the Witcher verdict on one snapshot.
     replace(lib, '        let verdict = DockGameEndRules.verdict(table, places: .standard, grace: grace,',
             '''        var finalDockReport: MadeiraDock.Report?
-        let endTable = DeckPartnerPlan.hotPursuitEnd(table, enabled: deckHotPursuit, rendered: rendered, closing: asked) {
+        let recovered = asked ? nil : DeckDockRecorder.recovered(table, places: .standard, drewFrames: drewFrames)
+        let endTable = recovered ?? DeckPartnerPlan.hotPursuitEnd(table, enabled: deckHotPursuit, rendered: rendered, closing: asked) {
             let report = MainActor.assumeIsolated { MadeiraDock.pollReport() }
             return report.result == 0 && report.fields["launch-game-running"] == "1"
                 && report.fields["launch-game-ended"] == "1" && report.fields["shutdown-complete"] == "1"
@@ -62,7 +63,8 @@ def integrate(replace):
                                               places: .standard, grace: grace,''')
     replace(lib, 'closeRenderedCleanExit: closeRenderedCleanExit) {',
             '''closeRenderedCleanExit: closeRenderedCleanExit || (deckHotPursuit && drewFrames && !asked &&
-                                                   endTable != table && MadeiraConfig.flag("MADEIRA_DOCK_END_AFTER_CLEAN_EXIT", fallback: true))) {''')
+                                                   endTable != table && MadeiraConfig.flag("MADEIRA_DOCK_END_AFTER_CLEAN_EXIT", fallback: true)) ||
+                                                   recovered != nil) {''')
     state = '            return DockHostState(gameRan: report.fields["launch-game-running"] == "1",'
     replace(lib, state, '            finalDockReport = report\n' + state)
     short = '                endedByDockShortExit = DockGameEndRules.shortExitWords('
