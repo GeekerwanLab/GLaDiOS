@@ -214,12 +214,12 @@ import GameController
         }
     }
 
-    func configure(_ items: [BCDTouchItem]) {
+    func configure(_ items: [BCDTouchItem], wheel: UUID? = nil) {
         // Initial layout, rotation and hiding the touch layer can all happen
         // mid-press. Release only the controls owned by the old layout.
         resetButtons(deliver: true, keepingPhysical: true)
-        hasController = items.contains { $0.action.isPad }
-        pad.configure(Set(items.map(\.id)))
+        hasController = wheel != nil || items.contains { $0.action.isPad }
+        pad.configure(wheel.map { [$0] } ?? Set(items.map(\.id)))
         updateOwnership(force: true)
     }
 

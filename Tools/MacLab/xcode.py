@@ -79,6 +79,7 @@ def generate(out: Path, source: Path, adapters: Path, bundle: str, team: str) ->
                     GENERATE_INFOPLIST_FILE="YES", INFOPLIST_KEY_UILaunchScreen_Generation="YES",
                     INFOPLIST_KEY_UIApplicationSceneManifest_Generation="YES",
                     INFOPLIST_KEY_CFBundleDisplayName=display_name(bundle),
+                    INFOPLIST_KEY_NSMotionUsageDescription="GLaDiOS 使用设备运动控制赛车方向盘。GLaDiOS uses device motion for steering.",
                     INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone=(
                         "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"),
                     INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad=(

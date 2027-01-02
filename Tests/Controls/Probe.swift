@@ -202,6 +202,16 @@ final class MetalBackedView: UIView, DeckInputTarget {
     func touch(owner: UUID, control: UUID, value: GamepadSample?) {
         state.update(owner: owner, control: control, value: value)
         let v = state.sample
+        if control == DeckRacePreferences.windows.control {
+            Trace.hit("gas", value: Int(v.rt))
+            Trace.hit("brake", value: Int(v.lt))
+            if v.lt != 0 && v.rt != 0 { Trace.hit("overlap") }
+            if v.lt > 0 { Trace.hit("braked") }
+            if v.rt > 0 && v.rt < 255 { Trace.hit("feathered") }
+            if v.lx < -16000 { Trace.hit("turnedLeft") }
+            if v.lx > 16000 { Trace.hit("turnedRight") }
+            if v.buttons & 0x1000 != 0 { Trace.hit("handbrake") }
+        }
         if Trace.counts["padWidth"] != nil {
             // Decode the delivered sample independently of the expected tap target.
             if let button = TouchPadAction.buttons.first(where: { $0.value == v.buttons }) { Trace.hit(button.key) }
@@ -242,6 +252,7 @@ final class ProbeController: UIViewController {
     let game = MetalBackedView()
     let status = UILabel()
     private var fullPad: UIHostingController<BCDTouchLayer>?
+    private var wheel: UIHostingController<DeckRaceOverlay>?
     private var lastScreen: ControlPresetScreen?
     weak var macSurface: UIView?
     private var secondWindow: UIWindow?
@@ -270,6 +281,12 @@ final class ProbeController: UIViewController {
         window.rootViewController = host
         window.isHidden = false
         window.frame = CGRect(x: 0, y: 0, width: game.bounds.height, height: game.bounds.width)
+        // Some iPhone scenes immediately coerce the assigned frame back
+        // to landscape. Establish the same stale coordinate space there
+        // before exercising the production viewport repair and both taps.
+        if window.bounds.width >= game.bounds.width {
+            window.bounds.size = CGSize(width: game.bounds.height, height: game.bounds.width)
+        }
         host.view.frame = window.bounds
         Trace.hit("stale", value: window.bounds.width < game.bounds.width ? 1 : 0)
         viewport.follow(game, overlay: window)
@@ -308,7 +325,16 @@ final class ProbeController: UIViewController {
         view.addSubview(game)
         view.addSubview(overlay)
         let root: UIViewController
-        if params.string(forKey: "testLayout") != nil {
+        if let mode = params.string(forKey: "raceMode").flatMap(DeckRaceTuning.Mode.init) {
+            let race = DeckRacePreferences.windows
+            race.update(.init(mode: mode))
+            input.state.configure([race.control])
+            let host = UIHostingController(rootView: DeckRaceOverlay(sink: input, preferences: race,
+                                                                      layout: race.layout, tuning: race.tuning))
+            host.safeAreaRegions = []
+            wheel = host
+            root = host
+        } else if params.string(forKey: "testLayout") != nil {
             let host = UIHostingController(rootView: BCDTouchLayer(items: [], screen: .zero, input: input))
             host.safeAreaRegions = []
             fullPad = host
@@ -423,6 +449,21 @@ final class ProbeController: UIViewController {
         }
         overlay.frame = view.bounds
         status.frame = CGRect(x: 32, y: 18, width: 180, height: 40)
+        if let wheel, let edges = view.window?.safeAreaInsets {
+            let race = DeckRacePreferences.windows
+            let pad = DeckPadLayout(width: overlay.bounds.width, height: overlay.bounds.height, left: edges.left,
+                                    right: edges.right, top: edges.top, bottom: edges.bottom)
+            if race.pad != pad {
+                race.pad = pad
+                wheel.rootView = DeckRaceOverlay(sink: input, preferences: race, layout: race.layout, tuning: race.tuning)
+                for (key, rect) in race.layout.frames {
+                    Trace.hit("x." + key.rawValue, value: Int(rect.midX))
+                    Trace.hit("y." + key.rawValue, value: Int(rect.midY))
+                }
+                Trace.hit("raceWidth", value: Int(pad.width))
+            }
+            return
+        }
         guard let fullPad, let edges = view.window?.safeAreaInsets, !overlay.bounds.isEmpty else { return }
         let size = overlay.bounds.size
         let screen = ControlPresetScreen(width: size.width, height: size.height, left: edges.left,

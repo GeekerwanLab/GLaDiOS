@@ -260,6 +260,90 @@ def local_layouts(read, files, section):
         files[unit] = header + "\n"
 
 
+def racing(replace):
+    """Present a transient wheel without writing over any stored controls."""
+    content = "ContentView"
+    replace("BCDSessionFeelLive", "        DeckStickPreferences.shared.select(game)",
+            """        DeckStickPreferences.shared.select(game)
+        DeckRacePreferences.windows.select(game, available: GamepadInput.touchEnabled)""")
+    replace("BCDSessionFeelLive", "        DeckPointerPreferences.shared.select(nil)",
+            """        DeckPointerPreferences.shared.select(nil)
+        DeckRacePreferences.windows.select(nil)""")
+    # Preserve the stored aiming profile, including its hold and inversion.
+    replace("BCDGyroLive", "let on = wanted.isOn && playing && entry != nil",
+            "let on = wanted.isOn && playing && entry != nil && !DeckRacePreferences.windows.enabled")
+    replace("BCDTouchLayouts", "    let actions: BCDTouchMenuActions",
+            "    let actions: BCDTouchMenuActions\n    @ObservedObject private var wheel = DeckRacePreferences.windows")
+    replace("BCDTouchLayouts", "            if state.visible {\n                if state.layouts.enabled {",
+            """            DeckRaceDisclosure(prefix: focusPrefix, preferences: wheel) {
+                if !actions.menuState.visible { actions.setVisible(true) }
+            }
+            if state.visible {
+                if state.layouts.enabled {""")
+    replace("BCDTouchLayouts", "if let d = state.rightStickDiameter", "if !wheel.enabled, let d = state.rightStickDiameter")
+    replace("BCDTouchLayouts", "if let size = state.layoutScale", "if !wheel.enabled, let size = state.layoutScale")
+    replace("BCDTouchLive", "controllerLayout: model.deckHasPad,",
+            "controllerLayout: model.deckHasPad || DeckRacePreferences.windows.enabled,")
+    replace("BCDTouchLive", "        if on, let entry = library.activeEntry, inLibrarySession {",
+            "        if on, !DeckRacePreferences.windows.enabled, let entry = library.activeEntry, inLibrarySession {")
+    replace("BCDTouchLive", "    func editControls() {",
+            "    func editControls() {\n        DeckRacePreferences.windows.turnOff()")
+    replace("BCDTouchLive", "        return model.layoutID == id",
+            "        if model.layoutID == id { DeckRacePreferences.windows.turnOff() }\n        return model.layoutID == id")
+    replace("BCDTouchLive", "        if created {\n            if !editing { profileChanged() }",
+            "        if created {\n            DeckRacePreferences.windows.turnOff()\n            if !editing { profileChanged() }")
+    replace("GamepadInput", "        let allowed = Self.touchEnabled ? controls : []",
+            "        deckTouchGeneration &+= 1\n        let allowed = Self.touchEnabled ? controls : []")
+    replace("GamepadInput", "    @MainActor func configureTouch(",
+            "    @MainActor private(set) var deckTouchGeneration = 0\n    @MainActor func configureTouch(")
+    replace(content, "(model.visible && model.deckHasPad)",
+            "(model.visible && (model.deckHasPad || DeckRacePreferences.windows.enabled))")
+    replace(content, "    @ObservedObject private var deckPointerProfile = DeckPointerPreferences.shared",
+            """    @ObservedObject private var deckPointerProfile = DeckPointerPreferences.shared
+    @ObservedObject private var race = DeckRacePreferences.windows""")
+    replace(content, "                    if (m.visible || m.editing) && !library.blocksGameplayTouch {",
+            """                    if race.enabled, session, m.visible, !m.editing, !m.sessionPanel, !library.blocksGameplayTouch {
+                        DeckRaceOverlay(sink: GamepadInput.shared, preferences: race,
+                                        layout: DeckRaceLayout(pad, tuning: race.tuning), tuning: race.tuning)
+                            .frame(width: area.width, height: area.height)
+                            .offset(x: area.minX, y: area.minY)
+                            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                            .opacity(library.opacity)
+                    } else if (m.visible || m.editing) && !library.blocksGameplayTouch {""")
+    replace(content, "            .onChange(of: pad, initial: true) { _, next in m.deckFitController(next) }",
+            """            .onChange(of: pad, initial: true) { _, next in
+                race.pad = next
+                m.deckFitController(next)
+            }
+            .onChange(of: race.enabled) { _, _ in
+                configureGamepad(landscape: landscape)
+                BCDGyroLive.shared.refresh()
+            }""")
+    replace(content, "            .onChange(of: m.sessionPanel) { _, _ in TouchMouseGate.refresh() }",
+            "            .onChange(of: m.sessionPanel) { _, _ in configureGamepad(landscape: landscape) }")
+    replace(content, "        let ids = landscape && m.visible\n            ? m.controls.filter",
+            """        let ids = landscape && m.visible
+            ? race.enabled ? [race.control] : m.controls.filter""")
+    replace(content, "        let accepting = !m.editing && !library.blocksGameplayTouch",
+            "        let accepting = !m.editing && !m.sessionPanel && !library.blocksGameplayTouch")
+    # Motion steering requires no finger. Exempt it from the idle touch
+    # timeout and use exactly the same viewport as the rendered controls.
+    replace(content, "        guard visible, !BCDTouchFeel.controlsHidden else { return false }",
+            """        if visible, !editing, DeckRacePreferences.windows.enabled {
+            let origin = (controlsArea ?? bounds).origin
+            let point = CGPoint(x: p.x - origin.x, y: p.y - origin.y)
+            return DeckRacePreferences.windows.layout.hit(point) != nil
+        }
+        guard visible, !BCDTouchFeel.controlsHidden else { return false }""")
+    replace("BCDHUDLive", "let clear = [controls.visible ? controls.deckPadRevision : -1,",
+            """let race = DeckRacePreferences.windows
+        let clear = [race.enabled ? race.tuning.size : 0, controls.visible ? controls.deckPadRevision : -1,""")
+    replace("BCDHUDLive", "            for control in controls.controls {",
+            """            let race = DeckRacePreferences.windows
+            if race.enabled { out += race.layout.obstacles(in: area) }
+            for control in controls.controls where !race.enabled {""")
+
+
 def integrate(read, files, replace, section):
     local_layouts(read, files, section)
     presets = "TouchControlPresets"
@@ -637,3 +721,4 @@ def integrate(read, files, replace, section):
                                                chord: BCDFeelLive.chord, custom: custom, controller: controls.deckHasPad)""")
     replace("BCDMenuMore", '"Automatic: it moves the mouse, except while the on-screen controller is shown. Never keeps the fingers for the controls alone."',
             '"显示虚拟手柄时，点按、拖动和多指触摸都不会操作鼠标。隐藏手柄或使用键鼠布局后，此设置生效。"')
+    racing(replace)

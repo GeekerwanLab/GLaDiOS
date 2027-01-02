@@ -192,6 +192,13 @@ import GameController
                 layout.menu?.changed()
             })
         }
+        menu.custom["race"] = { [weak layout] in
+            guard let layout else { return AnyView(EmptyView()) }
+            return AnyView(DeckRaceDisclosure(prefix: "menu.touch", preferences: layout.racing) {
+                layout.setVisible(true)
+                if layout.driving { layout.menu?.changed() }
+            })
+        }
         layout.menu = menu
         layout.syncInput()
         updateClock()
@@ -212,6 +219,10 @@ import GameController
 
     private var keyboardRow: BCDMenuRow {
         .init(id: "keyboard", title: deckText("打开键盘", "Show Keyboard"), symbol: "keyboard", kind: .action())
+    }
+
+    private var raceRow: BCDMenuRow {
+        .init(id: "race", title: deckText("赛车方向盘", "Racing Wheel"), kind: .custom("race"))
     }
 
     func sections(_ tab: BCDSessionTab) -> [BCDMenuSection] {
@@ -248,9 +259,10 @@ import GameController
                 pointerRow,
                 BCDMenuRow(id: "layout", title: deckText("选择布局", "Choose Layout"), symbol: "square.grid.2x2",
                            kind: .page("layout", value: layout.kind.title)),
+                raceRow,
                 BCDMenuRow(id: "edit", title: deckText("编辑虚拟手柄", "Edit Virtual Controller"), symbol: "slider.horizontal.3", kind: .action())
             ]
-            if layout.items.contains(where: { $0.action.padName == "RS" }) {
+            if !layout.driving, layout.items.contains(where: { $0.action.padName == "RS" }) {
                 rows.append(.init(id: "stick", title: deckText("右摇杆设置", "Right Stick Settings"), symbol: "circle.dotted", kind: .action()))
             }
             rows.append(keyboardRow)
@@ -291,7 +303,8 @@ import GameController
                 BCDMenuRow(id: kind.storage, title: kind.title, kind: .pick(selected: layout?.kind == kind))
             }
             rows.append(pointerRow)
-            if layout?.items.contains(where: { $0.action.padName == "RS" }) == true {
+            rows.append(raceRow)
+            if layout?.driving != true, layout?.items.contains(where: { $0.action.padName == "RS" }) == true {
                 rows.append(.init(id: "stick", title: deckText("右摇杆设置", "Right Stick Settings"), symbol: "circle.dotted", kind: .action()))
             }
             return .init(id: id, title: deckText("选择布局", "Choose Layout"), sections: [.init(id: id, rows: rows)])

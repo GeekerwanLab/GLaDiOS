@@ -28,6 +28,7 @@ extension BCDTouchFeelModel {
     func expire() { timer?.fire() }
 }
 @MainActor final class Pad {
+    var enabled = false
     var visible = true
     var changes = [Bool]()
     func setVisible(_ on: Bool) { visible = on; changes.append(on) }
@@ -35,9 +36,9 @@ extension BCDTouchFeelModel {
 @main enum Check {
     @MainActor static func main() {
         let feel = BCDTouchFeelModel.shared, model = Pad()
-        let live = model
+        let live = model, race = Pad()
         func drawn() -> Bool {
-""" + section(bar, "        let visible = ", "        DeckPlayBar(") + """
+""" + section(bar, "        let visible = ", "        let obstacles = ") + """
             return visible
         }
         func tap() {
@@ -73,6 +74,20 @@ extension BCDTouchFeelModel {
         tap()
         feel.expire()
         precondition(drawn() && model.changes == [false, true, false, true])
+        // Easy mode can run for minutes without a finger touching the screen.
+        // Its first tap on the bar must still stop the pedals immediately.
+        race.enabled = true
+        feel.configure(seconds: 3)
+        feel.expire()
+        precondition(BCDTouchFeel.controlsHidden && drawn())
+        tap()
+        precondition(!model.visible && !drawn())
+        tap()
+        precondition(model.visible && drawn())
+        race.enabled = false
+        precondition(!drawn())
+        tap()
+        precondition(drawn() && model.visible)
         print("PASS one-tap pad wake, hit testing, manual switch, suspended and disabled timers")
     }
 }

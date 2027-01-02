@@ -287,8 +287,7 @@ import QuartzCore
             if memory.availableMB > 0 { data.limitMB = memory.footprintMB + memory.availableMB }
         }
         #endif
-        var avoid = layout.visible ? DeckPlayLayout.controls(layout.items, scale: layout.scale,
-                                                               area: .init(origin: .zero, size: layout.area)) : []
+        var avoid = layout.obstacles
         if !layout.bar.isEmpty { avoid.append(layout.bar) }
         if avoid != obstacles {
             obstacles = avoid
