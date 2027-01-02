@@ -22,6 +22,9 @@ class BuildInputTests(unittest.TestCase):
         locked = patch.object(device.rdr2_runtime, 'locked', return_value={})
         locked.start()
         self.addCleanup(locked.stop)
+        source = patch.object(device.wine_d3dx11, 'resolve')
+        self.wine_source = source.start()
+        self.addCleanup(source.stop)
 
     def test_cjk_font_default_download_cache_and_offline(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -161,6 +164,7 @@ class BuildInputTests(unittest.TestCase):
             device.main()
             kit.assert_not_called()
             get.assert_called_once_with(device.CACHE, True)
+            self.wine_source.assert_called_once_with(device.CACHE, True)
             font.assert_called_once_with(device.CACHE, True, None)
             kk.assert_called_once_with(device.CACHE, True)
             mac_run.assert_called_once()

@@ -1,4 +1,4 @@
-"""Build Wine's MMDevAPI and the optional ARM64EC D3DX11 in a private work tree."""
+"""Build Wine audio modules and stage the verified, optional D3DX11 sibling."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
@@ -28,7 +28,7 @@ def imports(tool, path):
 
 
 def build(native, tools, bison, out):
-    """Compile the Windows modules, keeping all build tools local."""
+    """Compile the six Windows audio modules, keeping all build tools local."""
     out.mkdir()
     wine = native / 'wine'
     prefix = out / 'tools'
@@ -74,13 +74,6 @@ def build(native, tools, bison, out):
             work / target, ship / 'mmdevapi.dll', tools / 'llvm-strip', *flags)
         run(work, sys.executable, '-B', native / 'tools/build-spatial-audio.py',
             '--arch', arch, '--build', work, '--ship', ship)
-        if arch == 'arm64ec':
-            # Reuse this Wine configuration and the generated D3D11 headers.
-            # The shipped d3dx11_43.dll is still the default for other games.
-            target = Path('dlls/d3dx11_43') / folder / 'd3dx11_43.dll'
-            run(work, 'make', '-j4', target)
-            run(work, sys.executable, '-B', native / 'tools/wine-fresh-pe.py', 'finish',
-                work / target, ship / 'd3dx11_43-optin.dll', tools / 'llvm-strip', '--keep-symbols')
 
     with ThreadPoolExecutor(max_workers=3) as workers:
         list(workers.map(compile_pair, ARCHES))
@@ -107,10 +100,10 @@ def stage(native, tools, folder, app):
     return manifest
 
 
-def stage_d3dx11(tools, folder, app):
+def stage_d3dx11(tools, module, app):
     """Only add a switchable sibling with the same API as the bundled Wine DLL."""
     key = 'arm64ec-windows/d3dx11_43-optin.dll'
-    src, dst = folder / key, app / key
+    src, dst = module.path, app / key
     stock = dst.with_name('d3dx11_43.dll')
     tool = tools / 'llvm-readobj'
 
@@ -125,8 +118,8 @@ def stage_d3dx11(tools, folder, app):
     if (dst.exists() or dst.is_symlink() or not dst.resolve().is_relative_to(app.resolve())
             or any(not p.is_file() or p.is_symlink() for p in (src, stock))
             or src.read_bytes()[64:81] != b'Wine builtin DLL\0'
-            or src.read_bytes() == stock.read_bytes()
+            or digest(src) != module.sha256 or src.read_bytes() == stock.read_bytes()
             or signature(src) != signature(stock)):
         raise ValueError('Unexpected Wine D3DX11 interface: ' + key)
-    shutil.copy2(src, dst)
-    return {key: digest(src)}
+    shutil.copyfile(src, dst)
+    return {key: module.sha256, str(stock.relative_to(app)): digest(stock)}

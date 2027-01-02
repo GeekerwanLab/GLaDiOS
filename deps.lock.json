@@ -67,7 +67,7 @@
       "visibility": "public",
       "mode": "fork",
       "branch": "gladios/main",
-      "commit": "d1b93e4f62d70e6df7e5cb904625327c1d23204f",
+      "commit": "2b3a349b0c20fc4e70e1586d5e1aa56c6bb30e54",
       "path": "vendor/wine",
       "profiles": [
         "windows-rt",
@@ -80,9 +80,21 @@
         "SHA256SUMS",
         "libntdll_unix.a",
         "libwin32u_unix.a",
-        "libwineserver.a"
+        "libwineserver.a",
+        "d3dx11.diff",
+        "d3dx11.json",
+        "d3dx11_43-optin.dll"
       ],
-      "notes": "Official Public Fork of wine-mirror/wine (LGPL-2.1-or-later)."
+      "notes": "Official Public Fork of wine-mirror/wine (LGPL-2.1-or-later).",
+      "d3dx11": {
+        "tag": "wine-12.0-rc2-gladios02",
+        "sha256": {
+          "SHA256SUMS": "40964a63f52f6ad75c94be3306e06ac4a540f66f49bf588bf6c5463faabaab8e",
+          "d3dx11.diff": "cf697a0ac6cb998c3aea01cee1c6668eadab88b7e3848e386c5be1c73bfe784d",
+          "d3dx11.json": "573e34c46833cc8ed001e1b06512475747957d449ba34b0e1287e7740c379b23",
+          "d3dx11_43-optin.dll": "5f6d5205ec2cadd3ba654b85f3ac28f05243de9ee11ee22697ebb77abac6c31e"
+        }
+      }
     },
     "fex": {
       "repo": "GeekerwanLab/fex",

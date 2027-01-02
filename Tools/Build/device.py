@@ -28,6 +28,7 @@ import rdr2_runtime
 import tunnel
 import translator
 import universal as u
+import wine_d3dx11
 from device_check import Problem
 from device_framework import compile_chinese
 from gladios_views import link
@@ -181,7 +182,7 @@ def replace_host(work, host, app):
         raise ValueError('Host exports changed during packaging')
 
 
-def compile_media(work, app, tag):
+def compile_media(work, app, tag, d3dx11):
     print('编译 DXGI、D3D11 和 D3D12', flush=True)
     tools = work / fetch_inputs.MINGW_DIR / 'bin'
     graphics = work / 'graphics'
@@ -206,7 +207,7 @@ def compile_media(work, app, tag):
     modules = media_bridge.stage_graphics(graphics, app)
     modules['BCDMetalFX/libxess.dll'] = media_bridge.digest(xess)
     modules.update(media_audio.stage(work / 'native', tools, audio, app))
-    modules.update(media_audio.stage_d3dx11(tools, audio, app))
+    modules.update(media_audio.stage_d3dx11(tools, d3dx11, app))
     helper = 'arm64ec-windows/GLaDiOSToolHost.exe'
     run(tools / 'x86_64-w64-mingw32-clang', '-O2', '-Wall', '-Wextra', '-Werror',
         '-nostdlib', '-ffreestanding', '-Wl,--entry,tool_start', '-Wl,--subsystem,windows',
@@ -257,7 +258,7 @@ def stage_mac_runtime(work, app):
     return stage(work / 'mac/product', app)
 
 
-def assemble(work, host, resource, tag, output, kk_cache, windows=False, ea_font=None,
+def assemble(work, host, resource, tag, output, kk_cache, windows=False, ea_font=None, *, d3dx11,
              msc_source=None, omit_msc=False, source_fex=None, runtime=None, secondary=None):
     info, _, _ = u.inspect_universal(resource, fetch_inputs.IPA_SHA256)
     if info['IDeckBuild'] != 'iv' or info['CFBundleVersion'] != '1023':
@@ -304,7 +305,8 @@ def assemble(work, host, resource, tag, output, kk_cache, windows=False, ea_font
         shutil.copyfile(graphics / 'madeira_d3d12.dll', app / 'arm64ec-windows' / target)
     shutil.copyfile(graphics / 'nvngx.dll', app / 'BCDMetalFX/nvngx.dll')
     # Compare the new graphics modules against the locked ABI before replacing them.
-    modules = compile_media(work, app, tag)
+    modules = compile_media(work, app, tag, d3dx11)
+    info['GLaDiOSWineD3DX11'] = d3dx11.provenance()
     if runtime:
         info['GLaDiOSRDR2Runtime'] = rdr2_runtime.provenance(runtime)
     if secondary is not None:
@@ -348,6 +350,7 @@ def assemble(work, host, resource, tag, output, kk_cache, windows=False, ea_font
             if hashlib.sha256(ipa.read('Payload/Madeira.app/' + module)).hexdigest() != digest:
                 raise ValueError('Unexpected runtime module in IPA: ' + module)
     data, _, _ = u.inspect_universal(dest, u.digest(dest))
+    rdr2_runtime.require(data.get('GLaDiOSWineD3DX11') == d3dx11.provenance(), 'Wine D3DX11')
     if runtime:
         rdr2_runtime.require(data.get('GLaDiOSRDR2Runtime') == rdr2_runtime.provenance(runtime), 'runtime')
     for prefix, selected in (('GLaDiOSFEX', source_fex), ('GLaDiOSRDR2FEX', secondary)):
@@ -439,6 +442,7 @@ def main():
             raise ValueError('预编译引擎或 iv 运行资源与当前源码不匹配。请更新对应依赖并重新验证。')
         configure()
     sources, resource, engine, toolchain, bison = fetch_inputs.resolve(args.cache, args.offline)
+    d3dx11 = wine_d3dx11.resolve(args.cache, args.offline)
     pair = rdr2_runtime.locked()
     rdr2_runtime.resolve(args.cache, args.offline, pair)
     # Rolling back only WoW64 LTO keeps the game-specific translator. The
@@ -470,7 +474,7 @@ def main():
         output.mkdir()
         assemble(work, host, resource, args.build, output, kk_cache, args.windows_kit, args.ea_font,
                  msc_source=args.msc_pkg, omit_msc=args.omit_msc, source_fex=kit,
-                 runtime=pair, secondary=secondary)
+                 runtime=pair, secondary=secondary, d3dx11=d3dx11)
         dest.mkdir(mode=0o700)
         for path in output.iterdir():
             target = dest / path.name
