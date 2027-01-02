@@ -19,6 +19,7 @@ enum DeckPoolLayout {
     static let deathStranding2ID = 3280350
     static let witcher3ID = 292030
     static let metroExodusID = 412020
+    static let pukeyGoddessID = 4150720
     // Only the base game on the tested phone. Keep the Enhanced Edition,
     // external launchers, and other hardware on their own settings.
     static let metroPhone: Bool = {
@@ -51,7 +52,7 @@ enum DeckPoolLayout {
     static let baseConfig = "exe-window-mb = \(window)\n" + poolConfig(main)
 
     private static func requiresDockMatch(_ id: Int?, isMetroPhone: Bool) -> Bool {
-        id == phantomID || id == kingdomComeID || id == gtaEnhancedID || id == deathStranding2ID || id == stellarBladeID || id == witcher3ID || (isMetroPhone && id == metroExodusID)
+        id == phantomID || id == kingdomComeID || id == gtaEnhancedID || id == deathStranding2ID || id == stellarBladeID || id == witcher3ID || id == pukeyGoddessID || (isMetroPhone && id == metroExodusID)
     }
 
     static func launchID(_ profile: Int?, dockGame: Int?, installing: Bool,
@@ -431,9 +432,68 @@ enum DeckPoolLayout {
                       previewAllDefaults: previewAllDefaults)
     }
 
+    // UE 5.8 reserves an unhinted 48 GiB FMallocBinned3 block and checks the
+    // ARM64 VC++ marker before launch. Skipping the unused 8 GiB V8 cage
+    // holdback frees strides 1-8 so all 48 sparse heads fit below the arena.
+    private static func pukeyGoddessSettings(_ text: String?, active: URL?, global: URL?,
+                                             previewAllDefaults: Bool) -> String? {
+        guard text?.utf8.contains(0) != true,
+              let profile = fileSettings(active), let general = fileSettings(global) else { return text }
+        var specified = Set<String>()
+        var effective = [String: Substring]()
+        for layer in [general.values, assignments(text ?? ""), profile.values] {
+            for (key, value) in layer {
+                var name = key.lowercased()
+                if name.hasPrefix("env.") {
+                    name = "env." + name.dropFirst(4).trimmingCharacters(in: .whitespaces)
+                }
+                specified.insert(name)
+                effective[name] = value
+                if name == "env.madeira_env_locked" {
+                    for field in value.split(separator: ",") {
+                        specified.insert("env." + field.trimmingCharacters(in: .whitespaces).lowercased())
+                    }
+                }
+            }
+        }
+        func isEnabled(_ raw: Substring) -> Bool {
+            ["1", "on", "true", "yes"].contains(raw.trimmingCharacters(in: .whitespaces).lowercased())
+        }
+        var lines = [String]()
+        if !specified.contains("env.madeira_vcrt_arm64_key") {
+            lines.append("env.MADEIRA_VCRT_ARM64_KEY = 1")
+        }
+        let reserveDisabled = effective["oversize-reserve"].map { !isEnabled($0) } ?? false
+        let sparseDisabled = effective["oversize-reserve-sparse"].map { !isEnabled($0) } ?? false
+        let virtualEnabled = effective["oversize-reserve-virtual"].map { isEnabled($0) } ?? false
+        if !reserveDisabled && !sparseDisabled && !virtualEnabled {
+            for (key, value) in [
+                ("oversize-reserve", "1"),
+                ("oversize-reserve-min-mb", "32768"),
+                ("oversize-reserve-sparse", "1"),
+                ("env.MADEIRA_CAGE_RELEASE", "2"),
+            ] where !specified.contains(key.lowercased()) {
+                lines.append("\(key) = \(value)")
+            }
+        }
+        if specified.isDisjoint(with: ["env.madeira_x64_image_nocopy", "env.madeira_x64_image_nocopy_auto"]) {
+            lines.append("env.MADEIRA_X64_IMAGE_NOCOPY = 1")
+        }
+        if !specified.contains("env.madeira_dock_end_after_clean_exit") {
+            lines.append("env.MADEIRA_DOCK_END_AFTER_CLEAN_EXIT = 1")
+        }
+        guard !lines.isEmpty else { return text }
+        return adding([lines.joined(separator: "\n")], to: text, mergedBytes: profile.mergedBytes,
+                      previewAllDefaults: previewAllDefaults)
+    }
+
     static func settings(_ text: String?, steamID: Int?, active: URL?, global: URL?,
                          dockGame: Int? = nil, previewAllDefaults: Bool = false,
                          isMetroPhone: Bool = metroPhone, ds2Mini: Bool = false) -> String? {
+        if steamID == pukeyGoddessID {
+            guard dockGame == steamID else { return text }
+            return pukeyGoddessSettings(text, active: active, global: global, previewAllDefaults: previewAllDefaults)
+        }
         if steamID == deathStranding2ID {
             guard ds2Mini, dockGame == steamID else { return text }
             return deathStranding2Settings(text, active: active, global: global, previewAllDefaults: previewAllDefaults)
