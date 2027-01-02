@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 #if !IDECK_PREVIEW
 import SwiftUI
 import UIKit
@@ -90,9 +92,8 @@ import UIKit
         guard case let .drive(choice, original) = decision else { return true }
         let source = try files(game)
         guard original.game.matches(source.game) else { throw DeckFileError.changed }
-        let chinese = DeckLanguage.isChinese
         let plan = try await Task.detached(priority: .userInitiated) {
-            try source.prepare(choice, display: display, chinese: chinese)
+            try source.prepare(choice, display: display)
         }.value
         defer { plan?.discard() }
         guard request.resumeIfCurrent() else { return false }

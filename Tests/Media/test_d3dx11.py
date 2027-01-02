@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 GeekerwanLab
+# Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 """The 64-bit opt-in must not change the shipped Wine module."""
 from hashlib import sha256
 from pathlib import Path

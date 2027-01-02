@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 import Foundation
 import XCTest
 @testable import DeckCore
@@ -70,13 +72,13 @@ final class DeckCorsaTests: XCTestCase {
         XCTAssertEqual(choice.track, "test/short")
         XCTAssertFalse(fm.fileExists(atPath: base.appendingPathComponent("users/mobile").path))
         try fm.removeItem(at: base.appendingPathComponent("game/content/tracks/test/circuit.kn5"))
-        XCTAssertThrowsError(try files.prepare(choice, display: screen, chinese: true))
+        XCTAssertThrowsError(try files.prepare(choice, display: screen))
     }
 
     func testFirstRunAndReversibleSetup() throws {
         let choice = try files.catalog().resolve(nil)
         XCTAssertNil(try files.latest())
-        let plan = try XCTUnwrap(files.prepare(choice, display: screen, chinese: true))
+        let plan = try XCTUnwrap(files.prepare(choice, display: screen))
         XCTAssertFalse(fm.fileExists(atPath: base.appendingPathComponent(user + "race.ini").path))
         try plan.commit(overwrite: true)
         plan.discard()
@@ -88,12 +90,95 @@ final class DeckCorsaTests: XCTestCase {
             XCTAssertTrue(video.contains(key))
         }
         XCTAssertEqual(try read(user + "controls.ini"), try read("game/cfg/controls.ini"))
-        XCTAssertTrue(try read(user + "launcher.ini").contains("LANGUAGE=chs"))
-        XCTAssertNil(try files.prepare(choice, display: screen, chinese: true))
+        XCTAssertEqual(try read(user + "launcher.ini"), try read("game/cfg/launcher.ini"))
+        XCTAssertNil(try files.prepare(choice, display: screen))
         try XCTUnwrap(files.latest()).undo()
         XCTAssertNil(try files.latest())
         XCTAssertFalse(fm.fileExists(atPath: base.appendingPathComponent(user + "race.ini").path))
         XCTAssertEqual(try read("game/cfg/race.ini"), "[RACE]\nCARS=4\n[REMOTE]\nACTIVE=1\n")
+    }
+
+    @MainActor
+    func testGameLanguageSurvivesInterfaceSwitchReopenAndUndo() throws {
+        // Change the test process's interface without persisting a preference.
+        let defaults = UserDefaults.standard
+        let domain = UserDefaults.argumentDomain
+        let saved = defaults.volatileDomain(forName: domain)
+        func apply(_ values: [String: Any]) {
+            defaults.removeVolatileDomain(forName: domain)
+            defaults.setVolatileDomain(values, forName: domain)
+            DeckLanguage.refresh()
+        }
+        defer { apply(saved) }
+        func select(_ language: DeckLanguage) {
+            var values = saved
+            values[DeckLanguage.Preference.key] = language.rawValue
+            apply(values)
+            XCTAssertEqual(DeckLanguage.current, language)
+        }
+
+        let path = user + "launcher.ini"
+        let launcher = base.appendingPathComponent(path)
+        let template = "[WINDOW]\r\nLANGUAGE=it\r\n"
+        let selected = "\u{feff}[WINDOW]\r\nLANGUAGE=fr\r\nCUSTOM=keep\r\n"
+        try put("game/cfg/launcher.ini", template)
+        let choice = try files.catalog().resolve(nil)
+        for existing in [false, true] {
+            if existing { try put(path, selected) }
+            select(.chinese)
+            let plan = try XCTUnwrap(files.prepare(choice, display: screen))
+            try plan.commit(overwrite: true)
+            XCTAssertEqual(try Data(contentsOf: launcher), Data((existing ? selected : template).utf8))
+
+            select(.english)
+            let reopened = DeckCorsa.Files(game: files.game, drive: base)
+            XCTAssertNil(try reopened.prepare(choice, display: screen))
+            XCTAssertEqual(try Data(contentsOf: launcher), Data((existing ? selected : template).utf8))
+            try XCTUnwrap(reopened.latest()).undo()
+            if existing { XCTAssertEqual(try Data(contentsOf: launcher), Data(selected.utf8)) }
+            else { XCTAssertFalse(fm.fileExists(atPath: launcher.path)) }
+            XCTAssertEqual(try read("game/cfg/launcher.ini"), template)
+        }
+    }
+
+    func testFirstRunRejectsConfigImportedWhileStaging() throws {
+        try put("incoming/controls.ini", "imported controls")
+        try put("incoming/video.ini", "imported graphics")
+        var choice = try files.catalog().resolve(nil)
+        choice.graphics = .existing
+        let incoming = base.appendingPathComponent("incoming")
+        let cfg = base.appendingPathComponent(user)
+        // Import after the snapshot and vault creation, before the first file.
+        XCTAssertThrowsError(try files.prepare(choice, display: screen) { root, title in
+            let batch = try DeckFileBatch(root, title: title)
+            try self.fm.moveItem(at: incoming, to: cfg)
+            return batch
+        }) { XCTAssertEqual($0 as? DeckFileError, .changed) }
+        XCTAssertNil(try files.latest())
+        XCTAssertFalse(fm.fileExists(atPath: cfg.appendingPathComponent("race.ini").path))
+        XCTAssertEqual(try read(user + "controls.ini"), "imported controls")
+        XCTAssertEqual(try read(user + "video.ini"), "imported graphics")
+
+        let retry = try XCTUnwrap(files.prepare(choice, display: screen))
+        try retry.commit(overwrite: true)
+        XCTAssertEqual(try read(user + "controls.ini"), "imported controls")
+        XCTAssertEqual(try read(user + "video.ini"), "imported graphics")
+        try XCTUnwrap(files.latest()).undo()
+        XCTAssertEqual(try read(user + "controls.ini"), "imported controls")
+        XCTAssertEqual(try read(user + "video.ini"), "imported graphics")
+    }
+
+    func testFirstRunRejectsConfigImportedBeforeCommit() throws {
+        var choice = try files.catalog().resolve(nil)
+        choice.graphics = .existing
+        let plan = try XCTUnwrap(files.prepare(choice, display: screen))
+        defer { plan.discard() }
+        try put(user + "controls.ini", "new controls")
+        try put(user + "video.ini", "new graphics")
+        XCTAssertThrowsError(try plan.commit(overwrite: true)) { XCTAssertEqual($0 as? DeckFileError, .changed) }
+        XCTAssertEqual(try read(user + "controls.ini"), "new controls")
+        XCTAssertEqual(try read(user + "video.ini"), "new graphics")
+        XCTAssertNil(try files.latest())
     }
 
     func testPreservesExistingControlsAndVideo() throws {
@@ -102,7 +187,7 @@ final class DeckCorsaTests: XCTestCase {
         try put(user + "video.ini", "custom graphics")
         var choice = try files.catalog().resolve(nil)
         choice.graphics = .existing
-        let plan = try XCTUnwrap(files.prepare(choice, display: screen, chinese: false))
+        let plan = try XCTUnwrap(files.prepare(choice, display: screen))
         try plan.commit(overwrite: true)
         XCTAssertEqual(try read(user + "controls.ini"), "custom controls")
         XCTAssertEqual(try read(user + "video.ini"), "custom graphics")
@@ -113,14 +198,14 @@ final class DeckCorsaTests: XCTestCase {
     func testStaleProfileAndNoSymlinks() throws {
         let choice = try files.catalog().resolve(nil)
         try put(user + "race.ini", "initial")
-        let plan = try XCTUnwrap(files.prepare(choice, display: screen, chinese: false))
+        let plan = try XCTUnwrap(files.prepare(choice, display: screen))
         defer { plan.discard() }
         try put(user + "race.ini", "changed since staging")
         XCTAssertThrowsError(try plan.commit(overwrite: true))
         XCTAssertEqual(try read(user + "race.ini"), "changed since staging")
         let link = base.appendingPathComponent(user + "video.ini")
         try fm.createSymbolicLink(at: link, withDestinationURL: base.appendingPathComponent("game/cfg/video.ini"))
-        XCTAssertThrowsError(try files.prepare(choice, display: screen, chinese: true))
+        XCTAssertThrowsError(try files.prepare(choice, display: screen))
     }
 
     func testINIAndSettings() throws {

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 GeekerwanLab
+// Additional permission under GPL-3.0 section 7: see legal/LICENSE-EXCEPTION.md.
 import Foundation
 
 /// Read an installed copy, including external Steam libraries, without
@@ -136,7 +138,10 @@ extension DeckCorsa {
 
         /// Delay staging until Steam has finished its preflight. The sheet's
         /// choices are identifiers, never paths to read or save unconditionally.
-        func prepare(_ choice: Choice, display: DeckDisplayPolicy.Mode, chinese: Bool) throws -> DeckFilePlan? {
+        func prepare(_ choice: Choice, display: DeckDisplayPolicy.Mode,
+                     makeBatch: (DeckFileRoot, String) throws -> DeckFileBatch = {
+                         try DeckFileBatch($0, title: $1)
+                     }) throws -> DeckFilePlan? {
             let parts = choice.track.split(separator: "/", omittingEmptySubsequences: false)
             guard installed("acs.exe"), installed("AssettoCorsa.exe"),
                   let first = parts.first, parts.count <= 2, identifier(String(first)),
@@ -145,8 +150,14 @@ extension DeckCorsa {
                   identifier(choice.weather), installed("content/weather/" + choice.weather + "/weather.ini"),
                   let user = try profile(create: true) else { throw DeckFileError.changed }
             let cfg = try DeckFilePath("cfg")
-            let exists = try user.stamp(cfg) != nil
-            let batch = try DeckFileBatch(user, title: backup)
+            let directory = try user.stamp(cfg)
+            let batch = try makeBatch(user, backup)
+            // A concurrent import must never turn a first-run seed into an
+            // overwrite. Reserve a new directory in the plan, not on disk.
+            if directory == nil {
+                do { try batch.directory(cfg, requireNew: true) }
+                catch DeckFileError.duplicate { throw DeckFileError.changed }
+            }
             var changed = false
             // Wine can launch the simulator before the .NET launcher has ever
             // initialized Documents. Seed only the game's own missing defaults.
@@ -156,7 +167,7 @@ extension DeckCorsa {
             for key in keys {
                 try Task.checkCancellation()
                 let path = "cfg/\(key).ini"
-                let current = exists ? try data(user, path) : nil
+                let current = directory == nil ? nil : try data(user, path)
                 let output: Data
                 switch key {
                 case "race":
@@ -166,10 +177,9 @@ extension DeckCorsa {
                 case "video":
                     output = try video(current ?? required(path), graphics: choice.graphics,
                                        width: display.w, height: display.h)
-                case "launcher":
-                    let language = chinese && installed("system/locales/chs.ini") ? "chs" : "en"
-                    output = try edit(current ?? required(path), ["WINDOW":["LANGUAGE":language]])
                 default:
+                    // In particular, launcher.ini owns the game language. Copy
+                    // its exact template only when the player has no file.
                     guard current == nil, let template = try data(game, path) else { continue }
                     output = template
                 }
@@ -177,7 +187,8 @@ extension DeckCorsa {
                 try batch.file(DeckFilePath(path), size: Int64(output.count)) { try $0.write(contentsOf: output) }
                 // Never apply a result derived from an older file if another
                 // writer replaced it during staging. commit also checks stamps.
-                if exists, try data(user, path) != current { throw DeckFileError.changed }
+                guard try user.stamp(cfg) == directory else { throw DeckFileError.changed }
+                if directory != nil, try data(user, path) != current { throw DeckFileError.changed }
                 changed = true
             }
             return changed ? try batch.finish() : nil
